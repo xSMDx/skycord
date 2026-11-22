@@ -11,6 +11,7 @@ import { effectiveStatus } from '../state/presence'
 import { getIO, voiceRoomOfUser, dropFromCall } from '../sockets/chatSocket'
 import { resolveForChannel } from '../utils/resolveVoiceServer'
 import { evictFromVoice } from '../utils/voiceModeration'
+import * as bans from '../utils/bans'
 import { loadAccess, channelBits, categoryOverwriteMap, channelViewOf, has, requirePerm } from '../utils/access'
 import { parseOverwrites, canActOnMember, serializeBits } from '../permissions'
 import { wellFormed } from '../utils/wellFormed'
@@ -212,6 +213,11 @@ export const joinPublicServer = async (req: Request, res: Response, next: NextFu
 
     const already = target.members.some((m: any) => m.toString() === userId)
     if (!already) {
+      // BEFORE the atomic update, so a ban is never reported as "full" (the
+      // update's filter cannot say why it failed to match).
+      if (await bans.isBanned(target._id, userId)) {
+        res.status(403).json({ message: BANNED_MESSAGE }); return
+      }
       const upd = await Server.updateOne(
         {
           _id: sid,
@@ -222,6 +228,10 @@ export const joinPublicServer = async (req: Request, res: Response, next: NextFu
         { $addToSet: { members: userId } }
       )
       if (upd.modifiedCount !== 1) { res.status(409).json({ message: 'That server is full' }); return }
+      // A ban that landed between the check above and this write.
+      if (await undoJoinIfBanned(target, userId)) {
+        res.status(403).json({ message: BANNED_MESSAGE }); return
+      }
     }
 
     const fresh = await Server.findById(sid)
@@ -614,6 +624,24 @@ export const removeFromServer = async (server: any, targetId: string): Promise<b
     console.error('[servers] ending the call of a removed member failed', err)
   }
   return removed
+}
+
+/** What every join refused for a ban answers. One string, so the client can match it. */
+export const BANNED_MESSAGE = 'You are banned from this server'
+
+/**
+ * The second ban check of a join, run right after the write that added the
+ * person. The first check (before the write) cannot see a ban that lands
+ * between it and the write, and the write itself is one atomic update on the
+ * Server document that cannot see the separate ban collection. Reading again
+ * afterwards closes the gap: a ban that exists by now undoes the join through
+ * the same removal a kick uses. Returns true when it undid one, in which case
+ * the caller answers 403 instead of success.
+ */
+export const undoJoinIfBanned = async (server: any, userId: string): Promise<boolean> => {
+  if (!await bans.isBanned(server._id, userId)) return false
+  await removeFromServer(server, userId)
+  return true
 }
 
 /** Kick when someone else, leave when yourself. The owner may do neither. */

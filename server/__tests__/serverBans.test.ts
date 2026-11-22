@@ -4,9 +4,13 @@ import {
   app, connectDb, disconnectDb, resetDb, register, auth,
   withSocketServer, connectSocket, nextEvent, type TestUser,
 } from './helpers'
-import { Server } from '../models/Server'
+import { Server, MAX_SERVER_MEMBERS } from '../models/Server'
 import { Role } from '../models/Role'
 import { ServerBan } from '../models/ServerBan'
+import { ServerInvite } from '../models/ServerInvite'
+import { Types } from 'mongoose'
+import * as bansUtil from '../utils/bans'
+import { undoJoinIfBanned } from '../controllers/serversController'
 import { PERMISSIONS, serializeBits } from '../permissions'
 import { voiceRoomOfUser, cancelAllCallEnds } from '../sockets/chatSocket'
 
@@ -301,5 +305,143 @@ describe('GET and DELETE /servers/:sid/bans', () => {
     expect(first.body).toEqual({ ok: true })
     expect(await banRow(server.id, victim.id)).toBeNull()
     expect((await unban(owner, server.id, victim.id)).status).toBe(200)
+  })
+})
+
+describe('banned accounts cannot join', () => {
+  const mkInvite = async (u: TestUser, sid: string) =>
+    (await app().post(`/servers/${sid}/invites`).set(auth(u)).send({ expiry: 'never' })).body.invite
+  const joinInvite = (u: TestUser, code: string) =>
+    app().post(`/invites/${code}`).set(auth(u))
+  const joinPublic = (u: TestUser, sid: string) =>
+    app().post(`/servers/${sid}/join`).set(auth(u))
+  const makePublic = (sid: string) => Server.updateOne({ _id: sid }, { isPublic: true })
+  const memberIds = async (sid: string) =>
+    (await Server.findById(sid).lean())!.members.map(m => m.toString())
+  /** Fill a server to the member cap with ids that belong to nobody. */
+  const fillToCap = async (sid: string) => {
+    const filler = Array.from({ length: MAX_SERVER_MEMBERS - 1 }, () => new Types.ObjectId())
+    await Server.updateOne({ _id: sid }, { $push: { members: { $each: filler } } })
+  }
+
+  it('banned user joining by invite gets 403 "You are banned from this server" and is not added', async () => {
+    const owner = await register(), victim = await register()
+    const { server } = await mkServer(owner)
+    const invite = await mkInvite(owner, server.id)
+    await joinAsMember(server.id, victim.id)
+    await ban(owner, server.id, victim.id)
+
+    const res = await joinInvite(victim, invite.code)
+    expect(res.status).toBe(403)
+    expect(res.body.message).toBe('You are banned from this server')
+    expect(await memberIds(server.id)).not.toContain(victim.id)
+  })
+
+  it('banned user joining a public server gets 403', async () => {
+    const owner = await register(), victim = await register()
+    const { server } = await mkServer(owner)
+    await makePublic(server.id)
+    await ban(owner, server.id, victim.id)
+
+    const res = await joinPublic(victim, server.id)
+    expect(res.status).toBe(403)
+    expect(res.body.message).toBe('You are banned from this server')
+    expect(await memberIds(server.id)).not.toContain(victim.id)
+  })
+
+  it('a full server still answers 409 full for a non-banned user', async () => {
+    const owner = await register(), fine = await register(), banned = await register()
+    const { server } = await mkServer(owner)
+    await makePublic(server.id)
+    const invite = await mkInvite(owner, server.id)
+    await ban(owner, server.id, banned.id)
+    await fillToCap(server.id)
+
+    expect((await joinInvite(fine, invite.code)).status).toBe(409)
+    expect((await joinPublic(fine, server.id)).status).toBe(409)
+    // The ban is answered first, so a banned person is never told "full".
+    expect((await joinInvite(banned, invite.code)).status).toBe(403)
+    expect((await joinPublic(banned, server.id)).status).toBe(403)
+  })
+
+  it('unbanned user can join again by invite', async () => {
+    const owner = await register(), victim = await register()
+    const { server } = await mkServer(owner)
+    const invite = await mkInvite(owner, server.id)
+    await ban(owner, server.id, victim.id)
+    expect((await joinInvite(victim, invite.code)).status).toBe(403)
+
+    await unban(owner, server.id, victim.id)
+    const res = await joinInvite(victim, invite.code)
+    expect(res.status).toBe(200)
+    expect(res.body.joined).toBe(true)
+    expect(await memberIds(server.id)).toContain(victim.id)
+  })
+
+  it('a kicked user is not banned and can rejoin', async () => {
+    const owner = await register(), victim = await register()
+    const { server } = await mkServer(owner)
+    const invite = await mkInvite(owner, server.id)
+    await joinAsMember(server.id, victim.id)
+    expect((await kick(owner, server.id, victim.id)).status).toBe(200)
+
+    expect((await joinInvite(victim, invite.code)).status).toBe(200)
+  })
+
+  it('invite preview says banned: true for a banned viewer and false otherwise', async () => {
+    const owner = await register(), victim = await register(), other = await register()
+    const { server } = await mkServer(owner)
+    const invite = await mkInvite(owner, server.id)
+    await ban(owner, server.id, victim.id)
+
+    const asVictim = await app().get(`/invites/${invite.code}`).set(auth(victim))
+    expect(asVictim.status).toBe(200)
+    expect(asVictim.body.banned).toBe(true)
+    const asOther = await app().get(`/invites/${invite.code}`).set(auth(other))
+    expect(asOther.body.banned).toBe(false)
+  })
+
+  it('a ban created right after the pre-check undoes the join (invite and public)', async () => {
+    const owner = await register(), viaInvite = await register(), viaPublic = await register()
+    const { server } = await mkServer(owner)
+    await makePublic(server.id)
+    const invite = await mkInvite(owner, server.id)
+
+    // The pre-check answers "not banned"; the ban lands before the write
+    // returns. Deterministic: the ban is created INSIDE the stubbed first
+    // read, so it exists by the time the post-write re-check (which reads
+    // for real) runs.
+    const spy = vi.spyOn(bansUtil, 'isBanned')
+    for (const [who, join] of [
+      [viaInvite, () => joinInvite(viaInvite, invite.code)],
+      [viaPublic, () => joinPublic(viaPublic, server.id)],
+    ] as const) {
+      spy.mockImplementationOnce(async () => {
+        await ServerBan.create({ server: server.id, user: who.id, bannedBy: owner.id })
+        return false
+      })
+      const res = await join()
+      expect(res.status).toBe(403)
+      expect(res.body.message).toBe('You are banned from this server')
+      expect(await memberIds(server.id)).not.toContain(who.id)
+    }
+    spy.mockRestore()
+    // An undone join must not count as an invite use.
+    expect((await ServerInvite.findOne({ code: invite.code }).lean())!.uses).toBe(0)
+  })
+
+  it('undoJoinIfBanned removes a banned joiner and leaves anyone else alone', async () => {
+    const owner = await register(), victim = await register(), fine = await register()
+    const { server } = await mkServer(owner)
+    await joinAsMember(server.id, victim.id)
+    await joinAsMember(server.id, fine.id)
+    await ServerBan.create({ server: server.id, user: victim.id, bannedBy: owner.id })
+    const doc = await Server.findById(server.id)
+
+    expect(await undoJoinIfBanned(doc, fine.id)).toBe(false)
+    expect(await undoJoinIfBanned(doc, victim.id)).toBe(true)
+    const ids = await memberIds(server.id)
+    expect(ids).toContain(fine.id)
+    expect(ids).not.toContain(victim.id)
   })
 })

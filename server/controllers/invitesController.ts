@@ -8,8 +8,9 @@ import { User } from '../models/User'
 import { generateInviteCode } from '../utils/inviteCode'
 import {
   loadServer, requireOwner, shapeServer, shapeChannel, shapeCategory, emitToServer,
-  serverDetailFor, joinChannelRooms,
+  serverDetailFor, joinChannelRooms, undoJoinIfBanned, BANNED_MESSAGE,
 } from './serversController'
+import * as bans from '../utils/bans'
 import { effectiveStatus } from '../state/presence'
 import { getIO } from '../sockets/chatSocket'
 import { requirePerm } from '../utils/access'
@@ -142,6 +143,8 @@ export const previewInvite = async (req: Request, res: Response, next: NextFunct
       },
       alreadyMember: server.members.some(m => m.toString() === userId),
       full:          server.members.length >= MAX_SERVER_MEMBERS,
+      // The join card swaps its button for "You are banned from this server".
+      banned:        await bans.isBanned(server._id, userId),
       // Null once the channel has been deleted — the card must not promise a
       // room that is gone.
       channel:       await inviteChannel((invite as any).channel),
@@ -180,6 +183,11 @@ export const joinViaInvite = async (req: Request, res: Response, next: NextFunct
     let joined = false
 
     if (!alreadyBefore) {
+      // BEFORE the atomic update, so a ban is never reported as "full" (the
+      // update's filter cannot say why it failed to match).
+      if (await bans.isBanned(server._id, userId)) {
+        res.status(403).json({ message: BANNED_MESSAGE }); return
+      }
       // Matches only if the caller isn't already a member AND the server
       // isn't at the cap (the guard checks that the slot one below the cap
       // doesn't exist, i.e. current length < MAX_SERVER_MEMBERS). One round
@@ -194,6 +202,11 @@ export const joinViaInvite = async (req: Request, res: Response, next: NextFunct
       )
 
       if (upd.modifiedCount === 1) {
+        // A ban that landed between the check above and this write. Before
+        // the use is counted, so an undone join is not an invite use.
+        if (await undoJoinIfBanned(server, userId)) {
+          res.status(403).json({ message: BANNED_MESSAGE }); return
+        }
         joined = true
         // Atomic $inc, not read/modify/write: two different users joining
         // concurrently would otherwise both read uses=0 and both write 1,
