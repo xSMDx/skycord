@@ -126,7 +126,6 @@ export const PERMISSION_META: Record<PermissionName, PermissionMeta> = {
   BanMembers: {
     label: 'Ban members',
     desc: 'Remove someone and block their account from rejoining until the ban is lifted. Only works on members whose highest role sits below theirs.',
-    soon: true,
   },
 
   // ── Text ──

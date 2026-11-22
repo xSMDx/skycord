@@ -22,6 +22,7 @@ import {
 import { setMemberVoice, disconnectMember } from '../controllers/voiceModerationController'
 import { reorderChannels, reorderCategories } from '../controllers/reorderController'
 import { searchServerMessages } from '../controllers/searchController'
+import { banMember, unbanMember, listBans } from '../controllers/bansController'
 
 const router = Router()
 router.use(requireAuth)
@@ -42,6 +43,12 @@ router.get('/:sid/members',            getServerMembers)
 // Search reads every channel the member may, so it is limited like user search.
 router.get('/:sid/search',             searchLimit, searchServerMessages)
 router.delete('/:sid/members/:uid',    removeMember)
+
+// Bans. PUT is a create, so writeLimit'd; DELETE stays unlimited like the other
+// DELETEs. Authorised in the controller on BanMembers (plus rank for a ban).
+router.get('/:sid/bans',               listBans)
+router.put('/:sid/bans/:uid',          writeLimit,  banMember)
+router.delete('/:sid/bans/:uid',       unbanMember)
 
 // Voice moderation. Authorised on MuteMembers / DeafenMembers / MoveMembers
 // plus role position, the same shape the roles routes below use — not owner

@@ -1,0 +1,128 @@
+import type { Request, Response, NextFunction } from 'express'
+import { Types } from 'mongoose'
+import { ServerBan } from '../models/ServerBan'
+import { User } from '../models/User'
+import { loadServer, removeFromServer } from './serversController'
+import { loadAccess, requirePerm } from '../utils/access'
+import { canActOnMember } from '../permissions'
+import { wellFormed } from '../utils/wellFormed'
+
+/**
+ * Bans. A ban is a record in its own collection plus the removal every kick
+ * already does; the join paths read the record (see isBanned) so a removed
+ * person cannot just walk back in with another invite.
+ */
+
+const MAX_REASON = 512
+
+/** The windows the Ban dialog offers, in seconds. Anything else is a bad request. */
+const DELETE_WINDOWS = [0, 3600, 21600, 43200, 86400, 259200, 604800]
+
+/** Client shape for one ban row. */
+const shapeBan = (ban: { reason?: string | null; createdAt: Date }, user: any, userId: string) => ({
+  user: {
+    id:          userId,
+    // A deleted account still has a ban row; show a placeholder so the row
+    // can be revoked rather than silently vanishing from the list.
+    username:    user?.username ?? 'deleted',
+    displayName: user?.displayName ?? 'Deleted user',
+    avatar:      user?.avatar ?? null,
+    avatarCrop:  user?.avatarCrop ?? null,
+  },
+  reason:    ban.reason ?? null,
+  createdAt: ban.createdAt instanceof Date ? ban.createdAt.toISOString() : String(ban.createdAt),
+})
+
+/**
+ * PUT /servers/:sid/bans/:uid — ban someone, member or not.
+ *
+ * Authorisation is canActOnMember with BanMembers, the same rule kicking uses:
+ * the permission alone is not enough, the moderator must also outrank the
+ * target, and the owner is unreachable even to an administrator. Yourself is
+ * refused first with a clearer 400 (leaving is the way out of your own server).
+ *
+ * The record is written BEFORE the removal, so a rejoin racing this request
+ * already meets the ban.
+ */
+export const banMember = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const server = await loadServer(req, res); if (!server) return
+    const me = req.user!.sub
+    const target = req.params.uid
+    if (!Types.ObjectId.isValid(target)) { res.status(400).json({ message: 'That is not a valid user' }); return }
+    if (target === me) { res.status(400).json({ message: 'You cannot ban yourself' }); return }
+
+    const { reason: rawReason, deleteMessageSeconds: rawSeconds } = req.body ?? {}
+    let reason: string | null = null
+    if (rawReason !== undefined && rawReason !== null) {
+      if (typeof rawReason !== 'string') { res.status(400).json({ message: 'The reason must be text' }); return }
+      // Trim after wellFormed: wellFormed keeps length, and what is trimmed,
+      // measured and stored is then exactly what is answered.
+      const r = wellFormed(rawReason).trim()
+      if (r.length > MAX_REASON) { res.status(400).json({ message: `The reason can be at most ${MAX_REASON} characters` }); return }
+      reason = r || null
+    }
+    const seconds = rawSeconds === undefined || rawSeconds === null ? 0 : rawSeconds
+    if (typeof seconds !== 'number' || !DELETE_WINDOWS.includes(seconds)) {
+      res.status(400).json({ message: 'Choose one of the listed message-history windows' }); return
+    }
+
+    const actor = await loadAccess(server, me)
+    const victim = await loadAccess(server, target)
+    if (!canActOnMember(
+      { isOwner: actor.isOwner, highestPosition: actor.highestPosition, bits: actor.base },
+      { isOwner: victim.isOwner, highestPosition: victim.highestPosition },
+      'BanMembers',
+    )) {
+      res.status(403).json({ message: 'You cannot ban that member' }); return
+    }
+
+    const user = await User.findById(target).select('username displayName avatar avatarCrop').lean()
+    if (!user) { res.status(404).json({ message: 'That user does not exist' }); return }
+
+    // $setOnInsert so a second ban keeps the first record — who banned and
+    // why stay as first recorded. Two requests racing the upsert can both
+    // attempt the insert; the loser hits the unique index, and the ban it
+    // wanted exists, so that error is swallowed.
+    try {
+      await ServerBan.updateOne(
+        { server: server._id, user: target },
+        { $setOnInsert: { reason, bannedBy: me } },
+        { upsert: true },
+      )
+    } catch (err: any) {
+      if (err?.code !== 11000) throw err
+    }
+    const ban = await ServerBan.findOne({ server: server._id, user: target }).lean()
+    if (!ban) { res.status(500).json({ message: 'Could not record the ban' }); return }
+
+    await removeFromServer(server, target)
+
+    res.json({ ban: shapeBan(ban, user, target) })
+  } catch (err) { next(err) }
+}
+
+/** DELETE /servers/:sid/bans/:uid — lift a ban. Idempotent; does not re-add them. */
+export const unbanMember = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const server = await loadServer(req, res); if (!server) return
+    if (!await requirePerm(server, req.user!.sub, 'BanMembers', res)) return
+    const target = req.params.uid
+    if (Types.ObjectId.isValid(target)) await ServerBan.deleteOne({ server: server._id, user: target })
+    res.json({ ok: true })
+  } catch (err) { next(err) }
+}
+
+/** GET /servers/:sid/bans — everyone banned, newest first. */
+export const listBans = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const server = await loadServer(req, res); if (!server) return
+    if (!await requirePerm(server, req.user!.sub, 'BanMembers', res)) return
+
+    const bans = await ServerBan.find({ server: server._id }).sort({ createdAt: -1, _id: -1 }).lean()
+    const users = await User.find({ _id: { $in: bans.map(b => b.user) } })
+      .select('username displayName avatar avatarCrop').lean()
+    const byId = new Map(users.map(u => [u._id.toString(), u]))
+    res.json({ bans: bans.map(b => shapeBan(b, byId.get(b.user.toString()), b.user.toString())) })
+  } catch (err) { next(err) }
+}

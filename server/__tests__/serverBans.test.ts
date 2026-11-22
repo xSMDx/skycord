@@ -5,6 +5,9 @@ import {
   withSocketServer, connectSocket, nextEvent, type TestUser,
 } from './helpers'
 import { Server } from '../models/Server'
+import { Role } from '../models/Role'
+import { ServerBan } from '../models/ServerBan'
+import { PERMISSIONS, serializeBits } from '../permissions'
 import { voiceRoomOfUser, cancelAllCallEnds } from '../sockets/chatSocket'
 
 /**
@@ -91,5 +94,212 @@ describe('kick and leave take the member out of a live voice call', () => {
     expect(aAfter!.members.map(m => m.toString())).not.toContain(victim.id)
     expect(voiceRoomOfUser(victim.id)).toBe(`voice:${voiceB.id}`)
     expect(removeParticipant).not.toHaveBeenCalled()
+  })
+})
+
+/** Give `uid` a role carrying exactly `bits`, at `position`. */
+const grant = async (sid: string, uid: string, bits: bigint, position = 5) => {
+  const role = await Role.create({
+    server: sid, name: 'granted', position, permissions: serializeBits(bits),
+  })
+  await Server.updateOne(
+    { _id: sid },
+    { $push: { memberRoles: { user: uid, roles: [role._id] } } },
+  )
+  return role
+}
+
+const ban = (u: TestUser, sid: string, uid: string, body: Record<string, unknown> = {}) =>
+  app().put(`/servers/${sid}/bans/${uid}`).set(auth(u)).send(body)
+const unban = (u: TestUser, sid: string, uid: string) =>
+  app().delete(`/servers/${sid}/bans/${uid}`).set(auth(u))
+const listBans = (u: TestUser, sid: string) =>
+  app().get(`/servers/${sid}/bans`).set(auth(u))
+
+const banRow = (sid: string, uid: string) => ServerBan.findOne({ server: sid, user: uid }).lean()
+
+describe('PUT /servers/:sid/bans/:uid', () => {
+  it('owner bans a member: membership and side-cars gone, ban stored', async () => {
+    const owner = await register(), victim = await register()
+    const { server } = await mkServer(owner)
+    await joinAsMember(server.id, victim.id)
+    // A role and a voice restriction, to prove the shared removal clears both.
+    await grant(server.id, victim.id, PERMISSIONS.SendMessages, 1)
+    await Server.updateOne({ _id: server.id }, { $push: { memberVoice: { user: victim.id, mute: true, deafen: false } } })
+
+    const res = await ban(owner, server.id, victim.id, { reason: 'spam' })
+    expect(res.status).toBe(200)
+    expect(res.body.ban).toMatchObject({
+      user: { id: victim.id, username: victim.username },
+      reason: 'spam',
+    })
+    expect(typeof res.body.ban.createdAt).toBe('string')
+
+    const s = await Server.findById(server.id).lean()
+    expect(s!.members.map(m => m.toString())).not.toContain(victim.id)
+    expect((s!.memberRoles ?? []).some(r => r.user.toString() === victim.id)).toBe(false)
+    expect((s!.memberVoice ?? []).some(v => v.user.toString() === victim.id)).toBe(false)
+    expect(await banRow(server.id, victim.id)).toMatchObject({ reason: 'spam' })
+    expect((await banRow(server.id, victim.id))!.bannedBy!.toString()).toBe(owner.id)
+  })
+
+  it('moderator with BanMembers above the target can ban', async () => {
+    const owner = await register(), mod = await register(), victim = await register()
+    const { server } = await mkServer(owner)
+    await joinAsMember(server.id, mod.id)
+    await joinAsMember(server.id, victim.id)
+    await grant(server.id, mod.id, PERMISSIONS.BanMembers, 5)
+
+    expect((await ban(mod, server.id, victim.id)).status).toBe(200)
+    expect(await banRow(server.id, victim.id)).not.toBeNull()
+  })
+
+  it('equal rank is refused 403', async () => {
+    const owner = await register(), mod = await register(), peer = await register()
+    const { server } = await mkServer(owner)
+    await joinAsMember(server.id, mod.id)
+    await joinAsMember(server.id, peer.id)
+    await grant(server.id, mod.id, PERMISSIONS.BanMembers, 5)
+    await grant(server.id, peer.id, PERMISSIONS.SendMessages, 5)
+
+    expect((await ban(mod, server.id, peer.id)).status).toBe(403)
+    expect(await banRow(server.id, peer.id)).toBeNull()
+  })
+
+  it('nobody can ban the owner, administrator included 403', async () => {
+    const owner = await register(), admin = await register()
+    const { server } = await mkServer(owner)
+    await joinAsMember(server.id, admin.id)
+    await grant(server.id, admin.id, PERMISSIONS.Administrator, 9)
+
+    expect((await ban(admin, server.id, owner.id)).status).toBe(403)
+    expect(await banRow(server.id, owner.id)).toBeNull()
+  })
+
+  it('banning yourself is 400', async () => {
+    const owner = await register()
+    const { server } = await mkServer(owner)
+    expect((await ban(owner, server.id, owner.id)).status).toBe(400)
+  })
+
+  it('without BanMembers is 403', async () => {
+    const owner = await register(), plain = await register(), victim = await register()
+    const { server } = await mkServer(owner)
+    await joinAsMember(server.id, plain.id)
+    await joinAsMember(server.id, victim.id)
+
+    expect((await ban(plain, server.id, victim.id)).status).toBe(403)
+    expect(await banRow(server.id, victim.id)).toBeNull()
+  })
+
+  it('banning a non-member records the ban', async () => {
+    const owner = await register(), gone = await register()
+    const { server } = await mkServer(owner)
+
+    const res = await ban(owner, server.id, gone.id)
+    expect(res.status).toBe(200)
+    expect(await banRow(server.id, gone.id)).not.toBeNull()
+  })
+
+  it('second ban keeps the first record', async () => {
+    const owner = await register(), mod = await register(), victim = await register()
+    const { server } = await mkServer(owner)
+    await joinAsMember(server.id, mod.id)
+    await grant(server.id, mod.id, PERMISSIONS.BanMembers, 5)
+
+    expect((await ban(owner, server.id, victim.id, { reason: 'first' })).status).toBe(200)
+    const first = await banRow(server.id, victim.id)
+    expect((await ban(mod, server.id, victim.id, { reason: 'second' })).status).toBe(200)
+
+    expect(await ServerBan.countDocuments({ server: server.id, user: victim.id })).toBe(1)
+    const after = await banRow(server.id, victim.id)
+    expect(after!.reason).toBe('first')
+    expect(after!.bannedBy!.toString()).toBe(owner.id)
+    expect(after!.createdAt.getTime()).toBe(first!.createdAt.getTime())
+  })
+
+  it('reason is trimmed, empty becomes null, 513 chars is 400', async () => {
+    const owner = await register(), a = await register(), b = await register(), c = await register()
+    const { server } = await mkServer(owner)
+
+    expect((await ban(owner, server.id, a.id, { reason: '  rude  ' })).body.ban.reason).toBe('rude')
+    expect((await ban(owner, server.id, b.id, { reason: '    ' })).body.ban.reason).toBeNull()
+    expect((await banRow(server.id, b.id))!.reason).toBeNull()
+    // A lone surrogate half is made storable like every other text field
+    // (wellFormed), so what is answered is what a reload would show.
+    const lone = await ban(owner, server.id, c.id, { reason: 'bad\uD83D' })
+    expect(lone.status).toBe(200)
+    expect(lone.body.ban.reason).toBe('bad�')
+
+    const d = await register()
+    expect((await ban(owner, server.id, d.id, { reason: 'x'.repeat(512) })).status).toBe(200)
+    const e = await register()
+    expect((await ban(owner, server.id, e.id, { reason: 'x'.repeat(513) })).status).toBe(400)
+    expect(await banRow(server.id, e.id)).toBeNull()
+    expect((await ban(owner, server.id, e.id, { reason: 42 })).status).toBe(400)
+  })
+
+  it('deleteMessageSeconds 5 is 400', async () => {
+    const owner = await register(), victim = await register()
+    const { server } = await mkServer(owner)
+    expect((await ban(owner, server.id, victim.id, { deleteMessageSeconds: 5 })).status).toBe(400)
+    expect(await banRow(server.id, victim.id)).toBeNull()
+    for (const ok of [0, 3600, 21600, 43200, 86400, 259200, 604800]) {
+      const u = await register()
+      expect((await ban(owner, server.id, u.id, { deleteMessageSeconds: ok })).status).toBe(200)
+    }
+  })
+
+  it('a banned member in a live voice call is taken out of it', async () => {
+    const owner = await register(), victim = await register()
+    const { server, channels } = await mkServer(owner)
+    await joinAsMember(server.id, victim.id)
+    const voice = channels.find((c: any) => c.type === 'voice')
+    const vSock = track(await connectSocket(sockets.url, victim.token))
+    const state = nextEvent(vSock, 'call:state')
+    vSock.emit('call:join', { conversationId: voice.id, kind: 'channel' })
+    await state
+
+    expect((await ban(owner, server.id, victim.id)).status).toBe(200)
+    expect(voiceRoomOfUser(victim.id)).toBeNull()
+  })
+})
+
+describe('GET and DELETE /servers/:sid/bans', () => {
+  it('GET bans needs BanMembers and lists newest first with user fields', async () => {
+    const owner = await register(), plain = await register(), a = await register(), b = await register()
+    const { server } = await mkServer(owner)
+    await joinAsMember(server.id, plain.id)
+    await ban(owner, server.id, a.id, { reason: 'older' })
+    await new Promise(r => setTimeout(r, 15))
+    await ban(owner, server.id, b.id)
+
+    expect((await listBans(plain, server.id)).status).toBe(403)
+
+    const res = await listBans(owner, server.id)
+    expect(res.status).toBe(200)
+    expect(res.body.bans.map((x: any) => x.user.id)).toEqual([b.id, a.id])
+    expect(res.body.bans[0]).toMatchObject({
+      user: { id: b.id, username: b.username, displayName: b.username, avatar: null, avatarCrop: null },
+      reason: null,
+    })
+    expect(res.body.bans[1].reason).toBe('older')
+    expect(typeof res.body.bans[0].createdAt).toBe('string')
+  })
+
+  it('DELETE unbans and is idempotent', async () => {
+    const owner = await register(), plain = await register(), victim = await register()
+    const { server } = await mkServer(owner)
+    await joinAsMember(server.id, plain.id)
+    await ban(owner, server.id, victim.id)
+
+    expect((await unban(plain, server.id, victim.id)).status).toBe(403)
+    expect(await banRow(server.id, victim.id)).not.toBeNull()
+
+    const first = await unban(owner, server.id, victim.id)
+    expect(first.status).toBe(200)
+    expect(first.body).toEqual({ ok: true })
+    expect(await banRow(server.id, victim.id)).toBeNull()
+    expect((await unban(owner, server.id, victim.id)).status).toBe(200)
   })
 })
