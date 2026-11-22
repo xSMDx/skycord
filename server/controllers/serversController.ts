@@ -8,7 +8,9 @@ import { VoiceServer } from '../models/VoiceServer'
 import { Role } from '../models/Role'
 import { User } from '../models/User'
 import { effectiveStatus } from '../state/presence'
-import { getIO } from '../sockets/chatSocket'
+import { getIO, voiceRoomOfUser, dropFromCall } from '../sockets/chatSocket'
+import { resolveForChannel } from '../utils/resolveVoiceServer'
+import { evictFromVoice } from '../utils/voiceModeration'
 import { loadAccess, channelBits, categoryOverwriteMap, channelViewOf, has, requirePerm } from '../utils/access'
 import { parseOverwrites, canActOnMember, serializeBits } from '../permissions'
 import { wellFormed } from '../utils/wellFormed'
@@ -524,6 +526,96 @@ export const getServerMembers = async (req: Request, res: Response, next: NextFu
   } catch (err) { next(err) }
 }
 
+/**
+ * Take one person out of a server: kick, leave and ban all end here, so the
+ * three cannot drift apart. Authorisation is the caller's job; this only
+ * does the removal. `server` is the document loaded BEFORE the removal —
+ * the departure is announced to its member list, which still holds the
+ * person, so their own client hears it too.
+ *
+ * Returns true when a member was actually removed.
+ */
+export const removeFromServer = async (server: any, targetId: string): Promise<boolean> => {
+  // Atomic $pull, not read/filter/save: a plain save() would emit a full
+  // $set of the array, and versionKey: false means there is no optimistic-
+  // concurrency backstop — a kick racing a concurrent join could silently
+  // drop the joiner. $pull removes exactly the one id, however the
+  // document has changed underneath since it was loaded.
+  // The filter includes `members: targetId`, not just `_id`, so a target
+  // that isn't in the array fails to match the DOCUMENT at all — not just
+  // the array element. That distinction matters because the schema has
+  // `timestamps: true`: with a filter of only `{ _id }`, Mongoose bumps
+  // `updatedAt` on every call regardless of whether $pull found anything,
+  // which makes modifiedCount read 1 even on a genuine no-op. Folding the
+  // membership check into the filter (the same trick joinViaInvite uses
+  // for its `$ne` condition) means a non-match skips the write entirely,
+  // so modifiedCount stays a trustworthy signal.
+  // All THREE arrays in ONE $pull, which is what makes the side-cars safe.
+  // Membership, roles and voice restrictions are stored separately, so the
+  // obvious risk is a leaver whose rows survive them — orphans that silently
+  // hand the roles back, or re-impose a server mute, if that account ever
+  // rejoins. A single atomic update has no window in which one succeeded and
+  // another did not. Joining needs no counterpart: a member with no entry in
+  // either side-car holds no roles and is under no restriction, which is
+  // exactly true of someone who just arrived.
+  const upd = await Server.updateOne(
+    { _id: server._id, members: targetId },
+    { $pull: { members: targetId, memberRoles: { user: targetId }, memberVoice: { user: targetId } } }
+  )
+  const removed = upd.modifiedCount === 1
+  // Only announce a departure when the $pull actually removed someone — a
+  // target who was never a member, or one a racing request already
+  // removed, is a no-op and must not tell every client someone left. The
+  // HTTP response stays the idempotent-DELETE `{ ok: true }` either way.
+  if (removed) {
+    emitToServer(server, 'server:memberLeft', {
+      serverId: server._id.toString(), userId: targetId,
+    })
+    // REST is already 403'd for this user going forward, but their sockets
+    // joined chan: rooms at connect time and nothing evicted them — live
+    // channel traffic kept reaching them for the rest of the socket's
+    // life. Mirrors deleteChannel's socketsLeave, scoped to this one user
+    // across every channel of this server, in a single call.
+    const channels = await Channel.find({ server: server._id }).select('_id').lean()
+    const rooms = channels.map(c => `chan:${c._id.toString()}`)
+    if (rooms.length) getIO()?.in(`user:${targetId}`).socketsLeave(rooms)
+  }
+
+  /*
+   * A voice call outlives a membership unless it is ended here: the LiveKit
+   * session and the seat in the server's voice occupancy would otherwise
+   * carry on until the person pressed leave, and a banned person would sit in
+   * the channel they were just banned from. Same steps as disconnectMember.
+   * Not gated on `removed` — a ban of someone a racing request already
+   * removed must still end their call. Only a call in THIS server is touched;
+   * the channel's server is checked, so someone kicked here keeps a call in
+   * another server.
+   *
+   * Best effort after the removal: the membership is already gone and the
+   * caller must still answer success, so a failure here is logged, not thrown.
+   */
+  try {
+    const room = voiceRoomOfUser(targetId)
+    if (room) {
+      const channelId = room.slice(6)
+      const channel = await Channel.findById(channelId).select('server voiceServer').lean()
+      if (channel && channel.server.toString() === server._id.toString()) {
+        const voice = await resolveForChannel(channel.server, channel.voiceServer ?? null)
+        if (voice) await evictFromVoice(voice, room, targetId)
+        // Dropped locally whatever the media server said, as disconnectMember
+        // does: a stale occupancy list is the more visible wrong.
+        dropFromCall(room, targetId)
+        emitToServer(server, 'voice:disconnected', {
+          serverId: server._id.toString(), userId: targetId, channelId,
+        })
+      }
+    }
+  } catch (err) {
+    console.error('[servers] ending the call of a removed member failed', err)
+  }
+  return removed
+}
+
 /** Kick when someone else, leave when yourself. The owner may do neither. */
 export const removeMember = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -567,49 +659,7 @@ export const removeMember = async (req: Request, res: Response, next: NextFuncti
     // matches nothing and succeeds with 200 OK.
     if (!Types.ObjectId.isValid(target)) { res.json({ ok: true }); return }
 
-    // Atomic $pull, not read/filter/save: a plain save() would emit a full
-    // $set of the array, and versionKey: false means there is no optimistic-
-    // concurrency backstop — a kick racing a concurrent join could silently
-    // drop the joiner. $pull removes exactly the one id, however the
-    // document has changed underneath since it was loaded.
-    // The filter includes `members: target`, not just `_id`, so a target
-    // that isn't in the array fails to match the DOCUMENT at all — not just
-    // the array element. That distinction matters because the schema has
-    // `timestamps: true`: with a filter of only `{ _id }`, Mongoose bumps
-    // `updatedAt` on every call regardless of whether $pull found anything,
-    // which makes modifiedCount read 1 even on a genuine no-op. Folding the
-    // membership check into the filter (the same trick joinViaInvite uses
-    // for its `$ne` condition) means a non-match skips the write entirely,
-    // so modifiedCount stays a trustworthy signal.
-    // All THREE arrays in ONE $pull, which is what makes the side-cars safe.
-    // Membership, roles and voice restrictions are stored separately, so the
-    // obvious risk is a leaver whose rows survive them — orphans that silently
-    // hand the roles back, or re-impose a server mute, if that account ever
-    // rejoins. A single atomic update has no window in which one succeeded and
-    // another did not. Joining needs no counterpart: a member with no entry in
-    // either side-car holds no roles and is under no restriction, which is
-    // exactly true of someone who just arrived.
-    const upd = await Server.updateOne(
-      { _id: server._id, members: target },
-      { $pull: { members: target, memberRoles: { user: target }, memberVoice: { user: target } } }
-    )
-    // Only announce a departure when the $pull actually removed someone — a
-    // target who was never a member, or one a racing request already
-    // removed, is a no-op and must not tell every client someone left. The
-    // HTTP response stays the idempotent-DELETE `{ ok: true }` either way.
-    if (upd.modifiedCount === 1) {
-      emitToServer(server, 'server:memberLeft', {
-        serverId: server._id.toString(), userId: target,
-      })
-      // REST is already 403'd for this user going forward, but their sockets
-      // joined chan: rooms at connect time and nothing evicted them — live
-      // channel traffic kept reaching them for the rest of the socket's
-      // life. Mirrors deleteChannel's socketsLeave, scoped to this one user
-      // across every channel of this server, in a single call.
-      const channels = await Channel.find({ server: server._id }).select('_id').lean()
-      const rooms = channels.map(c => `chan:${c._id.toString()}`)
-      if (rooms.length) getIO()?.in(`user:${target}`).socketsLeave(rooms)
-    }
+    await removeFromServer(server, target)
     res.json({ ok: true })
   } catch (err) { next(err) }
 }
