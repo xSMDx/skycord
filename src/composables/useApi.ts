@@ -371,7 +371,7 @@ export const useApi = () => {
     body: Partial<Pick<WireServer, 'name' | 'icon' | 'iconCrop' | 'bannerColor' | 'description' | 'isPublic'>>,
   ) => patch<{ server: WireServer }>(`/servers/${sid}`, body)
 
-  /** Remove someone from a server. Owner-only, enforced server-side. */
+  /** Kick someone from a server. Needs Kick Members and a higher rank than them, enforced server-side. */
   const removeServerMember = (sid: string, uid: string) =>
     del<{ ok: true }>(`/servers/${sid}/members/${uid}`)
 

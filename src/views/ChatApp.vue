@@ -45,6 +45,9 @@ import EditChannelModal    from '@/components/modals/EditChannelModal.vue'
 import VoiceServersModal   from '@/components/modals/VoiceServersModal.vue'
 import ServerSettingsModal from '@/components/modals/ServerSettingsModal.vue'
 import ConfirmModal        from '@/components/modals/ConfirmModal.vue'
+import KickMemberModal     from '@/components/modals/KickMemberModal.vue'
+import BanMemberModal      from '@/components/modals/BanMemberModal.vue'
+import { onSelfRemoved }   from '@/composables/selfRemoval'
 import { leavePrompt, answerLeave } from '@/composables/leavePrompt'
 import EditFieldModal      from '@/components/modals/EditFieldModal.vue'
 import QuickSwitcherModal  from '@/components/modals/QuickSwitcherModal.vue'
@@ -3011,7 +3014,21 @@ const setupSocket = () => {
   // `Server.memberCount`; it's derived from membersByServer itself (see
   // `activeMembers`), which these two keep honest directly.
   socketOn('onServerMemberJoined', (p: any) => upsertMember(p.serverId, p.member))
-  socketOn('onServerMemberLeft',   (p: any) => removeMember(p.serverId, p.userId))
+  socketOn('onServerMemberLeft',   (p: any) => {
+    removeMember(p.serverId, p.userId)
+    // When it is YOU (kicked or banned; a voluntary leave cleans up in
+    // doLeaveServer first, and everything here is then a no-op).
+    const act = onSelfRemoved(p, {
+      myId: authUser.value?.id ?? '',
+      viewingServerId: activeServerId.value,
+      callServerId: myVoiceServerId.value,
+    })
+    if (act.leaveVoice) void vLeave()
+    if (act.removeServer) removeServer(p.serverId)
+    if (act.openFriends) openFriends()
+    // Same server's dialog open on a person who is now gone (or on us).
+    if (modAction.value?.sid === p.serverId && (act.removeServer || modAction.value?.id === p.userId)) modAction.value = null
+  })
 
   // ── Live message updates from partner / group ──────────────────────────────
   // These used to resolve the on-screen list through a local `liveList()` that
@@ -3109,7 +3126,7 @@ const openMemberMenu = (e: MouseEvent, m: MenuUser) => {
   const sid = activeServerId.value
   openMenu(e, () => {
     const mod = sid && m.id !== authUser.value?.id ? voiceModerationFor(sid, m.id) : null
-    return userMenu(m, userMenuHandlers, {
+    return userMenu(m, { ...userMenuHandlers, kick: u => askKick(sid!, u), ban: u => askBan(sid!, u) }, {
       isSelf: m.id === authUser.value?.id,
       moderation: mod ? { canKick: mod.canKick, canBan: mod.canBan } : undefined,
     })
@@ -3154,6 +3171,8 @@ const openVoiceOccupantMenu = (e: MouseEvent, channelId: string, o: { id: string
     setServerMute:   (t: MenuUser, next: boolean) => moderateVoice(channelId, t, { mute: next }),
     setServerDeafen: (t: MenuUser, next: boolean) => moderateVoice(channelId, t, { deafen: next }),
     disconnectFromVoice: (t: MenuUser) => disconnectFromVoice(channelId, t),
+    kick: (t: MenuUser) => { const sid = serverOfChannel(channelId); if (sid) askKick(sid, t) },
+    ban:  (t: MenuUser) => { const sid = serverOfChannel(channelId); if (sid) askBan(sid, t) },
   }
   if (isMe) {
     openMenu(e, () => voiceSelfMenu(u, {
@@ -3263,6 +3282,46 @@ const voiceModerationFor = (sid: string, uid: string) => {
     canDisconnect:   canActOnMemberUI(me, t, 'MoveMembers'),
     canKick:         canActOnMemberUI(me, t, 'KickMembers'),
     canBan:          canActOnMemberUI(me, t, 'BanMembers'),
+  }
+}
+
+/**
+ * Kick and Ban. A menu row only opens a dialog; the request is made from the
+ * dialog's confirm, so nothing here acts on a misclick. One state for both:
+ * only one dialog can be open, and each carries the server it was opened for
+ * (the voice rail can show a channel of a server other than the open one).
+ */
+const modAction = ref<{ kind: 'kick' | 'ban'; sid: string; id: string; name: string } | null>(null)
+const modBusy = ref(false)
+const nameOf = (u: MenuUser) => u.displayName || u.username || 'Unknown'
+const askKick = (sid: string, u: MenuUser) => { modAction.value = { kind: 'kick', sid, id: u.id, name: nameOf(u) } }
+const askBan  = (sid: string, u: MenuUser) => { modAction.value = { kind: 'ban',  sid, id: u.id, name: nameOf(u) } }
+const runKick = async () => {
+  const a = modAction.value
+  if (!a || modBusy.value) return
+  modBusy.value = true
+  try {
+    await api.removeServerMember(a.sid, a.id)
+    showToast(`${a.name} was kicked`)
+  } catch (e: any) {
+    showToast(e?.message || 'Could not kick them')
+  } finally {
+    modBusy.value = false
+    if (modAction.value === a) modAction.value = null
+  }
+}
+const runBan = async (p: { reason: string; deleteMessageSeconds: number }) => {
+  const a = modAction.value
+  if (!a || modBusy.value) return
+  modBusy.value = true
+  try {
+    await api.banServerMember(a.sid, a.id, { reason: p.reason, deleteMessageSeconds: p.deleteMessageSeconds })
+    showToast(`${a.name} was banned`)
+  } catch (e: any) {
+    showToast(e?.message || 'Could not ban them')
+  } finally {
+    modBusy.value = false
+    if (modAction.value === a) modAction.value = null
   }
 }
 
@@ -5089,6 +5148,21 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
     <!-- Asked by the music room before playing something just for you would
          take you out of the channel you are tuned into. It always opens after
          the room has, and both teleport to body, so it draws on top. -->
+    <KickMemberModal
+      v-if="modAction?.kind === 'kick'"
+      :name="modAction.name"
+      :server-name="servers.find(x => x.id === modAction!.sid)?.name ?? 'this server'"
+      :busy="modBusy"
+      @confirm="runKick"
+      @close="modBusy ? undefined : (modAction = null)"
+    />
+    <BanMemberModal
+      v-if="modAction?.kind === 'ban'"
+      :name="modAction.name"
+      :busy="modBusy"
+      @confirm="runBan"
+      @close="modBusy ? undefined : (modAction = null)"
+    />
     <ConfirmModal
       v-if="leavePrompt.open"
       :title="`Leave ${leavePrompt.channel}?`"
