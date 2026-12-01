@@ -469,6 +469,8 @@ export const useApi = () => {
       // channel has since been deleted, which degrades to a plain server
       // invite rather than to an error.
       channel:       { id: string; name: string } | null
+      /** The viewer is banned from this server. Absent from a server that predates bans. */
+      banned?:       boolean
     }>(`/invites/${code}`)
 
   // joinViaInvite's shape matches WireServer/WireChannel/WireCategory exactly
