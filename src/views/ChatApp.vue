@@ -3099,8 +3099,22 @@ const userMenuHandlers = {
       .catch(() => showToast('Couldn’t copy the ID'))
   },
 }
+// isSelf defaults from the account, so no call site has to remember it: the
+// member list used to offer Message and Call on your own row.
 const openUserMenu = (e: MouseEvent, u: MenuUser, ctx: { isSelf?: boolean; isCurrentDM?: boolean } = {}) =>
-  openMenu(e, userMenu(u, userMenuHandlers, ctx))
+  openMenu(e, userMenu(u, userMenuHandlers, { isSelf: u.id === authUser.value?.id, ...ctx }))
+
+/** The server member list. A builder, so the Kick and Ban rows follow live access and rank. */
+const openMemberMenu = (e: MouseEvent, m: MenuUser) => {
+  const sid = activeServerId.value
+  openMenu(e, () => {
+    const mod = sid && m.id !== authUser.value?.id ? voiceModerationFor(sid, m.id) : null
+    return userMenu(m, userMenuHandlers, {
+      isSelf: m.id === authUser.value?.id,
+      moderation: mod ? { canKick: mod.canKick, canBan: mod.canBan } : undefined,
+    })
+  })
+}
 
 /**
  * Right-clicking a voice-channel occupant in the sidebar.
@@ -3247,6 +3261,8 @@ const voiceModerationFor = (sid: string, uid: string) => {
     canServerMute:   canActOnMemberUI(me, t, 'MuteMembers'),
     canServerDeafen: canActOnMemberUI(me, t, 'DeafenMembers'),
     canDisconnect:   canActOnMemberUI(me, t, 'MoveMembers'),
+    canKick:         canActOnMemberUI(me, t, 'KickMembers'),
+    canBan:          canActOnMemberUI(me, t, 'BanMembers'),
   }
 }
 
@@ -6250,7 +6266,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <template v-if="shownMembers.online.length">
             <div class="mp-section-label">Online — {{ shownMembers.online.length }}</div>
             <div v-for="m in shownMembers.online" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left')"
-                 @contextmenu="openUserMenu($event, m)">
+                 @contextmenu="openMemberMenu($event, m)">
               <div class="mp-av">
                 <Avatar :src="m.avatar || avatarFor(m.username)" :alt="m.displayName || m.username" :crop="m.avatarCrop" />
                 <StatusDot class="mp-dot" :status="livePresence(m.id, m.status)" />
@@ -6266,7 +6282,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <template v-if="shownMembers.offline.length">
               <div class="mp-section-label">Offline — {{ shownMembers.offline.length }}</div>
               <div v-for="m in shownMembers.offline" :key="m.id" class="mp-member mp-offline" @click.stop="openProfilePopout($event, m.id, m, 'left')"
-                   @contextmenu="openUserMenu($event, m)">
+                   @contextmenu="openMemberMenu($event, m)">
                 <div class="mp-av">
                   <Avatar :src="m.avatar || avatarFor(m.username)" :alt="m.displayName || m.username" :crop="m.avatarCrop" />
                 </div>

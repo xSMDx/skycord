@@ -32,9 +32,9 @@
  */
 import {
   User, MicOff, Headphones, VideoOff, Copy, MessageCircle, Phone,
-  UserPlus, SlidersHorizontal, Volume2, HeadphoneOff, PhoneOff,
+  UserPlus, SlidersHorizontal, Volume2, HeadphoneOff, PhoneOff, UserX, Gavel,
 } from 'lucide-vue-next'
-import type { MenuItem } from '../useContextMenu'
+import { isSeparator, type MenuItem } from '../useContextMenu'
 import type { MenuUser } from './userMenu'
 import { volumeSliders, streamJoinRow } from './callMenu'
 
@@ -62,6 +62,9 @@ export interface VoiceOccupantHandlers {
   setServerMute?:   (u: MenuUser, next: boolean) => void | Promise<void>
   setServerDeafen?: (u: MenuUser, next: boolean) => void | Promise<void>
   disconnectFromVoice?: (u: MenuUser) => void | Promise<void>
+  /** Remove them from the SERVER, not just the call. Each opens a confirm dialog. */
+  kick?: (u: MenuUser) => void
+  ban?:  (u: MenuUser) => void
 }
 
 export interface VoiceOccupantState {
@@ -91,6 +94,9 @@ export interface VoiceOccupantState {
   canServerMute?:   boolean
   canServerDeafen?: boolean
   canDisconnect?:   boolean
+  /** Kick Members / Ban Members, same resolution as the three above. */
+  canKick?:         boolean
+  canBan?:          boolean
 }
 
 /** Somebody else, sitting in a voice channel. */
@@ -131,7 +137,9 @@ export const voiceOccupantMenu = (
    * the reversible pair — it is the one row here that ends something.
    */
   const canModerate = s.canServerMute || s.canServerDeafen || s.canDisconnect
-  if (canModerate) {
+  const kick = s.canKick && h.kick
+  const ban  = s.canBan && h.ban
+  if (canModerate || kick || ban) {
     items.push({ sep: true })
     if (s.canServerMute && h.setServerMute) {
       items.push({
@@ -152,6 +160,14 @@ export const voiceOccupantMenu = (
         label: 'Disconnect', icon: PhoneOff, danger: true,
         onSelect: () => void h.disconnectFromVoice!(u),
       })
+    }
+    // Kick and Ban end the membership, a step beyond ending the call, so they
+    // get their own divider when there are call-level rows above them.
+    if (kick || ban) {
+      if (!isSeparator(items[items.length - 1])) items.push({ sep: true })
+      const name = u.displayName || u.username || 'Unknown'
+      if (kick) items.push({ label: `Kick ${name}`, icon: UserX, danger: true, onSelect: () => kick(u) })
+      if (ban)  items.push({ label: `Ban ${name}`,  icon: Gavel, danger: true, onSelect: () => ban(u) })
     }
   }
 

@@ -378,6 +378,23 @@ export const useApi = () => {
   const leaveServerApi = (sid: string, uid: string) =>
     del<{ ok: boolean }>(`/servers/${sid}/members/${uid}`)
 
+  /**
+   * Ban someone from a server: they are removed if a member, cannot rejoin, and
+   * (optionally) their recent channel messages go. Works on people who already
+   * left. `deleteMessageSeconds` must be one of the server's seven values.
+   */
+  const banServerMember = (
+    sid: string, uid: string,
+    body: { reason?: string; deleteMessageSeconds?: number },
+  ) => put<{ ban: WireBan }>(`/servers/${sid}/bans/${uid}`, body)
+
+  /** Lift a ban. Idempotent; it does not add them back, they need an invite. */
+  const unbanServerMember = (sid: string, uid: string) =>
+    del<{ ok: true }>(`/servers/${sid}/bans/${uid}`)
+
+  const getServerBansApi = (sid: string) =>
+    get<{ bans: WireBan[] }>(`/servers/${sid}/bans`)
+
   // Server invites (distinct from group invites above — different collection,
   // different join path: /join/<code>, not /invite/<code>).
   // expiry mirrors expiryFor in server/controllers/invitesController.ts —
@@ -594,6 +611,7 @@ export const useApi = () => {
     createChannelApi, updateChannelApi, moveChannel, deleteChannelApi,
     createCategoryApi, updateCategoryApi, deleteCategoryApi,
     deleteServerApi, leaveServerApi,
+    banServerMember, unbanServerMember, getServerBansApi,
     createServerInvite, listServerInvites, revokeServerInvite,
     getServerInvite, joinServerInvite,
     searchMessagesApi,
@@ -867,6 +885,19 @@ export interface WireMyAccess {
   /** Decimal string, like every other permission bitfield on the wire. */
   permissions:     string
   highestPosition: number
+}
+
+/** One row of a server's ban list. Mirrors `WireBan` in server/controllers/bansController.ts. */
+export interface WireBan {
+  user: {
+    id: string
+    username: string
+    displayName: string
+    avatar: string | null
+    avatarCrop?: { zoom: number; x: number; y: number } | null
+  }
+  reason:    string | null
+  createdAt: string
 }
 
 /** A member under server mute and/or server deafen. */
