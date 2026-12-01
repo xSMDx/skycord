@@ -20,12 +20,16 @@ import { useAuth } from '@/composables/useAuth'
 import { useViewport } from '@/composables/useViewport'
 import ServerProfilePage from '../settings/server/ServerProfilePage.vue'
 import RolesPage from '../settings/server/RolesPage.vue'
+import BansPage from '../settings/server/BansPage.vue'
+import { useServers } from '@/composables/useServers'
+import { SERVER_SETTINGS_NAV, visibleNavFor } from './serverSettingsNav'
 import '@/styles/settingsShared.css'
 
 const props = defineProps<{ serverId: string }>()
 const emit = defineEmits<{ close: []; toast: [msg: string] }>()
 
 const { getServerDetail } = useApi()
+const { canInServer } = useServers()
 const { user } = useAuth()
 const { isMobile } = useViewport()
 
@@ -33,46 +37,12 @@ const server = ref<WireServer | null>(null)
 const isOwner = computed(() => !!server.value && !!user.value && server.value.owner === user.value.id)
 
 /**
- * `ready: false` means the screen has no backend yet, so the nav does not list it.
- *
- * The list is deliberately NOT a copy of the reference. Server Tag, Boost
- * Perks, Engagement, App Directory, Enable Community, Server Template, AutoMod
- * and Integrations are Discord *platform* features — Nitro monetisation, their
- * bot marketplace, their moderation service. Cloning the chrome without the
- * thing behind it is how you get a settings screen full of rows that do
- * nothing, which is what this whole pass has been removing.
+ * The nav and who sees what live in serverSettingsNav.ts, where the filter is
+ * tested. `can` reads the shared access store; unfetched reads as no.
  */
-const NAV: { label?: string; items: { id: string; label: string; ready: boolean }[] }[] = [
-  { items: [
-    { id: 'profile', label: 'Server Profile', ready: true },
-    { id: 'access',  label: 'Access',         ready: false },
-  ] },
-  { label: 'Expression', items: [
-    { id: 'emoji',      label: 'Emoji',      ready: false },
-    { id: 'stickers',   label: 'Stickers',   ready: false },
-    { id: 'soundboard', label: 'Soundboard', ready: false },
-  ] },
-  { label: 'People', items: [
-    { id: 'members', label: 'Members', ready: false },
-    { id: 'roles',   label: 'Roles',   ready: true },
-    { id: 'invites', label: 'Invites', ready: false },
-  ] },
-  { label: 'Moderation', items: [
-    { id: 'audit', label: 'Audit Log', ready: false },
-    { id: 'bans',  label: 'Bans',      ready: false },
-  ] },
-]
-
-/**
- * What the nav lists. A section with no screen behind it is not offered: a row
- * that opens a page saying "not built yet" is a note to the developers, not
- * something for the person who opened settings to read. The entries stay in NAV
- * with `ready: false`, so turning one on later is a one-word change, and a group
- * whose entries are all unbuilt disappears with them rather than leaving its
- * heading over nothing.
- */
+const NAV = SERVER_SETTINGS_NAV
 const visibleNav = computed(() =>
-  NAV.map(g => ({ ...g, items: g.items.filter(i => i.ready) })).filter(g => g.items.length))
+  visibleNavFor(NAV, { isOwner: isOwner.value, can: perm => canInServer(props.serverId, perm) }))
 
 /**
  * Deleting a server has no page here yet — it lives in the server's own menu,
@@ -186,6 +156,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                 key="roles"
                 :server-id="serverId"
                 :is-owner="isOwner"
+                @toast="m => emit('toast', m)"
+              />
+              <BansPage
+                v-else-if="page === 'bans'"
+                key="bans"
+                :server-id="serverId"
                 @toast="m => emit('toast', m)"
               />
               <!-- The profile page describes a server that getServerDetail has not
