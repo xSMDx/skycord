@@ -121,6 +121,16 @@
 ];
 
   var RELEASES = [{
+    v: 'v0.22.1', date: 'TBD', time: '', title: 'Calls that say why, and firmer rules',
+    items: [
+      ['fix', 'People on a shaky connection stay in the voice list. Someone whose connection dropped and came back could stay in a call, heard by everyone, and still vanish from the voice channel’s list until they left and joined again. The list now stays right however the connection drops, and the server checks it against the call itself. Joining on a second tab or device hands the call over cleanly, and muted and deafened icons survive a reconnect. A call that ended while you were offline leaves your list, and “Call ended” is no longer written into a call that hasn’t ended.'],
+      ['fix', 'A refused call says why. When the server turns a call down, a full voice channel for example, the call now stops at once and shows the server’s reason. On a computer it appears on the connection strip and in the toast; on a phone, on the call screen. Before, it tried again for about 20 seconds, flashed “No route” between tries and ended on a plain “Couldn’t connect”. A full channel now turns you away at once, instead of the retries squeezing you in if someone left meanwhile.'],
+      ['fix', 'Joining a call after your computer slept. If your session had lapsed meanwhile, joining now renews it once and carries on, instead of failing on the way in.'],
+      ['fix', 'The video button turns your camera on. Starting a video call from a conversation’s header, with no call up, joined the call but left the camera off. The camera now goes live once the call is up, even when the join takes a second try.'],
+      ['fix', 'Signing out leaves the call. Signing out in the middle of a call kept you in it: your microphone stayed on, you still heard the call from the sign-in page, and your tile stayed on everyone’s stage. Signing out, or being signed out from another device, now leaves the call with the leave chime, and cancels a call that was still joining.'],
+      ['fix', 'Firmer rules behind the scenes. You can call someone only if you could message them: friends, a shared group, or an earlier conversation. Only your own friends can be added to a group, the same rule as starting one. Shared themes are checked value by value before anything is applied. And the server is more careful with what each connection sends it.'],
+    ]
+  }, {
     v: 'v0.22.0', date: 'Nov 9, 2026', time: '20:00 UTC+1', title: 'Files in chat, and Skycord for Linux',
     items: [
       ['add', 'Send files. Attach photos, videos and files to a message in DMs, groups and channels: pick them, paste them or drop them, up to 10 at a time, with or without text. Each one starts uploading as soon as you add it, and if one can’t go, it says why under its tile before you send. In a server it follows the Attach files permission, which is now enforced. **If you host your own instance: files are capped at 25 MB each, kept in your database, and scanned by ClamAV when <code>CLAMD_HOST</code> is set. With a scanner set but unreachable, uploads are refused rather than let through unscanned.**'],
