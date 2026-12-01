@@ -2,6 +2,10 @@ import type { Request, Response, NextFunction } from 'express'
 import { Types } from 'mongoose'
 import { ServerBan } from '../models/ServerBan'
 import { User } from '../models/User'
+import { Channel } from '../models/Channel'
+import { Message } from '../models/Message'
+import { removeAttachmentsOf } from '../services/attachments'
+import { getIO } from '../sockets/chatSocket'
 import { loadServer, removeFromServer } from './serversController'
 import { loadAccess, requirePerm } from '../utils/access'
 import { canActOnMember } from '../permissions'
@@ -17,6 +21,51 @@ const MAX_REASON = 512
 
 /** The windows the Ban dialog offers, in seconds. Anything else is a bad request. */
 const DELETE_WINDOWS = [0, 3600, 21600, 43200, 86400, 259200, 604800]
+
+/** Deleted per round trip; keeps one ban of a prolific poster from one huge `$in`. */
+const DELETE_BATCH = 200
+
+/**
+ * Delete the target's channel messages in THIS server from the last `seconds`
+ * seconds, announcing each so open clients drop it. Returns how many went.
+ *
+ * Channel messages only: a DM or group message is a conversation between
+ * people, not part of the server, and is no business of a server ban. Scoped
+ * by the server's own channel ids, never by author alone, so a message the
+ * person wrote in another server is untouched.
+ *
+ * Each message is removed the way the socket `message:delete` handler removes
+ * one: the document, then its attachments (the files must not outlive the
+ * message), then `message:deleted` to the channel's room. Unlike that handler
+ * nobody is excluded from the announcement: the moderator who banned them is
+ * looking at the channel too, and gets no ack per message to hide it behind.
+ * The banned person's own sockets already left the `chan:` rooms in
+ * removeFromServer.
+ */
+export const deleteRecentChannelMessages = async (
+  server: any, userId: string, seconds: number,
+): Promise<number> => {
+  if (!(seconds > 0)) return 0
+  const channels = await Channel.find({ server: server._id }).select('_id').lean()
+  if (!channels.length) return 0
+
+  const since = new Date(Date.now() - seconds * 1000)
+  const found = await Message.find({
+    kind: 'channel',
+    conversationId: { $in: channels.map(c => c._id.toString()) },
+    authorId: userId,
+    createdAt: { $gte: since },
+  }).select('_id conversationId').lean()
+
+  const io = getIO()
+  for (let i = 0; i < found.length; i += DELETE_BATCH) {
+    const batch = found.slice(i, i + DELETE_BATCH)
+    await Message.deleteMany({ _id: { $in: batch.map(m => m._id) } })
+    await Promise.all(batch.map(m => removeAttachmentsOf(m._id)))
+    for (const m of batch) io?.to(`chan:${m.conversationId}`).emit('message:deleted', { messageId: m._id.toString() })
+  }
+  return found.length
+}
 
 /** Client shape for one ban row. */
 const shapeBan = (ban: { reason?: string | null; createdAt: Date }, user: any, userId: string) => ({
@@ -97,6 +146,11 @@ export const banMember = async (req: Request, res: Response, next: NextFunction)
     if (!ban) { res.status(500).json({ message: 'Could not record the ban' }); return }
 
     await removeFromServer(server, target)
+    // After the ban and the removal, so the person cannot post more while their
+    // history is being cleared. If this throws the ban stands and the
+    // moderator sees an error; banning again reruns the deletion (the first
+    // record is kept).
+    await deleteRecentChannelMessages(server, target, seconds)
 
     res.json({ ban: shapeBan(ban, user, target) })
   } catch (err) { next(err) }

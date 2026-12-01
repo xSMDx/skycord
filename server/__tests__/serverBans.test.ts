@@ -6,6 +6,8 @@ import {
 } from './helpers'
 import { Server, MAX_SERVER_MEMBERS } from '../models/Server'
 import { Role } from '../models/Role'
+import { Message } from '../models/Message'
+import { Attachment } from '../models/Attachment'
 import { ServerBan } from '../models/ServerBan'
 import { ServerInvite } from '../models/ServerInvite'
 import { Types } from 'mongoose'
@@ -443,5 +445,102 @@ describe('banned accounts cannot join', () => {
     const ids = await memberIds(server.id)
     expect(ids).toContain(fine.id)
     expect(ids).not.toContain(victim.id)
+  })
+})
+
+describe('delete message history on ban', () => {
+  const textOf = (channels: any[]) => channels.find((c: any) => c.type === 'text')
+  const MIN = 60_000
+
+  /** A message by `author` in `conversationId`, backdated by `agoMs`. */
+  const seedMessage = async (
+    author: TestUser, conversationId: string, kind: 'channel' | 'dm', agoMs: number, content = 'hi',
+  ) => {
+    const m = await Message.create({
+      conversationId, kind, authorId: author.id, authorName: author.username, content,
+    })
+    // Backdated after the create, through the raw collection: createdAt is
+    // immutable to Mongoose updates, which would silently ignore it.
+    await Message.collection.updateOne({ _id: m._id }, { $set: { createdAt: new Date(Date.now() - agoMs) } })
+    return m._id.toString()
+  }
+  const exists = async (id: string) => !!(await Message.exists({ _id: id }))
+
+  it('ban with 3600 deletes the target\'s channel messages from the last hour in this server only', async () => {
+    const owner = await register(), ownerB = await register(), victim = await register()
+    const a = await mkServer(owner)
+    const b = await mkServer(ownerB)
+    await joinAsMember(a.server.id, victim.id)
+    await joinAsMember(b.server.id, victim.id)
+    const chA = textOf(a.channels).id, chB = textOf(b.channels).id
+
+    const recent   = await seedMessage(victim, chA, 'channel', 30 * MIN)
+    const old      = await seedMessage(victim, chA, 'channel', 120 * MIN)
+    const elsewhere = await seedMessage(victim, chB, 'channel', 30 * MIN)
+    const dm       = await seedMessage(victim, `${owner.id}_${victim.id}`, 'dm', 30 * MIN)
+    const others   = await seedMessage(owner, chA, 'channel', 30 * MIN)
+
+    const res = await ban(owner, a.server.id, victim.id, { deleteMessageSeconds: 3600 })
+    expect(res.status).toBe(200)
+
+    expect(await exists(recent)).toBe(false)
+    expect(await exists(old)).toBe(true)
+    expect(await exists(elsewhere)).toBe(true)
+    expect(await exists(dm)).toBe(true)
+    // Somebody else's message in the same window is not the target's.
+    expect(await exists(others)).toBe(true)
+  })
+
+  it('each deleted message is announced as message:deleted to its chan: room', async () => {
+    const owner = await register(), victim = await register()
+    const { server, channels } = await mkServer(owner)
+    await joinAsMember(server.id, victim.id)
+    const ch = textOf(channels).id
+    const one = await seedMessage(victim, ch, 'channel', 10 * MIN)
+    const two = await seedMessage(victim, ch, 'channel', 20 * MIN)
+
+    const oSock = track(await connectSocket(sockets.url, owner.token))
+    const seen: string[] = []
+    oSock.on('message:deleted', (p: { messageId: string }) => seen.push(p.messageId))
+
+    expect((await ban(owner, server.id, victim.id, { deleteMessageSeconds: 3600 })).status).toBe(200)
+    await new Promise(r => setTimeout(r, 300))
+    expect(seen.sort()).toEqual([one, two].sort())
+  })
+
+  it('0 deletes nothing', async () => {
+    const owner = await register(), victim = await register()
+    const { server, channels } = await mkServer(owner)
+    await joinAsMember(server.id, victim.id)
+    const ch = textOf(channels).id
+    const msg = await seedMessage(victim, ch, 'channel', 1 * MIN)
+
+    const oSock = track(await connectSocket(sockets.url, owner.token))
+    let announced = 0
+    oSock.on('message:deleted', () => { announced++ })
+
+    expect((await ban(owner, server.id, victim.id, { deleteMessageSeconds: 0 })).status).toBe(200)
+    expect((await ban(owner, server.id, victim.id)).status).toBe(200)
+    await new Promise(r => setTimeout(r, 200))
+    expect(await exists(msg)).toBe(true)
+    expect(announced).toBe(0)
+  })
+
+  it('deleted messages release their attachments, as the socket delete does', async () => {
+    const owner = await register(), victim = await register()
+    const { server, channels } = await mkServer(owner)
+    await joinAsMember(server.id, victim.id)
+    const ch = textOf(channels).id
+
+    const up = await app().post('/messages/attachments').set(auth(victim))
+      .set('X-Filename', 'a.txt').send(Buffer.from('bytes'))
+    const sent = await app().post(`/servers/${server.id}/channels/${ch}/messages`).set(auth(victim))
+      .send({ content: '', attachments: [up.body.attachment.key] })
+    expect(sent.status).toBe(201)
+    expect(await Attachment.countDocuments()).toBe(1)
+
+    expect((await ban(owner, server.id, victim.id, { deleteMessageSeconds: 3600 })).status).toBe(200)
+    expect(await Message.countDocuments({ conversationId: ch })).toBe(0)
+    expect(await Attachment.countDocuments()).toBe(0)
   })
 })
