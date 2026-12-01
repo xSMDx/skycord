@@ -69,6 +69,7 @@ saving on Android) and the desktop app for Linux, with the bundled LiveKit raise
 Changelog: `docs/changelog/v0.22.0.md`; plan: `docs/superpowers/plans/2026-11-09-v0.22.0-release.md`.
 
 **v0.22.1 (drafted 2026-11-22):** call fixes and firmer rules, for the server and web client only:
+- people on a shaky connection stay in the voice list;
 - a refused call stops at once and says why, and a lapsed session is renewed once;
 - the header's video button turns the camera on;
 - signing out leaves the call;
