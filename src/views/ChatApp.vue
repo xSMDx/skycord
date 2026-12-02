@@ -5,7 +5,7 @@ import type { Directive } from 'vue'
 // layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
 import { glideHeight, glideWidth, tweenAnimate, EASE_CONTENT } from '@/motion'
 import {
-  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, MicOff, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, HeadphoneOff, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
+  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, MicOff, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
 } from 'lucide-vue-next'
 
 import { useAuth }                          from '@/composables/useAuth'
@@ -128,6 +128,7 @@ import type { DM, Server, Channel, Category, Message, ReplyGraph, Group, AvatarC
 import EditCategoryModal from '@/components/modals/EditCategoryModal.vue'
 import StatusDot from '@/components/ui/StatusDot.vue'
 import UnreadBadge from '@/components/ui/UnreadBadge.vue'
+import VoiceAvatarGroup from '@/components/voice/VoiceAvatarGroup.vue'
 import { useDesktopTitleBar } from '@/composables/desktopTitleBar'
 
 // A /join/<code> link opened while logged out is captured by App.vue before
@@ -5421,7 +5422,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <span v-if="isPinned(c.dm.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
               <span v-if="isConvMuted(c.dm.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
               <span v-if="convHasCall('dm', c.dm.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <UnreadBadge :count="c.dm.unread" :muted="isConvMuted(c.dm.id)" />
+              <UnreadBadge :count="c.dm.unread ?? 0" :muted="isConvMuted(c.dm.id)" />
               <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
                 <X :size="14" :stroke-width="1.5" />
               </button>
@@ -5444,7 +5445,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <span v-if="isPinned(c.group.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
               <span v-if="isConvMuted(c.group.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
               <span v-if="convHasCall('group', c.group.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <UnreadBadge :count="c.group.unread" :muted="isConvMuted(c.group.id)" />
+              <UnreadBadge :count="c.group.unread ?? 0" :muted="isConvMuted(c.group.id)" />
               <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
                 <X :size="14" :stroke-width="1.5" />
               </button>
@@ -5681,6 +5682,17 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                   <Volume2 class="ch-icon" :class="{ occupied: voiceOccupants(ch.id).length > 0 }" :size="16" :stroke-width="1.5"/>
                   <span class="ch-name">{{ ch.name }}</span>
                 </button>
+                <!-- Who is in the room, as faces on the row itself (owner-approved
+                     N-08). Siblings of the label, not inside it: each face is its
+                     own button. LIVE stays a word, once per room; who is sharing
+                     is in that face's tooltip. -->
+                <span v-if="voiceOccupants(ch.id).some(o => o.sharing)" class="vc-live" v-tip="'Someone is sharing their screen'">LIVE</span>
+                <VoiceAvatarGroup
+                  :occupants="voiceOccupants(ch.id)"
+                  :tabbable="!rowFolded(group, ch)"
+                  @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
+                  @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
+                />
                 <button class="ch-more" type="button" :tabindex="rowFolded(group, ch) ? -1 : 0"
                   @click.stop="openChannelMenu($event, ch)" v-tip="'More'"
                   :aria-label="`More options for ${ch.name}`">
@@ -5691,18 +5703,6 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               </div>
               <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
               <div class="ch-fold-in">
-              <button v-for="o in voiceOccupants(ch.id)" :key="ch.id + ':' + o.id"
-                class="vc-occ" @click.stop="openProfilePopout($event, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
-                @contextmenu.prevent.stop="openVoiceOccupantMenu($event, ch.id, o)">
-                <span class="vc-occ-av"><Avatar :src="o.avatar" :alt="o.name" :crop="o.avatarCrop" :ring="o.speaking ? 'var(--green-text)' : null" /></span>
-                <span class="vc-occ-name">{{ o.name }}</span>
-                <!-- Deafened implies muted, so only the stronger of the two is
-                     shown: a row wearing both icons says the same thing twice
-                     and leaves less room for the name. -->
-                <span v-if="o.deafened" class="vc-occ-ic" v-tip="'Deafened'"><HeadphoneOff :size="14" :stroke-width="2.25"/></span>
-                <span v-else-if="o.muted" class="vc-occ-ic" v-tip="'Muted'"><MicOff :size="14" :stroke-width="2.25"/></span>
-                <span v-if="o.sharing" class="vc-live" v-tip="'Sharing their screen'">LIVE</span>
-              </button>
               <!-- Only for the channel you are actually in: an invite to a
                    room you are not sitting in is a link to an empty room,
                    and Discord scopes it the same way. Inside the occupant
@@ -6605,7 +6605,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .sb-hvoice-avs{display:flex;align-items:center}
 /* Overlapped, each ringed in the sidebar's own background so the stack reads
    as separate faces rather than one smeared one. */
-/* display:flex, matching .vc-occ-av: Avatar's own span is inline-block at
+/* display:flex: Avatar's own span is inline-block at
    100%/100%, and an inline-block in a block box picks up a baseline gap. */
 .sb-hvoice-av{position:relative;display:flex;width:20px;height:20px;border-radius: 50%;overflow:hidden;flex-shrink:0;margin-left: -6px;box-shadow:0 0 0 2px var(--bg-raised)}
 .sb-hvoice-av:first-child{margin-left: 0}
@@ -6855,19 +6855,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    (a per-server setting, or a count threshold) and is not built here. */
 .vc-invite{display:flex;align-items:center;gap: 6px;width:calc(100% - 22px);margin-left: 22px;padding: 4px 8px;border-radius: var(--edge-sm);background:none;border:none;cursor:pointer;color:var(--text-3);font-size:12.5px;text-align:left}
 .vc-invite:hover{background:var(--hover);color:var(--text-1)}
-.vc-occ-ic{display:flex;flex-shrink:0;color:var(--text-3)}
 /* Not an icon: the reference uses a word, and a word survives being the
    only red thing in a list of grey ones. */
 .vc-live{flex-shrink:0;font-size:9.5px;font-weight:800;letter-spacing:.4px;color:var(--text-on-danger);background:var(--danger);border-radius: var(--edge-sm);padding: 1px 4px;line-height:1.4}
-.vc-occ{display:flex;align-items:center;gap: 8px;width:100%;padding: 6px 8px 6px 26px;border:none;background:none;border-radius: var(--edge-md);cursor:pointer;text-align:left;color:var(--text-3);transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
-.vc-occ:hover{background:var(--hover);color:var(--text-2)}
-.vc-occ-av{width:20px;height:20px;flex-shrink:0;display:flex}
-.vc-occ-name{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* Occupants are a group hanging off the channel above them, not more rows in
-   the same list. Without this they butt straight against the channel name and
-   against the next channel, and the hierarchy disappears. */
-.ch-item.voice + .vc-occ{margin-top: 4px}
-.vc-occ:last-child{margin-bottom: 6px}
 
 /* User Panel */
 .user-panel{flex-shrink:0;height:52px;background:var(--bg-deep);border-top:1px solid var(--seam);display:flex;align-items:center;justify-content:space-between;padding: 0 8px}
@@ -7002,7 +6992,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    min-height rather than padding so a wrapping name still grows the row
    instead of overflowing it. */
 .shell.mobile .ch-item{min-height:44px}
-.shell.mobile .vc-occ{min-height:44px}
 .shell.mobile .vc-invite{min-height:44px}
 .shell.mobile .ch-group-label{min-height:44px}
 .shell.mobile .dm-item{min-height:44px}

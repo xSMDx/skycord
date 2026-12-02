@@ -149,3 +149,31 @@ describe('N-07 member list drawer', () => {
     expect(shut).toMatch(/box-shadow:\s*none/)
   })
 })
+
+describe('N-08 voice occupants as an avatar group', () => {
+  const group = () => read('components/voice/VoiceAvatarGroup.vue')
+
+  it('replaces the occupant rows under each voice channel, keeping profile and menu', () => {
+    const c = chat()
+    expect(c).toMatch(/import VoiceAvatarGroup from '@\/components\/voice\/VoiceAvatarGroup\.vue'/)
+    expect(c).not.toMatch(/class="vc-occ"/)
+    const loop = c.slice(c.indexOf('<template v-for="ch in group.voice"'))
+    const use = /<VoiceAvatarGroup\b[\s\S]*?\/>/.exec(loop)?.[0] ?? ''
+    expect(use).toMatch(/:occupants="voiceOccupants\(ch\.id\)"/)
+    expect(use).toMatch(/@open-profile="[^"]*openProfilePopout\(/)
+    expect(use).toMatch(/@context="[^"]*openVoiceOccupantMenu\([^"]*ch\.id/)
+  })
+
+  it('slides newcomers in, lifts a hovered face, and glides one tooltip between faces', () => {
+    const g = group()
+    expect(g).toMatch(/PALETTE\.slide/)
+    expect(g).toMatch(/translateX\(-14px\)/)
+    expect(g).toMatch(/PALETTE\.lift/)
+    expect(g).toMatch(/-30/)
+    expect(g).toMatch(/PALETTE\.tooltip/)
+    expect(g).toMatch(/TIP_GAP = 25/)
+    expect(g).toMatch(/duration: 140/)
+    expect(g).toMatch(/pointerType [!=]== 'mouse'/)
+    expect(g).toMatch(/margin: 0 0 0 -8px/)
+  })
+})
