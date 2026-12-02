@@ -289,7 +289,8 @@ const durations = computed(() => {
   border-radius: 18px 18px 0 0;
   /* The sheet owns the bottom edge, so it owns the home indicator inset. */
   padding-bottom: env(safe-area-inset-bottom);
-  transition:transform .26s cubic-bezier(.2,.8,.3,1);
+  /* Let go after a drag, it settles on the sheet spring (owner-approved O-08). */
+  transition: transform var(--spring-sheet-dur) var(--spring-sheet);
 }
 /* While a finger is down the drag IS the position — easing it would put the
    sheet behind the thumb. */

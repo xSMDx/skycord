@@ -132,3 +132,17 @@ describe('O-07 toast stack', () => {
     expect(c).toMatch(/pushToast\(`Skycord \$\{s\.version\} is ready to install\.`, \{ sticky: true,/)
   })
 })
+
+describe('O-08 phone sheet release', () => {
+  it('settles a released sheet on the sheet spring, with no literal timing left', () => {
+    const m = read('components/modals/ModalBase.vue')
+    const c = read('components/ui/ContextMenu.vue')
+    for (const src of [m, c]) {
+      expect(src).toMatch(/transition: transform var\(--spring-sheet-dur\) var\(--spring-sheet\);/)
+      expect(src).not.toMatch(/transition:transform \.2\ds/)
+    }
+    const d = read('styles/__tests__/durationTokens.test.ts')
+    expect(d).not.toMatch(/selector: '\.modal\.sheet'/)
+    expect(d).not.toMatch(/selector: '\.cm\.sheet'/)
+  })
+})

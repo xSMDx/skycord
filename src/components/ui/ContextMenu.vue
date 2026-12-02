@@ -499,7 +499,8 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
   animation: cm-sheet-up var(--dur-3) var(--ease-out);
   /* No transition while a finger is on it: the drag IS the position, and
      easing it would put the sheet behind the thumb. */
-  transition:transform .22s cubic-bezier(.2,.8,.3,1);
+  /* Let go after a drag, it settles on the sheet spring (owner-approved O-08). */
+  transition: transform var(--spring-sheet-dur) var(--spring-sheet);
 }
 .cm.sheet.dragging { transition:none; }
 @keyframes cm-sheet-up { from { transform: translateY(100%) } to { transform: translateY(0) } }
