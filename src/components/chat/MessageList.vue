@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import Skeleton from '@/components/ui/Skeleton.vue'
-import { ref, watch, nextTick, computed } from 'vue'
-import { ChevronDown } from 'lucide-vue-next'
+import { ref, watch, nextTick, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ChevronDown, CornerUpLeft, Pencil, Ellipsis } from 'lucide-vue-next'
+import { useSharedHighlight } from '@/motion'
 import MessageItem    from './MessageItem.vue'
 import TypingIndicator from './TypingIndicator.vue'
 import type { Message } from '@/types'
@@ -39,7 +40,6 @@ const onServerJoined = (s: any, ch: { id: string; name: string } | null) =>
   emit('serverJoined', s, ch)
 
 const el          = ref<HTMLElement | null>(null)
-const hoveredId   = ref<number | null>(null)
 const editingId   = ref<number | null>(null)
 const editingText = ref('')
 
@@ -187,6 +187,60 @@ watch(
 watch(() => props.channelName, () => { missed.value = 0; if (props.live !== false) void scrollToBottom() })
 
 const startEdit = (msg: Message) => { editingId.value = msg.id; editingText.value = msg.content }
+
+/*
+ * Hover (owner-approved M-02): one tint surface glides to whichever message the
+ * pointer is over, and one action bar rides on it, so the bar slides from row
+ * to row instead of fading out and back in. Mouse and trackpad only (the
+ * surface ignores touch; touch keeps the long-press sheet). The keyboard keeps
+ * each row's own bar, revealed by :focus-visible in MessageItem.
+ *
+ * The bar is its own element above the rows, not a child of the surface: the
+ * surface sits under the rows, so a bar inside it would be covered. It acts on
+ * the row the surface is on (`current`), not on a hover id, because moving
+ * onto the bar leaves the row.
+ */
+const bar = ref<HTMLElement | null>(null)
+const placeBar = ([x, y, w]: number[]) => {
+  const b = bar.value, n = el.value
+  if (!b || !n) return
+  // Above the row's top edge, as before, unless that would put it above the
+  // visible top of the list; then just inside the row.
+  const top = y - 16 < n.scrollTop ? y + 2 : y - 16
+  b.style.transform = `translate(${x + w - 10}px, ${top}px) translateX(-100%)`
+}
+const hl = useSharedHighlight(el, '.msg', { onFrame: placeBar })
+const barMsg = computed(() => {
+  const id = Number(hl.current.value?.getAttribute('data-msg-id'))
+  return Number.isFinite(id) ? props.messages.find(m => m.id === id) ?? null : null
+})
+// Kept through the fade-out, so the bar does not empty while it disappears.
+const barFor = ref<Message | null>(null)
+watch(barMsg, m => { if (m) barFor.value = m })
+const barShown = computed(() => !!barMsg.value && editingId.value !== barMsg.value.id)
+// Rows can move under the surface: a page loads above, a message is deleted, a
+// reaction is added to a row above, an image grows. While the surface is up,
+// any change in the list re-measures it (once a frame), or lets go when its row
+// is gone. A new conversation drops it at once.
+watch(() => props.channelName, () => hl.hide())
+let refreshQueued = false
+const queueRefresh = () => {
+  if (refreshQueued) return
+  refreshQueued = true
+  requestAnimationFrame(() => { refreshQueued = false; hl.refresh() })
+}
+const onMediaLoad = () => { if (hl.current.value) queueRefresh() }
+onMounted(() => el.value?.addEventListener('load', onMediaLoad, true))
+onBeforeUnmount(() => el.value?.removeEventListener('load', onMediaLoad, true))
+watch(hl.current, (row, _old, onCleanup) => {
+  const list = el.value
+  if (!row || !list) return
+  const mo = new MutationObserver(queueRefresh)
+  mo.observe(list, { childList: true, subtree: true, characterData: true })
+  const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(queueRefresh)
+  ro?.observe(row)
+  onCleanup(() => { mo.disconnect(); ro?.disconnect() })
+})
 const startEditExternal = (msg: Message) => startEdit(msg)
 
 /**
@@ -272,10 +326,8 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
           :isOwn="isOwn(row.msg)"
           :isEditing="editingId===row.msg.id"
           :editText="editingText"
-          :hoveredId="hoveredId"
           :myId="myId"
           :class="{ 'msg-no-anim': !isNewMessage(row.msg.id) }"
-          @hover="hoveredId=$event"
           @react="(msgId,emoji) => emit('react',msgId,emoji)"
           @openEmoji="(msgId) => emit('openEmoji',msgId)"
           @edit="startEdit($event)"
@@ -294,6 +346,16 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
     </TransitionGroup>
 
     <TypingIndicator :typers="typers" />
+    <!-- The one action bar, riding the hover surface (see placeBar). Its
+         buttons are out of the tab order: the keyboard uses each row's own. -->
+    <div ref="bar" class="ml-bar" :class="{ shown: barShown }" @click.stop>
+      <template v-if="barFor">
+        <button class="ap" tabindex="-1" @click.stop="emit('openEmoji', barFor.id)" v-tip="'React'">😀</button>
+        <button class="ap" tabindex="-1" @click.stop="emit('reply', barFor)" v-tip="'Reply'"><CornerUpLeft :size="16" :stroke-width="1.5"/></button>
+        <button v-if="isOwn(barFor)" class="ap" tabindex="-1" @click.stop="startEdit(barFor)" v-tip="'Edit'"><Pencil :size="16" :stroke-width="1.5"/></button>
+        <button class="ap" tabindex="-1" @click.stop="emit('openCtx', $event, barFor)" v-tip="'More'"><Ellipsis :size="16" :stroke-width="1.5"/></button>
+      </template>
+    </div>
   </div>
 
     <Transition name="jump">
@@ -321,6 +383,23 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
    never actually scrolls. */
 .ml-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .ml{flex:1;overflow: hidden auto;padding: 8px 0 0;display:flex;flex-direction:column}
+/* The hover surface (useSharedHighlight): the old per-row tint, full width. */
+.ml{--hl-bg: var(--hover); --hl-radius: 0}
+/* Same look as the per-row bar in MessageItem; it rides the surface. */
+.ml-bar{
+  position:absolute;left:0;top:0;z-index:10;
+  background:var(--bg-panel);border:1px solid var(--border);border-radius: var(--edge-lg);
+  display:none;gap: 1px;padding: 4px;box-shadow:var(--shadow-sm);
+  opacity:0;pointer-events:none;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine){
+  .ml-bar{display:flex}
+  .ml-bar.shown{opacity:1;pointer-events:auto}
+}
+.ap{width:28px;height:28px;border-radius: var(--edge-md);display:flex;align-items:center;justify-content:center;color:var(--text-3);font-size:16px;background:none;border:none;cursor:pointer;transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out)}
+.ap:hover{background:var(--hover-strong);color:var(--text-1)}
+.ap:active{transform:scale(.9)}
 .ml-older{padding: 10px 16px;font-size:13px;color:var(--text-3);text-align:center}
 /* A bar, not a pill: while you are back in history it stays for as long as you
    are there, so it sits across the foot of the list instead of floating. */

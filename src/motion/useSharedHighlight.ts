@@ -42,10 +42,12 @@ export const relativeRect = (
 export function useSharedHighlight(
   group: Ref<HTMLElement | null>,
   itemSelector: string,
-  opts: { spring?: Spring; exitDelay?: number; hover?: boolean } = {},
+  opts: { spring?: Spring; exitDelay?: number; hover?: boolean; onFrame?: (rect: number[]) => void } = {},
 ) {
-  const { spring = PALETTE.highlight, exitDelay = 200, hover = true } = opts
+  const { spring = PALETTE.highlight, exitDelay = 200, hover = true, onFrame } = opts
   const el = shallowRef<HTMLElement | null>(null)
+  /** The item the surface is on, or null once it has faded or been hidden. */
+  const current = shallowRef<Element | null>(null)
   let shown = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let sp: SpringHandle | null = null
@@ -59,12 +61,30 @@ export function useSharedHighlight(
 
   const act = (action: HighlightAction, item?: Element) => {
     if (!el.value || !sp) return
-    if (action === 'jump-fade-in' && item) { clearTimeout(timer); sp.jump(rectOf(item)); shown = true; fade(true) }
-    else if (action === 'spring' && item) { clearTimeout(timer); void sp.to(rectOf(item)) }
+    if (action === 'jump-fade-in' && item) { clearTimeout(timer); current.value = item; sp.jump(rectOf(item)); shown = true; fade(true) }
+    else if (action === 'spring' && item) { clearTimeout(timer); current.value = item; void sp.to(rectOf(item)) }
     else if (action === 'schedule-fade-out') {
       clearTimeout(timer)
-      timer = setTimeout(() => { if (shown) { shown = false; fade(false) } }, exitDelay * motionMode().timeScale)
+      timer = setTimeout(() => { if (shown) { shown = false; current.value = null; fade(false) } }, exitDelay * motionMode().timeScale)
     }
+  }
+  /** Drop the surface at once (a channel switch: the rows under it are gone). */
+  const hide = () => {
+    clearTimeout(timer)
+    shown = false
+    current.value = null
+    el.value?.getAnimations?.().forEach(a => a.cancel())
+    if (el.value) el.value.style.opacity = '0'
+  }
+  /**
+   * Re-measure after rows moved under the surface (a page loaded above, an
+   * image grew, a reaction was added), or let go if its row left the list.
+   */
+  const refresh = () => {
+    const item = current.value
+    if (!item || !sp) return
+    if (!(item as Element & { isConnected?: boolean }).isConnected) { hide(); return }
+    void sp.to(rectOf(item))
   }
 
   /** Move to an item from code (keyboard, selection). */
@@ -98,6 +118,7 @@ export function useSharedHighlight(
       hl.style.transform = `translate(${x}px, ${y}px)`
       hl.style.width = `${w}px`
       hl.style.height = `${h}px`
+      onFrame?.([x, y, w, h])
     }, [0, 0, 0, 0], { restDelta: 0.05 })
     if (hover) {
       g.addEventListener('pointerover', onOver)
@@ -112,6 +133,7 @@ export function useSharedHighlight(
     g.removeEventListener('pointerleave', onLeave)
     el.value?.remove()
     el.value = null
+    current.value = null
     shown = false
   }
   watch(group, (g, _old, onCleanup) => {
@@ -121,5 +143,5 @@ export function useSharedHighlight(
   }, { immediate: true, flush: 'post' })
   onScopeDispose(() => { if (group.value && el.value) detach(group.value) })
 
-  return { to, leave, el }
+  return { to, leave, hide, refresh, current, el }
 }

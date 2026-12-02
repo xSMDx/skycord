@@ -13,9 +13,8 @@ import { appearance, THEME_CODE_RE } from '@/composables/useAppearance'
 
 const compact = computed(() => appearance.msgLayout === 'compact')
 
-const props = defineProps<{ msg: Message; idx: number; consecutive: boolean; isOwn: boolean; isEditing: boolean; editText: string; hoveredId: number | null; myId: string }>()
+const props = defineProps<{ msg: Message; idx: number; consecutive: boolean; isOwn: boolean; isEditing: boolean; editText: string; myId: string }>()
 const emit  = defineEmits<{
-  hover:         [id: number | null]
   react:         [msgId: number, emoji: string]
   openEmoji:     [msgId: number]
   edit:          [msg: Message]
@@ -162,7 +161,6 @@ const onReplyPillLeave = () => {
   <div v-else class="msg" :class="{ consecutive, own: isOwn, compact, failed: (msg as any).failed, mentioned: hasEveryone }"
     :data-msg-id="msg.id"
     tabindex="0"
-    @mouseenter="emit('hover', msg.id)" @mouseleave="emit('hover', null)"
     @contextmenu.prevent="emit('openCtx', $event, msg)">
 
     <div class="msg-left">
@@ -235,8 +233,9 @@ const onReplyPillLeave = () => {
       </div>
     </div>
 
-    <div class="msg-actions" :class="{ shown: hoveredId === msg.id && !isEditing }"
-      @mouseenter="emit('hover', msg.id)" @click.stop>
+    <!-- The keyboard's bar. A mouse gets the one bar that rides the list's
+         hover surface (MessageList, owner-approved M-02). -->
+    <div v-if="!isEditing" class="msg-actions" @click.stop>
       <button class="ap" @click.stop="emit('openEmoji', msg.id)" v-tip="'React'">😀</button>
       <button class="ap" @click.stop="emit('reply', msg)" v-tip="'Reply'"><CornerUpLeft :size="16" :stroke-width="1.5"/></button>
       <button v-if="isOwn" class="ap" @click.stop="emit('edit', msg)" v-tip="'Edit'"><Pencil :size="16" :stroke-width="1.5"/></button>
@@ -263,13 +262,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .msg-system-time{font-size:11px;color:var(--text-faint);margin-left: 2px}
 
 .msg{display:flex;align-items:flex-start;padding: var(--msg-pad-y, 1px) 48px var(--msg-pad-y, 1px) 16px;position:relative;transition: background var(--dur-1) var(--ease-out)}
-/* Row tint on hover is for a pointer. On a phone a tap leaves :hover stuck on
-   the row until the next tap elsewhere, which painted a grey band, a desktop
-   toolbar and a timestamp over a message the reader had only touched. Touch has
-   its own response: the press state, and long-press for the sheet. */
-@media (hover: hover) and (pointer: fine){
-  .msg:hover{background:var(--hover)}
-}
+/* The plain hover tint is one surface that glides along the list (MessageList,
+   owner-approved M-02). A mentioned row paints its own fill over it, so it
+   keeps its own hover shade. */
 .msg.mentioned{background:var(--mention-row-bg);box-shadow:inset 2px 0 0 var(--mention-row-bar)}
 @media (hover: hover) and (pointer: fine){
   .msg.mentioned:hover{background:var(--mention-row-bg-hover)}
@@ -388,10 +383,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    and laid a row of 28px buttons over its text. Touch gets the long-press sheet
    instead. A keyboard still gets the bar on any device, via :focus-visible,
    which a tap on a button inside the row does not match. */
-@media (hover: hover) and (pointer: fine){
-  .msg-actions.shown,
-  .msg:focus-within .msg-actions{opacity:1;pointer-events:auto;transform:none}
-}
+.msg:focus-visible .msg-actions,
 .msg:has(:focus-visible) .msg-actions{opacity:1;pointer-events:auto;transform:none}
 .ap{width:28px;height:28px;border-radius: var(--edge-md);display:flex;align-items:center;justify-content:center;color:var(--text-3);font-size:16px;transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out)}
 /* 1.15 was the largest hover scale in the app, on a 28px button, in a bar that

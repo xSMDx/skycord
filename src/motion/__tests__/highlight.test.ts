@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { ref, effectScope, nextTick } from 'vue'
 import { nextHighlightAction, useSharedHighlight, relativeRect } from '../useSharedHighlight'
+import { setMotionSource } from '../mode'
 
 // The shared highlight is one surface that glides to whichever item the
 // pointer is over (owner-approved on M-02, O-04, N-09, K-04). Its decisions
@@ -78,5 +79,62 @@ describe('relativeRect', () => {
   it('adds the group scroll offset', () => {
     const group = { rect: { left: 0, top: 0, width: 200, height: 400 }, offsetWidth: 200, offsetHeight: 400, scrollLeft: 0, scrollTop: 120 }
     expect(relativeRect(group, { left: 8, top: 30, width: 184, height: 36 })).toEqual([8, 150, 184, 36])
+  })
+})
+
+describe('useSharedHighlight riding content', () => {
+  // M-02: the message action bar rides the surface. The list needs every frame
+  // of the surface, the row it is on, and ways to drop it at once or re-check it
+  // when rows move under it.
+  const item = (top: number) =>
+    ({ isConnected: true, getBoundingClientRect: () => ({ left: 0, top, width: 300, height: 40 }) }) as unknown as Element & { isConnected: boolean }
+  const setup = async () => {
+    vi.stubGlobal('document', { createElement: () => ({ style: {}, className: '', setAttribute() {}, remove() {}, animate() {} }) })
+    vi.stubGlobal('getComputedStyle', () => ({ position: 'relative' }))
+    const frames: number[][] = []
+    const g = {
+      prepend() {}, addEventListener() {}, removeEventListener() {}, style: {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 300, height: 600 }),
+      offsetWidth: 300, offsetHeight: 600, scrollLeft: 0, scrollTop: 0,
+    }
+    const scope = effectScope()
+    const hl = scope.run(() => useSharedHighlight(ref(g as unknown as HTMLElement), '.msg', { onFrame: r => frames.push(r) }))!
+    await nextTick()
+    return { hl, frames, scope }
+  }
+
+  it('reports each frame of the surface and the row it is on', async () => {
+    const { hl, frames, scope } = await setup()
+    try {
+      const a = item(100)
+      hl.to(a)
+      expect(frames.at(-1)).toEqual([0, 100, 300, 40])
+      expect(hl.current.value).toBe(a)
+    } finally { scope.stop(); vi.unstubAllGlobals() }
+  })
+
+  it('hide drops the surface at once', async () => {
+    const { hl, scope } = await setup()
+    try {
+      hl.to(item(100))
+      hl.hide()
+      expect(hl.current.value).toBeNull()
+    } finally { scope.stop(); vi.unstubAllGlobals() }
+  })
+
+  it('refresh follows a row that moved, and lets go of one that left the list', async () => {
+    const { hl, frames, scope } = await setup()
+    setMotionSource(() => 'off')
+    try {
+      let top = 100
+      const a = { isConnected: true, getBoundingClientRect: () => ({ left: 0, top, width: 300, height: 40 }) } as unknown as Element & { isConnected: boolean }
+      hl.to(a)
+      top = 160
+      hl.refresh()
+      expect(frames.at(-1)).toEqual([0, 160, 300, 40])
+      a.isConnected = false
+      hl.refresh()
+      expect(hl.current.value).toBeNull()
+    } finally { setMotionSource(() => 'full'); scope.stop(); vi.unstubAllGlobals() }
   })
 })
