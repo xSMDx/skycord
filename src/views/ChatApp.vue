@@ -2,8 +2,8 @@
 import {
   ref, computed, nextTick, onMounted, onBeforeUnmount, watch, watchEffect } from 'vue'
 import type { Directive } from 'vue'
-// layout glide: category fold (owner-approved N-06) is the only glide in this file's sidebar
-import { glideHeight, tweenAnimate, EASE_CONTENT } from '@/motion'
+// layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
+import { glideHeight, glideWidth, tweenAnimate, EASE_CONTENT } from '@/motion'
 import {
   Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, MicOff, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, HeadphoneOff, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
 } from 'lucide-vue-next'
@@ -1939,6 +1939,33 @@ const vFold: Directive<HTMLElement, boolean> = {
       ? [{ opacity: 1, filter: 'blur(0px)' }, { opacity: 0, filter: 'blur(2px)' }]
       : [{ opacity: 0, filter: 'blur(2px)' }, { opacity: 1, filter: 'blur(0px)' }],
     { duration: 350, easing: EASE_CONTENT, fill: b.value ? 'forwards' : 'none' })
+  },
+}
+
+/**
+ * v-drawer-glide: the chat column eases narrower as the member list slides in,
+ * and wider as it leaves (owner-approved N-07). CSS moves the panel itself
+ * (transform and shadow on --dur-drawer / --ease-drawer); this animates only
+ * the width it takes from the chat, on the same curves. Measures only when the
+ * open state changes, so ordinary re-renders of the view cost nothing. The
+ * phone sheet keeps its own slide.
+ */
+const DRAWER_IN = { duration: 400, easing: 'cubic-bezier(.34, 1.2, .64, 1)' }
+const DRAWER_OUT = { duration: 160, easing: 'cubic-bezier(.4, 0, 1, 1)' }
+const drawerFrom = new WeakMap<HTMLElement, number>()
+const drawerGlide = new WeakMap<HTMLElement, Animation>()
+const vDrawerGlide: Directive<HTMLElement, boolean> = {
+  beforeUpdate(el, b) {
+    if (b.value !== b.oldValue) drawerFrom.set(el, el.getBoundingClientRect().width)
+  },
+  updated(el, b) {
+    if (b.value === b.oldValue || el.closest('.shell.mobile')) return
+    drawerGlide.get(el)?.cancel()
+    const to = el.getBoundingClientRect().width
+    const from = drawerFrom.get(el) ?? (b.value ? 0 : to)
+    if (from === to) return
+    // layout glide: member list (owner-approved N-07)
+    drawerGlide.set(el, glideWidth(el, from, to, b.value ? DRAWER_IN : DRAWER_OUT))
   },
 }
 
@@ -6264,7 +6291,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           :channels="searchChannels" :active-id="openedResultId"
           @open="openSearchResult" @close="closeSearch()"
         />
-        <aside v-if="view==='server' && !searchPanelShown" class="members-panel" :class="{ closed: !membersOpen }" v-bind="membersSheetAttrs" @keydown.esc="closeMembersSheet">
+        <aside v-if="view==='server' && !searchPanelShown" class="members-panel" :class="{ closed: !membersOpen }" v-drawer-glide="membersOpen" v-bind="membersSheetAttrs" @keydown.esc="closeMembersSheet">
           <div class="mp-header"><h3>Members <span class="mp-count">{{ activeMembers.online.length + activeMembers.offline.length }}</span></h3></div>
           <div class="mp-search">
             <Search :size="14" :stroke-width="1.5"/>
@@ -6308,7 +6335,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         </aside>
 
         <!-- Members sidebar (group DM) -->
-        <aside v-if="view==='group' && activeGroup && !searchPanelShown" class="members-panel" :class="{ closed: !membersOpen }" v-bind="membersSheetAttrs" @keydown.esc="closeMembersSheet">
+        <aside v-if="view==='group' && activeGroup && !searchPanelShown" class="members-panel" :class="{ closed: !membersOpen }" v-drawer-glide="membersOpen" v-bind="membersSheetAttrs" @keydown.esc="closeMembersSheet">
           <div class="mp-header"><h3>Members <span class="mp-count">{{ activeGroup.memberCount }}</span></h3></div>
           <div class="mp-list">
             <div v-for="m in activeGroup.members" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left')"
@@ -7321,12 +7348,12 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   box-shadow:var(--shadow-sheet);
   padding-bottom: env(safe-area-inset-bottom);
   transform:translate3d(0,0,0);
-  transition: transform var(--dur-4) var(--ease-out);
+  transition: transform var(--dur-4) var(--ease-out), box-shadow var(--dur-4) var(--ease-out);
 }
 /* .closed is the desktop collapse (width:0). On mobile it has to mean
    "off the bottom" instead, or the sheet would still occupy the screen. */
 .shell.mobile .members-panel.closed{
-  width:100%;transform:translate3d(0,100%,0);
+  width:100%;transform:translate3d(0,100%,0);box-shadow:none;
 }
 /* Grab handle, so it reads as a sheet rather than a panel that appeared. */
 .shell.mobile .members-panel::before{
@@ -7404,8 +7431,13 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 @keyframes slide-in{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:translateX(0)}}
 
 /* Members panel */
-.members-panel{width:234px;flex-shrink:0;background:var(--bg-panel);border-left:1px solid var(--seam);display:flex;flex-direction:column;transition: opacity var(--dur-3) var(--ease-out), width 0s;overflow:hidden}
-.members-panel.closed{width:0;opacity:0;pointer-events:none;transition: opacity var(--dur-exit) var(--ease-in), width 0s var(--dur-exit)}
+/* A drawer (owner-approved N-07): it slides in from the right edge with a 1%
+   overshoot while its shadow grows, and leaves in 160ms. The width it takes
+   from the chat glides in v-drawer-glide on the same curves. The contents
+   keep their full width throughout, so names do not re-wrap mid-slide. */
+.members-panel{width:234px;flex-shrink:0;background:var(--bg-panel);border-left:1px solid var(--seam);display:flex;flex-direction:column;box-shadow:var(--shadow-drawer);transition: transform var(--dur-drawer) var(--ease-drawer), box-shadow var(--dur-drawer) var(--ease-drawer), border-color var(--dur-drawer) var(--ease-drawer);overflow:hidden}
+.members-panel.closed{width:0;transform:translateX(100%);box-shadow:none;border-left-color:transparent;pointer-events:none;transition: transform var(--dur-drawer-exit) var(--ease-drawer-exit), box-shadow var(--dur-drawer-exit) var(--ease-drawer-exit), border-color var(--dur-drawer-exit) var(--ease-drawer-exit)}
+.members-panel > *{min-width:234px}
 .mp-header{height:48px;flex-shrink:0;border-bottom:1px solid var(--seam);display:flex;align-items:center;padding: 0 14px}
 .mp-header h3{font-size:13px;font-weight:700;color: var(--text-strong);display:flex;align-items:center;gap: 6px}
 .mp-count{font-size:11px;background:var(--hover-strong);padding: 1px 6px;border-radius: var(--edge-lg);color:var(--text-3)}

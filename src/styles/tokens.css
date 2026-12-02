@@ -839,6 +839,13 @@ html.names-plain { --name-hover: var(--text-strong); }
   /* Things that stay to be noticed (the jump-to-message flash). */
   --dur-linger: 1200ms;
 
+  /* The member list drawer (owner-approved N-07): it slides in with a 1%
+     overshoot and leaves decisively, in less than half the time. */
+  --dur-drawer: 400ms;
+  --dur-drawer-exit: 160ms;
+  --ease-drawer: cubic-bezier(.34, 1.2, .64, 1);
+  --ease-drawer-exit: cubic-bezier(.4, 0, 1, 1);
+
   /* The shared highlight surface (src/motion/useSharedHighlight.ts). A group
      restyles its own surface by setting these on itself. */
   --hl-bg: var(--hover);
@@ -913,6 +920,8 @@ html.names-plain { --name-hover: var(--text-strong); }
   --dur-4: 170ms;
   --dur-exit: 70ms;
   --dur-linger: 600ms;
+  --dur-drawer: 200ms;
+  --dur-drawer-exit: 80ms;
   /* spring durations reduced:start */
   --spring-highlight-dur: 156ms;
   --spring-press-dur: 207ms;
@@ -941,6 +950,7 @@ html.names-plain { --name-hover: var(--text-strong); }
 
 :root[data-motion="off"] {
   --dur-1: 1ms; --dur-2: 1ms; --dur-3: 1ms; --dur-4: 1ms; --dur-exit: 1ms; --dur-linger: 1ms;
+  --dur-drawer: 1ms; --dur-drawer-exit: 1ms;
   /* spring durations off:start */
   --spring-highlight-dur: 1ms;
   --spring-press-dur: 1ms;
@@ -988,6 +998,7 @@ html.names-plain { --name-hover: var(--text-strong); }
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur-1: 1ms; --dur-2: 1ms; --dur-3: 1ms; --dur-4: 1ms; --dur-exit: 1ms; --dur-linger: 1ms;
+    --dur-drawer: 1ms; --dur-drawer-exit: 1ms;
     /* spring durations os:start */
     --spring-highlight-dur: 1ms;
     --spring-press-dur: 1ms;

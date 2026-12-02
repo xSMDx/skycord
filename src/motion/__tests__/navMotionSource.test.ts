@@ -94,3 +94,58 @@ describe('N-06 category fold glides', () => {
     expect(rule(c, '.ch-fold.folded')).not.toMatch(/transition/)
   })
 })
+
+describe('N-07 member list drawer', () => {
+  const tokens = () => read('styles/tokens.css')
+  /** The declarations of the first block whose opening line matches `head`. */
+  const block = (css: string, head: RegExp): string => {
+    const m = head.exec(css)
+    if (!m) return ''
+    return css.slice(m.index, css.indexOf('}', m.index))
+  }
+
+  it('names the drawer timings as tokens that Reduced halves and Off removes', () => {
+    const t = tokens()
+    const root = block(t, /\n:root \{\n  --dur-1:/)
+    expect(root).toMatch(/--dur-drawer:\s*400ms/)
+    expect(root).toMatch(/--dur-drawer-exit:\s*160ms/)
+    expect(root).toMatch(/--ease-drawer:\s*cubic-bezier\(\.34,\s*1\.2,\s*\.64,\s*1\)/)
+    expect(root).toMatch(/--ease-drawer-exit:\s*cubic-bezier\(\.4,\s*0,\s*1,\s*1\)/)
+    const reduced = block(t, /\n:root\[data-motion="reduced"\] \{/)
+    expect(reduced).toMatch(/--dur-drawer:\s*200ms/)
+    expect(reduced).toMatch(/--dur-drawer-exit:\s*80ms/)
+    expect(block(t, /\n:root\[data-motion="off"\] \{/)).toMatch(/--dur-drawer:\s*1ms;\s*--dur-drawer-exit:\s*1ms/)
+    expect(block(t, /@media \(prefers-reduced-motion: reduce\) \{\n  :root \{/)).toMatch(/--dur-drawer:\s*1ms;\s*--dur-drawer-exit:\s*1ms/)
+  })
+
+  it('slides the panel in from the right with its shadow growing, and out quicker', () => {
+    const c = chat()
+    const open = rule(c, '.members-panel')
+    expect(open).toMatch(/box-shadow:\s*var\(--shadow-drawer\)/)
+    expect(open).toMatch(/transform var\(--dur-drawer\) var\(--ease-drawer\)/)
+    expect(open).toMatch(/box-shadow var\(--dur-drawer\) var\(--ease-drawer\)/)
+    const shut = rule(c, '.members-panel.closed')
+    expect(shut).toMatch(/transform:\s*translateX\(100%\)/)
+    expect(shut).toMatch(/box-shadow:\s*none/)
+    expect(shut).toMatch(/transform var\(--dur-drawer-exit\) var\(--ease-drawer-exit\)/)
+  })
+
+  it('no longer snaps the width; the chat column glides with it on the same curves', () => {
+    const c = chat()
+    expect(rule(c, '.members-panel')).not.toMatch(/width 0s/)
+    expect(rule(c, '.members-panel.closed')).not.toMatch(/width 0s/)
+    expect(c).toMatch(/import \{[^}]*\bglideWidth\b[^}]*\} from '@\/motion'/)
+    expect(c).toMatch(/\/\/ layout glide: member list \(owner-approved N-07\)/)
+    expect(c).toMatch(/duration: 400, easing: 'cubic-bezier\(\.34, 1\.2, \.64, 1\)'/)
+    expect(c).toMatch(/duration: 160, easing: 'cubic-bezier\(\.4, 0, 1, 1\)'/)
+    expect((c.match(/<aside\b[^>]*class="members-panel"[^>]*v-drawer-glide="membersOpen"/g) || []).length).toBe(2)
+  })
+
+  it('leaves the phone sheet sliding as before, without its shadow showing at the bottom once shut', () => {
+    // .closed no longer fades to 0, so the off-screen sheet's upward shadow
+    // would sit along the bottom edge unless it goes too.
+    const shut = rule(chat(), '.shell.mobile .members-panel.closed')
+    expect(shut).toMatch(/transform:\s*translate3d\(0,\s*100%,\s*0\)/)
+    expect(shut).toMatch(/box-shadow:\s*none/)
+  })
+})
