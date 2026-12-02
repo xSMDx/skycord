@@ -66,3 +66,14 @@ describe('N-04 unread badge', () => {
     expect(b).toMatch(/duration: 140/)
   })
 })
+
+describe('N-05 selected rows without an outline', () => {
+  it('channel, DM and sidebar-nav rows show selection by fill and text, not a line', () => {
+    const c = chat()
+    for (const sel of ['.ch-item.active', '.dm-item.active', '.sb-nav-item.active']) {
+      const r = rule(c, sel)
+      expect(r, sel).not.toMatch(/outline/)
+      expect(r, sel).toMatch(/background:\s*var\(--hover\)/)
+    }
+  })
+})

@@ -6512,7 +6512,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .sb-nav{padding: 4px 8px}
 .sb-nav-item{display:flex;align-items:center;gap: 10px;width:100%;padding: 8px 10px;border-radius: var(--edge-md);font-size:14px;font-weight:500;color:var(--text-3);transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
 .sb-nav-item:hover{background:var(--hover);color:var(--text-1)}
-.sb-nav-item.active{color:var(--text-strong);outline:1px solid var(--active-ring);outline-offset:-1px}
+/* Selected rows show it by fill and white text, never a line (owner-approved N-05:
+   the outline read as a box drawn around the row). Same for DMs and channels. */
+.sb-nav-item.active{color:var(--text-strong);background:var(--hover)}
 
 .sb-section-label{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--text-3);padding: 12px 16px 4px;white-space:nowrap}
 .sb-add-btn{color:var(--icon);opacity:0;transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
@@ -6567,7 +6569,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 
 .dm-item{display:flex;align-items:center;gap: 10px;padding: 6px 10px;margin: 0 6px;border-radius: var(--edge-md);cursor:pointer;transition: background var(--dur-1) var(--ease-out);position:relative}
 .dm-item:hover{background:var(--hover)}
-.dm-item.active{outline:1px solid var(--active-ring);outline-offset:-1px}
+.dm-item.active{background:var(--hover)}
 .dm-av{position:relative;width:32px;height:32px;flex-shrink:0}
 .dm-av img{border-radius: 50%}
 .dm-dot{background:var(--bg-raised);position:absolute;bottom:-1px;right:-1px;width:10px;height:10px;border-radius: 50%;border:2px solid var(--bg-raised)}
@@ -6765,7 +6767,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    every frame of the hover. */
 .ch-open{transition: transform var(--dur-1) var(--ease-out)}
 .ch-item:hover .ch-open{transform:translateX(4px)}
-.ch-item.active{color:var(--text-strong);background:var(--active-bg);outline:1px solid var(--active-ring);outline-offset:-1px}
+.ch-item.active{color:var(--text-strong);background:var(--hover)}
 /* Hover still has somewhere to go on a selected row: without this the
    active fill would swallow the hover tint, since both are (0,2,0) and
    .active is declared later. */
