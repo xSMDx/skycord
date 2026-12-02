@@ -147,3 +147,26 @@ describe('JS motion follows the Motion setting', () => {
     perfMod.setPerfLevel('max')
   })
 })
+
+describe('blur switch', () => {
+  // Backdrop and filter blur cost real drawing time on the old machines Light
+  // exists for, so Light turns it off and Max keeps it.
+  it('is on at Max and off at Light', () => {
+    expect(resolve('max', {}).blur).toBe(true)
+    expect(resolve('light', {}).blur).toBe(false)
+  })
+
+  it('survives storage as an override', () => {
+    expect(decodeOverrides(JSON.parse(JSON.stringify(encodeOverrides({ blur: false }))))).toEqual({ blur: false })
+  })
+
+  it('drives blurOn for the JS motion helpers', async () => {
+    const perfMod = await import('../usePerformance')
+    const { blurOn } = await import('@/motion/blur')
+    perfMod.setPerfLevel('max')
+    expect(blurOn()).toBe(true)
+    perfMod.setPerfLevel('light')
+    expect(blurOn()).toBe(false)
+    perfMod.setPerfLevel('max')
+  })
+})

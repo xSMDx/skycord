@@ -179,6 +179,18 @@ const overridden = computed(() => Object.keys(perfState.overrides).length > 0)
       </select>
     </div>
 
+    <div class="st-field">
+      <div class="st-field-left">
+        <span class="st-field-label">Blur effects</span>
+        <span class="st-field-value prose">Soft blur behind menus and dialogs. Off is lighter on older machines.</span>
+      </div>
+      <button
+        class="st-toggle" :class="{ on: perf.blur }"
+        role="switch" :aria-checked="perf.blur" aria-label="Blur effects"
+        @click="setPerfOverride('blur', !perf.blur)"
+      ><span /></button>
+    </div>
+
     <template v-if="desktop?.performance">
       <div class="st-field">
         <div class="st-field-left">
