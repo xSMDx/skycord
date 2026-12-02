@@ -608,6 +608,7 @@ onMounted(autoGrow)
       <button
         v-if="appearance.showSendButton"
         class="send-btn"
+        v-press="0.85"
         :class="{ ready: canSend }"
         @click.stop="submit"
         :disabled="!canSend"
@@ -778,18 +779,18 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
 .input-action-btn:active { transform: scale(.94); }
 .gif-label { font-size: 11px; font-weight: 800; letter-spacing: -.3px; }
 
+/* Press is a quick dip to .85 that springs back (v-press, owner-approved
+   C-02); hover only changes the colour, no tilt. */
 .send-btn {
   width: 32px; height: 32px; border-radius: var(--edge-lg);
   display: flex; align-items: center; justify-content: center;
   color: var(--text-faint); background: var(--hover);
   transition: background var(--dur-1) var(--ease-out),
               color      var(--dur-1) var(--ease-out),
-              opacity    var(--dur-1) var(--ease-out),
-              transform  var(--dur-1) var(--ease-out);
+              opacity    var(--dur-1) var(--ease-out);
 }
 .send-btn.ready { background: var(--accent); color: var(--text-on-accent); }
-.send-btn.ready:hover  { background: var(--accent-hover); transform: scale(1.06) rotate(8deg); }
-.send-btn.ready:active { transform: scale(.93); }
+.send-btn.ready:hover  { background: var(--accent-hover); }
 .send-btn:disabled { cursor: not-allowed; }
 
 /* ── Phone ────────────────────────────────────────────────────────────────
@@ -835,7 +836,6 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
      transform that never fired. Press states, on pointer-down. */
   .input-attach:active,
   .input-action-btn:active { color: var(--text-1); transform: scale(.92); }
-  .send-btn:active { transform: scale(.92); }
 
   /* Send, with nothing typed, carried a faint plate (rgba(255,255,255,.04))
      that reads as a subtle affordance at its desktop 32px. Blown up to the
