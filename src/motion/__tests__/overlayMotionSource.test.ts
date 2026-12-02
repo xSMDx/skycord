@@ -68,3 +68,30 @@ describe('O-05 profile card grows from its corner', () => {
     expect(p).toMatch(/\.pp-leave-active \{\s*transition: opacity var\(--dur-exit\) var\(--ease-in\), transform var\(--dur-exit\) var\(--ease-in\);\s*\}/)
   })
 })
+
+describe('O-04 menus, popovers and flyouts', () => {
+  const cm = () => read('components/ui/ContextMenu.vue')
+  it('opens menus from .9 over 220ms, unfolds the rows, and leaves back into the origin', () => {
+    const c = cm()
+    expect(c).not.toMatch(/cm-pop/)
+    expect(c).toMatch(/\.cm-enter-active:not\(\.sheet\) \{ transition: opacity var\(--dur-menu\) var\(--ease-dialog-in\), transform var\(--dur-menu\) var\(--ease-dialog-in\); \}/)
+    expect(c).toMatch(/\.cm-enter-from:not\(\.sheet\) \{ opacity: 0; transform: scale\(\.9\); \}/)
+    expect(c).toMatch(/import \{[^}]*\buseSharedHighlight\b[^}]*\bstaggerIn\b[^}]*\} from '@\/motion'/)
+    expect(read('styles/tokens.css')).toMatch(/--dur-menu:\s*220ms/)
+  })
+  it('moves one accent surface with the pointer and the arrow keys, and draws a tick when it turns on', () => {
+    const c = cm()
+    expect(c).toMatch(/useSharedHighlight\(el, ROW\)/)
+    expect(c).toMatch(/watch\(active, [\s\S]{0,200}hl\.to\(/)
+    expect(c).toMatch(/--hl-bg: var\(--accent\)/)
+    expect(c).toMatch(/strokeDashoffset/)
+  })
+  it('AnchoredPanel and CallFlyout open from .9 over 220ms', () => {
+    const a = read('components/ui/AnchoredPanel.vue')
+    expect(a).toMatch(/\.ap-enter-active \{ transition: opacity var\(--dur-menu\) var\(--ease-dialog-in\), transform var\(--dur-menu\) var\(--ease-dialog-in\); \}/)
+    expect(a).toMatch(/\.ap-enter-from \{ opacity: 0; transform: scale\(\.9\); \}/)
+    const f = read('components/voice/CallFlyout.vue')
+    expect(f).not.toMatch(/fly-pop-/)
+    expect(f).toMatch(/\.fly-enter-from \{ opacity: 0; transform: scale\(\.9\); \}/)
+  })
+})

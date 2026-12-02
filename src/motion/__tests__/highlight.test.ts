@@ -138,3 +138,12 @@ describe('useSharedHighlight riding content', () => {
     } finally { setMotionSource(() => 'full'); scope.stop(); vi.unstubAllGlobals() }
   })
 })
+
+describe('relativeRect and a bordered group', () => {
+  // Found in the Wave 4 browser pass: the context menu has a 1px border, and
+  // the surface (positioned inside the border) sat 1px right and down of its row.
+  it('measures from inside the group border', () => {
+    const group = { rect: { left: 300, top: 200, width: 200, height: 160 }, offsetWidth: 200, offsetHeight: 160, scrollLeft: 0, scrollTop: 0, clientLeft: 1, clientTop: 1 }
+    expect(relativeRect(group, { left: 301, top: 207, width: 198, height: 31 })).toEqual([0, 6, 198, 31])
+  })
+})

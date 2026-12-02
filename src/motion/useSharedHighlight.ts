@@ -26,17 +26,22 @@ export const nextHighlightAction = (
 
 type Box = { left: number; top: number; width: number; height: number }
 /**
- * An item's place inside its group, in the group's own pixels. A scale on the
- * group or an ancestor (a modal zooming in) is undone, so a surface measured
- * mid-zoom still fits once the zoom ends.
+ * An item's place inside its group, in the group's own pixels, measured from
+ * inside the group's border (where an absolutely positioned surface starts).
+ * A scale on the group or an ancestor (a modal zooming in) is undone, so a
+ * surface measured mid-zoom still fits once the zoom ends.
  */
 export const relativeRect = (
-  g: { rect: Box; offsetWidth: number; offsetHeight: number; scrollLeft: number; scrollTop: number },
+  g: { rect: Box; offsetWidth: number; offsetHeight: number; scrollLeft: number; scrollTop: number; clientLeft?: number; clientTop?: number },
   r: Box,
 ): number[] => {
   const sx = g.offsetWidth ? g.rect.width / g.offsetWidth : 1
   const sy = g.offsetHeight ? g.rect.height / g.offsetHeight : 1
-  return [(r.left - g.rect.left) / sx + g.scrollLeft, (r.top - g.rect.top) / sy + g.scrollTop, r.width / sx, r.height / sy]
+  return [
+    (r.left - g.rect.left) / sx - (g.clientLeft ?? 0) + g.scrollLeft,
+    (r.top - g.rect.top) / sy - (g.clientTop ?? 0) + g.scrollTop,
+    r.width / sx, r.height / sy,
+  ]
 }
 
 export function useSharedHighlight(
@@ -54,7 +59,7 @@ export function useSharedHighlight(
 
   const rectOf = (item: Element): number[] => {
     const g = group.value!
-    return relativeRect({ rect: g.getBoundingClientRect(), offsetWidth: g.offsetWidth, offsetHeight: g.offsetHeight, scrollLeft: g.scrollLeft, scrollTop: g.scrollTop }, item.getBoundingClientRect())
+    return relativeRect({ rect: g.getBoundingClientRect(), offsetWidth: g.offsetWidth, offsetHeight: g.offsetHeight, scrollLeft: g.scrollLeft, scrollTop: g.scrollTop, clientLeft: g.clientLeft, clientTop: g.clientTop }, item.getBoundingClientRect())
   }
   const fade = (on: boolean) => el.value?.animate([{ opacity: on ? 0 : 1 }, { opacity: on ? 1 : 0 }],
     { duration: motionMode().snap ? 1 : 200 * motionMode().timeScale, easing: 'ease', fill: 'forwards' })

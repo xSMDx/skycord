@@ -224,6 +224,14 @@ describe('text on an accent background', () => {
   const INLINE_ACCENT_EXCEPTIONS = new Set([
     'components/modals/SettingsModal.vue:.ap-prev-av',
   ])
+  // The accent is one moving surface under the row, not the row's own fill
+  // (owner-approved O-04): ContextMenu sets --hl-bg: var(--accent) and
+  // useSharedHighlight paints it behind whichever row is pointed at or arrowed
+  // to. The rows only wear the text colour. Read by hand and verified.
+  const SURFACE_ACCENT_EXCEPTIONS = new Set([
+    'components/ui/ContextMenu.vue:.cm-row:hover',
+    'components/ui/ContextMenu.vue:.cm-row.active',
+  ])
   it('never uses --text-on-accent as a colour except in a rule whose own background is the accent', () => {
     // A DESCENDANT of a rule that paints the accent is still "on the accent"
     // for this question — CallFlyout's hovered row (.fly .fr:hover) fills with
@@ -247,6 +255,7 @@ describe('text on an accent background', () => {
       if (ACCENT_BG.test(r.body)) continue
       if (r.selectors.some(s => hasAccentAncestor(r.file, s))) continue
       if (r.selectors.some(s => INLINE_ACCENT_EXCEPTIONS.has(`${r.file}:${s}`))) continue
+      if (r.selectors.every(s => SURFACE_ACCENT_EXCEPTIONS.has(`${r.file}:${s}`))) continue
       const bg = backgroundValue(r.body)
       if (bg && /gradient/.test(bg)) {
         for (const s of r.selectors) expect(GRADIENT_EXCEPTIONS.has(`${r.file}:${s}`), `${describeRule(r)} uses a gradient background with --text-on-accent — verify it's the documented exception, not a new site`).toBe(true)
