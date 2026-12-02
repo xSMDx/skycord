@@ -214,8 +214,6 @@ const ctxEdit = () => { if (ctx.value) emit('edit', ctx.value.msg); closeCtx() }
 .rt-modal { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 button { background: none; border: none; cursor: pointer; color: inherit; font: inherit; }
-@keyframes rt-fade { from{opacity:0} to{opacity:1} }
-@keyframes rt-pop { from{opacity:0;transform:scale(.93) translateY(10px)} to{opacity:1;transform:scale(1) translateY(0)} }
 
 .rt-header {
   display: flex; align-items: flex-start; justify-content: space-between;

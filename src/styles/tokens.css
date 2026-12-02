@@ -842,6 +842,16 @@ html.names-plain { --name-hover: var(--text-strong); }
   /* One blink of the typing cursor (owner-approved M-01). */
   --dur-blink: 1000ms;
 
+  /* Dialogs and fading pop-ups (owner-approved O-01, O-02): in over 400ms,
+     out in half that, on animate-ui's Alert Dialog curves. */
+  --dur-dialog-in: 400ms;
+  --dur-dialog-out: 200ms;
+  --ease-dialog-in: cubic-bezier(.215, .61, .355, 1);
+  --ease-dialog-out: cubic-bezier(.33, .17, .67, .5);
+  /* How soft things are as they come into focus. The Blur switch (and the
+     Light level) set it to 0, so pop-ups still fade, just sharp. */
+  --blur-pop: 4px;
+
   /* The member list drawer (owner-approved N-07): it slides in with a 1%
      overshoot and leaves decisively, in less than half the time. */
   --dur-drawer: 400ms;
@@ -925,6 +935,8 @@ html.names-plain { --name-hover: var(--text-strong); }
   --dur-linger: 600ms;
   --dur-drawer: 200ms;
   --dur-drawer-exit: 80ms;
+  --dur-dialog-in: 200ms;
+  --dur-dialog-out: 100ms;
   /* spring durations reduced:start */
   --spring-highlight-dur: 156ms;
   --spring-press-dur: 207ms;
@@ -954,6 +966,7 @@ html.names-plain { --name-hover: var(--text-strong); }
 :root[data-motion="off"] {
   --dur-1: 1ms; --dur-2: 1ms; --dur-3: 1ms; --dur-4: 1ms; --dur-exit: 1ms; --dur-linger: 1ms;
   --dur-drawer: 1ms; --dur-drawer-exit: 1ms;
+  --dur-dialog-in: 1ms; --dur-dialog-out: 1ms;
   /* spring durations off:start */
   --spring-highlight-dur: 1ms;
   --spring-press-dur: 1ms;
@@ -1002,6 +1015,7 @@ html.names-plain { --name-hover: var(--text-strong); }
   :root {
     --dur-1: 1ms; --dur-2: 1ms; --dur-3: 1ms; --dur-4: 1ms; --dur-exit: 1ms; --dur-linger: 1ms;
     --dur-drawer: 1ms; --dur-drawer-exit: 1ms;
+    --dur-dialog-in: 1ms; --dur-dialog-out: 1ms;
     /* spring durations os:start */
     --spring-highlight-dur: 1ms;
     --spring-press-dur: 1ms;
@@ -1097,3 +1111,7 @@ html.names-plain { --name-hover: var(--text-strong); }
    the id has a [data-theme] like every other preset. */
 [data-theme="discord"] {
 }
+
+/* Blur effects off (the Blur switch, or the Light level): pop-ups keep their
+   fade and lose the softness. */
+:root[data-blur="off"] { --blur-pop: 0px; }

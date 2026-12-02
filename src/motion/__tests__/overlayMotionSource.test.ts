@@ -1,0 +1,36 @@
+/// <reference types="node" />
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'fs'
+import { resolve } from 'path'
+
+// Wave 4 of the approved motion (pop-ups). Source reads, like the other waves.
+const read = (p: string) => readFileSync(resolve(__dirname, '../..', p), 'utf8')
+const modal = () => read('components/modals/ModalBase.vue')
+
+describe('O-01 / O-02 dialogs and the quick switcher', () => {
+  it('offers a dialog pose and a fade, dialog by default', () => {
+    const m = modal()
+    expect(m).toMatch(/motion\?: 'dialog' \| 'fade'/)
+    expect(m).toMatch(/perspective\(500px\) rotateX\(-20deg\) rotateY\(0deg\) scale\(\.8\)/)
+    expect(m).toMatch(/transform var\(--spring-dialog-dur\) var\(--spring-dialog\)/)
+    expect(m).toMatch(/\.mb-enter-from \.modal\.m-fade,\s*\.mb-leave-to\s+\.modal\.m-fade\s*\{ opacity: 0; filter: blur\(var\(--blur-pop\)\); \}/)
+    expect(m).toMatch(/backdrop-filter: blur\(var\(--blur-pop\)\)/)
+  })
+
+  it('names the pop-up timings as tokens that Reduced halves and Off removes, and blur obeys the Blur switch', () => {
+    const t = read('styles/tokens.css')
+    expect(t).toMatch(/--dur-dialog-in:\s*400ms/)
+    expect(t).toMatch(/--dur-dialog-out:\s*200ms/)
+    expect(t).toMatch(/--ease-dialog-in:\s*cubic-bezier\(\.215, \.61, \.355, 1\)/)
+    expect(t).toMatch(/--ease-dialog-out:\s*cubic-bezier\(\.33, \.17, \.67, \.5\)/)
+    expect(t).toMatch(/--dur-dialog-in:\s*200ms;\s*\n\s*--dur-dialog-out:\s*100ms/)
+    expect(t).toMatch(/:root\[data-blur="off"\] \{ --blur-pop: 0px; \}/)
+  })
+
+  it('the quick switcher fades, and the dead keyframes are gone', () => {
+    expect(read('components/modals/QuickSwitcherModal.vue')).toMatch(/<ModalBase[^>]*motion="fade"/)
+    expect(read('components/modals/QuickSwitcherModal.vue')).not.toMatch(/@keyframes (fade|drop)\b/)
+    expect(read('components/modals/ReactionPickerModal.vue')).not.toMatch(/@keyframes (fade|pop)\b/)
+    expect(read('components/modals/ReplyTreeModal.vue')).not.toMatch(/@keyframes rt-(fade|pop)\b/)
+  })
+})

@@ -59,7 +59,7 @@ const selectUser = (u: ApiUser) => {
 </script>
 
 <template>
-  <ModalBase width="min(520px, 95vw)" align="top" @close="emit('close')">
+  <ModalBase width="min(520px, 95vw)" align="top" motion="fade" @close="emit('close')">
     <div class="qs-modal">
         <!-- Search input -->
         <div class="qs-search">
@@ -153,8 +153,6 @@ const selectUser = (u: ApiUser) => {
 button { background: none; border: none; cursor: pointer; color: inherit; font: inherit; }
 input  { background: none; border: none; outline: none; color: inherit; font: inherit; }
 img    { display: block; width: 100%; height: 100%; object-fit: cover; }
-@keyframes fade { from{opacity:0} to{opacity:1} }
-@keyframes drop { from{transform:translateY(-12px);opacity:0} to{transform:translateY(0);opacity:1} }
 
 .qs-search {
   display: flex; align-items: center; gap: 10px;
