@@ -109,3 +109,26 @@ describe('O-06 tooltips', () => {
     expect(u).toMatch(/tip\.warm = warm/)
   })
 })
+
+describe('O-07 toast stack', () => {
+  it('rises on the toast spring, stacks and unfolds, and leaves through the edge', () => {
+    const s = read('components/ui/ToastStack.vue')
+    expect(s).toMatch(/transform var\(--spring-toast-dur\) var\(--spring-toast\)/)
+    expect(s).toMatch(/\.ts-item\.ts-enter-from \{[^}]*translateY\(100%\) scale\(\.96\)[^}]*filter: blur\(var\(--blur-pop\)\)/)
+    expect(s).toMatch(/\.ts-item\.ts-leave-active \{ transition: transform var\(--dur-dialog-out\) var\(--ease-dialog-out\)/)
+    expect(s).toMatch(/Math\.max\(\.9, 1 - \.05 \* i\)/)
+    expect(s).toMatch(/PEEK = 12/)
+    expect(s).toMatch(/GAP = 12/)
+    expect(s).toMatch(/i \* 30/)
+    expect(s).toMatch(/SWIPE = 40/)
+  })
+
+  it('every toast, and the update notice, goes through the one stack', () => {
+    const c = read('views/ChatApp.vue')
+    expect(c).toMatch(/const showToast = \(msg: string\) => \{ pushToast\(msg\) \}/)
+    expect(c).toMatch(/<ToastStack \/>/)
+    expect(c).not.toMatch(/class="app-toast"/)
+    expect(c).not.toMatch(/class="app-update"/)
+    expect(c).toMatch(/pushToast\(`Skycord \$\{s\.version\} is ready to install\.`, \{ sticky: true,/)
+  })
+})

@@ -128,6 +128,8 @@ import type { DM, Server, Channel, Category, Message, ReplyGraph, Group, AvatarC
 import EditCategoryModal from '@/components/modals/EditCategoryModal.vue'
 import StatusDot from '@/components/ui/StatusDot.vue'
 import UnreadBadge from '@/components/ui/UnreadBadge.vue'
+import ToastStack from '@/components/ui/ToastStack.vue'
+import { pushToast, dismissToast } from '@/composables/useToasts'
 import VoiceAvatarGroup from '@/components/voice/VoiceAvatarGroup.vue'
 import { useDesktopTitleBar } from '@/composables/desktopTitleBar'
 
@@ -550,14 +552,8 @@ const memberQuery = ref('')
 const shownMembers = computed(() => filterMembers(activeMembers.value, memberQuery.value))
 watch(activeServerId, () => { memberQuery.value = '' })
 
-// Lightweight toast (e.g. @everyone pings)
-const toast = ref('')
-let _toastT: ReturnType<typeof setTimeout> | null = null
-const showToast = (msg: string) => {
-  toast.value = msg
-  if (_toastT) clearTimeout(_toastT)
-  _toastT = setTimeout(() => { toast.value = '' }, 3500)
-}
+// Every toast goes into the one stack (owner-approved O-07, ToastStack).
+const showToast = (msg: string) => { pushToast(msg) }
 
 /*
  * "An update is ready" — the one prompt the app raises on its own.
@@ -571,14 +567,19 @@ const showToast = (msg: string) => {
 const { state: updateState, install: installUpdate } = useUpdates()
 // On Android the button hands the update to Android's installer; there is no restart.
 const onAndroid = appBridge()?.platform === 'android'
-const updateReady = ref('')
+// A sticky toast in the same stack: it waits for an answer.
+let updateToastId = ''
 let promptedVersion = ''
 // Watches the call too: an update that lands mid-call must still be offered
 // once the call ends, and nothing about the update itself changes then.
 watch([updateState, () => voice.connected], ([s, inCall]) => {
   if (!shouldPrompt(s, promptedVersion, inCall)) return
   promptedVersion = s.version
-  updateReady.value = s.version
+  if (updateToastId) dismissToast(updateToastId)
+  updateToastId = pushToast(`Skycord ${s.version} is ready to install.`, { sticky: true, actions: [
+    { label: onAndroid ? 'Install' : 'Restart now', primary: true, run: () => installUpdate() },
+    { label: 'Later', run: () => dismissToast(updateToastId) },
+  ] })
 }, { immediate: true })
 
 // Hidden conversations (Close/Hide) — persisted so they stay hidden across
@@ -5152,21 +5153,9 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       @openGroup="(g) => { showQuickSwitcher = false; unhideConv(g.id); openGroup(g) }"
     />
 
-    <!-- Toast (e.g. @everyone ping) -->
+    <!-- Toasts, and the update notice as a sticky one (owner-approved O-07). -->
     <Teleport to="body">
-      <Transition name="toast-pop">
-        <div v-if="toast" class="app-toast">{{ toast }}</div>
-      </Transition>
-
-      <!-- An update that reached the disk and was never applied is the failure
-           this ends, so unlike the toast it waits for an answer. -->
-      <Transition name="toast-pop">
-        <div v-if="updateReady" class="app-update" role="status">
-          <span class="app-update-text">Skycord {{ updateReady }} is ready to install.</span>
-          <button type="button" class="app-update-btn primary" @click="installUpdate()">{{ onAndroid ? 'Install' : 'Restart now' }}</button>
-          <button type="button" class="app-update-btn" @click="updateReady = ''">Later</button>
-        </div>
-      </Transition>
+      <ToastStack />
     </Teleport>
 
     <!--
@@ -6672,21 +6661,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .icon-btn-leave{color:var(--danger-text) !important}
 .icon-btn-leave:hover{background:rgba(var(--danger-rgb), .12) !important}
 
-/* @everyone toast */
-.app-toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:1600;background:var(--green);color: var(--text-strong);font-size:14px;font-weight:600;padding: 10px 18px;border-radius: var(--edge-lg);box-shadow:var(--shadow-md)}
-.toast-pop-enter-active{transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out)}
-.toast-pop-leave-active{transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in)}
-.toast-pop-enter-from,.toast-pop-leave-to{opacity:0;transform:translateX(-50%) translateY(10px)}
-
-/* The update prompt. Same place and same entrance as the toast, but it stays
-   until it is answered. */
-.app-update{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:1600;display:flex;align-items:center;gap:10px;max-width:min(560px,calc(100vw - 32px));flex-wrap:wrap;justify-content:center;background:var(--bg-raised);color:var(--text-1);border:1px solid var(--border);font-size:14px;padding:10px 12px 10px 16px;border-radius:var(--edge-xl);box-shadow:var(--shadow-md)}
-.app-update-text{font-weight:600}
-.app-update-btn{border:0;border-radius: var(--edge-md);padding:7px 12px;background:transparent;color:var(--text-2);font:inherit;font-weight:600;cursor:pointer;transition:background var(--dur-1) var(--ease-out),color var(--dur-1) var(--ease-out)}
-.app-update-btn:hover{background:var(--hover);color:var(--text-1)}
-.app-update-btn:active{transform:scale(.97)}
-.app-update-btn.primary{background:var(--accent);color:var(--text-on-accent)}
-.app-update-btn.primary:hover{background:var(--accent-hover);color:var(--text-on-accent)}
 
 /* Search results hide with the member list when a call takes the pane. */
 .chat.call-expanded ~ .search-panel{display:none}
