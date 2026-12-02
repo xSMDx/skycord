@@ -74,7 +74,7 @@ function start(el: TypeEl) {
   }
 }
 
-export const vTypeOut: Directive<TypeEl, boolean> = {
+export const vTypeOut: Directive<TypeEl, boolean | undefined> = {
   mounted(el, b) { if (b.value) start(el) },
   beforeUnmount(el) { el.__typeOut?.stop() },
 }

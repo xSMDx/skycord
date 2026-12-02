@@ -13,9 +13,11 @@ export const TYPE_MAX_MS = 6000
 /** A message older than this when it reaches the list is history (a page loaded above or below), not an arrival. */
 export const TYPE_RECENT_MS = 30_000
 
-const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl
-  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-  : null
+// Intl.Segmenter is in every engine this app runs on, but not in the TS lib this
+// project targets, so it is reached through a narrow local type.
+type GraphemeSegmenter = { segment(s: string): Iterable<{ segment: string }> }
+const Seg = (Intl as unknown as { Segmenter?: new (l?: string, o?: { granularity: 'grapheme' }) => GraphemeSegmenter }).Segmenter
+const segmenter: GraphemeSegmenter | null = Seg ? new Seg(undefined, { granularity: 'grapheme' }) : null
 
 /** User-perceived characters, so an emoji sequence appears whole. */
 export const graphemes = (text: string): string[] =>
