@@ -44,3 +44,23 @@ describe('M-02 shared hover with a riding action bar', () => {
     expect(i).toMatch(/\.msg:focus-visible \.msg-actions,\s*\n?\s*\.msg:has\(:focus-visible\) \.msg-actions\{opacity:1/)
   })
 })
+
+describe('M-03 reactions', () => {
+  it('rolls the count, presses at once, and moves the border with the fill', () => {
+    const i = item()
+    expect(i).toMatch(/import RollingNumber from '@\/components\/ui\/RollingNumber\.vue'/)
+    expect(i).toMatch(/<RollingNumber :value="r\.count"/)
+    expect(i).toMatch(/class="rp"[^>]*v-press="0\.96"|v-press="0\.96"[^>]*class="rp"/)
+    expect(i).not.toMatch(/\.rp:active\{transform/)
+    const rp = /\n\.rp\{([^}]*)\}/.exec(i)?.[1] ?? ''
+    expect(rp).toMatch(/border-color var\(--dur-1\)/)
+    expect(rp).not.toMatch(/transform var/)
+  })
+
+  it('pops a new pill in on the lift spring and hops your own emoji on the house spring', () => {
+    const i = item()
+    expect(i).toMatch(/scale\(\.6\)[\s\S]{0,120}PALETTE\.lift/)
+    expect(i).toMatch(/scale\(1\.3\) translateY\(-2px\)', offset: \.35/)
+    expect(i).toMatch(/PALETTE\.house/)
+  })
+})
