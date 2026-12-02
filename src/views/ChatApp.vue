@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import {
   ref, computed, nextTick, onMounted, onBeforeUnmount, watch, watchEffect } from 'vue'
+import type { Directive } from 'vue'
+// layout glide: category fold (owner-approved N-06) is the only glide in this file's sidebar
+import { glideHeight, tweenAnimate, EASE_CONTENT } from '@/motion'
 import {
   Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, MicOff, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, HeadphoneOff, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
 } from 'lucide-vue-next'
@@ -1916,6 +1919,27 @@ const shownUnread = (c: Channel): number => (channelMuted(c) ? 0 : unreadChannel
  *  uncategorised group, which has nothing to fold and no header to click. */
 const toggleGroup = (g: SidebarGroup) => {
   if (g.category) toggleCategory(g.category.serverId, g.category.id)
+}
+
+/**
+ * v-fold: a row glides shut or open when its folded state changes, instead of
+ * jumping (owner-approved N-06). Runs after the class has flipped, so it
+ * measures the row's content rather than the row. First render never animates.
+ */
+const vFold: Directive<HTMLElement, boolean> = {
+  updated(el, b) {
+    if (b.value === b.oldValue) return
+    const inner = el.firstElementChild as HTMLElement | null
+    const h = inner?.scrollHeight ?? 0
+    el.getAnimations().forEach(a => a.cancel())
+    inner?.getAnimations().forEach(a => a.cancel())
+    // layout glide: category fold (owner-approved N-06)
+    glideHeight(el, b.value ? h : 0, b.value ? 0 : h, { duration: 350, easing: EASE_CONTENT })
+    if (inner) tweenAnimate(inner, b.value
+      ? [{ opacity: 1, filter: 'blur(0px)' }, { opacity: 0, filter: 'blur(2px)' }]
+      : [{ opacity: 0, filter: 'blur(2px)' }, { opacity: 1, filter: 'blur(0px)' }],
+    { duration: 350, easing: EASE_CONTENT, fill: b.value ? 'forwards' : 'none' })
+  },
 }
 
 /**
@@ -5556,7 +5580,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <button class="ch-add-btn" v-tip="'More'"
                 @click.stop="openCategoryMenu($event, group.category)"><Ellipsis :size="14" :stroke-width="1.5"/></button>
             </div>
-            <div v-for="ch in group.text" :key="ch.id" class="ch-fold" :class="{ folded: rowFolded(group, ch) }">
+            <div v-for="ch in group.text" :key="ch.id" class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
             <div class="ch-fold-in">
             <!-- The insertion line. A sibling rather than a border on the row so
                  it sits BETWEEN two rows visually, and so showing it never
@@ -5611,7 +5635,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                  the stage owns the pane (`&& !voiceStageOpen`), this row is
                  already the one lit — no second selected-look needed. -->
             <template v-for="ch in group.voice" :key="ch.id">
-              <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }">
+              <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
               <div class="ch-fold-in">
               <div v-if="dragChannelId && dropBeforeId === ch.id" class="ch-drop-line" aria-hidden="true" />
               <div class="ch-item voice" :class="{ active: liveVoiceChannel?.id === ch.id, dragging: dragChannelId===ch.id }"
@@ -5638,7 +5662,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               </div>
               </div>
               </div>
-              <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }">
+              <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
               <div class="ch-fold-in">
               <button v-for="o in voiceOccupants(ch.id)" :key="ch.id + ':' + o.id"
                 class="vc-occ" @click.stop="openProfilePopout($event, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
@@ -6678,20 +6702,14 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .ch-group-chev{flex-shrink:0;transition: transform var(--dur-2) var(--ease-out)}
 .ch-group-chev.open{transform:rotate(90deg)}
 /* Folding a category is a class, not a v-if, so the rows keep their state.
-   The height no longer animates: animating it laid out the whole channel list
-   on every frame, which is the cost the motion rules exist to avoid (audit
-   finding 19). The rows fade instead: opening on --dur-2, which is the
-   chevron's own timing, so the two read as one motion; closing on --dur-exit,
-   because a departure is quicker than an arrival, while the chevron keeps
-   --dur-2 in both directions. They no longer match on the way out, and that
-   is deliberate. (The grid 0fr/1fr trick is not an option either way: in this
-   Chromium it settles on the wrong endpoint, verified in isolation.) */
-.ch-fold{overflow:hidden;height:auto;transition: opacity var(--dur-2) var(--ease-out), height 0s}
-/* pointer-events from the landing frame, as .sidebar.collapsed and
-   .members-panel.closed already do. The height snap is held back for the
-   length of the fade, so without this a folded group's rows stay full-height,
-   clickable and focusable for 140ms after they have visually gone. */
-.ch-fold.folded{height:0;opacity:0;pointer-events:none;transition: opacity var(--dur-exit) var(--ease-in), height 0s var(--dur-exit)}
+   The rows glide shut and open (owner-approved N-06, after a review on working
+   previews): the vFold directive in this file's script animates each row's
+   height over 350ms while its content fades through a 2px blur. That is
+   layout animation, which the motion rules ban elsewhere; this is one of the
+   three named exceptions (DESIGN.md "Motion", glideAllowList.test.ts). A
+   folded row rests at zero height and out of the pointer's way. */
+.ch-fold{overflow:hidden}
+.ch-fold.folded{height:0;pointer-events:none}
 
 /* Where the drag would land. min-height keeps the headerless uncategorised
    group hittable while it is empty — during a drag it is the only visible

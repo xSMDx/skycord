@@ -77,3 +77,20 @@ describe('N-05 selected rows without an outline', () => {
     }
   })
 })
+
+describe('N-06 category fold glides', () => {
+  it('folds each row with a height glide and a soft blur, through the allow-listed helper', () => {
+    const c = chat()
+    expect(c).toMatch(/import \{[^}]*\bglideHeight\b[^}]*\} from '@\/motion'/)
+    expect((c.match(/v-fold="rowFolded\(group, ch\)"/g) || []).length).toBe(3)
+    expect(c).toMatch(/const vFold\b/)
+    expect(c).toMatch(/glideHeight\([^)]*duration: 350/)
+    expect(c).toMatch(/blur\(2px\)/)
+  })
+
+  it('no longer snaps the height in CSS', () => {
+    const c = chat()
+    expect(rule(c, '.ch-fold')).not.toMatch(/height 0s/)
+    expect(rule(c, '.ch-fold.folded')).not.toMatch(/transition/)
+  })
+})
