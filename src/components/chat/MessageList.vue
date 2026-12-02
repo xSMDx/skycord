@@ -434,9 +434,15 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
   box-shadow:var(--shadow-sm);
 }
 .ml-jump:hover{filter:brightness(1.08)}
-.jump-enter-active{transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out)}
+/* The jump pill floats up 20px on a spring with a little bounce and drops 8px
+   away quickly (owner-approved M-04). The away bar is anchored left and right,
+   so it moves without the pill's -50% centring. */
+.jump-enter-active{transition: opacity var(--dur-2) var(--ease-out), transform var(--spring-float-rise-dur) var(--spring-float-rise)}
 .jump-leave-active{transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in)}
-.jump-enter-from,.jump-leave-to{opacity:0;transform:translateX(-50%) translateY(6px)}
+.ml-jump.jump-enter-from{opacity:0;transform:translateX(-50%) translateY(20px)}
+.ml-jump.jump-leave-to{opacity:0;transform:translateX(-50%) translateY(8px)}
+.ml-away.jump-enter-from{opacity:0;transform:translateY(20px)}
+.ml-away.jump-leave-to{opacity:0;transform:translateY(8px)}
 .welcome{padding: 20px 16px 16px;border-bottom:1px solid var(--divider);margin-bottom: 8px}
 .ch-icon{width:52px;height:52px;border-radius: var(--edge-xl);background:var(--accent);color:var(--text-on-accent);display:flex;align-items:center;justify-content:center;margin-bottom: 12px}
 .ch-icon svg{stroke:var(--text-on-accent)}

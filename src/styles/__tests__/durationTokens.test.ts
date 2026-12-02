@@ -70,7 +70,6 @@ const ALLOWED: { file: string; selector: string; why: string }[] = [
   { file: 'components/modals/ModalBase.vue', selector: '.modal.sheet', why: 'the release after a drag, tuned against the drag itself' },
   { file: 'components/ui/ContextMenu.vue', selector: '.cm.sheet', why: 'the release after a drag, tuned against the drag itself' },
   { file: 'App.vue', selector: '.splash-fill', why: 'a loading bar\'s fill time, not a transition' },
-  { file: 'views/ChatApp.vue', selector: ':global(.msg-flash)', why: 'a highlight that fades over its own time so it can be seen' },
 ]
 
 const filesUnder = (dir: string): string[] =>

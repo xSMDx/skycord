@@ -89,3 +89,37 @@ describe('M-01 incoming messages type out', () => {
     expect(list()).toMatch(/\.msg-pop-enter-from\s*\{ opacity: 0; transform: translateY\(10px\); \}/)
   })
 })
+
+describe('M-04 to M-07 (pass-1 approvals)', () => {
+  it('M-04: the jump pill rises 20px on the float-rise spring and drops 8px away', () => {
+    const l = list()
+    expect(l).toMatch(/\.jump-enter-active\{transition: opacity var\(--dur-2\) var\(--ease-out\), transform var\(--spring-float-rise-dur\) var\(--spring-float-rise\)\}/)
+    expect(l).toMatch(/\.ml-jump\.jump-enter-from\{[^}]*translateY\(20px\)/)
+    expect(l).toMatch(/\.ml-jump\.jump-leave-to\{[^}]*translateY\(8px\)/)
+    // The away bar is anchored left and right; it never takes the pill's -50%.
+    expect(l).not.toMatch(/\.ml-away\.jump-[a-z-]+\{[^}]*translateX\(-50%\)/)
+  })
+
+  it('M-05: the jump-to-message flash lingers on the token, holding tint and edge first', () => {
+    const c = read('views/ChatApp.vue')
+    expect(c).toMatch(/:global\(\.msg-flash\) \{\n  animation: msg-flash-anim var\(--dur-linger\) var\(--ease-out\);/)
+    expect(c).toMatch(/0%, 30% \{ background: rgba\(var\(--accent-rgb\),\.18\); box-shadow: inset 2px 0 0 var\(--accent\); \}/)
+    expect(read('styles/__tests__/durationTokens.test.ts')).not.toMatch(/msg-flash/)
+  })
+
+  it('M-06: the reply strip slides up out of the input, clipped, without a fade', () => {
+    const m = read('components/chat/MessageInput.vue')
+    expect(m).toMatch(/<div class="reply-clip">\s*<Transition name="reply-strip">/)
+    expect(m).toMatch(/\.reply-clip \{ overflow: hidden; \}/)
+    expect(m).toMatch(/\.reply-strip-enter-active \{ transition: transform var\(--dur-3\) var\(--ease-out\); \}/)
+    expect(m).toMatch(/\.reply-strip-leave-active \{ transition: transform var\(--dur-exit\) var\(--ease-in\); \}/)
+    expect(m).toMatch(/\.reply-strip-enter-from, \.reply-strip-leave-to \{ transform: translateY\(100%\); \}/)
+  })
+
+  it('M-07: the typing dots wave up 3px rather than pulse in size', () => {
+    const t = read('components/chat/TypingIndicator.vue')
+    expect(t).toMatch(/animation: dot-wave 1\.4s var\(--ease-inout\) infinite/)
+    expect(t).toMatch(/30%\s*\{ opacity: \.95; transform: translateY\(-3px\); \}/)
+    expect(t).not.toMatch(/scale\(1\.25\)/)
+  })
+})

@@ -545,6 +545,9 @@ onMounted(autoGrow)
 
     <!-- Reply strip — visually fused to the top of the input box. One chip per
          targeted message (multi-parent replies). -->
+    <!-- The clip lets the strip slide up out of the input box (owner-approved
+         M-06) instead of fading over the messages above. -->
+    <div class="reply-clip">
     <Transition name="reply-strip">
       <div v-if="replyTargets && replyTargets.length" class="reply-strip">
         <span class="reply-strip-label">Replying to</span>
@@ -562,6 +565,7 @@ onMounted(autoGrow)
         </button>
       </div>
     </Transition>
+    </div>
 
     <div class="input-wrapper" :class="{ sending, 'with-reply': replyTargets && replyTargets.length }">
       <button class="input-attach btn-attach" type="button"
@@ -694,9 +698,10 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .reply-strip-close:hover { background: var(--hover-strong); color: var(--text-strong); }
-.reply-strip-enter-active { transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
-.reply-strip-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in); }
-.reply-strip-enter-from, .reply-strip-leave-to { opacity: 0; transform: translateY(6px); }
+.reply-clip { overflow: hidden; }
+.reply-strip-enter-active { transition: transform var(--dur-3) var(--ease-out); }
+.reply-strip-leave-active { transition: transform var(--dur-exit) var(--ease-in); }
+.reply-strip-enter-from, .reply-strip-leave-to { transform: translateY(100%); }
 
 .input-wrapper {
   /* wrap: the attachment tray takes a full row of its own above the text. */

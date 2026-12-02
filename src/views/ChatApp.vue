@@ -7538,14 +7538,15 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 }
 .reply-banner-close:hover { background: var(--hover-strong); color: var(--text-strong); }
 
-/* Jump-to-message highlight flash. Its 1.2s is how long the highlight stays
-   readable, not a UI duration, so it stays a literal. */
+/* Jump-to-message flash (owner-approved M-05): the tint and a 2px accent edge
+   hold for the first 30% so the eye finds the row, then let go over the rest
+   of --dur-linger. */
 :global(.msg-flash) {
-  animation: msg-flash-anim 1.2s ease;
+  animation: msg-flash-anim var(--dur-linger) var(--ease-out);
 }
 @keyframes msg-flash-anim {
-  0%   { background: rgba(var(--accent-rgb),.18); }
-  100% { background: transparent; }
+  0%, 30% { background: rgba(var(--accent-rgb),.18); box-shadow: inset 2px 0 0 var(--accent); }
+  100%    { background: transparent; box-shadow: inset 2px 0 0 transparent; }
 }
 </style>
 
