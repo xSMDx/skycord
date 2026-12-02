@@ -95,3 +95,17 @@ describe('O-04 menus, popovers and flyouts', () => {
     expect(f).toMatch(/\.fly-enter-from \{ opacity: 0; transform: scale\(\.9\); \}/)
   })
 })
+
+describe('O-06 tooltips', () => {
+  it('the first tip springs in from .7 toward its trigger and leaves the same way; warm swaps show at once', () => {
+    const t = read('components/ui/TooltipLayer.vue')
+    expect(t).toMatch(/\.tip-enter-from\s*\{ opacity: 0; transform: scale\(\.7\); \}/)
+    expect(t).toMatch(/transform var\(--spring-tooltip-dur\) var\(--spring-tooltip\)/)
+    expect(t).toMatch(/\.tip-leave-to\s*\{ opacity: 0; transform: scale\(\.7\); \}/)
+    expect(t).toMatch(/\.tip\.tip-warm\.tip-enter-active \{ transition: none; \}/)
+    expect(t).toMatch(/\.tip-top\s*\{ transform-origin: 50% 100%; \}/)
+    const u = read('composables/useTooltip.ts')
+    expect(u).toMatch(/export const OPEN_DELAY = 400/)
+    expect(u).toMatch(/tip\.warm = warm/)
+  })
+})
