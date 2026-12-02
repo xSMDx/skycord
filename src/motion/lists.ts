@@ -26,6 +26,20 @@ export const flipDeltas = (before: Rect[], after: Rect[]): { dx: number; dy: num
 export const closeUpSpring = (lastDeleteAt: number | null, now: number): Spring =>
   lastDeleteAt !== null && now - lastDeleteAt < 300 ? PALETTE.highlight : PALETTE.closeUp
 
+/**
+ * The corner of a box nearest a click, as a transform-origin (owner-approved
+ * O-05: the profile card grows out of that corner). Top left without a click.
+ */
+export const nearestCorner = (
+  box: { left: number; top: number; width: number; height: number },
+  click: { x: number; y: number } | null,
+): string => {
+  if (!click) return 'left top'
+  const x = click.x < box.left + box.width / 2 ? 'left' : 'right'
+  const y = click.y < box.top + box.height / 2 ? 'top' : 'bottom'
+  return `${x} ${y}`
+}
+
 /** The digits a rolling number shows, most significant first; junk reads as 0. */
 export const digitTargets = (value: number): number[] => {
   const n = Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0

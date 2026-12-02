@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { staggerDelays, flipDeltas, digitTargets, closeUpSpring } from '../lists'
+import { staggerDelays, flipDeltas, digitTargets, closeUpSpring, nearestCorner } from '../lists'
 import { PALETTE } from '../springs'
 
 describe('staggerDelays', () => {
@@ -53,5 +53,18 @@ describe('closeUpSpring', () => {
   })
   it('goes flat when another deletion came within 300ms', () => {
     expect(closeUpSpring(800, 1000)).toBe(PALETTE.highlight)
+  })
+})
+
+describe('nearestCorner', () => {
+  // O-05: a pop-up grows from whichever of its corners is nearest the click.
+  const box = { left: 100, top: 100, width: 300, height: 400 }
+  it('picks the corner on the click side of each axis', () => {
+    expect(nearestCorner(box, { x: 90, y: 90 })).toBe('left top')
+    expect(nearestCorner(box, { x: 380, y: 480 })).toBe('right bottom')
+    expect(nearestCorner(box, { x: 380, y: 120 })).toBe('right top')
+  })
+  it('falls back to the top left without a click', () => {
+    expect(nearestCorner(box, null)).toBe('left top')
   })
 })

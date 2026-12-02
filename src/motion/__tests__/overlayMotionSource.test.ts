@@ -57,3 +57,14 @@ describe('O-03 settings grows out of the gear', () => {
     expect(c).toMatch(/<SettingsModal[^>]*:origin="settingsOrigin"/)
   })
 })
+
+describe('O-05 profile card grows from its corner', () => {
+  it('springs in from the corner nearest the click and leaves quickly', () => {
+    const p = read('components/profile/ProfilePopout.vue')
+    expect(p).not.toMatch(/pp-in/)
+    expect(p).toMatch(/PALETTE\.expressive/)
+    expect(p).toMatch(/transform: 'scale\(\.94\)', opacity: 0/)
+    expect(p).toMatch(/nearestCorner\(/)
+    expect(p).toMatch(/\.pp-leave-active \{\s*transition: opacity var\(--dur-exit\) var\(--ease-in\), transform var\(--dur-exit\) var\(--ease-in\);\s*\}/)
+  })
+})
