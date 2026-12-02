@@ -196,3 +196,25 @@ describe('N-09 settings navigation and pages', () => {
     expect(server()).not.toMatch(/\.sv-page-(enter|leave)/)
   })
 })
+
+describe('N-10 phone drill-in push', () => {
+  const user = () => read('components/modals/SettingsModal.vue')
+  const server = () => read('components/modals/ServerSettingsModal.vue')
+
+  it('pushes the list fully out on the page spring, and comes back in 240ms', () => {
+    for (const [src, list, page] of [
+      [user(), '\\.sm-modal\\.mobile\\.m-detail \\.sm-nav', '\\.sm-modal\\.mobile\\.m-detail \\.sm-content'],
+      [server(), '\\.sv\\.m-detail \\.sv-nav', '\\.sv\\.m-detail \\.sv-main'],
+    ] as const) {
+      expect(src).not.toMatch(/translate3d\(-28%/)
+      expect(src).toMatch(new RegExp(`${list}\\s*\\{[^}]*translate3d\\(-100%, 0, 0\\)`))
+      expect(src).toMatch(new RegExp(`${list},\\s*${page}\\s*\\{[^}]*transition: transform var\\(--spring-page-dur\\) var\\(--spring-page\\)`))
+      expect(src).toMatch(/transition: transform var\(--dur-3\) var\(--ease-out\)/)
+    }
+  })
+
+  it('keeps the shared nav surface off the phone list in both stacks', () => {
+    expect(user()).toMatch(/\.sm-modal\.mobile \.sm-nav :deep\(\.shared-hl\) \{ display: none; \}/)
+    expect(server()).toMatch(/\.sv-nav-inner :deep\(\.shared-hl\) \{ display: none; \}/)
+  })
+})

@@ -330,20 +330,25 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   .sv { overflow: hidden; }
   .sv-nav, .sv-main {
     position: absolute; inset: 0; width: 100%;
-    transition: transform var(--dur-3) var(--ease-out), opacity var(--dur-3) var(--ease-out);
+    /* Going back: 240ms on the house curve (owner-approved N-10). */
+    transition: transform var(--dur-3) var(--ease-out), box-shadow var(--dur-3) var(--ease-out);
   }
   /* A column, so the header sits above the list and sticks while it scrolls. */
   .sv-nav { z-index: 1; flex-direction: column; justify-content: flex-start; align-items: stretch; }
   .sv-nav-inner { width: 100%; padding: 8px 12px 40px; }
   .sv-main { z-index: 2; transform: translate3d(100%, 0, 0); background: var(--bg-raised); }
-  .sv.m-detail .sv-nav { transform: translate3d(-28%, 0, 0); opacity: .6; }
+  /* A push, the same as User Settings (owner-approved N-10): the page pushes
+     the list fully out on the page spring. */
+  .sv.m-detail .sv-nav { transform: translate3d(-100%, 0, 0); }
   .sv.m-detail .sv-main { transform: translate3d(0, 0, 0); box-shadow: var(--shadow-drawer); }
+  .sv.m-detail .sv-nav, .sv.m-detail .sv-main { transition: transform var(--spring-page-dur) var(--spring-page), box-shadow var(--spring-page-dur) var(--spring-page); }
   .sv-navitem { min-height: 48px; font-size: 15px; }
   .sv-navitem-chev { color: var(--icon); flex-shrink: 0; }
   /* Highlighting the "current" row is desktop grammar — both panes are on screen
      there. In a stack you are on the list or on the page, so a permanently lit
      row reads as a stuck selection (user settings drops it the same way). */
   .sv-navitem.active { background: none; box-shadow: none; color: var(--text-2); }
+  .sv-nav-inner :deep(.shared-hl) { display: none; }
   .sv-scroll { padding: 16px 16px 60px; max-width: none; overflow-x: clip; }
   .sv-scroll > * { max-width: none; }
 
@@ -375,6 +380,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   .sv-mhead-btn:active { background: var(--hover); color: var(--text-strong); }
 }
 @media (max-width: 768px) and (prefers-reduced-motion: reduce) {
-  .sv-nav, .sv-main { transition: opacity var(--dur-3) var(--ease-out); }
+  .sv-nav, .sv-main, .sv.m-detail .sv-nav, .sv.m-detail .sv-main { transition: none; }
 }
 </style>

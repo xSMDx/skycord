@@ -2094,7 +2094,8 @@ img    { display: block; object-fit: cover; }
 .sm-modal.mobile .sm-content {
   position: absolute; inset: 0;
   width: 100%; padding-left: 0; padding-right: 0;
-  transition: transform var(--dur-4) var(--ease-out), opacity var(--dur-4) var(--ease-out);
+  /* Going back: 240ms on the house curve (owner-approved N-10). */
+  transition: transform var(--dur-3) var(--ease-out), box-shadow var(--dur-3) var(--ease-out);
 }
 .sm-modal.mobile .sm-nav     { padding-top: 0; z-index: 1; }
 /* Explicit background is required, not decorative. Side by side these panes sat
@@ -2106,9 +2107,13 @@ img    { display: block; object-fit: cover; }
   background: var(--bg-raised);
 }
 
-/* Same parallax as the shell, so the two stacks feel like one system. */
-.sm-modal.mobile.m-detail .sm-nav     { transform: translate3d(-28%, 0, 0); opacity: .65; }
+/* A push (owner-approved N-10): the page pushes the list fully out on the
+   page spring, and going back reverses it in 240ms (the rule above). Server
+   Settings does the same. */
+.sm-modal.mobile.m-detail .sm-nav     { transform: translate3d(-100%, 0, 0); }
 .sm-modal.mobile.m-detail .sm-content { transform: translate3d(0, 0, 0); box-shadow: var(--shadow-drawer); }
+.sm-modal.mobile.m-detail .sm-nav,
+.sm-modal.mobile.m-detail .sm-content { transition: transform var(--spring-page-dur) var(--spring-page), box-shadow var(--spring-page-dur) var(--spring-page); }
 
 /* Nav rows become list rows: full-bleed, 48px tall, chevron pushed right. */
 /* flex-start + gap, NOT space-between: rows like "Log Out" have an icon next to
@@ -2175,7 +2180,9 @@ img    { display: block; object-fit: cover; }
 
 @media (prefers-reduced-motion: reduce) {
   .sm-modal.mobile .sm-nav,
-  .sm-modal.mobile .sm-content { transition: opacity var(--dur-3) var(--ease-out); }
+  .sm-modal.mobile .sm-content,
+  .sm-modal.mobile.m-detail .sm-nav,
+  .sm-modal.mobile.m-detail .sm-content { transition: none; }
 }
 
 .sm-content::-webkit-scrollbar, .sm-nav::-webkit-scrollbar { width: 4px; }
