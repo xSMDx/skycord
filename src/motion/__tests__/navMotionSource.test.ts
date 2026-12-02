@@ -177,3 +177,22 @@ describe('N-08 voice occupants as an avatar group', () => {
     expect(g).toMatch(/margin: 0 0 0 -8px/)
   })
 })
+
+describe('N-09 settings navigation and pages', () => {
+  const user = () => read('components/modals/SettingsModal.vue')
+  const server = () => read('components/modals/ServerSettingsModal.vue')
+
+  it('shares one selection surface in each settings nav, moved on click', () => {
+    expect(user()).toMatch(/useSharedHighlight\(navEl, '\.sm-nav-item', \{ hover: false \}\)/)
+    expect(server()).toMatch(/useSharedHighlight\(navEl, '\.sv-navitem', \{ hover: false \}\)/)
+  })
+
+  it('swaps pages with the old one fading out of the flow, not out-in', () => {
+    for (const src of [user(), server()]) {
+      expect(src).not.toMatch(/mode="out-in"/)
+      expect(src).toMatch(/import \{[^}]*\bpageOut\b[^}]*\bpageIn\b[^}]*\} from '@\/motion'|import \{[^}]*\bpageIn\b[^}]*\bpageOut\b[^}]*\} from '@\/motion'/)
+      expect(src).toMatch(/<Transition :css="false" @enter="onPageEnter" @leave="onPageLeave">/)
+    }
+    expect(server()).not.toMatch(/\.sv-page-(enter|leave)/)
+  })
+})

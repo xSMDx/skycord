@@ -8,7 +8,7 @@
  * (defaults: --hover and --edge-md), and items need `position: relative;
  * z-index: 1` to sit above it.
  */
-import { ref, onMounted, onBeforeUnmount, type Ref } from 'vue'
+import { shallowRef, watch, onScopeDispose, type Ref } from 'vue'
 import { createSpring, type SpringHandle } from './spring'
 import { PALETTE, type Spring } from './springs'
 import { motionMode } from './mode'
@@ -30,7 +30,7 @@ export function useSharedHighlight(
   opts: { spring?: Spring; exitDelay?: number; hover?: boolean } = {},
 ) {
   const { spring = PALETTE.highlight, exitDelay = 200, hover = true } = opts
-  const el = ref<HTMLElement | null>(null)
+  const el = shallowRef<HTMLElement | null>(null)
   let shown = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let sp: SpringHandle | null = null
@@ -64,9 +64,9 @@ export function useSharedHighlight(
   }
   const onLeave = (e: PointerEvent) => act(nextHighlightAction({ shown }, { type: 'leave', pointerType: e.pointerType }))
 
-  onMounted(() => {
-    const g = group.value
-    if (!g) return
+  // Attach whenever the group element appears, not only at mount: a modal
+  // renders its nav after an open flag flips, and may re-render it.
+  const attach = (g: HTMLElement) => {
     if (getComputedStyle(g).position === 'static') g.style.position = 'relative'
     const hl = document.createElement('div')
     hl.className = 'shared-hl'
@@ -78,6 +78,7 @@ export function useSharedHighlight(
     })
     g.prepend(hl)
     el.value = hl
+    shown = false
     sp = createSpring(spring, v => {
       const [x, y, w, h] = v as number[]
       hl.style.transform = `translate(${x}px, ${y}px)`
@@ -88,15 +89,23 @@ export function useSharedHighlight(
       g.addEventListener('pointerover', onOver)
       g.addEventListener('pointerleave', onLeave)
     }
-  })
-
-  onBeforeUnmount(() => {
+  }
+  const detach = (g: HTMLElement) => {
     clearTimeout(timer)
     sp?.stop()
-    group.value?.removeEventListener('pointerover', onOver)
-    group.value?.removeEventListener('pointerleave', onLeave)
+    sp = null
+    g.removeEventListener('pointerover', onOver)
+    g.removeEventListener('pointerleave', onLeave)
     el.value?.remove()
-  })
+    el.value = null
+    shown = false
+  }
+  watch(group, (g, _old, onCleanup) => {
+    if (!g) return
+    attach(g)
+    onCleanup(() => detach(g))
+  }, { immediate: true, flush: 'post' })
+  onScopeDispose(() => { if (group.value && el.value) detach(group.value) })
 
   return { to, leave, el }
 }

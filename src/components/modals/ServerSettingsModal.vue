@@ -13,11 +13,12 @@
  * which is what the phone audit found. Nothing here pretends to work, which was
  * the whole problem with the "1 device" row and the video button.
  */
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { X, Trash2, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import { useApi, type WireServer } from '@/composables/useApi'
 import { useAuth } from '@/composables/useAuth'
 import { useViewport } from '@/composables/useViewport'
+import { useSharedHighlight, pageOut, pageIn, travelDirection } from '@/motion'
 import ServerProfilePage from '../settings/server/ServerProfilePage.vue'
 import RolesPage from '../settings/server/RolesPage.vue'
 import '@/styles/settingsShared.css'
@@ -93,6 +94,30 @@ const selectPage = (id: string) => {
   if (isMobile.value) mobileDetail.value = true
 }
 
+/*
+ * The same navigation as User Settings (owner-approved N-09): one surface
+ * glides to the page you picked, and the page swaps through src/motion/pages.
+ * On a phone the page is pushed (N-10), so the swap does not run there; the
+ * list keeps showing which page is open, as it did.
+ */
+const navEl = ref<HTMLElement | null>(null)
+const navHl = useSharedHighlight(navEl, '.sv-navitem', { hover: false })
+watch([page, navEl], () => nextTick(() => {
+  const item = navEl.value?.querySelector('.sv-navitem.active')
+  if (item) navHl.to(item)
+}), { flush: 'post' })
+const navOrder = computed(() => [...visibleNav.value.flatMap(g => g.items.map(i => i.id)), 'delete'])
+let pageFrom = page.value
+watch(page, (_to, from) => { pageFrom = from }, { flush: 'pre' })
+const onPageLeave = (el: Element, done: () => void) => {
+  if (isMobile.value) { done(); return }
+  pageOut(el as HTMLElement).finished.then(done, done)
+}
+const onPageEnter = (el: Element, done: () => void) => {
+  if (isMobile.value) { done(); return }
+  pageIn(el as HTMLElement, travelDirection(navOrder.value, pageFrom, page.value)).finished.then(done, done)
+}
+
 onMounted(async () => {
   try { server.value = (await getServerDetail(props.serverId)).server }
   catch { emit('toast', 'Could not load this server'); emit('close') }
@@ -125,7 +150,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               <X :size="22" :stroke-width="1.5" />
             </button>
           </div>
-          <div class="sv-nav-inner">
+          <div ref="navEl" class="sv-nav-inner">
             <div class="sv-servername">{{ server?.name ?? '—' }}</div>
 
             <template v-for="(group, gi) in visibleNav" :key="gi">
@@ -173,7 +198,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <div class="sv-scroll">
             <!-- Only the page being viewed is mounted; a settings surface with
                  ten pages should not build ten of them to show one. -->
-            <Transition name="sv-page" mode="out-in">
+            <Transition :css="false" @enter="onPageEnter" @leave="onPageLeave">
               <ServerProfilePage
                 v-if="page === 'profile' && server"
                 key="profile"
@@ -225,6 +250,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   display: flex; justify-content: flex-end;
 }
 .sv-nav-inner { width: 218px; padding: 60px 12px 40px 0; display: flex; flex-direction: column; gap: 2px; }
+/* The selected page's fill is one surface (useSharedHighlight) that glides
+   between rows; rows keep only their colour and sit above it. */
+.sv-nav-inner { --hl-bg: var(--hover-strong); }
 
 .sv-servername {
   font-size: 12px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase;
@@ -236,6 +264,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   color: var(--text-3); padding: 16px 10px 6px;
 }
 .sv-navitem {
+  position: relative; z-index: 1;
   display: flex; align-items: center; gap: 8px;
   width: 100%; padding: 8px 10px; border-radius: var(--edge-md);
   font-size: 15px; font-weight: 500; color: var(--text-2); text-align: left;
@@ -245,13 +274,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .sv-navitem-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sv-navitem:hover { background: var(--hover); color: var(--text-strong); }
 .sv-navitem:active { transform: scale(.99); }
-/* Neutral fill plus a hairline ring, never an accent fill — DESIGN.md's
-   anti-patterns table forbids the latter by name. */
-.sv-navitem.active {
-  background: var(--active-bg);
-  box-shadow: inset 0 0 0 1px var(--active-ring);
-  color: var(--text-strong);
-}
+/* Never an accent fill (DESIGN.md's anti-patterns name it). The neutral fill
+   is the shared surface. */
+.sv-navitem.active { color: var(--text-strong); }
 .sv-navitem.danger { color: var(--danger-text); }
 .sv-navitem.danger:hover { background: rgba(var(--danger-rgb), .12); color: var(--danger-text); }
 .sv-navsep { height: 1px; background: var(--divider); margin: 12px 10px; }
@@ -261,7 +286,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 /* The right padding is a gutter for the close button, which is positioned
    over this area. Without it the X lands on top of whatever sits at the top
    right of a page — on Server Profile that is the preview card. */
-.sv-scroll { flex: 1; overflow: hidden auto; padding: 60px 104px 80px 40px; }
+.sv-scroll { flex: 1; overflow: hidden auto; padding: 60px 104px 80px 40px; position: relative; }
 /* Wide enough for a form column with a sidebar beside it. 740 was a reading
    measure, which is the right number for a page of prose and the wrong one
    here: it squeezed the form to 400px and left 350px of the window empty.
@@ -269,16 +294,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .sv-scroll > * { max-width: 940px; }
 
 /*
- * Page switch. Clicked tens of times in a sitting, so it is deliberately
- * almost nothing: 120ms, opacity and a 4px rise, no horizontal slide. Enough
- * that the pane does not hard-cut, short enough that it never stands between
- * you and the thing you clicked. `mode="out-in"` because two settings pages
- * crossfading through each other is legible as neither.
+ * Page switch: src/motion/pages (owner-approved N-09). The old page leaves the
+ * flow and fades into a soft blur while the new one slides in from the
+ * direction you moved, so .sv-scroll is the offset parent (position above).
  */
-.sv-page-enter-active { transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
-.sv-page-leave-active { transition: opacity var(--dur-exit) var(--ease-in); }
-.sv-page-enter-from { opacity: 0; transform: translateY(4px); }
-.sv-page-leave-to { opacity: 0; }
 
 /* ── Close ── */
 .sv-close {

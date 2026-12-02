@@ -27,6 +27,7 @@ import VoiceVideoSettings from '@/components/voice/VoiceVideoSettings.vue'
 // Shared with Server Settings — one vocabulary for both, so they cannot drift.
 import '@/styles/settingsShared.css'
 import { applyClickOrigin, lastClickOrigin } from '@/composables/useClickOrigin'
+import { useSharedHighlight, pageOut, pageIn, travelDirection } from '@/motion'
 import {
   savedThemes, saveCurrentTheme, applySavedTheme, renameSavedTheme, deleteSavedTheme,
   MAX_NAME, type SavedTheme,
@@ -539,6 +540,36 @@ const contentEl = ref<HTMLElement | null>(null)
 const { isMobile } = useViewport()
 const mobileDetail = ref(false)
 
+/*
+ * Settings navigation (owner-approved N-09): one surface sits behind the page
+ * you are on and glides to the next on the highlight spring when you click;
+ * the page swaps through src/motion/pages (old page fades out of the flow,
+ * new one slides in from the direction you moved). On a phone the list is a
+ * screen of its own with no selected row, and the page is pushed (N-10), so
+ * neither runs there.
+ */
+const navEl = ref<HTMLElement | null>(null)
+const navHl = useSharedHighlight(navEl, '.sm-nav-item', { hover: false })
+const lightActivePage = () => {
+  if (isMobile.value) return
+  const item = navEl.value?.querySelector('.sm-nav-item.active')
+  if (item) navHl.to(item)
+}
+watch([page, navEl, isMobile], () => nextTick(lightActivePage), { flush: 'post' })
+const navOrder = computed(() => navSections.value.flatMap(s => s.items.map(i => i.id)))
+let pageFrom = page.value
+watch(page, (_to, from) => { pageFrom = from }, { flush: 'pre' })
+const onPageLeave = (el: Element, done: () => void) => {
+  if (isMobile.value) { done(); return }
+  // The tail is measured from scrollHeight, which counts the leaving page
+  // until it is gone.
+  pageOut(el as HTMLElement).finished.then(() => { done(); nextTick(measureTail) }, done)
+}
+const onPageEnter = (el: Element, done: () => void) => {
+  if (isMobile.value) { done(); return }
+  pageIn(el as HTMLElement, travelDirection(navOrder.value, pageFrom, page.value)).finished.then(done, done)
+}
+
 // Opened via a deep link (Voice Settings, "open settings at X") — that names a
 // page, so on a phone it should land ON that page rather than on the list the
 // user then has to navigate again.
@@ -714,7 +745,7 @@ const handleSelfRevoked = () => handleLogout()
       <div class="sm-modal" :class="{ mobile: isMobile, 'm-detail': mobileDetail }">
 
         <!-- Nav sidebar -->
-        <div class="sm-nav">
+        <div ref="navEl" class="sm-nav">
           <!-- On a phone the nav IS a screen, so it needs its own title and a
                way out — the content pane's close button is off-screen here. -->
           <div v-if="isMobile" class="sm-mhead">
@@ -783,6 +814,10 @@ const handleSelfRevoked = () => handleLogout()
             <span class="sm-close-esc">ESC</span>
           </button>
 
+          <!-- One keyed wrapper per page, so the page switch can animate the
+               old page out while the new one comes in (owner-approved N-09). -->
+          <Transition :css="false" @enter="onPageEnter" @leave="onPageLeave">
+          <div :key="page" class="sm-page">
           <!-- ── Account page ── -->
           <template v-if="page === 'account'">
             <!-- The profile header card used to sit here; it moved to its own
@@ -1393,6 +1428,8 @@ const handleSelfRevoked = () => handleLogout()
           <template v-else-if="page === 'legal'">
             <LegalPage />
           </template>
+          </div>
+          </Transition>
 
           <!-- See measureTail(): lets the last section reach the top of the
                pane so the sub-nav can actually select it. 0 on pages without
@@ -1696,21 +1733,22 @@ img    { display: block; object-fit: cover; }
   font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px;
   color: var(--text-3); padding: 6px 12px;
 }
+/* The selected page's fill is one surface (useSharedHighlight) that glides
+   between rows; the row keeps only its text colour. Fill, no outline
+   (owner-approved N-05, N-09). Rows sit above the surface. */
+.sm-nav { --hl-bg: var(--hover-strong); --hl-radius: var(--edge-lg); }
+.sm-modal.mobile .sm-nav :deep(.shared-hl) { display: none; }
 .sm-nav-item {
+  position: relative; z-index: 1;
   display: flex; align-items: center; gap: 10px;
   width: 100%; text-align: left; padding: 10px 12px; border-radius: var(--edge-lg);
   font-size: 16px; color: var(--text-2); transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .sm-nav-item:hover { background: var(--hover); color: var(--text-strong); }
-/* DESIGN.md's anti-patterns table forbids filling a selected row with the
-   accent — "competes with hover, mentions and primary buttons; the row becomes
-   one more coloured thing in a column of coloured things". --active-bg and
-   --active-ring exist for exactly this and this nav was ignoring them. */
-.sm-nav-item.active {
-  background: var(--active-bg);
-  box-shadow: inset 0 0 0 1px var(--active-ring);
-  color: var(--text-strong);
-}
+/* Never an accent fill (DESIGN.md's anti-patterns: "the row becomes one more
+   coloured thing in a column of coloured things"). The neutral fill is the
+   shared surface above. */
+.sm-nav-item.active { color: var(--text-strong); }
 .sm-nav-item.danger { color: var(--danger-text); margin-top: 4px; }
 .sm-nav-item.danger:hover { background: rgba(var(--danger-rgb), .12); }
 .sm-nav-divider { height: 1px; background: var(--divider); margin: 8px 10px; }
