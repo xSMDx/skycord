@@ -84,12 +84,14 @@ export function growFrom(
 
 /**
  * Height and width glides: layout animation, allowed only in the places the
- * owner approved (glideAllowList.test.ts). An opening glide hands the size
- * back to the layout when it finishes, so content can still grow afterwards.
+ * owner approved (glideAllowList.test.ts). Every glide hands the size back to
+ * CSS when it finishes, so the class it animated towards holds the end state
+ * and content can still grow afterwards. (Keeping a closing glide filled
+ * pinned a fold that opened 0 → 0 shut, hiding what appeared in it later.)
  */
 function glide(prop: 'height' | 'width', el: HTMLElement, from: number, to: number, opts: { duration: number; easing: string }): Animation {
   const a = tweenAnimate(el, [{ [prop]: `${from}px` }, { [prop]: `${to}px` }], { duration: opts.duration, easing: opts.easing, fill: 'forwards' })
-  if (to > from) a.finished.then(() => a.cancel(), () => {})
+  a.finished.then(() => a.cancel(), () => {})
   return a
 }
 export const glideHeight = (el: HTMLElement, from: number, to: number, opts: { duration: number; easing: string }) => glide('height', el, from, to, opts)

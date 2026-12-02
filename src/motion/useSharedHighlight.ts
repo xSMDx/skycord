@@ -24,6 +24,21 @@ export const nextHighlightAction = (
   return state.shown ? 'spring' : 'jump-fade-in'
 }
 
+type Box = { left: number; top: number; width: number; height: number }
+/**
+ * An item's place inside its group, in the group's own pixels. A scale on the
+ * group or an ancestor (a modal zooming in) is undone, so a surface measured
+ * mid-zoom still fits once the zoom ends.
+ */
+export const relativeRect = (
+  g: { rect: Box; offsetWidth: number; offsetHeight: number; scrollLeft: number; scrollTop: number },
+  r: Box,
+): number[] => {
+  const sx = g.offsetWidth ? g.rect.width / g.offsetWidth : 1
+  const sy = g.offsetHeight ? g.rect.height / g.offsetHeight : 1
+  return [(r.left - g.rect.left) / sx + g.scrollLeft, (r.top - g.rect.top) / sy + g.scrollTop, r.width / sx, r.height / sy]
+}
+
 export function useSharedHighlight(
   group: Ref<HTMLElement | null>,
   itemSelector: string,
@@ -36,9 +51,8 @@ export function useSharedHighlight(
   let sp: SpringHandle | null = null
 
   const rectOf = (item: Element): number[] => {
-    const g = group.value!.getBoundingClientRect()
-    const r = item.getBoundingClientRect()
-    return [r.left - g.left + group.value!.scrollLeft, r.top - g.top + group.value!.scrollTop, r.width, r.height]
+    const g = group.value!
+    return relativeRect({ rect: g.getBoundingClientRect(), offsetWidth: g.offsetWidth, offsetHeight: g.offsetHeight, scrollLeft: g.scrollLeft, scrollTop: g.scrollTop }, item.getBoundingClientRect())
   }
   const fade = (on: boolean) => el.value?.animate([{ opacity: on ? 0 : 1 }, { opacity: on ? 1 : 0 }],
     { duration: motionMode().snap ? 1 : 200 * motionMode().timeScale, easing: 'ease', fill: 'forwards' })

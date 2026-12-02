@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { ref, effectScope, nextTick } from 'vue'
-import { nextHighlightAction, useSharedHighlight } from '../useSharedHighlight'
+import { nextHighlightAction, useSharedHighlight, relativeRect } from '../useSharedHighlight'
 
 // The shared highlight is one surface that glides to whichever item the
 // pointer is over (owner-approved on M-02, O-04, N-09, K-04). Its decisions
@@ -63,5 +63,20 @@ describe('useSharedHighlight attaching', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe('relativeRect', () => {
+  // Found in the Wave 1 browser pass: Settings measured its selected row while
+  // the modal was still scaling in, so the surface landed 2px off and 9px
+  // narrow. Positions are taken in the group's own (unscaled) pixels.
+  it('undoes a scale on the group, so a surface measured mid-zoom fits', () => {
+    const group = { rect: { left: 10, top: 20, width: 190, height: 380 }, offsetWidth: 200, offsetHeight: 400, scrollLeft: 0, scrollTop: 0 }
+    const item = { left: 29, top: 39, width: 95, height: 38 }
+    expect(relativeRect(group, item)).toEqual([20, 20, 100, 40])
+  })
+  it('adds the group scroll offset', () => {
+    const group = { rect: { left: 0, top: 0, width: 200, height: 400 }, offsetWidth: 200, offsetHeight: 400, scrollLeft: 0, scrollTop: 120 }
+    expect(relativeRect(group, { left: 8, top: 30, width: 184, height: 36 })).toEqual([8, 150, 184, 36])
   })
 })

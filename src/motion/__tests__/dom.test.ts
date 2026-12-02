@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { springAnimate, tweenAnimate, staggerIn, growFrom } from '../dom'
+import { springAnimate, tweenAnimate, staggerIn, growFrom, glideHeight } from '../dom'
 import { setMotionSource } from '../mode'
 import { setBlurSource } from '../blur'
 import { PALETTE, springCurve } from '../springs'
@@ -73,5 +73,20 @@ describe('growFrom', () => {
     growFrom(el, { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 } as DOMRect)
     expect(calls[0].kf.map(k => k.opacity)).toEqual([0, 1])
     expect(calls[0].o.duration).toBe(150)
+  })
+})
+
+describe('glides', () => {
+  // Found in the Wave 1 browser pass: a fold whose contents are empty (a voice
+  // channel's invite row while you are not in it) opened 0 → 0, kept a
+  // forward-filled height of 0, and later hid the invite button.
+  it('hand the size back to CSS when they finish, in both directions', async () => {
+    for (const [from, to] of [[0, 0], [40, 0], [0, 40]]) {
+      let cancelled = 0
+      const el = { style: {}, animate: () => ({ finished: Promise.resolve(), cancel() { cancelled++ } }) }
+      glideHeight(el as unknown as HTMLElement, from, to, { duration: 350, easing: 'ease' })
+      await new Promise(r => setTimeout(r, 0))
+      expect(cancelled, `${from} → ${to}`).toBe(1)
+    }
   })
 })
