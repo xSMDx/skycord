@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { staggerDelays, flipDeltas, digitTargets } from '../lists'
+import { staggerDelays, flipDeltas, digitTargets, closeUpSpring } from '../lists'
+import { PALETTE } from '../springs'
 
 describe('staggerDelays', () => {
   it('spaces rows 33ms apart', () => {
@@ -39,5 +40,18 @@ describe('digitTargets', () => {
   it('never yields NaN for junk input', () => {
     expect(digitTargets(Number.NaN)).toEqual([0])
     expect(digitTargets(Infinity)).toEqual([0])
+  })
+})
+
+describe('closeUpSpring', () => {
+  // M-08: the rows below a deleted message close the gap with a visible bob;
+  // a run of deletions (a moderator cleaning up) settles flat instead (my pick,
+  // from the card's own caveat).
+  it('bobs on the close-up spring for a single deletion', () => {
+    expect(closeUpSpring(null, 1000)).toBe(PALETTE.closeUp)
+    expect(closeUpSpring(500, 1000)).toBe(PALETTE.closeUp)
+  })
+  it('goes flat when another deletion came within 300ms', () => {
+    expect(closeUpSpring(800, 1000)).toBe(PALETTE.highlight)
   })
 })

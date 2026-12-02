@@ -1,3 +1,5 @@
+import { PALETTE, type Spring } from './springs'
+
 /** Pure helpers for list motion: staggered unfolding, FLIP playback, rolling digits. */
 
 export type Rect = { left: number; top: number; width: number; height: number }
@@ -14,6 +16,15 @@ export const staggerDelays = (n: number, gap = 33): number[] => {
 /** How far each item moved between two layouts, to play the move back (FLIP). */
 export const flipDeltas = (before: Rect[], after: Rect[]): { dx: number; dy: number }[] =>
   before.map((b, i) => ({ dx: b.left - after[i].left, dy: b.top - after[i].top }))
+
+/**
+ * The spring the rows below a deleted message close the gap on (owner-approved
+ * M-08): the close-up spring's visible bob for one deletion, the flat highlight
+ * spring when another came within 300ms, so a run of deletions does not keep
+ * the list bobbing (my pick, from the card's own caveat).
+ */
+export const closeUpSpring = (lastDeleteAt: number | null, now: number): Spring =>
+  lastDeleteAt !== null && now - lastDeleteAt < 300 ? PALETTE.highlight : PALETTE.closeUp
 
 /** The digits a rolling number shows, most significant first; junk reads as 0. */
 export const digitTargets = (value: number): number[] => {

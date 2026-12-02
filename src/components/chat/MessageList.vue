@@ -2,7 +2,7 @@
 import Skeleton from '@/components/ui/Skeleton.vue'
 import { ref, watch, nextTick, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ChevronDown, CornerUpLeft, Pencil, Ellipsis } from 'lucide-vue-next'
-import { useSharedHighlight, shouldType } from '@/motion'
+import { useSharedHighlight, shouldType, flipDeltas, closeUpSpring, springAnimate, tweenAnimate } from '@/motion'
 import MessageItem    from './MessageItem.vue'
 import TypingIndicator from './TypingIndicator.vue'
 import type { Message } from '@/types'
@@ -249,6 +249,62 @@ watch(hl.current, (row, _old, onCleanup) => {
   ro?.observe(row)
   onCleanup(() => { mo.disconnect(); ro?.disconnect() })
 })
+/*
+ * Deleting a message (owner-approved M-08): the row squeezes out (scale .92 +
+ * blur + fade, 160ms) out of the flow, and the rows below close the gap on the
+ * close-up spring, or flat during a run of deletions (closeUpSpring).
+ *
+ * Rows are keyed <template v-for> fragments, which Vue removes on the spot
+ * without a TransitionGroup leave. So the row leaves as a snapshot: before the
+ * update, it is cloned and the rows below it are measured; after it, the clone
+ * is laid back where the row stood and squeezed out, and the rows below spring
+ * up from where they were. A channel switch or a page swap removes many rows
+ * at once: those just go.
+ */
+let lastDeleteAt: number | null = null
+const closing = new WeakMap<HTMLElement, Animation>()
+let switching = false
+watch(() => props.channelName, () => { switching = true; nextTick(() => { switching = false }) }, { flush: 'pre' })
+watch(() => props.messages.map(m => m.id), (now, prev) => {
+  const list = el.value
+  if (!list || switching || !prev) return
+  const kept = new Set(now)
+  const gone = prev.filter(id => !kept.has(id))
+  if (!gone.length || gone.length > 3) return
+  const view = list.getBoundingClientRect()
+  const leaving = gone
+    .map(id => list.querySelector<HTMLElement>(`.msg[data-msg-id="${id}"]`))
+    .filter((r): r is HTMLElement => !!r)
+    .map(row => ({ ghost: row.cloneNode(true) as HTMLElement, top: row.offsetTop }))
+  // The rows on screen that may move: everything still there after the update.
+  const rows = [...list.querySelectorAll<HTMLElement>('.msg')]
+    .filter(r => !gone.includes(Number(r.dataset.msgId)) && r.getBoundingClientRect().top < view.bottom + 200)
+  const before = rows.map(r => r.getBoundingClientRect())
+  const spring = closeUpSpring(lastDeleteAt, performance.now())
+  lastDeleteAt = performance.now()
+  nextTick(() => {
+    for (const { ghost, top } of leaving) {
+      ghost.classList.add('msg-ghost')
+      ghost.removeAttribute('data-msg-id')
+      ghost.removeAttribute('tabindex')
+      ghost.setAttribute('aria-hidden', 'true')
+      Object.assign(ghost.style, { position: 'absolute', top: `${top}px`, left: '0', right: '0', margin: '0', pointerEvents: 'none' })
+      list.appendChild(ghost)
+      tweenAnimate(ghost, [
+        { transform: 'none', opacity: 1, filter: 'blur(0px)' },
+        { transform: 'scale(.92)', opacity: 0, filter: 'blur(4px)' },
+      ], { duration: 160, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' }).finished.then(() => ghost.remove(), () => ghost.remove())
+    }
+    // `before` is where each row was SEEN, a close-up still running from a
+    // deletion just before included. Cancel that and measure the layout, so the
+    // new spring starts from what is on screen instead of jumping.
+    rows.forEach(r => closing.get(r)?.cancel())
+    flipDeltas(before, rows.map(r => r.getBoundingClientRect())).forEach(({ dy }, i) => {
+      if (dy && rows[i].isConnected) closing.set(rows[i], springAnimate(rows[i], [{ transform: `translateY(${dy}px)` }, { transform: 'none' }], spring, { fill: 'none' }))
+    })
+  })
+}, { flush: 'pre' })
+
 const startEditExternal = (msg: Message) => startEdit(msg)
 
 /**
@@ -391,7 +447,7 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
 /* min-height:0 — without it the flex child refuses to shrink and the scroller
    never actually scrolls. */
 .ml-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
-.ml{flex:1;overflow: hidden auto;padding: 8px 0 0;display:flex;flex-direction:column}
+.ml{flex:1;overflow: hidden auto;padding: 8px 0 0;display:flex;flex-direction:column;position:relative}
 /* The hover surface (useSharedHighlight): the old per-row tint, full width. */
 .ml{--hl-bg: var(--hover); --hl-radius: 0}
 /* Same look as the per-row bar in MessageItem; it rides the surface. */

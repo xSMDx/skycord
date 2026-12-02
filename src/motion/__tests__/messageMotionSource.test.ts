@@ -123,3 +123,21 @@ describe('M-04 to M-07 (pass-1 approvals)', () => {
     expect(t).not.toMatch(/scale\(1\.25\)/)
   })
 })
+
+describe('M-08 deleting a message', () => {
+  it('squeezes the row out and closes the gap on a spring, keeping history loads still', () => {
+    const l = list()
+    // Rows are keyed <template v-for> fragments, which Vue removes without
+    // running a TransitionGroup leave (seen in the browser), so the row leaves
+    // as a snapshot taken before the update.
+    expect(l).not.toMatch(/@leave="onRowLeave"/)
+    expect(l).toMatch(/watch\(\(\) => props\.messages\.map\(m => m\.id\)/)
+    expect(l).toMatch(/cloneNode\(true\)/)
+    expect(l).toMatch(/msg-ghost/)
+    expect(l).toMatch(/transform: 'scale\(\.92\)', opacity: 0, filter: 'blur\(4px\)'/)
+    expect(l).toMatch(/duration: 160, easing: 'cubic-bezier\(\.4, 0, 1, 1\)'/)
+    expect(l).toMatch(/flipDeltas\(/)
+    expect(l).toMatch(/closeUpSpring\(/)
+    expect(l).toMatch(/'msg-no-anim'/)
+  })
+})
