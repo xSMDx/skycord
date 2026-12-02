@@ -6430,12 +6430,18 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    `inset 0 0 0 100vmax` across the whole rectangle — white into the four
    corners around the circle, with no border-radius to clip it. That read as a
    white block appearing behind the server on every click, which is what it
-   was mistaken for. style.css opts the rail out; this is what replaces it. */
-.ri:active .ri-icon{transform:scale(.94)}
-.ri-icon{width:44px;height:44px;border-radius: 50%;overflow:hidden;background:var(--bg-panel);transition: border-radius var(--dur-3) var(--ease-out), transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);display:flex;align-items:center;justify-content:center}
+   was mistaken for. style.css opts the rail out; this is what replaces it.
+
+   Hover changes the corners only (N-02: growing every icon the cursor swept
+   past made the rail bob). The press rule sits AFTER the hover rule: at equal
+   specificity the later one wins, and the press used to come first, so with a
+   mouse the hover's scale(1.05) won and pressing showed nothing (N-03). It
+   lands at once (`transform 0s`) and the release springs back. */
+.ri-icon{width:44px;height:44px;border-radius: 50%;overflow:hidden;background:var(--bg-panel);transition: border-radius var(--dur-2) var(--ease-out), transform var(--spring-rail-press-dur) var(--spring-rail-press), box-shadow var(--dur-3) var(--ease-out);display:flex;align-items:center;justify-content:center}
 .ri-icon img{width:100%;height:100%}
-.ri:hover .ri-icon{border-radius: var(--edge-xl);transform:scale(1.05)}
+.ri:hover .ri-icon{border-radius: var(--edge-xl)}
 .ri.active .ri-icon{border-radius: var(--edge-xl);box-shadow:0 4px 16px rgba(var(--accent-rgb),.4)}
+.ri:active .ri-icon{transform:scale(.94);transition: border-radius var(--dur-2) var(--ease-out), transform 0s, box-shadow var(--dur-3) var(--ease-out)}
 /* Home logo colour is driven by the SkycordIcon `color` prop (accent in the
    friend zone, currentColor=--text-1 in a channel), so the icon colour is NOT
    set here — only the surrounding circle's surface changes. */
