@@ -839,6 +839,9 @@ html.names-plain { --name-hover: var(--text-strong); }
   /* Things that stay to be noticed (the jump-to-message flash). */
   --dur-linger: 1200ms;
 
+  /* One blink of the typing cursor (owner-approved M-01). */
+  --dur-blink: 1000ms;
+
   /* The member list drawer (owner-approved N-07): it slides in with a 1%
      overshoot and leaves decisively, in less than half the time. */
   --dur-drawer: 400ms;

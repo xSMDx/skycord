@@ -11,12 +11,13 @@ import { isGifOnly, klipyGifLinks, previewText } from '@/utils/attachments'
 import { renderMessage, stripMarkers } from '@/utils/richText'
 import { appearance, THEME_CODE_RE } from '@/composables/useAppearance'
 import RollingNumber from '@/components/ui/RollingNumber.vue'
+import { vTypeOut } from '@/directives/vTypeOut'
 import { springAnimate } from '@/motion/dom'
 import { PALETTE } from '@/motion/springs'
 
 const compact = computed(() => appearance.msgLayout === 'compact')
 
-const props = defineProps<{ msg: Message; idx: number; consecutive: boolean; isOwn: boolean; isEditing: boolean; editText: string; myId: string }>()
+const props = defineProps<{ msg: Message; idx: number; consecutive: boolean; isOwn: boolean; isEditing: boolean; editText: string; myId: string; typeIn?: boolean }>()
 const emit  = defineEmits<{
   react:         [msgId: number, emoji: string]
   openEmoji:     [msgId: number]
@@ -223,7 +224,7 @@ const onReplyPillLeave = () => {
       <template v-if="!isEditing">
         <span v-if="compact" class="msg-author msg-author-inline" @click.stop="emit('clickAuthor', msg.authorId)">{{ msg.author }}</span>
         <GifImage v-if="isGifOnly(msg.content)" :src="msg.content.trim()" class="msg-gif" />
-        <p v-else-if="displayContent" class="msg-text" :class="{ jumbo: isJumboEmoji(displayContent) }" v-html="renderMessage(displayContent)" />
+        <p v-else-if="displayContent" class="msg-text" v-type-out="typeIn" :class="{ jumbo: isJumboEmoji(displayContent) }" v-html="renderMessage(displayContent)" />
         <span v-if="compact && msg.edited" class="msg-edited">(edited)</span>
         <div v-if="gifLinks.length" class="msg-gifs">
           <GifImage v-for="u in gifLinks" :key="u" :src="u" />

@@ -2,7 +2,7 @@
 import Skeleton from '@/components/ui/Skeleton.vue'
 import { ref, watch, nextTick, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ChevronDown, CornerUpLeft, Pencil, Ellipsis } from 'lucide-vue-next'
-import { useSharedHighlight } from '@/motion'
+import { useSharedHighlight, shouldType } from '@/motion'
 import MessageItem    from './MessageItem.vue'
 import TypingIndicator from './TypingIndicator.vue'
 import type { Message } from '@/types'
@@ -59,6 +59,14 @@ watch(() => props.loadingMsgs, (loading, wasLoading) => {
 if (!props.loadingMsgs) settledIds.value = new Set(props.messages.map(m => m.id))
 
 const isNewMessage = (id: number) => !settledIds.value.has(id)
+
+// Messages from others that arrive while you are looking type themselves out
+// (owner-approved M-01; the rules are in src/motion/typing.ts). Read when a
+// row mounts; a hidden tab does not type.
+const pageVisible = ref(typeof document === 'undefined' || !document.hidden)
+const onVisibility = () => { pageVisible.value = !document.hidden }
+onMounted(() => document.addEventListener('visibilitychange', onVisibility))
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisibility))
 
 // Interleave per-day date dividers with messages. A divider is emitted whenever
 // the calendar day changes (and before the first message).
@@ -327,6 +335,7 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
           :isEditing="editingId===row.msg.id"
           :editText="editingText"
           :myId="myId"
+          :typeIn="shouldType(row.msg, { settledIds, myId, channelVisible: pageVisible })"
           :class="{ 'msg-no-anim': !isNewMessage(row.msg.id) }"
           @react="(msgId,emoji) => emit('react',msgId,emoji)"
           @openEmoji="(msgId) => emit('openEmoji',msgId)"
@@ -463,8 +472,10 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
    Charming once, noise by the hundredth, and it is the one animation nobody in
    a busy channel can look away from. And the fade ran at --dur-3 (240ms), the
    band for popovers and panels; a message is neither. */
-.msg-pop-enter-active { transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
-.msg-pop-enter-from   { opacity: 0; transform: translateY(8px) scale(.97); }
+/* A new row rises 10px into place (owner-approved M-01, the pass-1 rise); a
+   message from someone else then types itself out (v-type-out). */
+.msg-pop-enter-active { transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out); }
+.msg-pop-enter-from { opacity: 0; transform: translateY(10px); }
 .msg-no-anim.msg-pop-enter-active { transition:none; }
 .msg-no-anim.msg-pop-enter-from   { opacity: 1; transform: none; }
 </style>

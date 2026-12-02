@@ -64,3 +64,28 @@ describe('M-03 reactions', () => {
     expect(i).toMatch(/PALETTE\.house/)
   })
 })
+
+describe('M-01 incoming messages type out', () => {
+  it('types a message from someone else as it arrives, through one directive', () => {
+    const i = item()
+    expect(i).toMatch(/import \{ vTypeOut \} from '@\/directives\/vTypeOut'/)
+    expect(i).toMatch(/class="msg-text"[^>]*v-type-out="typeIn"/)
+    const l = list()
+    expect(l).toMatch(/import \{[^}]*\bshouldType\b[^}]*\} from '@\/motion'/)
+    expect(l).toMatch(/:typeIn="shouldType\(row\.msg, \{ settledIds, myId, channelVisible: pageVisible \}\)"/)
+  })
+
+  it('draws a 1px cursor that blinks once the line is done, and keeps the text for screen readers', () => {
+    const css = read('style.css')
+    expect(css).toMatch(/\.type-cursor\{[^}]*width:1px[^}]*background:currentColor/)
+    expect(css).toMatch(/\.type-cursor\.done\{animation: type-blink var\(--dur-blink\)/)
+    expect(css).toMatch(/\.sr-only\{/)
+    const d = read('directives/vTypeOut.ts')
+    expect(d).toMatch(/aria-hidden/)
+    expect(d).toMatch(/sr-only/)
+  })
+
+  it('lets the new row rise 10px, as approved', () => {
+    expect(list()).toMatch(/\.msg-pop-enter-from\s*\{ opacity: 0; transform: translateY\(10px\); \}/)
+  })
+})
