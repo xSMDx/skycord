@@ -141,3 +141,15 @@ describe('M-08 deleting a message', () => {
     expect(l).toMatch(/'msg-no-anim'/)
   })
 })
+
+describe('M-10 image grows from its thumbnail', () => {
+  it('grows the viewer out of the thumbnail and shrinks back into it, hiding the thumbnail meanwhile', () => {
+    const v = read('components/chat/MediaViewer.vue')
+    expect(v).toMatch(/originOf\?: \(i: number\) => HTMLElement \| null/)
+    expect(v).toMatch(/import \{[^}]*\bgrowFrom\b[^}]*\} from '@\/motion'/)
+    expect(v).toMatch(/growFrom\(m, t, \{ spring: PALETTE\.viewer, fromRadius: '8px', toRadius: '6px' \}\)/)
+    expect(v).toMatch(/growFrom\(m, t, \{ reverse: true, spring: PALETTE\.grow, fromRadius: '8px', toRadius: '6px' \}\)/)
+    expect(v).toMatch(/visibility = on \? 'hidden' : ''/)
+    expect(read('components/chat/AttachmentList.vue')).toMatch(/<MediaViewer[^>]*:origin-of="thumbAt"/)
+  })
+})
