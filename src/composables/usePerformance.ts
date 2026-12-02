@@ -12,6 +12,7 @@
 import { reactive, computed, watch } from 'vue'
 import { appearance } from './useAppearance'
 import { appBridge } from './desktopBridge'
+import { setMotionSource } from '@/motion/mode'
 
 export type PerfLevel = 'max' | 'light'
 
@@ -153,6 +154,10 @@ export const restartNeeded = (applied: Pick<PerfSwitches, RestartKey> | null): b
  */
 export const effectiveMotion = computed<'full' | 'reduced' | 'off'>(() =>
   appearance.reduceMotion ? 'off' : perf.motion)
+
+// JS springs (src/motion) read the same setting every frame. They cannot import
+// this module themselves (it touches browser globals at load), so it registers.
+setMotionSource(() => effectiveMotion.value)
 
 watch(effectiveMotion, (m) => {
   const root = document.documentElement

@@ -133,3 +133,17 @@ describe('restartNeeded', () => {
     expect(restartNeeded(null)).toBe(false)
   })
 })
+
+describe('JS motion follows the Motion setting', () => {
+  // The motion layer (src/motion) cannot import this module in node tests, so
+  // this module registers itself as the source of the setting instead.
+  it('drives motionMode from the effective setting', async () => {
+    const perfMod = await import('../usePerformance')
+    const { motionMode } = await import('@/motion/mode')
+    perfMod.setPerfLevel('max')
+    expect(motionMode()).toEqual({ timeScale: 1, snap: false })
+    perfMod.setPerfLevel('light')
+    expect(motionMode().snap).toBe(true)
+    perfMod.setPerfLevel('max')
+  })
+})
