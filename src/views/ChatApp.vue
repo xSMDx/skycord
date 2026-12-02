@@ -124,6 +124,7 @@ import { stripMarkers } from '@/utils/richText'
 import type { DM, Server, Channel, Category, Message, ReplyGraph, Group, AvatarCrop } from '@/types'
 import EditCategoryModal from '@/components/modals/EditCategoryModal.vue'
 import StatusDot from '@/components/ui/StatusDot.vue'
+import UnreadBadge from '@/components/ui/UnreadBadge.vue'
 import { useDesktopTitleBar } from '@/composables/desktopTitleBar'
 
 // A /join/<code> link opened while logged out is captured by App.vue before
@@ -5288,7 +5289,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           <div class="ri-pip" />
           <div class="ri-icon"><img :src="srv.img" :alt="srv.name" @error="fallBackToInitials($event, srv.name)" /></div>
           <!--
-            Lower-LEFT, deliberately: `.ri-badge` (unread) already owns the
+            Lower-LEFT, deliberately: the unread badge (.ri-badge-pos) already owns the
             lower-right of every rail icon, and the two must never stack. They
             are told apart by three things at once so a glance is enough —
             side, colour (voice green vs unread red) and content (a glyph vs a
@@ -5300,7 +5301,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :class="{ mine: myVoiceServerId === srv.id }" aria-hidden="true">
             <Volume2 :size="11" :stroke-width="2.75"/>
           </span>
-          <span v-if="serverUnread(srv.id, channelMuted)" class="ri-badge">{{ serverUnread(srv.id, channelMuted) }}</span>
+          <UnreadBadge class="ri-badge-pos" :count="serverUnread(srv.id, channelMuted)" ring="var(--bg-floor)" />
         </div>
         <div class="ri-divider" />
         <button class="ri add"     v-tip:right="'Add server'" @click.stop="showCreateServer = true">  <div class="ri-pip"/><div class="ri-icon add-icon"><Plus :size="20" :stroke-width="1.5"/></div></button>
@@ -5369,7 +5370,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <span v-if="isPinned(c.dm.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
               <span v-if="isConvMuted(c.dm.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
               <span v-if="convHasCall('dm', c.dm.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <span v-if="c.dm.unread" class="dm-unread" :class="{ muted: isConvMuted(c.dm.id) }">{{ c.dm.unread }}</span>
+              <UnreadBadge :count="c.dm.unread" :muted="isConvMuted(c.dm.id)" />
               <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
                 <X :size="14" :stroke-width="1.5" />
               </button>
@@ -5392,7 +5393,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <span v-if="isPinned(c.group.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
               <span v-if="isConvMuted(c.group.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
               <span v-if="convHasCall('group', c.group.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <span v-if="c.group.unread" class="dm-unread" :class="{ muted: isConvMuted(c.group.id) }">{{ c.group.unread }}</span>
+              <UnreadBadge :count="c.group.unread" :muted="isConvMuted(c.group.id)" />
               <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
                 <X :size="14" :stroke-width="1.5" />
               </button>
@@ -5584,9 +5585,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               </button>
               <!-- Outside the button: a count is a description of the row, not
                    part of the name of the control that opens it. -->
-              <span v-if="shownUnread(ch)" class="ch-unread"
-                :aria-label="`${shownUnread(ch)} unread`">{{ shownUnread(ch) }}</span>
-              <span v-else-if="channelMuted(ch)" class="ch-muted" v-tip="'Muted'" aria-label="Muted"><BellOff :size="12" :stroke-width="2.25"/></span>
+              <UnreadBadge :count="shownUnread(ch)" :label="`${shownUnread(ch)} unread`" />
+              <span v-if="!shownUnread(ch) && channelMuted(ch)" class="ch-muted" v-tip="'Muted'" aria-label="Muted"><BellOff :size="12" :stroke-width="2.25"/></span>
               <button class="ch-more" type="button" :tabindex="rowFolded(group, ch) ? -1 : 0"
                 @click.stop="openChannelMenu($event, ch)" v-tip="'More'"
                 :aria-label="`More options for ${ch.name}`">
@@ -6448,8 +6448,8 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .ri.home .ri-icon{background:var(--bg-chat);color:var(--text-1)}
 .ri.home:hover .ri-icon{background:var(--bg-panel)}
 .ri.home.active .ri-icon{background:rgba(var(--accent-rgb),.15)}
-.ri-badge{position:absolute;bottom:6px;right:8px;min-width:16px;height:16px;padding: 0 4px;background:var(--danger);color:var(--text-on-danger);font-size:10px;font-weight:700;border-radius: var(--edge-lg);border:2px solid var(--bg-floor);display:flex;align-items:center;justify-content:center}
-/* Voice-activity mark. Opposite corner from .ri-badge above, so a server that
+.ri-badge-pos{position:absolute;bottom:4px;right:6px}
+/* Voice-activity mark. Opposite corner from .ri-badge-pos above, so a server that
    is both unread and occupied shows two marks that never touch: this one at
    x 10–28, that one at x 44–60, with the 4px pip at x 0–4 clear of both.
    Same 18px circle + 2px floor-coloured ring as .dm-call in the DM list, so a
@@ -6574,9 +6574,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .dm-info{flex:1;min-width:0}
 .dm-name{display:block;font-size:14px;font-weight:500;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dm-last{display:block;font-size:12px;color:var(--text-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dm-unread{min-width:18px;height:18px;padding: 0 6px;background:var(--danger);color:var(--text-on-danger);font-size:11px;font-weight:700;border-radius: var(--edge-lg);display:flex;align-items:center;justify-content:center;flex-shrink:0}
 /* Muted: the count still matters, it just stops shouting. */
-.dm-unread.muted{background:var(--text-3);opacity:.6}
 .dm-pin{display:flex;align-items:center;color:var(--text-3);flex-shrink:0}
 .dm-muted{display:flex;align-items:center;color:var(--text-3);flex-shrink:0}
 /* The NAME also reads back a shade, so muted state is legible while scanning the
@@ -6803,7 +6801,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    row again, as it always did. The occupied voice icon keeps its green. */
 .ch-item:hover .ch-icon:not(.occupied),.ch-item.active .ch-icon:not(.occupied),.ch-item.unread .ch-icon:not(.occupied){color:inherit}
 .ch-name{flex:1;overflow:hidden;text-overflow:ellipsis}
-.ch-unread{min-width:16px;height:16px;padding: 0 4px;background:var(--danger);color:var(--text-on-danger);font-size:10px;font-weight:700;border-radius: var(--edge-lg);display:flex;align-items:center;justify-content:center}
 /* Who is sitting in a voice channel. Indented under its row so the nesting is
    read from the left edge, and deliberately quieter than the channel name —
    these are occupants of the row above, not siblings of it. The reference also

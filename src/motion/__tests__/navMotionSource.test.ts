@@ -35,3 +35,34 @@ describe('N-02 / N-03 server icon hover and press', () => {
     expect(rule(chat(), '.ri-icon')).toMatch(/transform var\(--spring-rail-press-dur\) var\(--spring-rail-press\)/)
   })
 })
+
+describe('N-04 unread badge', () => {
+  const badge = () => read('components/ui/UnreadBadge.vue')
+
+  it('is one component on the rail, channel rows and DM rows', () => {
+    const c = chat()
+    expect(c).toMatch(/import UnreadBadge from '@\/components\/ui\/UnreadBadge\.vue'/)
+    expect(c).not.toMatch(/class="ri-badge"/)
+    expect(c).not.toMatch(/class="ch-unread"/)
+    expect(c).not.toMatch(/class="dm-unread"/)
+    expect((c.match(/<UnreadBadge\b/g) || []).length).toBeGreaterThanOrEqual(4)
+  })
+
+  it('is a round translucent red with hairline-edged white digits that roll', () => {
+    const b = badge()
+    expect(b).toMatch(/background:\s*var\(--badge-bg\)/)
+    expect(b).toMatch(/border-radius:\s*var\(--edge-pill\)/)
+    expect(b).toMatch(/-webkit-text-stroke:\s*\.35px var\(--badge-edge\)/)
+    expect(b).toMatch(/backdrop-filter:/)
+    expect(b).toMatch(/class="[^"]*\bblurs\b/)
+    expect(b).toMatch(/<RollingNumber\b/)
+    expect(read('styles/tokens.css')).toMatch(/--badge-bg:\s*rgba\(var\(--danger-rgb\),\s*\.82\)/)
+  })
+
+  it('pops in flat and fast, and shrinks away quicker', () => {
+    const b = badge()
+    expect(b).toMatch(/PALETTE\.badge/)
+    expect(b).toMatch(/scale\(\.5\)/)
+    expect(b).toMatch(/duration: 140/)
+  })
+})

@@ -260,6 +260,13 @@
      focused composer, which is exactly where a validation error appears.) */
   --danger-text: #f59697;
 
+  /* Unread badge (UnreadBadge.vue, owner-approved N-04): translucent red,
+     white digits with a hairline dark edge so they read on any icon. Built
+     on --danger-rgb, so a theme that moves danger moves the badge with it. */
+  --badge-bg: rgba(var(--danger-rgb), .82);
+  --badge-ink: #ffffff;
+  --badge-edge: rgba(0, 0, 0, .55);
+
   /* ── Shadows and scrim ─────────────────────────────────────────────────
      Three shadow depths, grouped by WHERE a shadow is used, not by the
      alpha it happened to be written with — the same role-over-value rule
