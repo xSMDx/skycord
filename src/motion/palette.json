@@ -20,5 +20,6 @@
   "house": { "stiffness": 180, "damping": 21.5 },
   "floatRise": { "stiffness": 490, "damping": 35.5 },
   "viewer": { "stiffness": 490, "damping": 40 },
-  "railPress": { "stiffness": 990, "damping": 50 }
+  "railPress": { "stiffness": 990, "damping": 50 },
+  "growBack": { "stiffness": 400, "damping": 40 }
 }

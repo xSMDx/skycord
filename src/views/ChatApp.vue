@@ -1640,8 +1640,13 @@ const { profile: instanceProfile } = useInstance()
 // actually opened rather than running for everyone on every page load.
 watch(musicModal, (open) => { if (open) void resolveRoomPeople() })
 
-const openSettings = (p: 'account' | 'profile' | 'appearance' | 'voice' = 'account') => {
+// The element Settings grows out of (owner-approved O-03): the gear that was
+// clicked. Opened any other way (a shortcut, a profile card) it has none and
+// opens as before.
+const settingsOrigin = ref<Element | null>(null)
+const openSettings = (p: 'account' | 'profile' | 'appearance' | 'voice' = 'account', from: Element | null = null) => {
   settingsPage.value = p
+  settingsOrigin.value = from
   showSettings.value = true
 }
 // Call "hide chat" mode — CallBar's expand button hands the whole chat column
@@ -4971,7 +4976,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       @close="showInviteGroup = false"
       @added="handleGroupUpdated"
     />
-    <SettingsModal    v-if="showSettings"      :initial-page="settingsPage" @close="showSettings = false" />
+    <SettingsModal    v-if="showSettings"      :initial-page="settingsPage" :origin="settingsOrigin" @close="showSettings = false" />
     <CameraPreviewModal v-if="showCameraPreview" @close="showCameraPreview = false" @confirm="onCameraConfirmed" />
     <InviteToVoice
       v-if="inviteVoiceModal"
@@ -5489,7 +5494,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <button class="up-chev" :class="{ open: upMenu === 'out' }" v-tip="'Output device'" @click.stop="upMenu = upMenu === 'out' ? '' : 'out'" @contextmenu.prevent.stop="upMenu = 'out'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'out'" mode="output" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
-            <button class="up-btn btn-settings" @click.stop="openSettings()" v-tip="'User Settings'">
+            <button class="up-btn btn-settings" @click.stop="openSettings('account', $event.currentTarget as Element)" v-tip="'User Settings'">
               <Settings :size="16" :stroke-width="1.5"/>
             </button>
           </div>
@@ -5767,7 +5772,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <button class="up-chev" :class="{ open: upMenu === 'out' }" v-tip="'Output device'" @click.stop="upMenu = upMenu === 'out' ? '' : 'out'" @contextmenu.prevent.stop="upMenu = 'out'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'out'" mode="output" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
-            <button class="up-btn btn-settings" @click.stop="openSettings()" v-tip="'User Settings'">
+            <button class="up-btn btn-settings" @click.stop="openSettings('account', $event.currentTarget as Element)" v-tip="'User Settings'">
               <Settings :size="16" :stroke-width="1.5"/>
             </button>
           </div>

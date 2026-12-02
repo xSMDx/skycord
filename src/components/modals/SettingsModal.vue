@@ -27,7 +27,7 @@ import VoiceVideoSettings from '@/components/voice/VoiceVideoSettings.vue'
 // Shared with Server Settings — one vocabulary for both, so they cannot drift.
 import '@/styles/settingsShared.css'
 import { applyClickOrigin, lastClickOrigin } from '@/composables/useClickOrigin'
-import { useSharedHighlight, pageOut, pageIn, travelDirection } from '@/motion'
+import { useSharedHighlight, pageOut, pageIn, travelDirection, growFrom, staggerIn, tweenAnimate, PALETTE } from '@/motion'
 import {
   savedThemes, saveCurrentTheme, applySavedTheme, renameSavedTheme, deleteSavedTheme,
   MAX_NAME, type SavedTheme,
@@ -180,7 +180,7 @@ const fillPct = (value: number, min: number, max: number) =>
 // Which pane to land on. Context-menu items like "Voice Settings" have to open
 // the voice pane directly — dumping the user on the account page and making
 // them find it is the difference between a shortcut and a nuisance.
-const props = withDefaults(defineProps<{ initialPage?: 'account' | 'profile' | 'appearance' | 'voice' }>(),
+const props = withDefaults(defineProps<{ initialPage?: 'account' | 'profile' | 'appearance' | 'voice'; origin?: Element | null }>(),
   { initialPage: 'account' })
 const page = ref<string>(props.initialPage)
 
@@ -717,6 +717,43 @@ const onPopEnter = (el: Element) => {
   applyClickOrigin(panel)
 }
 
+/*
+ * Opening from the gear (owner-approved O-03): the panel grows out of the gear
+ * the way the image viewer grows out of its thumbnail, corners rounding out as
+ * it expands, and the rows unfold just after it lands; closing shrinks it back
+ * into the gear on the firmer growBack spring. Without a gear (a shortcut, a
+ * profile card) or on a phone, the usual fade runs instead.
+ */
+const grows = computed(() => !!props.origin && !isMobile.value)
+// Never wait on an animation forever: a hidden tab pauses them, and a modal
+// that never finishes leaving stays mounted.
+const settle = (a: Animation, done: () => void) => {
+  const t = setTimeout(done, 1200)
+  a.finished.then(() => { clearTimeout(t); done() }, () => { clearTimeout(t); done() })
+}
+const onGrowEnter = (el: Element, done: () => void) => {
+  const panel = (el as HTMLElement).querySelector<HTMLElement>('.sm-modal')
+  if (!panel || !props.origin) { done(); return }
+  const toRadius = getComputedStyle(panel).borderRadius || '12px'
+  tweenAnimate(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: 'cubic-bezier(.32, .72, 0, 1)', fill: 'none' })
+  settle(growFrom(panel, props.origin, { spring: PALETTE.grow, fromRadius: '50%', toRadius }), done)
+  // The rows unfold once the panel has nearly landed. Each animation is let go
+  // when it ends, so no row keeps a filter (which would re-anchor any fixed
+  // pop-up inside it).
+  const rows = [...panel.querySelectorAll<HTMLElement>('.sm-nav-item, .sm-page > *')].slice(0, 24)
+  staggerIn(rows, { delay: 160 }).forEach(a => a.finished.then(() => a.cancel(), () => {}))
+}
+const onGrowLeave = (el: Element, done: () => void) => {
+  const panel = (el as HTMLElement).querySelector<HTMLElement>('.sm-modal')
+  if (!panel || !props.origin) { done(); return }
+  const toRadius = getComputedStyle(panel).borderRadius || '12px'
+  tweenAnimate(el, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
+  settle(growFrom(panel, props.origin, { reverse: true, spring: PALETTE.growBack, fromRadius: '50%', toRadius }), done)
+}
+// Bound as an object so that without a gear no JS hooks exist at all and the
+// CSS transition runs as it always has.
+const growHooks = computed(() => (grows.value ? { css: false, onEnter: onGrowEnter, onLeave: onGrowLeave } : {}))
+
 onMounted(() => {
   shown.value = true
   nextTick(measureTail)
@@ -740,7 +777,7 @@ const handleSelfRevoked = () => handleLogout()
          and a transition that never runs (a backgrounded tab pauses rAF) would
          mean @after-leave never fires and Settings stays mounted forever.
          Stuck open is a worse failure than an unanimated close. -->
-    <Transition name="sm" appear :duration="{ enter: 240, leave: 140 }" @after-leave="emit('close')">
+    <Transition name="sm" appear :duration="{ enter: 240, leave: 140 }" v-bind="growHooks" @after-leave="emit('close')">
     <div v-if="shown" class="sm-overlay" data-overlay @click.self="requestClose">
       <div class="sm-modal" :class="{ mobile: isMobile, 'm-detail': mobileDetail }">
 

@@ -34,3 +34,26 @@ describe('O-01 / O-02 dialogs and the quick switcher', () => {
     expect(read('components/modals/ReplyTreeModal.vue')).not.toMatch(/@keyframes rt-(fade|pop)\b/)
   })
 })
+
+describe('O-03 settings grows out of the gear', () => {
+  it('grows from the gear on the grow spring, unfolds its rows, and shrinks back on growBack', () => {
+    const s = read('components/modals/SettingsModal.vue')
+    expect(s).toMatch(/origin\?: Element \| null/)
+    expect(s).toMatch(/import \{[^}]*\bgrowFrom\b[^}]*\bstaggerIn\b[^}]*\} from '@\/motion'/)
+    expect(s).toMatch(/growFrom\(panel, props\.origin, \{ spring: PALETTE\.grow, fromRadius: '50%', toRadius \}\)/)
+    expect(s).toMatch(/growFrom\(panel, props\.origin, \{ reverse: true, spring: PALETTE\.growBack, fromRadius: '50%', toRadius \}\)/)
+    expect(s).toMatch(/delay: 160/)
+    expect(s).toMatch(/v-bind="growHooks"/)
+  })
+
+  it('adds growBack (400/40, approved on the card) to the palette and its tokens', () => {
+    expect(JSON.parse(read('motion/palette.json')).growBack).toEqual({ stiffness: 400, damping: 40 })
+    expect(read('styles/tokens.css')).toMatch(/--spring-grow-back:/)
+  })
+
+  it('the gear buttons hand Settings the element they are', () => {
+    const c = read('views/ChatApp.vue')
+    expect((c.match(/@click\.stop="openSettings\('account', \$event\.currentTarget as Element\)"/g) || []).length).toBe(2)
+    expect(c).toMatch(/<SettingsModal[^>]*:origin="settingsOrigin"/)
+  })
+})
