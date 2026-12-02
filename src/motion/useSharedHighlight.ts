@@ -1,0 +1,102 @@
+/**
+ * One surface that glides to whichever item of a group is hovered (lists,
+ * menus, settings nav) or selected (tabs, nav with `hover: false`).
+ * Owner-approved on M-02, O-04, N-09, K-04: spring 500/40, fades in when
+ * nothing was lit, fades out 200ms after the pointer leaves, mouse only.
+ *
+ * Style it from the group: the surface reads `--hl-bg` and `--hl-radius`
+ * (defaults: --hover and --edge-md), and items need `position: relative;
+ * z-index: 1` to sit above it.
+ */
+import { ref, onMounted, onBeforeUnmount, type Ref } from 'vue'
+import { createSpring, type SpringHandle } from './spring'
+import { PALETTE, type Spring } from './springs'
+import { motionMode } from './mode'
+
+export type HighlightAction = 'jump-fade-in' | 'spring' | 'schedule-fade-out' | 'ignore'
+
+export const nextHighlightAction = (
+  state: { shown: boolean },
+  ev: { type: 'enter' | 'leave'; pointerType: string },
+): HighlightAction => {
+  if (ev.pointerType === 'touch') return 'ignore'
+  if (ev.type === 'leave') return state.shown ? 'schedule-fade-out' : 'ignore'
+  return state.shown ? 'spring' : 'jump-fade-in'
+}
+
+export function useSharedHighlight(
+  group: Ref<HTMLElement | null>,
+  itemSelector: string,
+  opts: { spring?: Spring; exitDelay?: number; hover?: boolean } = {},
+) {
+  const { spring = PALETTE.highlight, exitDelay = 200, hover = true } = opts
+  const el = ref<HTMLElement | null>(null)
+  let shown = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let sp: SpringHandle | null = null
+
+  const rectOf = (item: Element): number[] => {
+    const g = group.value!.getBoundingClientRect()
+    const r = item.getBoundingClientRect()
+    return [r.left - g.left + group.value!.scrollLeft, r.top - g.top + group.value!.scrollTop, r.width, r.height]
+  }
+  const fade = (on: boolean) => el.value?.animate([{ opacity: on ? 0 : 1 }, { opacity: on ? 1 : 0 }],
+    { duration: motionMode().snap ? 1 : 200 * motionMode().timeScale, easing: 'ease', fill: 'forwards' })
+
+  const act = (action: HighlightAction, item?: Element) => {
+    if (!el.value || !sp) return
+    if (action === 'jump-fade-in' && item) { clearTimeout(timer); sp.jump(rectOf(item)); shown = true; fade(true) }
+    else if (action === 'spring' && item) { clearTimeout(timer); void sp.to(rectOf(item)) }
+    else if (action === 'schedule-fade-out') {
+      clearTimeout(timer)
+      timer = setTimeout(() => { if (shown) { shown = false; fade(false) } }, exitDelay * motionMode().timeScale)
+    }
+  }
+
+  /** Move to an item from code (keyboard, selection). */
+  const to = (item: Element) => act(nextHighlightAction({ shown }, { type: 'enter', pointerType: 'mouse' }), item)
+  const leave = () => act(nextHighlightAction({ shown }, { type: 'leave', pointerType: 'mouse' }))
+
+  const onOver = (e: PointerEvent) => {
+    const item = (e.target as Element | null)?.closest?.(itemSelector)
+    if (!item || !group.value?.contains(item)) return
+    act(nextHighlightAction({ shown }, { type: 'enter', pointerType: e.pointerType }), item)
+  }
+  const onLeave = (e: PointerEvent) => act(nextHighlightAction({ shown }, { type: 'leave', pointerType: e.pointerType }))
+
+  onMounted(() => {
+    const g = group.value
+    if (!g) return
+    if (getComputedStyle(g).position === 'static') g.style.position = 'relative'
+    const hl = document.createElement('div')
+    hl.className = 'shared-hl'
+    hl.setAttribute('aria-hidden', 'true')
+    Object.assign(hl.style, {
+      position: 'absolute', left: '0', top: '0', width: '0', height: '0', opacity: '0', zIndex: '0',
+      pointerEvents: 'none', background: 'var(--hl-bg)', borderRadius: 'var(--hl-radius)',
+      willChange: 'transform',
+    })
+    g.prepend(hl)
+    el.value = hl
+    sp = createSpring(spring, v => {
+      const [x, y, w, h] = v as number[]
+      hl.style.transform = `translate(${x}px, ${y}px)`
+      hl.style.width = `${w}px`
+      hl.style.height = `${h}px`
+    }, [0, 0, 0, 0], { restDelta: 0.05 })
+    if (hover) {
+      g.addEventListener('pointerover', onOver)
+      g.addEventListener('pointerleave', onLeave)
+    }
+  })
+
+  onBeforeUnmount(() => {
+    clearTimeout(timer)
+    sp?.stop()
+    group.value?.removeEventListener('pointerover', onOver)
+    group.value?.removeEventListener('pointerleave', onLeave)
+    el.value?.remove()
+  })
+
+  return { to, leave, el }
+}

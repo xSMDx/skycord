@@ -25,6 +25,7 @@ import './composables/usePerformance'
 import { installLongPress } from './composables/useLongPress'
 import { isNavigationKey } from './composables/inputModality'
 import { vTip } from './directives/vTip'
+import { vPress } from './directives/vPress'
 // Registered globally rather than imported thirteen times: an avatar is drawn
 // in nearly every list in the app, and a GIF one is only framed correctly if
 // it goes through this component.
@@ -86,4 +87,5 @@ window.addEventListener('contextmenu', (e) => {
 createApp(App)
   .component('Avatar', Avatar)
   .directive('tip', vTip)
+  .directive('press', vPress)
   .mount('#app')

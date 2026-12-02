@@ -832,6 +832,11 @@ html.names-plain { --name-hover: var(--text-strong); }
   /* Things that stay to be noticed (the jump-to-message flash). */
   --dur-linger: 1200ms;
 
+  /* The shared highlight surface (src/motion/useSharedHighlight.ts). A group
+     restyles its own surface by setting these on itself. */
+  --hl-bg: var(--hover);
+  --hl-radius: var(--edge-md);
+
   /* Springs, sampled into linear() with their settle time. Generated from
      src/motion/palette.json by scripts/gen-spring-tokens.mjs — run it after
      changing the palette; springTokens.test.ts fails if this copy drifts.
