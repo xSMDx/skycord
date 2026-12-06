@@ -146,3 +146,20 @@ describe('O-08 phone sheet release', () => {
     expect(d).not.toMatch(/selector: '\.cm\.sheet'/)
   })
 })
+
+describe('O-04 review fix: menu labels follow the surface', () => {
+  // Found in the final review: the label turned the on-accent colour on
+  // :hover / .active even when the surface was not under it (a submenu open,
+  // the pointer gone, a phone sheet's sticky :hover), invisible on the panel.
+  it('colours a label only on the row the surface is on', () => {
+    const c = read('components/ui/ContextMenu.vue')
+    expect(c).not.toMatch(/\.cm-row:hover, \.cm-row\.active\s*\{ color: var\(--text-on-accent\)/)
+    expect(c).toMatch(/\.cm-row\.lit\s*\{ color: var\(--text-on-accent\); \}/)
+    expect(c).toMatch(/lit: i === litMain/)
+    expect(c).toMatch(/lit: j === litSub/)
+    expect(c).toMatch(/hl\.current\.value\?\.getAttribute\('data-i'\)/)
+  })
+  it('gives the row whose submenu is open a neutral fill, readable without the surface', () => {
+    expect(read('components/ui/ContextMenu.vue')).toMatch(/\.cm-row\[aria-expanded="true"\]:not\(\.lit\)\s*\{ background: var\(--hover-strong\); \}/)
+  })
+})

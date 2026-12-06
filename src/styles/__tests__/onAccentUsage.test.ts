@@ -227,9 +227,10 @@ describe('text on an accent background', () => {
   // (owner-approved O-04): ContextMenu sets --hl-bg: var(--accent) and
   // useSharedHighlight paints it behind whichever row is pointed at or arrowed
   // to. The rows only wear the text colour. Read by hand and verified.
+  // .lit is set only on the row the surface is on (litMain / litSub follow
+  // useSharedHighlight's current row), so the accent is always under it.
   const SURFACE_ACCENT_EXCEPTIONS = new Set([
-    'components/ui/ContextMenu.vue:.cm-row:hover',
-    'components/ui/ContextMenu.vue:.cm-row.active',
+    'components/ui/ContextMenu.vue:.cm-row.lit',
   ])
   it('never uses --text-on-accent as a colour except in a rule whose own background is the accent', () => {
     // A DESCENDANT of a rule that paints the accent is still "on the accent"

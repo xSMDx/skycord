@@ -281,6 +281,11 @@ const onEnter = (node: Element) => {
 const ROW = '.cm-row:not(.disabled)'
 const hl = useSharedHighlight(el, ROW)
 const subHl = useSharedHighlight(subEl, ROW)
+// The row the surface is actually on: only that label takes the on-accent
+// colour, so a label is never on-accent over the bare panel (a submenu open,
+// the pointer gone, a phone sheet's sticky :hover).
+const litMain = computed(() => Number(hl.current.value?.getAttribute('data-i') ?? -1))
+const litSub = computed(() => Number(subHl.current.value?.getAttribute('data-j') ?? -1))
 const rowAt = (panel: HTMLElement | null, list: MenuItem[], i: number) =>
   i < 0 ? null : (panel?.querySelectorAll<HTMLElement>('.cm-row')[actionOrdinal(list, i)] ?? null)
 watch(active, i => nextTick(() => {
@@ -378,7 +383,8 @@ watch(() => items.value.map(it => (isAction(it) ? !!it.check : false)), (now, wa
             v-if="isAction(item)"
             class="cm-row"
             role="menuitem"
-            :class="{ danger: item.danger, active: i === active, disabled: item.disabled }"
+            :class="{ danger: item.danger, active: i === active, disabled: item.disabled, lit: i === litMain }"
+            :data-i="i"
             :disabled="item.disabled"
             :aria-haspopup="item.submenu ? 'menu' : undefined"
             :aria-expanded="item.submenu ? sub?.index === i : undefined"
@@ -428,7 +434,8 @@ watch(() => items.value.map(it => (isAction(it) ? !!it.check : false)), (now, wa
             v-if="isAction(item)"
             class="cm-row"
             role="menuitem"
-            :class="{ danger: item.danger, active: j === subActive, disabled: item.disabled }"
+            :class="{ danger: item.danger, active: j === subActive, disabled: item.disabled, lit: j === litSub }"
+            :data-j="j"
             :disabled="item.disabled"
             @click="select(item)"
             @mouseenter="subActive = j"
@@ -559,9 +566,12 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
   width: 100%; text-align: left;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
-/* Hover and keyboard focus share one state, so arrowing through the menu looks
-   identical to mousing through it. */
-.cm-row:hover, .cm-row.active         { color: var(--text-on-accent); }
+/* Hover and keyboard focus share one surface (useSharedHighlight); the label
+   takes the on-accent colour only on the row that surface is on. */
+.cm-row.lit { color: var(--text-on-accent); }
+/* The row whose submenu is open, once the pointer is in the submenu: a neutral
+   fill, readable on its own. */
+.cm-row[aria-expanded="true"]:not(.lit) { background: var(--hover-strong); }
 .cm-row.danger                        { color: var(--danger-text); }
 .cm-row.danger:hover,
 .cm-row.danger.active                 { background: var(--danger); color: var(--text-on-danger); }
@@ -586,7 +596,7 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
   background: var(--text-1); border: none; cursor: pointer;
 }
 .cm-caret { flex: none; opacity: .55; }
-.cm-row:hover .cm-caret, .cm-row.active .cm-caret { opacity: 1; }
+.cm-row.lit .cm-caret, .cm-row[aria-expanded="true"] .cm-caret { opacity: 1; }
 /* Above the parent, so an overlapping flyout is never rendered behind it. */
 .cm-sub { z-index: 9002; }
 </style>
