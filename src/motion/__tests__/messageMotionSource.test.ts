@@ -153,3 +153,16 @@ describe('M-10 image grows from its thumbnail', () => {
     expect(read('components/chat/AttachmentList.vue')).toMatch(/<MediaViewer[^>]*:origin-of="thumbAt"/)
   })
 })
+
+describe('M-01 review fix: typing reveals, it does not refill', () => {
+  // Found in the final review: emptying and refilling the text made the row
+  // grow while it typed (lines ran below the fold) and showed emoji images and
+  // mention/code pills before the words in front of them.
+  it('lays the whole message out first and reveals it unit by unit', () => {
+    const d = read('directives/vTypeOut.ts')
+    expect(d).not.toMatch(/\.data = ''/)
+    expect(d).toMatch(/style\.visibility = 'hidden'/)
+    expect(d).toMatch(/units\.push\(/)
+    expect(d).toMatch(/cursor\.style\.position = 'absolute'/)
+  })
+})
