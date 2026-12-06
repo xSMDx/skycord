@@ -3,6 +3,7 @@
  * custom-color mode. Applied by flipping CSS custom properties / data-attributes
  * on <html>, persisted to localStorage, restored in main.ts before first paint.
  */
+import { motionMode } from '@/motion/mode'
 import { reactive, computed } from 'vue'
 import { buildSchemeTokens, SCHEME_TOKEN_KEYS, type SchemeName } from './materialScheme'
 import { onAccentText, resolveAccentHex, isLightTheme, isAutoAccent, accentTintsOnDark, accentTintsOnLight } from './onAccent'
@@ -354,11 +355,28 @@ export const applyAppearance = () => {
   root.classList.toggle('names-plain', !a.displayNameStyles)
 }
 
+/*
+ * A change of colour that the person makes cross-fades the whole app
+ * (owner-approved S-02) through the View Transitions API where it exists.
+ * Only colour (theme, accent, scheme, contrast, custom colours): a text-size
+ * or zoom slider fires on every step and must apply as it moves. Never at boot
+ * (main.ts calls applyAppearance directly), never under Off motion or the OS
+ * setting.
+ */
+const RECOLOURS: (keyof Appearance)[] = ['theme', 'accent', 'scheme', 'contrast', 'custom', 'automatic']
+type ViewTransitionDoc = Document & { startViewTransition?: (cb: () => void) => unknown }
+const applyWithFade = () => {
+  const doc = typeof document === 'undefined' ? null : (document as ViewTransitionDoc)
+  if (doc?.startViewTransition && !motionMode().snap) doc.startViewTransition(() => applyAppearance())
+  else applyAppearance()
+}
+
 // persist=false applies live without writing localStorage — used by theme preview.
 export const setAppearance = (patch: Partial<Appearance>, persist = true) => {
   Object.assign(appearance, patch)
   if (persist) localStorage.setItem(KEY, JSON.stringify({ ...appearance, v: APPEARANCE_VERSION }))
-  applyAppearance()
+  if (RECOLOURS.some(k => k in patch)) applyWithFade()
+  else applyAppearance()
 }
 export const setCustomToken = (key: string, value: string) => {
   setAppearance({ theme: 'custom', automatic: false, custom: { ...appearance.custom, [key]: value } })
