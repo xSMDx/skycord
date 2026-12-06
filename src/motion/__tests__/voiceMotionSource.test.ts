@@ -52,3 +52,15 @@ describe('V-03 voice connected panel', () => {
     expect(v).toMatch(/animation: vcp-bar var\(--spring-expressive-dur\) var\(--spring-expressive\) backwards/)
   })
 })
+
+describe('V-05 call tiles', () => {
+  it('springs tiles in and out, and slides the others on the grow spring only when people come or go', () => {
+    const s = read('components/voice/CallStage.vue')
+    expect((s.match(/<TransitionGroup\b/g) || []).length).toBe(2)
+    expect(s).toMatch(/PALETTE\.callTile/)
+    expect(s).toMatch(/transform: 'scale\(\.8\)', opacity: 0/)
+    expect(s).toMatch(/transform: 'scale\(\.9\)', opacity: 0/)
+    expect(s).toMatch(/\.tile-move \{ transition: transform var\(--spring-grow-dur\) var\(--spring-grow\); \}/)
+    expect(s).toMatch(/:move-class="tilesMoving \? 'tile-move' : 'tile-still'"/)
+  })
+})
