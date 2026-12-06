@@ -373,10 +373,14 @@ button { border: none; }
   width: 72px; height: 72px; border-radius: 50%; position: relative;
   background: var(--accent); color: var(--text-on-accent);
   display: flex; align-items: center; justify-content: center;
-  font-size: 26px; font-weight: 700; box-shadow: 0 0 0 0 transparent; transition: box-shadow var(--dur-2) var(--ease-out);
+  font-size: 26px; font-weight: 700; box-shadow: 0 0 0 0 transparent;
+  /* The ring lets go slowly, after a beat (owner-approved V-02), so a sentence
+     with pauses reads as one ring. The one named exception to short exits. */
+  transition: box-shadow var(--dur-3) var(--ease-out) var(--dur-2);
 }
 .s-av img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
-.s-av.speaking { box-shadow: 0 0 0 3px var(--green); }
+/* ...and comes on at once. */
+.s-av.speaking { box-shadow: 0 0 0 3px var(--green); transition: box-shadow var(--dur-1) var(--ease-out); }
 
 /* Ringing — calling them, no answer yet. Dimmed so they read as not-here-yet
    rather than present-and-silent, with two rings on an offset delay so the

@@ -26,3 +26,21 @@ describe('V-01 mute and deafen', () => {
     expect((c.match(/v-press="\{ depth: 0\.94, spring: PALETTE\.expressive \}" class="up-btn btn-(mic|headphones)"/g) || []).length).toBe(4)
   })
 })
+
+describe('V-02 speaking ring', () => {
+  // The one named exception to "exits are shorter than entrances": the ring
+  // comes on fast and lets go slowly, so a sentence with pauses reads as one ring.
+  const ON = /box-shadow var\(--dur-1\) var\(--ease-out\)/
+  const OFF = /box-shadow var\(--dur-3\) var\(--ease-out\) var\(--dur-2\)/
+  it('comes on fast and lets go slowly, in the call stage, the header faces and the avatar ring', () => {
+    const stage = read('components/voice/CallStage.vue')
+    expect(/\n\.s-av \{[^}]*\}/.exec(stage)?.[0]).toMatch(OFF)
+    expect(/\n\.s-av\.speaking \{[^}]*\}/.exec(stage)?.[0]).toMatch(ON)
+    const c = read('views/ChatApp.vue')
+    expect(/\n\.sb-hvoice-av\{[^}]*\}/.exec(c)?.[0]).toMatch(OFF)
+    expect(/\n\.sb-hvoice-av\.speaking\{[^}]*\}/.exec(c)?.[0]).toMatch(ON)
+    const av = read('components/ui/Avatar.vue')
+    expect(av).toMatch(/transition: props\.ring \? 'box-shadow var\(--dur-1\) var\(--ease-out\)' : 'box-shadow var\(--dur-3\) var\(--ease-out\) var\(--dur-2\)'/)
+    expect(read('../DESIGN.md')).toMatch(/speaking ring/)
+  })
+})

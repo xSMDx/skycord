@@ -6599,14 +6599,15 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    as separate faces rather than one smeared one. */
 /* display:flex: Avatar's own span is inline-block at
    100%/100%, and an inline-block in a block box picks up a baseline gap. */
-.sb-hvoice-av{position:relative;display:flex;width:20px;height:20px;border-radius: 50%;overflow:hidden;flex-shrink:0;margin-left: -6px;box-shadow:0 0 0 2px var(--bg-raised)}
+.sb-hvoice-av{position:relative;display:flex;width:20px;height:20px;border-radius: 50%;overflow:hidden;flex-shrink:0;margin-left: -6px;box-shadow:0 0 0 2px var(--bg-raised);transition: box-shadow var(--dur-3) var(--ease-out) var(--dur-2)}
 .sb-hvoice-av:first-child{margin-left: 0}
 /* Speaking ring, same green as the sidebar occupant rows' Avatar `ring`. Done
    with box-shadow rather than that prop because these faces overlap: the prop
    draws inside the image, which the neighbour would then cover. The z-index
    lifts a speaking face above the one stacked on top of it, so its ring is a
    whole ring rather than a crescent. */
-.sb-hvoice-av.speaking{z-index:1;box-shadow:0 0 0 2px var(--bg-raised),0 0 0 3.5px var(--green)}
+/* Speaking: on at once, off slowly after a beat (owner-approved V-02). */
+.sb-hvoice-av.speaking{z-index:1;box-shadow:0 0 0 2px var(--bg-raised),0 0 0 3.5px var(--green);transition: box-shadow var(--dur-1) var(--ease-out)}
 .sb-hvoice-more{font-size:10px;font-weight:700;color:var(--text-3);flex-shrink:0}
 .sb-body{flex:1;overflow: hidden auto;padding: 8px 0}
 
