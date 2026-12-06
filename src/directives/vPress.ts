@@ -12,7 +12,14 @@
  */
 import type { Directive } from 'vue'
 import { createSpring, type SpringHandle } from '@/motion/spring'
-import { PALETTE } from '@/motion/springs'
+import { PALETTE, type Spring } from '@/motion/springs'
+
+type PressValue = number | { depth?: number; spring?: Spring } | undefined
+/** A bare depth, or a depth and the spring the release rides on (V-01). */
+export const pressOptions = (v: PressValue): { depth: number; spring: Spring } =>
+  typeof v === 'object' && v !== null
+    ? { depth: v.depth ?? 0.97, spring: v.spring ?? PALETTE.press }
+    : { depth: v ?? 0.97, spring: PALETTE.press }
 
 interface PressEl extends HTMLElement {
   __press?: { depth: number; sp: SpringHandle; off: () => void }
@@ -21,10 +28,11 @@ interface PressEl extends HTMLElement {
 const disabled = (el: HTMLElement) =>
   (el as HTMLButtonElement).disabled === true || el.getAttribute('aria-disabled') === 'true'
 
-export const vPress: Directive<PressEl, number | undefined> = {
+export const vPress: Directive<PressEl, PressValue> = {
   mounted(el, binding) {
-    const sp = createSpring(PALETTE.press, s => { el.style.scale = s === 1 ? '' : String(s) }, 1, { restDelta: 0.0005 })
-    const state = { depth: binding.value ?? 0.97, sp, off: () => {} }
+    const opt = pressOptions(binding.value)
+    const sp = createSpring(opt.spring, s => { el.style.scale = s === 1 ? '' : String(s) }, 1, { restDelta: 0.0005 })
+    const state = { depth: opt.depth, sp, off: () => {} }
     const down = () => { if (!disabled(el)) sp.jump(state.depth) }
     const up = () => { void sp.to(1) }
     el.addEventListener('pointerdown', down)
@@ -40,7 +48,7 @@ export const vPress: Directive<PressEl, number | undefined> = {
     el.__press = state
   },
   updated(el, binding) {
-    if (el.__press) el.__press.depth = binding.value ?? 0.97
+    if (el.__press) el.__press.depth = pressOptions(binding.value).depth
   },
   unmounted(el) {
     el.__press?.off()

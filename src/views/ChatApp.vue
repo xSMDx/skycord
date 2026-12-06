@@ -3,9 +3,9 @@ import {
   ref, computed, nextTick, onMounted, onBeforeUnmount, watch, watchEffect } from 'vue'
 import type { Directive } from 'vue'
 // layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
-import { glideHeight, glideWidth, tweenAnimate, EASE_CONTENT } from '@/motion'
+import { glideHeight, glideWidth, tweenAnimate, EASE_CONTENT, PALETTE } from '@/motion'
 import {
-  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, MicOff, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
+  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
 } from 'lucide-vue-next'
 
 import { useAuth }                          from '@/composables/useAuth'
@@ -128,6 +128,7 @@ import type { DM, Server, Channel, Category, Message, ReplyGraph, Group, AvatarC
 import EditCategoryModal from '@/components/modals/EditCategoryModal.vue'
 import StatusDot from '@/components/ui/StatusDot.vue'
 import UnreadBadge from '@/components/ui/UnreadBadge.vue'
+import SlashIcon from '@/components/ui/SlashIcon.vue'
 import ToastStack from '@/components/ui/ToastStack.vue'
 import { pushToast, dismissToast } from '@/composables/useToasts'
 import VoiceAvatarGroup from '@/components/voice/VoiceAvatarGroup.vue'
@@ -5469,16 +5470,15 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           </div>
           <div class="up-btns">
             <div class="up-split">
-              <button v-press="0.94" class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
-                <MicOff v-if="micOff" :size="16" :stroke-width="1.5"/>
-                <Mic v-else :size="16" :stroke-width="1.5"/>
+              <button v-press="{ depth: 0.94, spring: PALETTE.expressive }" class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
+                <SlashIcon :icon="Mic" :off="micOff" />
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'mic' }" v-tip="'Input device'" @click.stop="upMenu = upMenu === 'mic' ? '' : 'mic'" @contextmenu.prevent.stop="upMenu = 'mic'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'mic'" mode="input" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
             <div class="up-split">
-              <button v-press="0.94" class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
-                <Headphones :size="16" :stroke-width="1.5"/>
+              <button v-press="{ depth: 0.94, spring: PALETTE.expressive }" class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
+                <SlashIcon :icon="Headphones" :off="deafOff" />
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'out' }" v-tip="'Output device'" @click.stop="upMenu = upMenu === 'out' ? '' : 'out'" @contextmenu.prevent.stop="upMenu = 'out'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'out'" mode="output" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
@@ -5747,16 +5747,15 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           </div>
           <div class="up-btns">
             <div class="up-split">
-              <button v-press="0.94" class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
-                <MicOff v-if="micOff" :size="16" :stroke-width="1.5"/>
-                <Mic v-else :size="16" :stroke-width="1.5"/>
+              <button v-press="{ depth: 0.94, spring: PALETTE.expressive }" class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
+                <SlashIcon :icon="Mic" :off="micOff" />
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'mic' }" v-tip="'Input device'" @click.stop="upMenu = upMenu === 'mic' ? '' : 'mic'" @contextmenu.prevent.stop="upMenu = 'mic'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'mic'" mode="input" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
             <div class="up-split">
-              <button v-press="0.94" class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
-                <Headphones :size="16" :stroke-width="1.5"/>
+              <button v-press="{ depth: 0.94, spring: PALETTE.expressive }" class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
+                <SlashIcon :icon="Headphones" :off="deafOff" />
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'out' }" v-tip="'Output device'" @click.stop="upMenu = upMenu === 'out' ? '' : 'out'" @contextmenu.prevent.stop="upMenu = 'out'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'out'" mode="output" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />

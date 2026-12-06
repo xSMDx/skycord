@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import SlashIcon from '@/components/ui/SlashIcon.vue'
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import { Mic, MicOff, PhoneOff, Video, VideoOff, MonitorUp, Ellipsis, ChevronDown, Phone, X, Maximize2, Minimize2, Music2 } from 'lucide-vue-next'
+import { Mic, PhoneOff, Video, MonitorUp, Ellipsis, ChevronDown, Phone, X, Maximize2, Minimize2, Music2 } from 'lucide-vue-next'
 import { useVoice } from '@/composables/useVoice'
 import CallStage from './CallStage.vue'
 import MicFlyout from './MicFlyout.vue'
@@ -663,14 +664,14 @@ onBeforeUnmount(() => {
           <!-- mic/camera + their ▾ read as ONE control: hovering either lights the pair -->
           <div class="cb-split" :class="{ menuopen: openMenu === 'mic' }">
             <button v-press="0.94" class="cb-b cb-mic" :class="{ off: voice.localMuted }" v-tip="voice.localMuted ? 'Unmute' : 'Mute'" @click="toggleMute" @contextmenu="onCtrlCtx($event, 'mic')">
-              <component :is="voice.localMuted ? MicOff : Mic" :size="20" :stroke-width="2.25" />
+              <SlashIcon :icon="Mic" :off="voice.localMuted" :size="20" :stroke-width="2.25" />
             </button>
             <button v-press="0.94" class="cb-chev" :class="{ open: openMenu === 'mic' }" v-tip="'Audio settings'" @click="toggleMenu('mic')"><ChevronDown :size="12" :stroke-width="2.25" /></button>
             <MicFlyout v-if="openMenu === 'mic'" @close="openMenu = ''" @open-settings="emit('openSettings')" />
           </div>
           <div class="cb-split" :class="{ menuopen: openMenu === 'cam' }">
             <button v-press="0.94" class="cb-b cb-cam" :disabled="!joinedHere" :class="{ on: media.localCamOn }" v-tip="!joinedHere ? 'Connecting…' : (media.localCamOn ? 'Turn off camera' : 'Turn on camera')" @click="onCamera" @contextmenu="onCtrlCtx($event, 'cam')">
-              <component :is="media.localCamOn ? Video : VideoOff" :size="20" :stroke-width="2.25" />
+              <SlashIcon :icon="Video" :off="!media.localCamOn" :size="20" :stroke-width="2.25" />
             </button>
             <button v-press="0.94" class="cb-chev" :class="{ open: openMenu === 'cam' }" :disabled="!joinedHere" v-tip="'Video settings'" @click="toggleMenu('cam')"><ChevronDown :size="12" :stroke-width="2.25" /></button>
             <CameraFlyout v-if="openMenu === 'cam'" @close="openMenu = ''" @open-settings="emit('openSettings')" @preview-camera="emit('previewCamera')" />

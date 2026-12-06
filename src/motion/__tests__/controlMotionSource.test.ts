@@ -11,7 +11,8 @@ describe('K-01 press styles', () => {
     const c = read('views/ChatApp.vue')
     expect(c).not.toMatch(/\.(up-btn|icon-btn):active(:not\(:disabled\))?\s*\{\s*transform/)
     expect(c).not.toMatch(/\.up-btn:active:not\(:disabled\) \{ transform/)
-    expect((c.match(/<button v-press="0\.94"[^>]*?class="(up-btn|icon-btn)\b/g) || []).length).toBeGreaterThanOrEqual(15)
+    // A bare depth, or a depth with its own release spring (V-01's mute/deafen).
+    expect((c.match(/<button v-press="(0\.94|\{ depth: 0\.94[^"]*\})"[^>]*?class="(up-btn|icon-btn)\b/g) || []).length).toBeGreaterThanOrEqual(15)
     const cb = read('components/voice/CallBar.vue')
     expect(cb).not.toMatch(/\.cb-b:active:not\(:disabled\),/)
     expect((cb.match(/v-press="0\.94"/g) || []).length).toBeGreaterThanOrEqual(8)
