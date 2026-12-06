@@ -1,0 +1,43 @@
+/// <reference types="node" />
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'fs'
+import { resolve } from 'path'
+
+// Wave 5 of the approved motion (controls). Source reads, like the other waves.
+const read = (p: string) => readFileSync(resolve(__dirname, '../..', p), 'utf8')
+
+describe('K-01 press styles', () => {
+  it('icon buttons press through v-press, not an eased :active scale', () => {
+    const c = read('views/ChatApp.vue')
+    expect(c).not.toMatch(/\.(up-btn|icon-btn):active(:not\(:disabled\))?\s*\{\s*transform/)
+    expect(c).not.toMatch(/\.up-btn:active:not\(:disabled\) \{ transform/)
+    expect((c.match(/<button v-press="0\.94"[^>]*?class="(up-btn|icon-btn)\b/g) || []).length).toBeGreaterThanOrEqual(15)
+    const cb = read('components/voice/CallBar.vue')
+    expect(cb).not.toMatch(/\.cb-b:active:not\(:disabled\),/)
+    expect((cb.match(/v-press="0\.94"/g) || []).length).toBeGreaterThanOrEqual(8)
+    const pm = read('components/settings/PermissionsTab.vue')
+    expect(pm).not.toMatch(/\.pm-tri-btn:active/)
+    expect((pm.match(/v-press="0\.94"/g) || []).length).toBe(3)
+  })
+
+  it('one main action per screen gets the liquid button', () => {
+    expect(read('views/AuthPage.vue')).toMatch(/<LiquidButton[^>]*class="submit"/)
+    expect(read('components/modals/CreateServerModal.vue')).toMatch(/<LiquidButton[^>]*class="csm-create"/)
+    const lb = read('components/ui/LiquidButton.vue')
+    expect(lb).toMatch(/v-press="0\.97"/)
+    expect(lb).toMatch(/LINE_MS = 300/)
+    expect(lb).toMatch(/RISE_MS = 300/)
+    expect(lb).toMatch(/playbackRate = -1/)
+  })
+
+  it('adding a reaction bursts six particles', () => {
+    const b = read('directives/vBurst.ts')
+    expect(b).toMatch(/COUNT = 6/)
+    expect(b).toMatch(/DISTANCE = 30/)
+    expect(b).toMatch(/DURATION = 800/)
+    expect(b).toMatch(/STAGGER = 50/)
+    expect(b).toMatch(/SIZE = 4/)
+    expect(b).toMatch(/motionMode\(\)\.snap/)
+    expect(read('components/chat/MessageItem.vue')).toMatch(/burst\(/)
+  })
+})

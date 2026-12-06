@@ -381,19 +381,19 @@ const onBarLeave = (el: Element) => {
                    above me", which a two-way control cannot express. -->
               <div class="pm-tri" role="radiogroup" :aria-label="PERMISSION_META[p].label">
                 <button
-                  class="pm-tri-btn deny" :class="{ on: stateOf(p) === 'deny' }"
+                  v-press="0.94" class="pm-tri-btn deny" :class="{ on: stateOf(p) === 'deny' }"
                   :disabled="inert(p)"
                   role="radio" :aria-checked="stateOf(p) === 'deny'" aria-label="Deny"
                   @click="setTri(p, 'deny')"
                 >✕</button>
                 <button
-                  class="pm-tri-btn neutral" :class="{ on: stateOf(p) === 'neutral' }"
+                  v-press="0.94" class="pm-tri-btn neutral" :class="{ on: stateOf(p) === 'neutral' }"
                   :disabled="inert(p)"
                   role="radio" :aria-checked="stateOf(p) === 'neutral'" aria-label="Inherit"
                   @click="setTri(p, 'neutral')"
                 >╱</button>
                 <button
-                  class="pm-tri-btn allow" :class="{ on: stateOf(p) === 'allow' }"
+                  v-press="0.94" class="pm-tri-btn allow" :class="{ on: stateOf(p) === 'allow' }"
                   :disabled="inert(p)"
                   role="radio" :aria-checked="stateOf(p) === 'allow'" aria-label="Allow"
                   @click="setTri(p, 'allow')"
@@ -519,7 +519,6 @@ const onBarLeave = (el: Element) => {
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out),
               transform var(--dur-1) var(--ease-out);
 }
-.pm-tri-btn:active:not(:disabled) { transform: scale(.94); }
 .pm-tri-btn:disabled { opacity: .4; cursor: default; }
 
 .pm-flag {

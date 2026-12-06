@@ -4,6 +4,7 @@ import { User, Lock, Eye, EyeOff, CircleAlert, LoaderCircle, Check, Hash, Mail, 
 import { useAuth } from '@/composables/useAuth'
 import { offlineMessage } from '@/composables/offlineMessage'
 import SkycordIcon from '@/components/SkycordIcon.vue'
+import LiquidButton from '@/components/ui/LiquidButton.vue'
 import LegalDocModal from '@/components/legal/LegalDocModal.vue'
 import { useInstance } from '@/composables/useInstance'
 import { consentSentence } from '@/composables/consentSentence'
@@ -250,10 +251,10 @@ const submitRegister = async () => {
             <span v-if="le.password" class="ferr">{{ le.password }}</span>
           </div>
 
-          <button class="submit" :class="{busy: loading}" :disabled="loading" @click="submitLogin">
+          <LiquidButton class="submit" :class="{busy: loading}" :disabled="loading" @click="submitLogin">
             <template v-if="!loading">Sign In</template>
             <template v-else><LoaderCircle class="spin" :size="16" :stroke-width="2.5" aria-hidden="true" /> Signing in…</template>
-          </button>
+          </LiquidButton>
 
           <p class="switch">No account? <button type="button" @click="switchMode('register')">Register</button></p>
         </div>
@@ -330,10 +331,10 @@ const submitRegister = async () => {
             </template>
           </p>
 
-          <button class="submit" :class="{busy: loading}" :disabled="loading" @click="submitRegister">
+          <LiquidButton class="submit" :class="{busy: loading}" :disabled="loading" @click="submitRegister">
             <template v-if="!loading">Create Account</template>
             <template v-else><LoaderCircle class="spin" :size="16" :stroke-width="2.5" aria-hidden="true" /> Creating…</template>
-          </button>
+          </LiquidButton>
 
           <p class="switch">Have an account? <button type="button" @click="switchMode('login')">Sign in</button></p>
         </div>
@@ -365,10 +366,10 @@ const submitRegister = async () => {
               <span v-if="resetErr" class="ferr">{{ resetErr }}</span>
             </div>
 
-            <button class="submit" :class="{busy: loading}" :disabled="loading" @click="submitForgot">
+            <LiquidButton class="submit" :class="{busy: loading}" :disabled="loading" @click="submitForgot">
               <template v-if="!loading">Send reset link</template>
               <template v-else><LoaderCircle class="spin" :size="16" :stroke-width="2.5" aria-hidden="true" /> Sending…</template>
-            </button>
+            </LiquidButton>
 
             <p class="switch">Remembered it? <button type="button" @click="backToLogin">Sign in</button></p>
           </template>
@@ -616,8 +617,8 @@ input{background:none;border:none;outline:none;color:inherit;font:inherit}
   box-shadow:0 4px 16px rgba(var(--accent-rgb),.35);
   display:flex; align-items:center; justify-content:center; gap: 8px;
 }
-.submit:hover:not(:disabled) { background:var(--accent-hover); transform:translateY(-1px); box-shadow:0 6px 22px rgba(var(--accent-rgb),.45); }
-.submit:active:not(:disabled) { transform:scale(.98); }
+/* The fill rises on hover (LiquidButton, owner-approved K-01); press is v-press. */
+.submit:hover:not(:disabled) { box-shadow:0 6px 22px rgba(var(--accent-rgb),.45); }
 .submit:disabled { opacity:.65; cursor:not-allowed; }
 
 .spin { animation:rot .8s linear infinite; }

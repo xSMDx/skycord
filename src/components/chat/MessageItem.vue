@@ -12,6 +12,7 @@ import { renderMessage, stripMarkers } from '@/utils/richText'
 import { appearance, THEME_CODE_RE } from '@/composables/useAppearance'
 import RollingNumber from '@/components/ui/RollingNumber.vue'
 import { vTypeOut } from '@/directives/vTypeOut'
+import { burst } from '@/directives/vBurst'
 import { springAnimate } from '@/motion/dom'
 import { PALETTE } from '@/motion/springs'
 
@@ -67,6 +68,8 @@ const onPillClick = (e: MouseEvent, r: { emoji: string; reacted: boolean }) => {
       { transform: 'scale(1.3) translateY(-2px)', offset: .35 },
       { transform: 'scale(1)' },
     ], PALETTE.house, { fill: 'none' })
+    // ...and a small burst, the icon-button moment (owner-approved K-01; my pick: reacting).
+    burst(e.currentTarget as Element)
   }
   emit('react', props.msg.id, r.emoji)
 }

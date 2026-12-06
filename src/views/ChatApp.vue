@@ -5469,7 +5469,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           </div>
           <div class="up-btns">
             <div class="up-split">
-              <button class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
+              <button v-press="0.94" class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
                 <MicOff v-if="micOff" :size="16" :stroke-width="1.5"/>
                 <Mic v-else :size="16" :stroke-width="1.5"/>
               </button>
@@ -5477,13 +5477,13 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <MicFlyout v-if="upMenu === 'mic'" mode="input" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
             <div class="up-split">
-              <button class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
+              <button v-press="0.94" class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
                 <Headphones :size="16" :stroke-width="1.5"/>
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'out' }" v-tip="'Output device'" @click.stop="upMenu = upMenu === 'out' ? '' : 'out'" @contextmenu.prevent.stop="upMenu = 'out'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'out'" mode="output" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
-            <button class="up-btn btn-settings" @click.stop="openSettings('account', $event.currentTarget as Element)" v-tip="'User Settings'">
+            <button v-press="0.94" class="up-btn btn-settings" @click.stop="openSettings('account', $event.currentTarget as Element)" v-tip="'User Settings'">
               <Settings :size="16" :stroke-width="1.5"/>
             </button>
           </div>
@@ -5747,7 +5747,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           </div>
           <div class="up-btns">
             <div class="up-split">
-              <button class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
+              <button v-press="0.94" class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
                 <MicOff v-if="micOff" :size="16" :stroke-width="1.5"/>
                 <Mic v-else :size="16" :stroke-width="1.5"/>
               </button>
@@ -5755,13 +5755,13 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <MicFlyout v-if="upMenu === 'mic'" mode="input" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
             <div class="up-split">
-              <button class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
+              <button v-press="0.94" class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
                 <Headphones :size="16" :stroke-width="1.5"/>
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'out' }" v-tip="'Output device'" @click.stop="upMenu = upMenu === 'out' ? '' : 'out'" @contextmenu.prevent.stop="upMenu = 'out'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'out'" mode="output" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
-            <button class="up-btn btn-settings" @click.stop="openSettings('account', $event.currentTarget as Element)" v-tip="'User Settings'">
+            <button v-press="0.94" class="up-btn btn-settings" @click.stop="openSettings('account', $event.currentTarget as Element)" v-tip="'User Settings'">
               <Settings :size="16" :stroke-width="1.5"/>
             </button>
           </div>
@@ -5774,7 +5774,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       <div v-if="view==='friends'" class="main-content">
         <div class="friends-header">
           <!-- Friends is a pushed screen on mobile, so it needs its own way back. -->
-          <button v-if="isMobile" class="icon-btn m-back" aria-label="Back to conversations" @click.stop="mobileNav.backToList()">
+          <button v-press="0.94" v-if="isMobile" class="icon-btn m-back" aria-label="Back to conversations" @click.stop="mobileNav.backToList()">
             <ChevronLeft :size="20" :stroke-width="2.25"/>
           </button>
           <Users :size="20" :stroke-width="1.5" class="fh-icon"/>
@@ -5909,7 +5909,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
            suggestion step that could surface a private one. -->
       <div v-else-if="view==='discover'" class="main-content dsc">
         <div class="friends-header">
-          <button v-if="isMobile" class="icon-btn m-back" aria-label="Back to conversations" @click.stop="mobileNav.backToList()">
+          <button v-press="0.94" v-if="isMobile" class="icon-btn m-back" aria-label="Back to conversations" @click.stop="mobileNav.backToList()">
             <ChevronLeft :size="20" :stroke-width="2.25"/>
           </button>
           <Compass :size="20" :stroke-width="1.5" class="fh-icon"/>
@@ -6059,11 +6059,11 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                    tab the OS owns that edge), so in a tab this is the only way
                    back. It's also the platform-conventional affordance — a
                    gesture with no visible control is undiscoverable. -->
-              <button v-if="isMobile" class="icon-btn m-back" :aria-label="otherUnread ? `Back to conversations, ${otherUnread} unread` : 'Back to conversations'" @click.stop="mobileNav.backToList()">
+              <button v-press="0.94" v-if="isMobile" class="icon-btn m-back" :aria-label="otherUnread ? `Back to conversations, ${otherUnread} unread` : 'Back to conversations'" @click.stop="mobileNav.backToList()">
                 <span v-if="otherUnread" class="m-back-badge">{{ otherUnread > 99 ? '99+' : otherUnread }}</span>
                 <ChevronLeft :size="20" :stroke-width="2.25"/>
               </button>
-              <button v-if="view==='server'" class="icon-btn icon-btn-sidebar" :aria-label="sidebarOpen ? 'Hide member list' : 'Show member list'" @click.stop="sidebarOpen=!sidebarOpen">
+              <button v-press="0.94" v-if="view==='server'" class="icon-btn icon-btn-sidebar" :aria-label="sidebarOpen ? 'Hide member list' : 'Show member list'" @click.stop="sidebarOpen=!sidebarOpen">
                 <PanelLeft :size="18" :stroke-width="1.5"/>
               </button>
               <template v-if="view==='dm' && activeDM">
@@ -6135,12 +6135,12 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <div class="chat-header-right">
               <!-- Voice / video call -->
               <template v-if="view==='dm' || view==='group'">
-                <button class="icon-btn call-btn" :class="{ calling: callActiveHere }" v-tip="callActiveHere ? 'Leave Call' : 'Start Voice Call'" @click.stop="toggleCall">
+                <button v-press="0.94" class="icon-btn call-btn" :class="{ calling: callActiveHere }" v-tip="callActiveHere ? 'Leave Call' : 'Start Voice Call'" @click.stop="toggleCall">
                   <!-- Phone, not PhoneCall: the waves read as "ringing", which is
                        wrong for a button that starts a call. -->
                   <component :is="callActiveHere ? PhoneOff : Phone" :size="18" :stroke-width="2.25"/>
                 </button>
-                <button
+                <button v-press="0.94"
                   class="icon-btn call-btn video"
                   :class="{ calling: callActiveHere && media.localCamOn }"
                   v-tip="callActiveHere && media.localCamOn ? 'Turn Camera Off' : 'Start Video Call'"
@@ -6148,14 +6148,14 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                   <component :is="callActiveHere && media.localCamOn ? CameraOff : Camera" :size="18" :stroke-width="2.25"/>
                 </button>
               </template>
-              <button v-if="view==='group' && activeGroup" class="icon-btn icon-btn-invite" v-tip="'Add friends to DM'" @click.stop="showInviteGroup = true">
+              <button v-press="0.94" v-if="view==='group' && activeGroup" class="icon-btn icon-btn-invite" v-tip="'Add friends to DM'" @click.stop="showInviteGroup = true">
                 <UserPlus :size="18" :stroke-width="1.5"/>
               </button>
               <!-- Not while the stage owns the column: `.chat.call-expanded ~
                    .members-panel` already hides the panel, so the toggle would
                    be a button with no visible outcome — the same reason the
                    CallBar's hide-chat control is suppressed for a channel. -->
-              <button v-if="(view==='server' || view==='group') && !voiceStageOpen" class="icon-btn icon-btn-members" :class="{ active: membersShown, 'members-in-group': view==='group' }" :aria-label="membersShown ? 'Hide Member List' : 'Show Member List'" v-tip="isMobile ? '' : (membersShown ? 'Hide Member List' : 'Show Member List')" @click.stop="toggleMembers">
+              <button v-press="0.94" v-if="(view==='server' || view==='group') && !voiceStageOpen" class="icon-btn icon-btn-members" :class="{ active: membersShown, 'members-in-group': view==='group' }" :aria-label="membersShown ? 'Hide Member List' : 'Show Member List'" v-tip="isMobile ? '' : (membersShown ? 'Hide Member List' : 'Show Member List')" @click.stop="toggleMembers">
                 <Users :size="18" :stroke-width="1.5"/>
               </button>
 
@@ -6166,7 +6166,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                 :placeholder="searchPlaceholder" :members="searchMembers" :channels="searchChannels"
                 @more-filters="showSearchFilters = true"
               />
-              <button v-else-if="searchScope" class="icon-btn icon-btn-search" v-tip="'Search'" @click.stop="onSearchTap">
+              <button v-press="0.94" v-else-if="searchScope" class="icon-btn icon-btn-search" v-tip="'Search'" @click.stop="onSearchTap">
                 <Search :size="18" :stroke-width="1.5"/>
               </button>
             </div>
@@ -6574,8 +6574,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    a mic wiggling 15, a magnifier scaling 1.22. Every one of these controls
    already reported hover with a tint in 120ms. Deleted; the press response
    they never had takes their place. */
-.icon-btn:active:not(:disabled),
-.up-btn:active:not(:disabled) { transform: scale(.94); }
+/* Icon buttons press through v-press (.94, springs back; owner-approved K-01). */
 .icon-btn, .up-btn { transition:
   background var(--dur-1) var(--ease-out),
   color      var(--dur-1) var(--ease-out),
@@ -6865,7 +6864,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .up-btns{display:flex;gap: 1px;flex-shrink:0}
 .up-btn{width:30px;height:30px;border-radius: var(--edge-md);display:flex;align-items:center;justify-content:center;color:var(--icon);transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
 .up-btn:hover{background:var(--hover);color:var(--text-1)}
-.up-btn:active{transform:scale(.88)}
 .up-btn.danger{color:var(--danger-text);background:rgba(var(--danger-rgb), .12)}
 /* relative: anchors the upward device flyout to this control pair */
 .up-split{display:flex;align-items:center;position:relative}
@@ -7391,7 +7389,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 
 .icon-btn{width:32px;height:32px;border-radius: var(--edge-md);display:flex;align-items:center;justify-content:center;color:var(--icon);transition: background var(--dur-1) var(--ease-out), color var(--dur-2) var(--ease-out)}
 .icon-btn:hover{background:var(--hover);color:var(--text-1)}
-.icon-btn:active{transform:scale(.88)}
 .icon-btn.active{color:var(--accent-text);background:rgba(var(--accent-rgb),.15)}
 
 /* Pinned sidebar */
