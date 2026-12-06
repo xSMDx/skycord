@@ -513,7 +513,7 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
 .ml-sk-g{display:flex;gap: 14px;align-items:flex-start}
 .ml-sk-body{flex:1;min-width:0;display:flex;flex-direction:column;gap: 8px}
 .ml-sk-head{display:flex;align-items:center;gap: 8px;margin-bottom: 1px}
-@keyframes spin{to{transform:rotate(360deg)}}.spin{animation:spin .8s linear infinite;flex-shrink:0}
+.spin{animation:spin .8s linear infinite;flex-shrink:0}
 .ml::-webkit-scrollbar{width:4px}.ml::-webkit-scrollbar-track{background:transparent}.ml::-webkit-scrollbar-thumb{background:var(--track);border-radius: 2px}
 
 /* New message pop-in — only applies to genuinely new sends/receives via the

@@ -621,8 +621,7 @@ input{background:none;border:none;outline:none;color:inherit;font:inherit}
 .submit:hover:not(:disabled) { box-shadow:0 6px 22px rgba(var(--accent-rgb),.45); }
 .submit:disabled { opacity:.65; cursor:not-allowed; }
 
-.spin { animation:rot .8s linear infinite; }
-@keyframes rot{to{transform:rotate(360deg)}}
+.spin { animation:spin .8s linear infinite; }
 
 .terms { font-size:12px; color:var(--text-faint); margin: 10px 0 2px; line-height:1.6; }
 .terms a { color:var(--accent); }

@@ -242,7 +242,6 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 .rt-loading, .rt-empty { padding: 48px 16px; }
 .rt-loading { flex-direction: row; justify-content: center; }
 
-@keyframes spin { to { transform: rotate(360deg) } }
 .spin { animation: spin .8s linear infinite; }
 
 /* The scaled canvas holding both the SVG connector layer and the cards */

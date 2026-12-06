@@ -422,7 +422,6 @@ img    { display: block; width: 100%; object-fit: cover; }
 }
 .gif-setup-link:hover { color: var(--accent-hover); border-bottom-color: var(--accent-hover); }
 
-@keyframes spin { to { transform: rotate(360deg) } }
 .spin { animation: spin .8s linear infinite; }
 
 .picker-grid::-webkit-scrollbar { width: 4px; }

@@ -162,8 +162,7 @@ img    { display: block; width: 100%; height: 100%; object-fit: cover; }
 .qs-search input { flex: 1; font-size: 16px; color: var(--text-strong); }
 .qs-search input::placeholder { color: var(--text-faint); }
 .qs-spin { flex-shrink: 0; }
-.spin { animation: rot .7s linear infinite; }
-@keyframes rot { to{transform:rotate(360deg)} }
+.spin { animation: spin .7s linear infinite; }
 
 .qs-results { padding: 8px 0 4px; max-height: 320px; overflow: hidden auto; }
 .qs-section-label {

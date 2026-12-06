@@ -7471,7 +7471,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 }
 
 /* Spin utility */
-@keyframes spin{to{transform:rotate(360deg)}}
 .spin{animation:spin .8s linear infinite}
 
 /* Scrollbars */

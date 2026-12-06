@@ -334,8 +334,7 @@ const onHold = (e: MouseEvent) => {
 .ps-share-line svg { flex: none; }
 /* Turning means work is under way, so it keeps turning for anyone who asked
    for less movement too (the `spin` carve-out in tokens.css). */
-.ps-spin { animation: ps-rot .8s linear infinite; }
-@keyframes ps-rot { to { transform: rotate(360deg); } }
+.ps-spin { animation: spin .8s linear infinite; }
 
 /* The way in, in the accent: on this screen the one thing asking to be done.
    The measure of the screen's other pill, Ring again. While the stream

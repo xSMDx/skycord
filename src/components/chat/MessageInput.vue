@@ -854,7 +854,6 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
   .send-btn svg { width: 20px; height: 20px; }
 }
 
-@keyframes spin { to { transform: rotate(360deg) } }
 .spin { animation: spin .8s linear infinite; }
 
 /* Selection formatting toolbar (teleported to body, fixed at the cursor) */

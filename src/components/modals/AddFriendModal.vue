@@ -151,8 +151,7 @@ img    { display: block; width: 100%; height: 100%; object-fit: cover; }
 .af-search input { flex: 1; font-size: 15px; color: var(--text-strong); }
 .af-search input::placeholder { color: var(--text-faint); }
 .af-spinner { flex-shrink: 0; }
-.spin { animation: rot .7s linear infinite; }
-@keyframes rot { to{transform:rotate(360deg)} }
+.spin { animation: spin .7s linear infinite; }
 .af-err { font-size: 12px; color: var(--danger-text); margin-top: 6px; padding-left: 2px; }
 
 .af-results {

@@ -1666,8 +1666,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
 .mm-go[aria-busy="true"]:disabled { opacity: 1; cursor: progress; }
 .mm-go .mm-spin { position: absolute; inset: 0; margin: auto; color: currentColor; }
 .mm-gohide { visibility: hidden; }
-.mm-spin { animation: mm-spin 1s linear infinite; color: var(--accent); }
-@keyframes mm-spin { to { transform: rotate(360deg); } }
+.mm-spin { animation: spin 1s linear infinite; color: var(--accent); }
 
 .mm-err {
   display: flex; align-items: flex-start; gap: 8px;
