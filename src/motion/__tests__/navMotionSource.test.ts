@@ -248,3 +248,14 @@ describe('review fixes: fold retarget, zoom bubble, counts read as text', () => 
     expect(r).toMatch(/<span class="rn-wheels" aria-hidden="true">/)
   })
 })
+
+describe('RollingDigit first render', () => {
+  // Found in the live re-check: a badge mounting with "1" showed "0". A wheel
+  // that sits still on first render built its spring at the digit but never
+  // drew it, so every count rendered on load (badges, reaction counts in
+  // history) showed 0 until it changed.
+  it('draws its starting digit at once', () => {
+    const d = read('components/ui/RollingDigit.vue')
+    expect(d).toMatch(/if \(props\.still\) sp\.jump\(props\.digit\)\s*\n\s*else void sp\.to\(props\.digit\)/)
+  })
+})

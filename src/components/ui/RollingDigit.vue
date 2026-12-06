@@ -16,7 +16,10 @@ onMounted(() => {
   sp = createSpring(props.spring ?? PALETTE.digit, v => {
     if (strip.value) strip.value.style.transform = `translateY(${-(v as number) * 10}%)`
   }, props.still ? props.digit : 0, { restDelta: 0.002 })
-  if (!props.still) void sp.to(props.digit)
+  // A spring does not draw its starting value: a still wheel must be placed
+  // at once, or it shows 0 until the number changes.
+  if (props.still) sp.jump(props.digit)
+  else void sp.to(props.digit)
 })
 watch(() => props.digit, d => { void sp?.to(d) })
 onBeforeUnmount(() => sp?.stop())
