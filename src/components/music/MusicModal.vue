@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpringSlider from '@/components/ui/SpringSlider.vue'
 /**
  * The music room.
  *
@@ -1334,8 +1335,8 @@ const pct = (at: number, dur: number | null | undefined): number =>
           <span class="mm-time">{{ live.now ? clock(liveDrag ?? liveAt) : '' }}</span>
           <!-- A link that never said how long it is has no end to drag to,
                so its bar stays still. -->
-          <input
-            class="mm-seek" type="range" min="0" step="1"
+          <SpringSlider :format="clock"
+            class="mm-seek" min="0" step="1"
             :max="live.now?.durationSec || 1" :value="liveDrag ?? liveAt"
             :style="{ '--p': pct(liveDrag ?? liveAt, live.now?.durationSec) + '%' }"
             :disabled="!live.now?.durationSec"
@@ -1383,8 +1384,8 @@ const pct = (at: number, dur: number | null | undefined): number =>
         </div>
         <div class="mm-scrub">
           <span class="mm-time">{{ clock(at) }}</span>
-          <input
-            class="mm-seek" type="range" min="0" :max="playing?.durationSec || 1" :value="at"
+          <SpringSlider :format="clock"
+            class="mm-seek" min="0" :max="playing?.durationSec || 1" :value="at"
             :style="{ '--p': pct(at, playing?.durationSec) + '%' }"
             step="1" aria-label="Seek" :disabled="!playing" @input="onSeek"
           />
@@ -1408,8 +1409,8 @@ const pct = (at: number, dur: number | null | undefined): number =>
         <span v-if="live" class="mm-only live"><span class="mm-livedot" :class="{ still: isPaused(live) }" aria-hidden="true" /> <span class="mm-ellip">Everyone in {{ live.name }}</span></span>
         <span v-else class="mm-only"><Radio :size="12" :stroke-width="2.25" /> Only you</span>
         <component :is="volIcon" class="mm-volico" :size="16" :stroke-width="2.25" />
-        <input
-          class="mm-vol" type="range" min="0" max="1" step="0.01" :value="shownVol"
+        <SpringSlider
+          class="mm-vol" min="0" max="1" step="0.01" :value="shownVol"
           :aria-label="live ? 'Channel volume' : 'Preview volume'" @input="setVol"
         />
       </div>

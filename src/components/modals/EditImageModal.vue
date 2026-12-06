@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpringSlider from '@/components/ui/SpringSlider.vue'
 import { ref, watch, onMounted } from 'vue'
 // Aliased, for two reasons: PhImage and PhImageSquare both map to Lucide's
 // single Image, which would be a duplicate identifier; and an unaliased `Image`
@@ -225,10 +226,9 @@ const apply = () => {
 
       <div class="ei-controls">
         <ImageIcon :size="18" :stroke-width="2.25" class="ei-zoom-ico" />
-        <input
-          v-model.number="scale"
-          class="ei-slider"
-          type="range" min="1" max="5" step="0.01"
+        <SpringSlider
+          v-model="scale"
+          class="ei-slider" min="1" max="5" step="0.01"
           aria-label="Zoom"
         />
         <ImageIcon :size="22" :stroke-width="2.25" class="ei-zoom-ico" />

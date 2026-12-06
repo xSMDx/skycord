@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpringSlider from '@/components/ui/SpringSlider.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 /**
  * One person in the call, as a phone sheet: how loud they are for you, how
@@ -105,8 +106,8 @@ const onStream = () => {
               <span>{{ s.label }}</span>
               <span class="pps-val">{{ s.format?.(s.value) ?? s.value }}</span>
             </span>
-            <input
-              class="pps-range" type="range"
+            <SpringSlider
+              class="pps-range"
               :min="s.min" :max="s.max" :value="s.value"
               :aria-label="s.label" :aria-valuetext="s.format?.(s.value)"
               :aria-describedby="s.hint ? hintId(s) : undefined"

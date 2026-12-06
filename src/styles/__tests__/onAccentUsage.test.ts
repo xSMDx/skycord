@@ -97,6 +97,8 @@ describe('text on an accent background', () => {
     'components/chat/TypingIndicator.vue:.dot',                  // typing-indicator dot
     'components/chat/ConversationDetails.vue:.cd-tab.on::after', // content: '' underline, never carries text
     'components/ui/ToggleSwitch.vue:.tsw.on .tsw-track',         // toggle-switch track (every switch)
+    'components/ui/SpringSlider.vue:.ss-fill',                   // slider fill (every slider)
+    'components/ui/SpringSlider.vue:.ss-thumb',                  // slider thumb knob (every slider)
     'components/voice/CallFlyout.vue:.fly .fr-tog.on',           // toggle-switch track
     'components/modals/SettingsModal.vue:.ap-slider::-webkit-slider-thumb', // slider thumb knob
     'components/modals/SettingsModal.vue:.ap-slider::-moz-range-thumb',    // slider thumb knob

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpringSlider from '@/components/ui/SpringSlider.vue'
 /**
  * The single context menu surface. Mounted ONCE at the app root; every
  * right-clickable target drives it through useContextMenu's openMenu().
@@ -361,7 +362,7 @@ watch(() => items.value.map(it => (isAction(it) ? !!it.check : false)), (now, wa
               <span>{{ item.label }}</span>
               <span class="cm-slider-val">{{ (item.format ?? (v => String(v)))(item.value) }}</span>
             </div>
-            <input type="range"
+            <SpringSlider
                    :min="item.min ?? 0" :max="item.max ?? 200" :value="item.value"
                    :aria-label="item.label"
                    :aria-describedby="item.hint ? `cm-hint-${i}` : undefined"

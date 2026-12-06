@@ -64,3 +64,27 @@ describe('K-02 switches', () => {
     expect(t).toMatch(/PALETTE\.switch/)
   })
 })
+
+describe('K-03 sliders', () => {
+  it('every slider is the one SpringSlider, with the thumb spring in the palette', () => {
+    const { readdirSync, statSync } = require('fs') as typeof import('fs')
+    const { join } = require('path') as typeof import('path')
+    const walk = (dir: string): string[] => readdirSync(dir).flatMap((n: string) => {
+      if (n === '__tests__') return []
+      const p = join(dir, n)
+      return statSync(p).isDirectory() ? walk(p) : n.endsWith('.vue') ? [p] : []
+    })
+    const owners = walk(resolve(__dirname, '../..')).filter(f => readFileSync(f, 'utf8').includes('type="range"'))
+    expect(owners.map(f => f.split(/[\\/]/).pop())).toEqual(['SpringSlider.vue'])
+    expect(JSON.parse(read('motion/palette.json')).thumb).toEqual({ stiffness: 500, damping: 26 })
+    expect(read('styles/tokens.css')).toMatch(/--spring-thumb:/)
+  })
+  it('swells the thumb, follows on the slider spring, and raises a value bubble', () => {
+    const s = read('components/ui/SpringSlider.vue')
+    expect(s).toMatch(/createSpring\(PALETTE\.slider/)
+    expect(s).toMatch(/createSpring\(PALETTE\.thumb/)
+    expect(s).toMatch(/grab\.value \? 1\.3 : hover\.value \? 1\.12 : 1/)
+    expect(s).toMatch(/translate\(-50%, 8px\)/)
+    expect(s).toMatch(/<RollingNumber/)
+  })
+})

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpringSlider from '@/components/ui/SpringSlider.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import {
@@ -905,8 +906,8 @@ const handleSelfRevoked = () => handleLogout()
                     and Invisible stay as you set them.</span>
                 </div>
                 <div class="acc-idlerow">
-                  <input
-                    class="pf-idle" type="range" :min="IDLE_MIN" :max="IDLE_MAX" step="1"
+                  <SpringSlider
+                    class="pf-idle" :min="IDLE_MIN" :max="IDLE_MAX" step="1"
                     :value="idleMinutes"
                     aria-label="Minutes of inactivity before your status turns to Idle"
                     @input="setIdleMinutes(+($event.target as HTMLInputElement).value)" />
@@ -1227,14 +1228,14 @@ const handleSelfRevoked = () => handleLogout()
             </div>
             <template v-if="appearance.scheme !== 'off'">
               <h3 class="ap-sub">Contrast — {{ CONTRAST_LABELS[contrastIdx] }}</h3>
-              <input class="ap-slider" aria-label="Contrast" type="range" min="0" max="3" step="1" :value="contrastIdx" :style="{ '--fill': fillPct(contrastIdx, 0, 3) }" @input="setAppearance({ contrast: CONTRAST_STEPS[+($event.target as HTMLInputElement).value] })" />
+              <SpringSlider class="ap-slider" aria-label="Contrast" min="0" max="3" step="1" :value="contrastIdx" :style="{ '--fill': fillPct(contrastIdx, 0, 3) }" @input="setAppearance({ contrast: CONTRAST_STEPS[+($event.target as HTMLInputElement).value] })" />
               <p class="ap-hint">Scheme generates the whole palette from your accent color. Set the scheme to <strong>Off</strong> to use the theme presets above.</p>
             </template>
 
             <!-- ── Text Readability ── -->
             <h2 id="ap-readability" class="st-section">Text Readability</h2>
             <h3 class="ap-sub">Text size in chat — {{ appearance.msgSize }}px</h3>
-            <input class="ap-slider" aria-label="Message font size" type="range" min="13" max="20" step="1" :value="appearance.msgSize" :style="{ '--fill': fillPct(appearance.msgSize, 13, 20) }" @input="setAppearance({ msgSize: +($event.target as HTMLInputElement).value })" />
+            <SpringSlider class="ap-slider" aria-label="Message font size" min="13" max="20" step="1" :value="appearance.msgSize" :style="{ '--fill': fillPct(appearance.msgSize, 13, 20) }" @input="setAppearance({ msgSize: +($event.target as HTMLInputElement).value })" />
 
             <div class="st-card">
               <!-- Only where this server runs music: off, there is no music to colour. -->
@@ -1287,7 +1288,7 @@ const handleSelfRevoked = () => handleLogout()
 
             <h3 class="ap-sub">Space Between Message Groups — {{ appearance.groupSpacing }}px</h3>
             <div class="ap-stepwrap">
-              <input class="ap-slider" aria-label="Space between message groups" type="range" min="0" :max="GAP_STEPS.length - 1" step="1" :value="gapIdx" :style="{ '--fill': fillPct(gapIdx, 0, GAP_STEPS.length - 1) }" @input="setAppearance({ groupSpacing: GAP_STEPS[+($event.target as HTMLInputElement).value] })" />
+              <SpringSlider class="ap-slider" aria-label="Space between message groups" min="0" :max="GAP_STEPS.length - 1" step="1" :value="gapIdx" :style="{ '--fill': fillPct(gapIdx, 0, GAP_STEPS.length - 1) }" @input="setAppearance({ groupSpacing: GAP_STEPS[+($event.target as HTMLInputElement).value] })" />
               <div class="ap-ticks"><span v-for="g in GAP_STEPS" :key="g" :class="{ on: GAP_STEPS[gapIdx] === g }">{{ g }}px</span></div>
             </div>
 
@@ -1297,7 +1298,7 @@ const handleSelfRevoked = () => handleLogout()
               <h3 class="ap-sub">Zoom level — {{ appearance.zoom }}%</h3>
               <p class="ap-hint ap-hint-top">Adjust the size of the interface.</p>
               <div class="ap-stepwrap">
-                <input class="ap-slider" aria-label="Interface zoom" type="range" min="0" :max="ZOOM_STEPS.length - 1" step="1" :value="zoomIdx" :style="{ '--fill': fillPct(zoomIdx, 0, ZOOM_STEPS.length - 1) }" @input="setAppearance({ zoom: ZOOM_STEPS[+($event.target as HTMLInputElement).value] })" />
+                <SpringSlider class="ap-slider" aria-label="Interface zoom" min="0" :max="ZOOM_STEPS.length - 1" step="1" :value="zoomIdx" :style="{ '--fill': fillPct(zoomIdx, 0, ZOOM_STEPS.length - 1) }" @input="setAppearance({ zoom: ZOOM_STEPS[+($event.target as HTMLInputElement).value] })" />
                 <div class="ap-ticks ap-ticks-zoom"><span v-for="z in ZOOM_STEPS" :key="z" :class="{ on: ZOOM_STEPS[zoomIdx] === z }">{{ z }}</span></div>
               </div>
             </template>

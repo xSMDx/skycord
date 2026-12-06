@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpringSlider from '@/components/ui/SpringSlider.vue'
 /**
  * The call's music channels, as a phone sheet.
  *
@@ -160,7 +161,7 @@ watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value =
                down it, so the slider keeps its moves to itself. -->
           <label v-if="music.listeningTo === c.id" class="pms-vol">
             <span>Music volume</span>
-            <input v-model.number="music.volume" class="pms-vol-input" type="range"
+            <SpringSlider v-model="music.volume" class="pms-vol-input"
                    min="0" max="1" step="0.01" aria-label="Music volume" @pointermove.stop />
           </label>
         </li>

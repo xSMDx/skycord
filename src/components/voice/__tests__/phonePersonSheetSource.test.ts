@@ -161,7 +161,8 @@ describe('the person sheet', () => {
     const row = elementWith(sheetTpl, 'v-for="s in sliders"')
     expect(row).toContain('{{ s.label }}')
     expect(row).toMatch(/\{\{ s\.format\?\.\(s\.value\) \?\? s\.value \}\}/)
-    const input = tagWith(row, 'type="range"')
+    // The shared slider (owner-approved K-03) hands these to its native input.
+    const input = tagWith(row, '<SpringSlider')
     expect(input).toContain(':min="s.min"')
     expect(input).toContain(':max="s.max"')
     expect(input).toContain(':value="s.value"')

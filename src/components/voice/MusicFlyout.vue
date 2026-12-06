@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpringSlider from '@/components/ui/SpringSlider.vue'
 /**
  * Music channels, from the call bar.
  *
@@ -131,7 +132,7 @@ const {
       <div class="fr-sep" />
       <label class="fr static mf-vol">
         <span>Music volume</span>
-        <input v-model.number="music.volume" class="fr-slider mf-vol-input" type="range"
+        <SpringSlider v-model="music.volume" class="fr-slider mf-vol-input"
                min="0" max="1" step="0.01" aria-label="Music volume" />
       </label>
     </template>
