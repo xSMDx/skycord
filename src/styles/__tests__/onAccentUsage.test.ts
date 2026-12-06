@@ -95,7 +95,6 @@ describe('text on an accent background', () => {
     'App.vue:.splash-fill',                                     // progress fill, no label — splash screen is explicitly out of scope for this task
     'components/appearance/ThemePreviewBanner.vue:.tpb-dot',     // status dot
     'components/chat/TypingIndicator.vue:.dot',                  // typing-indicator dot
-    'components/chat/ConversationDetails.vue:.cd-tab.on::after', // content: '' underline, never carries text
     'components/ui/ToggleSwitch.vue:.tsw.on .tsw-track',         // toggle-switch track (every switch)
     'components/ui/SpringSlider.vue:.ss-fill',                   // slider fill (every slider)
     'components/ui/SpringSlider.vue:.ss-thumb',                  // slider thumb knob (every slider)

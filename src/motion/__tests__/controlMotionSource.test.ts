@@ -88,3 +88,23 @@ describe('K-03 sliders', () => {
     expect(s).toMatch(/<RollingNumber/)
   })
 })
+
+describe('K-04 tabs', () => {
+  it('both tab lists are AnimatedTabs, without the per-tab underline', () => {
+    const cd = read('components/chat/ConversationDetails.vue')
+    expect(cd).toMatch(/<AnimatedTabs\b/)
+    expect(cd).not.toMatch(/\.cd-tab\.on::after/)
+    expect(read('components/profile/UserProfileModal.vue')).toMatch(/<AnimatedTabs\b/)
+  })
+  it('glides a pill on the tabs spring, swaps panels softly, and glides the height', () => {
+    const t = read('components/ui/AnimatedTabs.vue')
+    expect(t).toMatch(/spring: PALETTE\.tabs/)
+    expect(t).toMatch(/\/\/ layout glide: tab panels \(owner-approved K-04\)/)
+    expect(t).toMatch(/duration: 450, easing: 'cubic-bezier\(\.4, 0, \.1, 1\)'/)
+    expect(t).toMatch(/pageOut\(/)
+    expect(t).toMatch(/pageIn\(/)
+    expect(t).toMatch(/role="tablist"/)
+    expect(t).toMatch(/role="tabpanel"/)
+    expect(t).toMatch(/'ArrowRight'/)
+  })
+})
