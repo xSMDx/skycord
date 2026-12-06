@@ -44,3 +44,11 @@ describe('V-02 speaking ring', () => {
     expect(read('../DESIGN.md')).toMatch(/speaking ring/)
   })
 })
+
+describe('V-03 voice connected panel', () => {
+  it('raises its signal bars on the expressive spring, with no literal overshoot curve left', () => {
+    const v = read('components/voice/VoiceConnectedPanel.vue')
+    expect(v).not.toMatch(/cubic-bezier\(\.34,\s*1\.56,\s*\.64,\s*1\)/)
+    expect(v).toMatch(/animation: vcp-bar var\(--spring-expressive-dur\) var\(--spring-expressive\) backwards/)
+  })
+})

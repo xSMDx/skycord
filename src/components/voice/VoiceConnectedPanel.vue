@@ -278,14 +278,15 @@ onBeforeUnmount(() => {
 .vcp-sig {
   display: flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; flex-shrink: 0;
-  transition: color var(--dur-3) var(--ease-out), transform var(--dur-2) cubic-bezier(.34,1.56,.64,1);
+  transition: color var(--dur-3) var(--ease-out), transform var(--spring-expressive-dur) var(--spring-expressive);
 }
 .vcp-sig :deep(svg) { overflow: visible; }
 /* Lucide draws the bars shortest-first, so staggering by child index animates
    them left-to-right the way a signal meter fills. */
 .vcp-sig :deep(path) {
   transform-origin: bottom;
-  animation: vcp-bar var(--dur-2) cubic-bezier(.34,1.56,.64,1) backwards;
+  /* The expressive spring (owner-approved V-03: the pass-1 ×2, bounce .4). */
+  animation: vcp-bar var(--spring-expressive-dur) var(--spring-expressive) backwards;
 }
 /* The bars rise one after another: offsets, not durations. */
 .vcp-sig :deep(path:nth-child(1)) { animation-delay: 0s; }
