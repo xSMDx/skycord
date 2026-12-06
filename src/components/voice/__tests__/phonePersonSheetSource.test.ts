@@ -5,6 +5,7 @@ import screen from '../phone/PhoneCallScreen.vue?raw'
 import callSheet from '../phone/PhoneCallSheet.vue?raw'
 import bar from '../CallBar.vue?raw'
 import bottomSheet from '../../ui/BottomSheet.vue?raw'
+import toggleSwitch from '../../ui/ToggleSwitch.vue?raw'
 import callMenuSrc from '../../../composables/contextMenus/callMenu.ts?raw'
 import occupantMenuSrc from '../../../composables/contextMenus/voiceOccupantMenu.ts?raw'
 import { volumeSliders, USER_VOLUME_CAPPED_HINT } from '@/composables/contextMenus/callMenu'
@@ -173,10 +174,12 @@ describe('the person sheet', () => {
   })
 
   it('has Mute as a switch, at least 44px tall, on the same local mute the desktop menu toggles', () => {
-    const sw = openingTag(elementWith(sheetTpl, 'role="switch"'))
-    expect(sw).toContain(':aria-checked="muted"')
-    expect(sw).toContain('@click="toggleMute"')
-    expect(elementWith(sheetTpl, 'role="switch"')).toContain('>Mute<')
+    // The whole row is the shared switch (ToggleSwitch carries role="switch"
+    // and aria-checked from its model value; owner-approved K-02).
+    const sw = openingTag(elementWith(sheetTpl, ':model-value="muted"'))
+    expect(sw).toContain('<ToggleSwitch class="pps-row"')
+    expect(sw).toContain('@update:model-value="toggleMute"')
+    expect(elementWith(sheetTpl, ':model-value="muted"')).toContain('>Mute<')
     expect(between(personSheet, 'const toggleMute = ', '\n}')).toContain('setUserPref(p.id, { muted: !userPref(p.id).muted })')
     expect(px(ruleOf(sheetCss, '.pps-row'), 'min-height')).toBeGreaterThanOrEqual(44)
   })
@@ -222,7 +225,11 @@ describe('the person sheet', () => {
   it('makes every target at least 44px, writes no hex, and honours reduced motion', () => {
     expect(px(ruleOf(sheetCss, '.pps-row'), 'min-height')).toBeGreaterThanOrEqual(44)
     expect(personSheet).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
-    expect(sheetCss).toContain('@media (prefers-reduced-motion: reduce)')
+    // The sheet's only motion was its switch, which is now the shared
+    // ToggleSwitch: its spring snaps under reduced motion (motionMode). Any
+    // transition the sheet itself gains must come with its own guard.
+    expect(sheetCss.includes('@media (prefers-reduced-motion: reduce)') || !/transition|animation/.test(sheetCss)).toBe(true)
+    expect(toggleSwitch).toMatch(/createSpring\(/)
   })
 })
 

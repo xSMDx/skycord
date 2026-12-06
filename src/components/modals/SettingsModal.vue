@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import {
   X, CircleCheck, ArrowRight, LogOut, ChevronLeft, ChevronRight,
@@ -1118,7 +1119,7 @@ const handleSelfRevoked = () => handleLogout()
                   <span class="st-field-label">Automatic</span>
                   <span class="st-field-value muted">{{ autoHint }}</span>
                 </div>
-                <button class="ap-toggle" :class="{ on: appearance.automatic }" role="switch" :aria-checked="appearance.automatic" aria-label="Match the system's light or dark setting" @click="setAutomaticTheme(!appearance.automatic)"><span /></button>
+                <ToggleSwitch :model-value="appearance.automatic" label="Match the system's light or dark setting" @update:model-value="setAutomaticTheme(!appearance.automatic)" />
               </div>
             </div>
             <div v-if="activeFamily" class="ap-variants" role="radiogroup" :aria-label="activeFamily === 'light' ? 'Light variant' : 'Dark variant'">
@@ -1242,26 +1243,21 @@ const handleSelfRevoked = () => handleLogout()
                   <span class="st-field-label">Colour music from the artwork</span>
                   <span class="st-field-value muted">The music room takes its colour from the record that is playing. Off keeps your accent.</span>
                 </div>
-                <button
-                  class="ap-toggle" :class="{ on: appearance.musicColour === 'artwork' }"
-                  role="switch" :aria-checked="appearance.musicColour === 'artwork'"
-                  aria-label="Colour music from the artwork"
-                  @click="setAppearance({ musicColour: appearance.musicColour === 'artwork' ? 'accent' : 'artwork' })"
-                ><span /></button>
+                <ToggleSwitch :model-value="appearance.musicColour === 'artwork'" label="Colour music from the artwork" @update:model-value="setAppearance({ musicColour: appearance.musicColour === 'artwork' ? 'accent' : 'artwork' })" />
               </div>
               <div class="st-field" :class="{ 'st-field-sep': musicAvailable }">
                 <div class="st-field-left">
                   <span class="st-field-label">Always underline links</span>
                   <span class="st-field-value muted">Make links stand out more.</span>
                 </div>
-                <button class="ap-toggle" :class="{ on: appearance.underlineLinks }" role="switch" :aria-checked="appearance.underlineLinks" aria-label="Always underline links" @click="setAppearance({ underlineLinks: !appearance.underlineLinks })"><span /></button>
+                <ToggleSwitch :model-value="appearance.underlineLinks" label="Always underline links" @update:model-value="setAppearance({ underlineLinks: !appearance.underlineLinks })" />
               </div>
               <div class="st-field st-field-sep">
                 <div class="st-field-left">
                   <span class="st-field-label">Display Name Styles</span>
                   <span class="st-field-value muted">Enable custom display-name colors and effects across Skycord.</span>
                 </div>
-                <button class="ap-toggle" :class="{ on: appearance.displayNameStyles }" role="switch" :aria-checked="appearance.displayNameStyles" aria-label="Display name styles" @click="setAppearance({ displayNameStyles: !appearance.displayNameStyles })"><span /></button>
+                <ToggleSwitch :model-value="appearance.displayNameStyles" label="Display name styles" @update:model-value="setAppearance({ displayNameStyles: !appearance.displayNameStyles })" />
               </div>
             </div>
 
@@ -1312,7 +1308,7 @@ const handleSelfRevoked = () => handleLogout()
                   <span class="st-field-label">Show send button</span>
                   <span class="st-field-value muted">When off, press Enter to send.</span>
                 </div>
-                <button class="ap-toggle" :class="{ on: appearance.showSendButton }" role="switch" :aria-checked="appearance.showSendButton" aria-label="Show send button" @click="setAppearance({ showSendButton: !appearance.showSendButton })"><span /></button>
+                <ToggleSwitch :model-value="appearance.showSendButton" label="Show send button" @update:model-value="setAppearance({ showSendButton: !appearance.showSendButton })" />
               </div>
             </div>
 
@@ -1327,11 +1323,7 @@ const handleSelfRevoked = () => handleLogout()
                     feels sluggish on an older machine, or if movement bothers you.
                   </span>
                 </div>
-                <button
-                  class="ap-toggle" :class="{ on: appearance.reduceMotion }"
-                  role="switch" :aria-checked="appearance.reduceMotion" aria-label="Reduce motion"
-                  @click="setAppearance({ reduceMotion: !appearance.reduceMotion })"
-                ><span /></button>
+                <ToggleSwitch :model-value="appearance.reduceMotion" label="Reduce motion" @update:model-value="setAppearance({ reduceMotion: !appearance.reduceMotion })" />
               </div>
             </div>
             <p class="ap-hint ap-hint-under">
@@ -2095,12 +2087,8 @@ img    { display: block; object-fit: cover; }
 .ap-name-input:focus { outline: none; border-color: var(--accent); }
 
 /* Toggle */
-.ap-toggle { width: 42px; height: 24px; border-radius: var(--edge-xl); background: var(--toggle-off); position: relative; transition: background var(--dur-2) var(--ease-out); flex-shrink: 0; }
-.ap-toggle.on { background: var(--accent); }
-.ap-toggle span { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--toggle-knob); transition: transform var(--dur-2) var(--ease-out), background var(--dur-2) var(--ease-out); }
 /* On the accent the knob takes the accent's own measured ink: --toggle-knob
    is tuned to the grey track, and the member may set any accent. */
-.ap-toggle.on span { transform: translateX(18px); background: var(--text-on-accent); }
 
 /* Scrollbar */
 /* ══ MOBILE ═══════════════════════════════════════════════════════════════
@@ -2364,10 +2352,6 @@ img    { display: block; object-fit: cover; }
 
 /* Toggles: the same look as the settings switches (48 x 28), with the hit area
    grown to 44px by a transparent box rather than by a bigger control. */
-.sm-modal.mobile .ap-toggle { width: 48px; height: 28px; }
-.sm-modal.mobile .ap-toggle span { width: 22px; height: 22px; }
-.sm-modal.mobile .ap-toggle.on span { transform: translateX(20px); }
-.sm-modal.mobile .ap-toggle::after { content: ''; position: absolute; inset: -8px -4px; }
 
 /* Text areas and fields typed into: 16px so the keyboard opens without a zoom. */
 .sm-modal.mobile .pf-textarea,

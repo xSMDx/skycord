@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
 import { useVoiceSettings, micCaptureOptions, gateThreshold as sharedGateThreshold, noPushToTalkKey } from '@/composables/useVoiceSettings'
@@ -334,7 +335,7 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
     </label>
     <div class="vv-toggle-row">
       <div class="vv-toggle-text"><span class="vv-label">Echo Cancellation</span><span class="vv-hint">Cancel echo from your speakers.</span></div>
-      <button class="vv-tog" :class="{ on: voiceSettings.echoCancellation }" role="switch" :aria-checked="voiceSettings.echoCancellation" aria-label="Echo cancellation" @click="setVoiceSettings({ echoCancellation: !voiceSettings.echoCancellation })"><span/></button>
+      <ToggleSwitch :model-value="voiceSettings.echoCancellation" label="Echo cancellation" @update:model-value="setVoiceSettings({ echoCancellation: !voiceSettings.echoCancellation })" />
     </div>
 
     <div class="vv-divider" />
@@ -399,10 +400,6 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
 .sm-modal.mobile .vv-btn { min-height: 44px; }
 /* The same switch as the rest of settings on a phone (48 x 28), with a 44px tall
    hit area from a transparent box rather than a bigger control. */
-.sm-modal.mobile .vv-tog { width: 48px; height: 28px; }
-.sm-modal.mobile .vv-tog span { width: 22px; height: 22px; }
-.sm-modal.mobile .vv-tog.on span { transform: translateX(20px); }
-.sm-modal.mobile .vv-tog::after { content: ''; position: absolute; inset: -8px -4px; }
 /* Hints and option descriptions at 12px are the densest text on a phone. */
 .sm-modal.mobile .vv-hint, .sm-modal.mobile .vv-radio em { font-size: 13px; line-height: 1.45; }
 /* Rows that sit side by side on a desktop share a line only if each can have
@@ -440,16 +437,6 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
 
 .vv-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; }
 .vv-toggle-text { display: flex; flex-direction: column; min-width: 0; }
-.vv-tog {
-  flex-shrink: 0; width: 44px; height: 24px; border-radius: var(--edge-xl); border: none; padding: 0;
-  background: var(--toggle-off); position: relative; cursor: pointer; transition: background var(--dur-2) var(--ease-out);
-  box-sizing: border-box;
-}
-.vv-tog.on { background: var(--accent); }
-.vv-tog span { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--toggle-knob); transition: transform var(--dur-2) var(--ease-out), background var(--dur-2) var(--ease-out); }
-/* On the accent the knob takes the accent's own measured ink: --toggle-knob
-   is tuned to the grey track, and the member may set any accent. */
-.vv-tog.on span { transform: translateX(20px); background: var(--text-on-accent); }
 
 .vv-btn { padding: 8px 16px; border-radius: var(--edge-md); border: none; font-size: 14px; font-weight: 600; background: var(--hover-strong); color: var(--text-1); cursor: pointer; }
 .vv-btn:hover { background: var(--hover); }

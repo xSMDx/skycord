@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 /**
  * One person in the call, as a phone sheet: how loud they are for you, how
  * loud the screen they share is, the local Mute, and Join stream or Leave
@@ -117,11 +118,10 @@ const onStream = () => {
 
           <!-- The whole row is the switch: a 48px track alone is a small
                target, and the label is what a thumb aims at. -->
-          <button type="button" role="switch" class="pps-row" :aria-checked="muted" @click="toggleMute">
+          <ToggleSwitch class="pps-row" :model-value="muted" @update:model-value="toggleMute">
             <MicOff class="pps-ic" :size="18" :stroke-width="2.25" aria-hidden="true" />
             <span class="pps-grow">Mute</span>
-            <span class="pps-switch" :class="{ on: muted }" aria-hidden="true"><span></span></span>
-          </button>
+          </ToggleSwitch>
         </div>
         <p class="pps-note">Only for you. {{ person.name }} isn’t told.</p>
       </section>
@@ -190,26 +190,6 @@ const onStream = () => {
    under a slider. */
 .pps-card > * + * { border-top: 1px solid var(--divider); }
 
-/* The house switch (settingsShared's .st-toggle), a size up for a thumb:
-   the grey track, the accent once on, and the knob taking the accent's own
-   measured ink there, since the member may pick any accent. */
-.pps-switch {
-  flex: none; position: relative; width: 48px; height: 28px;
-  border-radius: var(--edge-pill); background: var(--toggle-off);
-  transition: background var(--dur-2) var(--ease-out);
-}
-.pps-switch.on { background: var(--accent); color: var(--text-on-accent); }
-.pps-switch > span {
-  position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
-  border-radius: 50%; background: var(--toggle-knob);
-  transition: transform var(--dur-2) var(--ease-out), background var(--dur-2) var(--ease-out);
-}
-.pps-switch.on > span { transform: translateX(20px); background: var(--text-on-accent); }
-
 .pps-note { margin: 0; padding: 0 16px; font-size: 13px; line-height: 18px; color: var(--text-3); }
 
-/* The switch changes state on the spot; the colour still says which. */
-@media (prefers-reduced-motion: reduce) {
-  .pps-switch, .pps-switch > span { transition: none; }
-}
 </style>

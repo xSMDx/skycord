@@ -41,3 +41,26 @@ describe('K-01 press styles', () => {
     expect(read('components/chat/MessageItem.vue')).toMatch(/burst\(/)
   })
 })
+
+describe('K-02 switches', () => {
+  const files = (dir: string): string[] => {
+    const { readdirSync, statSync } = require('fs') as typeof import('fs')
+    const { join } = require('path') as typeof import('path')
+    return readdirSync(dir).flatMap((n: string) => {
+      if (n === '__tests__' || n === 'node_modules') return []
+      const p = join(dir, n)
+      return statSync(p).isDirectory() ? files(p) : n.endsWith('.vue') ? [p] : []
+    })
+  }
+  it('every switch is the one ToggleSwitch', () => {
+    const owners = files(resolve(__dirname, '../..')).filter(f => readFileSync(f, 'utf8').includes('role="switch"'))
+    expect(owners.map(f => f.split(/[\\/]/).pop())).toEqual(['ToggleSwitch.vue'])
+    expect(read('components/modals/SettingsModal.vue')).not.toMatch(/\.ap-toggle/)
+    expect(read('styles/settingsShared.css')).not.toMatch(/\.st-toggle/)
+  })
+  it('stretches the knob while held and glides on the switch spring', () => {
+    const t = read('components/ui/ToggleSwitch.vue')
+    expect(t).toMatch(/STRETCH = 21\.4 \/ 18/)
+    expect(t).toMatch(/PALETTE\.switch/)
+  })
+})

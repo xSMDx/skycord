@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 /**
  * The Permissions tab, shared by a channel and a category.
  *
@@ -257,13 +258,12 @@ const onBarLeave = (el: Element) => {
             </template>
           </span>
         </div>
-        <button
-          class="st-toggle" :class="{ on: isPrivate }"
-          role="switch" :aria-checked="isPrivate"
-          :aria-label="`Private ${noun}`"
+        <ToggleSwitch
+          :model-value="isPrivate"
+          :label="`Private ${noun}`"
           :disabled="!everyone"
-          @click="setPrivate(!isPrivate)"
-        ><span /></button>
+          @update:model-value="setPrivate(!isPrivate)"
+        />
       </div>
 
       <!-- ── Who gets in ── -->
@@ -336,11 +336,7 @@ const onBarLeave = (el: Element) => {
             at the cost of revealing that it exists.
           </span>
         </div>
-        <button
-          class="st-toggle" :class="{ on: hidden }"
-          role="switch" :aria-checked="hidden" aria-label="Hide from people who cannot see it"
-          @click="hidden = !hidden; dirty = true"
-        ><span /></button>
+        <ToggleSwitch :model-value="hidden" label="Hide from people who cannot see it" @update:model-value="hidden = !hidden; dirty = true" />
       </div>
     </div>
 

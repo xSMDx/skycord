@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 /**
  * Server Settings → Roles.
  *
@@ -437,11 +438,7 @@ const removeFromRole = (m: ServerMember) => {
                     list, above everyone without it.
                   </span>
                 </div>
-                <button
-                  class="st-toggle" :class="{ on: selected.hoist }"
-                  role="switch" :aria-checked="selected.hoist" aria-label="Show members separately"
-                  @click="setFlag(selected, 'hoist', !selected.hoist)"
-                ><span /></button>
+                <ToggleSwitch :model-value="selected.hoist" label="Show members separately" @update:model-value="setFlag(selected, 'hoist', !selected.hoist)" />
               </div>
               <div class="st-field">
                 <div class="st-field-left">
@@ -450,11 +447,7 @@ const removeFromRole = (m: ServerMember) => {
                     Off, only people who can mention @everyone can ping it.
                   </span>
                 </div>
-                <button
-                  class="st-toggle" :class="{ on: selected.mentionable }"
-                  role="switch" :aria-checked="selected.mentionable" aria-label="Allow anyone to mention this role"
-                  @click="setFlag(selected, 'mentionable', !selected.mentionable)"
-                ><span /></button>
+                <ToggleSwitch :model-value="selected.mentionable" label="Allow anyone to mention this role" @update:model-value="setFlag(selected, 'mentionable', !selected.mentionable)" />
               </div>
             </div>
           </template>
@@ -505,13 +498,13 @@ const removeFromRole = (m: ServerMember) => {
                   </span>
                   <span class="st-field-value muted">{{ PERMISSION_META[p].desc }}</span>
                 </div>
-                <button
-                  class="st-toggle"
-                  :class="{ on: effectivelyOn(p), implied: isAdmin && p !== 'Administrator' }"
+                <ToggleSwitch
                   :disabled="PERMISSION_META[p].soon || PERMISSION_META[p].unenforced"
-                  role="switch" :aria-checked="effectivelyOn(p)" :aria-label="PERMISSION_META[p].label"
-                  @click="toggle(p)"
-                ><span /></button>
+                  :model-value="effectivelyOn(p)"
+                  :class="{ implied: isAdmin && p !== 'Administrator' }"
+                  :label="PERMISSION_META[p].label"
+                  @update:model-value="toggle(p)"
+                />
               </div>
             </div>
           </template>
@@ -797,7 +790,7 @@ const removeFromRole = (m: ServerMember) => {
 .rl-admin-owner svg { flex: none; margin-top: 3px; }
 /* Administrator implies the rest, so those switches read as "on because of
    something else" rather than as choices you made. */
-.st-toggle.implied { opacity: .55; }
+.tsw.implied { opacity: .55; }
 
 @media (max-width: 1180px) {
   .rl-stage { flex-direction: column; gap: 24px; }
