@@ -84,7 +84,7 @@ describe('N-06 category fold glides', () => {
     expect(c).toMatch(/import \{[^}]*\bglideHeight\b[^}]*\} from '@\/motion'/)
     expect((c.match(/v-fold="rowFolded\(group, ch\)"/g) || []).length).toBe(3)
     expect(c).toMatch(/const vFold\b/)
-    expect(c).toMatch(/glideHeight\([^)]*duration: 350/)
+    expect(c).toMatch(/glideHeight\(el, [\s\S]{0,80}\{ duration: 350, easing: EASE_CONTENT \}\)/)
     expect(c).toMatch(/blur\(2px\)/)
   })
 
@@ -227,5 +227,24 @@ describe('N-08 review fix: everyone in a voice channel stays reachable', () => {
     expect(g).toMatch(/<button v-if="faces\.more" type="button" class="vag-more"[^>]*@click\.stop="expanded = true"/)
     expect(g).toMatch(/expanded\.value \? \{ shown: props\.occupants, more: 0 \}/)
     expect(g).toMatch(/class="vag-more"[^>]*@click\.stop="expanded = false"/)
+  })
+})
+
+describe('review fixes: fold retarget, zoom bubble, counts read as text', () => {
+  it('N-06: a fold toggled mid-glide carries on from the height it has, not from the start', () => {
+    const c = chat()
+    const fold = c.slice(c.indexOf('const vFold'), c.indexOf('const vFold') + 1400)
+    expect(fold).toMatch(/const now = el\.getBoundingClientRect\(\)\.height/)
+    expect(fold.indexOf('getBoundingClientRect().height')).toBeLessThan(fold.indexOf('getAnimations().forEach(a => a.cancel())'))
+    expect(fold).toMatch(/running \? now :/)
+  })
+  it('K-03: the image zoom slider shows the zoom, not a percentage of the track', () => {
+    expect(read('components/modals/EditImageModal.vue')).toMatch(/<SpringSlider[^>]*:format="zoomLabel"/)
+  })
+  it('a rolling number reads as its value, not as an image', () => {
+    const r = read('components/ui/RollingNumber.vue')
+    expect(r).not.toMatch(/role="img"/)
+    expect(r).toMatch(/<span class="sr-only">\{\{ label \}\}<\/span>/)
+    expect(r).toMatch(/<span class="rn-wheels" aria-hidden="true">/)
   })
 })

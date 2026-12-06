@@ -1939,10 +1939,14 @@ const vFold: Directive<HTMLElement, boolean> = {
     if (b.value === b.oldValue) return
     const inner = el.firstElementChild as HTMLElement | null
     const h = inner?.scrollHeight ?? 0
+    // Toggled again mid-glide: carry on from the height it has now, before the
+    // running glide is cancelled, rather than jumping back to the start.
+    const now = el.getBoundingClientRect().height
+    const running = el.getAnimations().length > 0
     el.getAnimations().forEach(a => a.cancel())
     inner?.getAnimations().forEach(a => a.cancel())
     // layout glide: category fold (owner-approved N-06)
-    glideHeight(el, b.value ? h : 0, b.value ? 0 : h, { duration: 350, easing: EASE_CONTENT })
+    glideHeight(el, running ? now : (b.value ? h : 0), b.value ? 0 : h, { duration: 350, easing: EASE_CONTENT })
     if (inner) tweenAnimate(inner, b.value
       ? [{ opacity: 1, filter: 'blur(0px)' }, { opacity: 0, filter: 'blur(2px)' }]
       : [{ opacity: 0, filter: 'blur(2px)' }, { opacity: 1, filter: 'blur(0px)' }],
