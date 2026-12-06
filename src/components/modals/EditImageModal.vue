@@ -193,6 +193,8 @@ const apply = () => {
 
   emit('apply', canvas.toDataURL('image/jpeg', 0.9))
 }
+// The zoom slider's bubble shows the zoom itself (1× to 5×).
+const zoomLabel = (v: number) => `${v.toFixed(1)}×`
 </script>
 
 <template>
@@ -228,6 +230,7 @@ const apply = () => {
         <ImageIcon :size="18" :stroke-width="2.25" class="ei-zoom-ico" />
         <SpringSlider
           v-model="scale"
+          :format="zoomLabel"
           class="ei-slider" min="1" max="5" step="0.01"
           aria-label="Zoom"
         />
