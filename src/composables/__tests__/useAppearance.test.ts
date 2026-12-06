@@ -220,3 +220,17 @@ describe('theme changes cross-fade (owner-approved S-02)', () => {
     delete (globalThis as any).document.startViewTransition
   })
 })
+
+describe('theme cross-fade review fix: continuous pickers', () => {
+  // Found in the final review: the accent and custom colour pickers call
+  // setAppearance on every input event; each started a page-wide fade.
+  it('fades the first change of a burst and applies the rest plainly', () => {
+    const calls: number[] = []
+    ;(globalThis as any).document.startViewTransition = (cb: () => void) => { calls.push(1); cb(); return { finished: Promise.resolve() } }
+    setAppearance({ accent: '#5865f2' }, false)
+    setAppearance({ accent: '#5a66f0' }, false)
+    setAppearance({ accent: '#5c67ee' }, false)
+    expect(calls).toHaveLength(1)
+    delete (globalThis as any).document.startViewTransition
+  })
+})

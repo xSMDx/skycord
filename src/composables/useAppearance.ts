@@ -365,9 +365,20 @@ export const applyAppearance = () => {
  */
 const RECOLOURS: (keyof Appearance)[] = ['theme', 'accent', 'scheme', 'contrast', 'custom', 'automatic']
 type ViewTransitionDoc = Document & { startViewTransition?: (cb: () => void) => unknown }
-const applyWithFade = () => {
+// A colour picker being dragged (accent, custom tokens) and the contrast
+// slider call this on every input event: only the first change of a burst of
+// the same kind fades; the rest apply as they come (a page-wide fade per event
+// would smear and lag).
+const BURST_MS = 400
+let lastFadeKind = ''
+let lastFadeAt = 0
+const applyWithFade = (kind: string) => {
+  const now = Date.now()
+  const burst = kind === lastFadeKind && now - lastFadeAt < BURST_MS
+  lastFadeKind = kind
+  lastFadeAt = now
   const doc = typeof document === 'undefined' ? null : (document as ViewTransitionDoc)
-  if (doc?.startViewTransition && !motionMode().snap) doc.startViewTransition(() => applyAppearance())
+  if (!burst && doc?.startViewTransition && !motionMode().snap) doc.startViewTransition(() => applyAppearance())
   else applyAppearance()
 }
 
@@ -375,7 +386,8 @@ const applyWithFade = () => {
 export const setAppearance = (patch: Partial<Appearance>, persist = true) => {
   Object.assign(appearance, patch)
   if (persist) localStorage.setItem(KEY, JSON.stringify({ ...appearance, v: APPEARANCE_VERSION }))
-  if (RECOLOURS.some(k => k in patch)) applyWithFade()
+  const kind = RECOLOURS.filter(k => k in patch).join()
+  if (kind) applyWithFade(kind)
   else applyAppearance()
 }
 export const setCustomToken = (key: string, value: string) => {
