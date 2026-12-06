@@ -11,7 +11,7 @@
  * small corner glyph plus the tooltip's words (my pick, for the owner to rule
  * on at the Wave 1 gate).
  */
-import { ref, computed, nextTick, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { MicOff, HeadphoneOff } from 'lucide-vue-next'
 import type { AvatarCrop } from '@/types'
 import { PALETTE } from '@/motion/springs'
@@ -31,7 +31,12 @@ const emit = defineEmits<{
   context: [e: MouseEvent, o: GroupOccupant]
 }>()
 
-const faces = computed(() => visibleFaces(props.occupants, props.max))
+// "+N" opens every face, so everyone's profile and menu stay reachable from
+// the sidebar; folding back is one more click. Shrinking back under the cap
+// folds it on its own.
+const expanded = ref(false)
+watch(() => props.occupants.length <= props.max, small => { if (small) expanded.value = false })
+const faces = computed(() => (expanded.value ? { shown: props.occupants, more: 0 } : visibleFaces(props.occupants, props.max)))
 const groupEl = ref<HTMLElement | null>(null)
 
 /* ── One tooltip that glides between faces ─────────────────────────────── */
@@ -128,7 +133,8 @@ onBeforeUnmount(hideTip)
         </span>
       </button>
     </TransitionGroup>
-    <span v-if="faces.more" class="vag-more" :aria-label="`${faces.more} more`">+{{ faces.more }}</span>
+    <button v-if="faces.more" type="button" class="vag-more" :tabindex="props.tabbable ? 0 : -1" :aria-label="`Show ${faces.more} more`" @click.stop="expanded = true">+{{ faces.more }}</button>
+    <button v-else-if="expanded" type="button" class="vag-more" :tabindex="props.tabbable ? 0 : -1" aria-label="Show fewer" @click.stop="expanded = false">−</button>
   </span>
   <Teleport to="body">
     <div v-if="tipShown" ref="tipEl" class="vag-tip" role="tooltip">{{ tipText }}</div>
@@ -160,7 +166,13 @@ onBeforeUnmount(hideTip)
   background: var(--bg-floor); color: var(--text-2);
   box-shadow: 0 0 0 1.5px var(--bg-raised);
 }
-.vag-more { font-size: 10px; font-weight: 700; color: var(--text-3); }
+.vag-more {
+  font-size: 10px; font-weight: 700; color: var(--text-3);
+  padding: 2px 4px; border: 0; border-radius: var(--edge-sm); background: none; cursor: pointer;
+}
+.vag-more:hover { color: var(--text-1); background: var(--hover); }
+.vag-more:focus { outline: none; }
+.vag-more:focus-visible { outline: 2px solid var(--active-ring); outline-offset: 1px; }
 .vag-tip {
   position: fixed; left: 0; top: 0; z-index: 10000; pointer-events: none;
   padding: 3px 8px; border-radius: var(--edge-md);

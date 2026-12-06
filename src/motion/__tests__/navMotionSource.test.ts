@@ -218,3 +218,14 @@ describe('N-10 phone drill-in push', () => {
     expect(server()).toMatch(/\.sv-nav-inner :deep\(\.shared-hl\) \{ display: none; \}/)
   })
 })
+
+describe('N-08 review fix: everyone in a voice channel stays reachable', () => {
+  // Found in the final review: past five people the rest were a plain "+N",
+  // so their profile and moderation menu could not be reached from the sidebar.
+  it('makes "+N" a button that shows every face, with a way back', () => {
+    const g = read('components/voice/VoiceAvatarGroup.vue')
+    expect(g).toMatch(/<button v-if="faces\.more" type="button" class="vag-more"[^>]*@click\.stop="expanded = true"/)
+    expect(g).toMatch(/expanded\.value \? \{ shown: props\.occupants, more: 0 \}/)
+    expect(g).toMatch(/class="vag-more"[^>]*@click\.stop="expanded = false"/)
+  })
+})
