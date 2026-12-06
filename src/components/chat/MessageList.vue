@@ -264,10 +264,13 @@ watch(hl.current, (row, _old, onCleanup) => {
 let lastDeleteAt: number | null = null
 const closing = new WeakMap<HTMLElement, Animation>()
 let switching = false
-watch(() => props.channelName, () => { switching = true; nextTick(() => { switching = false }) }, { flush: 'pre' })
+// Which conversation this is. channelName alone stays the same between two
+// DMs or groups (it is the server channel's name), so it is not enough.
+const convKey = computed(() => `${props.isDM ? 'dm' : props.group ? 'g' : 'c'}:${props.dmPartner?.name ?? ''}:${props.group?.name ?? ''}:${props.channelName}`)
+watch(convKey, () => { switching = true; nextTick(() => { switching = false }) }, { flush: 'pre' })
 watch(() => props.messages.map(m => m.id), (now, prev) => {
   const list = el.value
-  if (!list || switching || !prev) return
+  if (!list || switching || !prev || props.loadingMsgs) return
   const kept = new Set(now)
   const gone = prev.filter(id => !kept.has(id))
   if (!gone.length || gone.length > 3) return

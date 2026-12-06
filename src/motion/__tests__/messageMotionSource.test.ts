@@ -166,3 +166,14 @@ describe('M-01 review fix: typing reveals, it does not refill', () => {
     expect(d).toMatch(/cursor\.style\.position = 'absolute'/)
   })
 })
+
+describe('M-08 review fix: no fake deletion on a conversation switch', () => {
+  // Found in the final review: DM → DM keeps channelName, so 1–3 messages of
+  // the old conversation were "squeezed out" over the loading skeleton.
+  it('never animates a removal while a conversation loads or when the conversation changes', () => {
+    const l = list()
+    expect(l).toMatch(/if \(!list \|\| switching \|\| !prev \|\| props\.loadingMsgs\) return/)
+    expect(l).toMatch(/const convKey = computed\(/)
+    expect(l).toMatch(/watch\(convKey, /)
+  })
+})
