@@ -73,6 +73,7 @@ Changelog: `docs/changelog/v0.22.0.md`; plan: `docs/superpowers/plans/2026-11-09
 - a refused call stops at once and says why, and a lapsed session is renewed once;
 - the header's video button turns the camera on;
 - signing out leaves the call;
+- a server error while renewing your session no longer signs you out;
 - the hardening from PR #23, already live on skycord.xyz since 2026-11-17.
 
 Changelog: `docs/changelog/v0.22.1.md`.
