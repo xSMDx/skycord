@@ -68,6 +68,16 @@ notifications, notification settings and the landing page's music demo ship as
 saving on Android) and the desktop app for Linux, with the bundled LiveKit raised to 1.13.11.
 Changelog: `docs/changelog/v0.22.0.md`; plan: `docs/superpowers/plans/2026-11-09-v0.22.0-release.md`.
 
+**v0.22.1 (drafted 2026-11-22):** call fixes and firmer rules, for the server and web client only:
+- people on a shaky connection stay in the voice list;
+- a refused call stops at once and says why, and a lapsed session is renewed once;
+- the header's video button turns the camera on;
+- signing out leaves the call;
+- a server error while renewing your session no longer signs you out;
+- the hardening from PR #23, already live on skycord.xyz since 2026-11-17.
+
+Changelog: `docs/changelog/v0.22.1.md`.
+
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
 (server `v0.20.99` and Windows `desktop-v0.20.99`): the phone call screen in the browser, hold
 to talk on phones, the new logo, the music and screen-share batch, and the phone UI fixes.
