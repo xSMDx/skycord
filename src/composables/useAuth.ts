@@ -68,24 +68,46 @@ const authFetch = async (path: string, opts: RequestInit = {}): Promise<Response
 }
  
 let _timer: ReturnType<typeof setTimeout> | null = null
- 
-const scheduleRefresh = () => {
+
+/** How soon a renewal that got no verdict is tried again: well inside the
+ *  minute the access token has left when the 14-minute timer fires. */
+const RETRY_MS = 30 * 1000
+
+const scheduleRefresh = (ms = 14 * 60 * 1000) => {
   if (_timer) clearTimeout(_timer)
-  _timer = setTimeout(() => silentRefresh(), 14 * 60 * 1000)
+  _timer = setTimeout(() => silentRefresh(), ms)
 }
- 
+
+/** Only while someone is signed in: at startup there is no session to keep,
+ *  and signing out while a renewal was on its way ends the session. */
+const retrySoon = () => { if (accessToken.value) scheduleRefresh(RETRY_MS) }
+
 /** Exported for useSocket: a rejected socket handshake is usually an expired
  *  access token, and the socket layer needs to mint a new one before retrying.
- *  The 14-minute timer above cannot be relied on for that — see the call site. */
+ *  The 14-minute timer above cannot be relied on for that — see the call site.
+ *
+ *  Only a 401 signs the session out. It is the one answer the server turns a
+ *  renewal down with: no refresh cookie, a user or a device that is gone, a
+ *  token revoked or expired (authController.refresh). Anything else says
+ *  nothing about the session: no answer at all, the dev proxy's bodyless 500
+ *  or a reverse proxy's 502 while the API restarts, the limiter's 429. Signing
+ *  out on those signed out everyone whose renewal landed in a restart. They
+ *  keep the session and try again soon, because nothing else renews a token
+ *  whose renewal failed: useApi does not refresh on a 401 by itself. */
 export const silentRefresh = async (): Promise<boolean> => {
   try {
     const res = await authFetch('/auth/refresh', { method: 'POST' })
-    if (!res.ok) { user.value = null; accessToken.value = null; return false }
+    if (res.status === 401) {
+      user.value = null; accessToken.value = null
+      if (_timer) { clearTimeout(_timer); _timer = null }
+      return false
+    }
+    if (!res.ok) { retrySoon(); return false }
     const data = await res.json()
     accessToken.value = data.accessToken
     scheduleRefresh()
     return true
-  } catch { return false }
+  } catch { retrySoon(); return false }
 }
  
 export const useAuth = () => {
