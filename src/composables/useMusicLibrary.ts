@@ -258,7 +258,8 @@ const { user, accessToken } = useAuth()
  * One try with the session as it is now. A batch can outlast an access token
  * — 25 songs and a wait for the limit take minutes — so each file reads the
  * token as it starts, and a 401 gets one refresh and one more try. A refresh
- * that fails signs the session out, which clears the queue below.
+ * the server turns down signs the session out, which clears the queue below;
+ * one that gets no verdict keeps the session, and this file fails on its 401.
  */
 const sendWithSession = async (
   file: File, progress: (fraction: number) => void, signal: AbortSignal,

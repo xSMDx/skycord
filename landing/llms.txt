@@ -34,8 +34,13 @@ central service that self-hosters depend on.
 - Licence: AGPL-3.0
 - Source: https://github.com/xSMDx/skycord
 - Self-host: `curl -fsSL https://skycord.xyz/install.sh | sudo bash`
-- Latest release: v0.22.0 (9 November 2026) — files in chat, with previews for
-  photos, videos, files and GIFs, and the desktop app for Linux
+- Latest release: v0.22.1 (6 December 2026) — call fixes (people on a shaky
+  connection stay in the voice list, a refused call says why, the video button
+  turns the camera on, signing out leaves the call), a server restart no longer
+  signs you out, and firmer rules for
+  calls, groups and shared themes. Before it, v0.22.0 (9 November 2026) brought
+  files in chat, with previews for photos, videos, files and GIFs, and the
+  desktop app for Linux
 - Desktop app (Windows and Linux): https://github.com/xSMDx/skycord-desktop-releases/releases/latest
 - Android app: https://github.com/xSMDx/skycord-android-releases/releases/latest
 - Hosted instance: https://app.skycord.xyz

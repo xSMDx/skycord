@@ -332,6 +332,17 @@ describe('the upload queue', () => {
     expect((FakeXHR.made[1].body as File).name).toBe('a.mp3')
   })
 
+  it('a refresh that gets no verdict (the API restarting behind a proxy) keeps the session, and the batch with it', async () => {
+    globalThis.fetch = vi.fn(async () => new Response(null, { status: 502 })) as typeof fetch
+    enqueueUploads([song('a.mp3'), song('b.mp3')])
+    await settle()
+    FakeXHR.made[0].respond(401, { message: 'Token expired' })
+    await settle()
+    expect(accessToken.value).toBe('t1')
+    expect(user.value?.id).toBe('u1')
+    expect(uploads.map(u => u.name)).toEqual(['a.mp3', 'b.mp3'])
+  })
+
   it('leaves out what is not audio, and says so', () => {
     enqueueUploads([song('a.mp3'), new File(['x'], 'cover.jpg', { type: 'image/jpeg' })])
     expect(uploads.map(u => u.name)).toEqual(['a.mp3'])
