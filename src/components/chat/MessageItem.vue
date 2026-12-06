@@ -10,12 +10,16 @@ import GifImage from './GifImage.vue'
 import { isGifOnly, klipyGifLinks, previewText } from '@/utils/attachments'
 import { renderMessage, stripMarkers } from '@/utils/richText'
 import { appearance, THEME_CODE_RE } from '@/composables/useAppearance'
+import RollingNumber from '@/components/ui/RollingNumber.vue'
+import { vTypeOut } from '@/directives/vTypeOut'
+import { burst } from '@/directives/vBurst'
+import { springAnimate } from '@/motion/dom'
+import { PALETTE } from '@/motion/springs'
 
 const compact = computed(() => appearance.msgLayout === 'compact')
 
-const props = defineProps<{ msg: Message; idx: number; consecutive: boolean; isOwn: boolean; isEditing: boolean; editText: string; hoveredId: number | null; myId: string }>()
+const props = defineProps<{ msg: Message; idx: number; consecutive: boolean; isOwn: boolean; isEditing: boolean; editText: string; myId: string; typeIn?: boolean }>()
 const emit  = defineEmits<{
-  hover:         [id: number | null]
   react:         [msgId: number, emoji: string]
   openEmoji:     [msgId: number]
   edit:          [msg: Message]
@@ -46,6 +50,30 @@ const callEnded = computed(() =>
  * known. Plumbing userIds through the type and passing a member map would make
  * the full Discord version possible.
  */
+/*
+ * Reactions (owner-approved M-03): counts roll per digit; a new pill pops in
+ * on the lift spring; your own click gives the emoji a hop on the house
+ * spring. Counts roll for everyone's reactions; only your click hops.
+ */
+const onPillEnter = (el: Element, done: () => void) => {
+  if (!el.classList.contains('rp')) { done(); return }
+  springAnimate(el, [{ transform: 'scale(.6)', opacity: 0 }, { transform: 'none', opacity: 1 }], PALETTE.lift, { fill: 'none' })
+    .finished.then(done, done)
+}
+const onPillClick = (e: MouseEvent, r: { emoji: string; reacted: boolean }) => {
+  const emoji = (e.currentTarget as HTMLElement).querySelector('.rp-e')
+  if (!r.reacted && emoji) {
+    springAnimate(emoji, [
+      { transform: 'scale(1)' },
+      { transform: 'scale(1.3) translateY(-2px)', offset: .35 },
+      { transform: 'scale(1)' },
+    ], PALETTE.house, { fill: 'none' })
+    // ...and a small burst, the icon-button moment (owner-approved K-01; my pick: reacting).
+    burst(e.currentTarget as Element)
+  }
+  emit('react', props.msg.id, r.emoji)
+}
+
 const reactionTip = (r: { emoji: string; count: number; reacted: boolean }) => {
   const others = r.reacted ? r.count - 1 : r.count
   if (r.reacted && others === 0) return `${r.emoji}  you reacted`
@@ -162,7 +190,6 @@ const onReplyPillLeave = () => {
   <div v-else class="msg" :class="{ consecutive, own: isOwn, compact, failed: (msg as any).failed, mentioned: hasEveryone }"
     :data-msg-id="msg.id"
     tabindex="0"
-    @mouseenter="emit('hover', msg.id)" @mouseleave="emit('hover', null)"
     @contextmenu.prevent="emit('openCtx', $event, msg)">
 
     <div class="msg-left">
@@ -200,7 +227,7 @@ const onReplyPillLeave = () => {
       <template v-if="!isEditing">
         <span v-if="compact" class="msg-author msg-author-inline" @click.stop="emit('clickAuthor', msg.authorId)">{{ msg.author }}</span>
         <GifImage v-if="isGifOnly(msg.content)" :src="msg.content.trim()" class="msg-gif" />
-        <p v-else-if="displayContent" class="msg-text" :class="{ jumbo: isJumboEmoji(displayContent) }" v-html="renderMessage(displayContent)" />
+        <p v-else-if="displayContent" class="msg-text" v-type-out="typeIn" :class="{ jumbo: isJumboEmoji(displayContent) }" v-html="renderMessage(displayContent)" />
         <span v-if="compact && msg.edited" class="msg-edited">(edited)</span>
         <div v-if="gifLinks.length" class="msg-gifs">
           <GifImage v-for="u in gifLinks" :key="u" :src="u" />
@@ -224,19 +251,24 @@ const onReplyPillLeave = () => {
       <ServerInviteCard v-if="joinCode" :code="joinCode" @joined="(s, ch) => emit('serverJoined', s, ch)" />
       <ThemeCard v-if="themeRef" v-bind="themeRef" />
 
-      <div v-if="msg.reactions?.length" class="msg-reactions">
-        <button v-for="r in msg.reactions" :key="r.emoji"
+      <!-- Always rendered (hidden while empty), so a message's FIRST reaction
+           pops in too: a group mounted with its first pill does not animate. -->
+      <TransitionGroup tag="div" class="msg-reactions" :class="{ empty: !msg.reactions?.length }"
+        :css="false" @enter="onPillEnter">
+        <button v-for="r in msg.reactions ?? []" :key="r.emoji"
           class="rp" :class="{ active: r.reacted }"
+          v-press="0.96"
           v-tip="reactionTip(r)"
-          @click.stop="emit('react', msg.id, r.emoji)">
-          {{ r.emoji }} <span>{{ r.count }}</span>
+          @click.stop="onPillClick($event, r)">
+          <span class="rp-e">{{ r.emoji }}</span> <span class="rp-n"><RollingNumber :value="r.count" /></span>
         </button>
-        <button class="rp-add" v-tip="'Add Reaction'" @click.stop="emit('openEmoji', msg.id)">+</button>
-      </div>
+        <button v-if="msg.reactions?.length" key="+add" class="rp-add" v-tip="'Add Reaction'" @click.stop="emit('openEmoji', msg.id)">+</button>
+      </TransitionGroup>
     </div>
 
-    <div class="msg-actions" :class="{ shown: hoveredId === msg.id && !isEditing }"
-      @mouseenter="emit('hover', msg.id)" @click.stop>
+    <!-- The keyboard's bar. A mouse gets the one bar that rides the list's
+         hover surface (MessageList, owner-approved M-02). -->
+    <div v-if="!isEditing" class="msg-actions" @click.stop>
       <button class="ap" @click.stop="emit('openEmoji', msg.id)" v-tip="'React'">😀</button>
       <button class="ap" @click.stop="emit('reply', msg)" v-tip="'Reply'"><CornerUpLeft :size="16" :stroke-width="1.5"/></button>
       <button v-if="isOwn" class="ap" @click.stop="emit('edit', msg)" v-tip="'Edit'"><Pencil :size="16" :stroke-width="1.5"/></button>
@@ -263,13 +295,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .msg-system-time{font-size:11px;color:var(--text-faint);margin-left: 2px}
 
 .msg{display:flex;align-items:flex-start;padding: var(--msg-pad-y, 1px) 48px var(--msg-pad-y, 1px) 16px;position:relative;transition: background var(--dur-1) var(--ease-out)}
-/* Row tint on hover is for a pointer. On a phone a tap leaves :hover stuck on
-   the row until the next tap elsewhere, which painted a grey band, a desktop
-   toolbar and a timestamp over a message the reader had only touched. Touch has
-   its own response: the press state, and long-press for the sheet. */
-@media (hover: hover) and (pointer: fine){
-  .msg:hover{background:var(--hover)}
-}
+/* The plain hover tint is one surface that glides along the list (MessageList,
+   owner-approved M-02). A mentioned row paints its own fill over it, so it
+   keeps its own hover shade. */
 .msg.mentioned{background:var(--mention-row-bg);box-shadow:inset 2px 0 0 var(--mention-row-bar)}
 @media (hover: hover) and (pointer: fine){
   .msg.mentioned:hover{background:var(--mention-row-bg-hover)}
@@ -353,14 +381,15 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .el{color:var(--accent);font-size:12px;font-weight:600}
 .el:hover{text-decoration:underline}
 .msg-reactions{display:flex;flex-wrap:wrap;gap: 4px;margin-top: 4px}
-.rp{display:flex;align-items:center;gap: 4px;background:var(--hover);border:1px solid var(--border);border-radius: var(--edge-lg);padding: 2px 8px;font-size:14px;cursor:pointer;transition: background var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out)}
-.rp span{font-size:12px;font-weight:600;color:var(--text-2)}
+.msg-reactions.empty{display:none}
+/* The press lands at once through v-press (.96) and springs back; the border
+   moves with the fill when a pill turns yours. */
+.rp{display:flex;align-items:center;gap: 4px;background:var(--hover);border:1px solid var(--border);border-radius: var(--edge-lg);padding: 2px 8px;font-size:14px;cursor:pointer;transition: background var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out)}
+.rp-e{display:inline-block}
+.rp-n{font-size:12px;font-weight:600;color:var(--text-2)}
 .rp:hover{background:var(--hover-strong)}
-/* The background change already announces the hover. The scale moved to the
-   press, where feedback is actually needed and where it was missing. */
-.rp:active{transform:scale(.96)}
 .rp.active{background:rgba(var(--accent-rgb),.2);border-color:rgba(var(--accent-rgb),.5)}
-.rp.active span{color:var(--accent-text)}
+.rp.active .rp-n{color:var(--accent-text)}
 .rp-add{width:24px;height:24px;border-radius: var(--edge-lg);background:var(--hover);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--text-3);cursor:pointer;transition: background var(--dur-1) var(--ease-out)}
 .rp-add:hover{background:var(--hover-strong);color: var(--text-strong)}
 /* Hover OR keyboard focus. The toolbar used to be revealed by @mouseenter
@@ -388,10 +417,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    and laid a row of 28px buttons over its text. Touch gets the long-press sheet
    instead. A keyboard still gets the bar on any device, via :focus-visible,
    which a tap on a button inside the row does not match. */
-@media (hover: hover) and (pointer: fine){
-  .msg-actions.shown,
-  .msg:focus-within .msg-actions{opacity:1;pointer-events:auto;transform:none}
-}
+.msg:focus-visible .msg-actions,
 .msg:has(:focus-visible) .msg-actions{opacity:1;pointer-events:auto;transform:none}
 .ap{width:28px;height:28px;border-radius: var(--edge-md);display:flex;align-items:center;justify-content:center;color:var(--text-3);font-size:16px;transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out)}
 /* 1.15 was the largest hover scale in the app, on a 28px button, in a bar that

@@ -9,6 +9,8 @@
  * an absolutely-positioned panel and renders it squashed inside the rail.
  */
 import { ref, onMounted, onBeforeUnmount, nextTick, computed, watch } from 'vue'
+import { springAnimate, nearestCorner, PALETTE } from '@/motion'
+import { lastClickOrigin } from '@/composables/useClickOrigin'
 import { useDismissal } from '@/composables/useDismissal'
 import {
   Pencil, ChevronRight, IdCard, Check, UserRoundCog,
@@ -214,6 +216,18 @@ const onDocDown = (e: PointerEvent) => {
 }
 const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') requestClose() }
 
+/*
+ * The card springs in from whichever of its corners is nearest the click
+ * (owner-approved O-05, the expressive spring: a little bounce). It waits for
+ * its position, which is worked out after mount, so it never plays unseen.
+ */
+watch(pos, (p, was) => {
+  const el = panel.value
+  if (!p || was || !el) return
+  el.style.transformOrigin = nearestCorner(el.getBoundingClientRect(), lastClickOrigin())
+  springAnimate(el, [{ transform: 'scale(.94)', opacity: 0 }, { transform: 'none', opacity: 1 }], PALETTE.expressive, { fill: 'none' })
+}, { flush: 'post' })
+
 onMounted(() => {
   void place(); void load()
   document.addEventListener('pointerdown', onDocDown, true)
@@ -355,21 +369,15 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
   position: fixed; z-index: 1200; width: 300px;
   border-radius: var(--edge-xl); overflow: hidden;
   box-shadow: var(--shadow-lg);
-  animation: pp-in var(--dur-1) var(--ease-out);
-  /* Opens out of the avatar that spawned it, not out of its own middle. */
+  /* Opens out of the corner nearest the click (set per open, see the watch on
+     pos); this is the fallback. */
   transform-origin: top left;
 }
-@keyframes pp-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-/* Same path back out. `animation: none` is load-bearing — an animation beats
-   a transition on the same property, so the entrance keyframes would pin
-   opacity and transform and the leave would never move. */
+/* Back into the same corner, quickly. */
 .pp-leave-active {
-  animation: none;
   transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in);
 }
-.pp-leave-to { opacity: 0; transform: translateY(6px); }
-
-@media (prefers-reduced-motion: reduce) { .pp { animation: none; } }
+.pp-leave-to { opacity: 0; transform: scale(.94); }
 
 .pp :deep(.pc) { width: 100%; box-shadow: none; border-radius: 0; }
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import Skeleton from '@/components/ui/Skeleton.vue'
-import { ref, watch, nextTick, computed } from 'vue'
-import { ChevronDown } from 'lucide-vue-next'
+import { ref, watch, nextTick, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ChevronDown, CornerUpLeft, Pencil, Ellipsis } from 'lucide-vue-next'
+import { useSharedHighlight, shouldType, flipDeltas, closeUpSpring, springAnimate, tweenAnimate } from '@/motion'
 import MessageItem    from './MessageItem.vue'
 import TypingIndicator from './TypingIndicator.vue'
 import type { Message } from '@/types'
@@ -39,7 +40,6 @@ const onServerJoined = (s: any, ch: { id: string; name: string } | null) =>
   emit('serverJoined', s, ch)
 
 const el          = ref<HTMLElement | null>(null)
-const hoveredId   = ref<number | null>(null)
 const editingId   = ref<number | null>(null)
 const editingText = ref('')
 
@@ -59,6 +59,14 @@ watch(() => props.loadingMsgs, (loading, wasLoading) => {
 if (!props.loadingMsgs) settledIds.value = new Set(props.messages.map(m => m.id))
 
 const isNewMessage = (id: number) => !settledIds.value.has(id)
+
+// Messages from others that arrive while you are looking type themselves out
+// (owner-approved M-01; the rules are in src/motion/typing.ts). Read when a
+// row mounts; a hidden tab does not type.
+const pageVisible = ref(typeof document === 'undefined' || !document.hidden)
+const onVisibility = () => { pageVisible.value = !document.hidden }
+onMounted(() => document.addEventListener('visibilitychange', onVisibility))
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisibility))
 
 // Interleave per-day date dividers with messages. A divider is emitted whenever
 // the calendar day changes (and before the first message).
@@ -187,6 +195,119 @@ watch(
 watch(() => props.channelName, () => { missed.value = 0; if (props.live !== false) void scrollToBottom() })
 
 const startEdit = (msg: Message) => { editingId.value = msg.id; editingText.value = msg.content }
+
+/*
+ * Hover (owner-approved M-02): one tint surface glides to whichever message the
+ * pointer is over, and one action bar rides on it, so the bar slides from row
+ * to row instead of fading out and back in. Mouse and trackpad only (the
+ * surface ignores touch; touch keeps the long-press sheet). The keyboard keeps
+ * each row's own bar, revealed by :focus-visible in MessageItem.
+ *
+ * The bar is its own element above the rows, not a child of the surface: the
+ * surface sits under the rows, so a bar inside it would be covered. It acts on
+ * the row the surface is on (`current`), not on a hover id, because moving
+ * onto the bar leaves the row.
+ */
+const bar = ref<HTMLElement | null>(null)
+const placeBar = ([x, y, w]: number[]) => {
+  const b = bar.value, n = el.value
+  if (!b || !n) return
+  // Above the row's top edge, as before, unless that would put it above the
+  // visible top of the list; then just inside the row.
+  const top = y - 16 < n.scrollTop ? y + 2 : y - 16
+  b.style.transform = `translate(${x + w - 10}px, ${top}px) translateX(-100%)`
+}
+const hl = useSharedHighlight(el, '.msg', { onFrame: placeBar })
+const barMsg = computed(() => {
+  const id = Number(hl.current.value?.getAttribute('data-msg-id'))
+  return Number.isFinite(id) ? props.messages.find(m => m.id === id) ?? null : null
+})
+// Kept through the fade-out, so the bar does not empty while it disappears.
+const barFor = ref<Message | null>(null)
+watch(barMsg, m => { if (m) barFor.value = m })
+const barShown = computed(() => !!barMsg.value && editingId.value !== barMsg.value.id)
+// Rows can move under the surface: a page loads above, a message is deleted, a
+// reaction is added to a row above, an image grows. While the surface is up,
+// any change in the list re-measures it (once a frame), or lets go when its row
+// is gone. A new conversation drops it at once.
+watch(() => props.channelName, () => hl.hide())
+let refreshQueued = false
+const queueRefresh = () => {
+  if (refreshQueued) return
+  refreshQueued = true
+  requestAnimationFrame(() => { refreshQueued = false; hl.refresh() })
+}
+const onMediaLoad = () => { if (hl.current.value) queueRefresh() }
+onMounted(() => el.value?.addEventListener('load', onMediaLoad, true))
+onBeforeUnmount(() => el.value?.removeEventListener('load', onMediaLoad, true))
+watch(hl.current, (row, _old, onCleanup) => {
+  const list = el.value
+  if (!row || !list) return
+  const mo = new MutationObserver(queueRefresh)
+  mo.observe(list, { childList: true, subtree: true, characterData: true })
+  const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(queueRefresh)
+  ro?.observe(row)
+  onCleanup(() => { mo.disconnect(); ro?.disconnect() })
+})
+/*
+ * Deleting a message (owner-approved M-08): the row squeezes out (scale .92 +
+ * blur + fade, 160ms) out of the flow, and the rows below close the gap on the
+ * close-up spring, or flat during a run of deletions (closeUpSpring).
+ *
+ * Rows are keyed <template v-for> fragments, which Vue removes on the spot
+ * without a TransitionGroup leave. So the row leaves as a snapshot: before the
+ * update, it is cloned and the rows below it are measured; after it, the clone
+ * is laid back where the row stood and squeezed out, and the rows below spring
+ * up from where they were. A channel switch or a page swap removes many rows
+ * at once: those just go.
+ */
+let lastDeleteAt: number | null = null
+const closing = new WeakMap<HTMLElement, Animation>()
+let switching = false
+// Which conversation this is. channelName alone stays the same between two
+// DMs or groups (it is the server channel's name), so it is not enough.
+const convKey = computed(() => `${props.isDM ? 'dm' : props.group ? 'g' : 'c'}:${props.dmPartner?.name ?? ''}:${props.group?.name ?? ''}:${props.channelName}`)
+watch(convKey, () => { switching = true; nextTick(() => { switching = false }) }, { flush: 'pre' })
+watch(() => props.messages.map(m => m.id), (now, prev) => {
+  const list = el.value
+  if (!list || switching || !prev || props.loadingMsgs) return
+  const kept = new Set(now)
+  const gone = prev.filter(id => !kept.has(id))
+  if (!gone.length || gone.length > 3) return
+  const view = list.getBoundingClientRect()
+  const leaving = gone
+    .map(id => list.querySelector<HTMLElement>(`.msg[data-msg-id="${id}"]`))
+    .filter((r): r is HTMLElement => !!r)
+    .map(row => ({ ghost: row.cloneNode(true) as HTMLElement, top: row.offsetTop }))
+  // The rows on screen that may move: everything still there after the update.
+  const rows = [...list.querySelectorAll<HTMLElement>('.msg')]
+    .filter(r => !gone.includes(Number(r.dataset.msgId)) && r.getBoundingClientRect().top < view.bottom + 200)
+  const before = rows.map(r => r.getBoundingClientRect())
+  const spring = closeUpSpring(lastDeleteAt, performance.now())
+  lastDeleteAt = performance.now()
+  nextTick(() => {
+    for (const { ghost, top } of leaving) {
+      ghost.classList.add('msg-ghost')
+      ghost.removeAttribute('data-msg-id')
+      ghost.removeAttribute('tabindex')
+      ghost.setAttribute('aria-hidden', 'true')
+      Object.assign(ghost.style, { position: 'absolute', top: `${top}px`, left: '0', right: '0', margin: '0', pointerEvents: 'none' })
+      list.appendChild(ghost)
+      tweenAnimate(ghost, [
+        { transform: 'none', opacity: 1, filter: 'blur(0px)' },
+        { transform: 'scale(.92)', opacity: 0, filter: 'blur(4px)' },
+      ], { duration: 160, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' }).finished.then(() => ghost.remove(), () => ghost.remove())
+    }
+    // `before` is where each row was SEEN, a close-up still running from a
+    // deletion just before included. Cancel that and measure the layout, so the
+    // new spring starts from what is on screen instead of jumping.
+    rows.forEach(r => closing.get(r)?.cancel())
+    flipDeltas(before, rows.map(r => r.getBoundingClientRect())).forEach(({ dy }, i) => {
+      if (dy && rows[i].isConnected) closing.set(rows[i], springAnimate(rows[i], [{ transform: `translateY(${dy}px)` }, { transform: 'none' }], spring, { fill: 'none' }))
+    })
+  })
+}, { flush: 'pre' })
+
 const startEditExternal = (msg: Message) => startEdit(msg)
 
 /**
@@ -272,10 +393,9 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
           :isOwn="isOwn(row.msg)"
           :isEditing="editingId===row.msg.id"
           :editText="editingText"
-          :hoveredId="hoveredId"
           :myId="myId"
+          :typeIn="shouldType(row.msg, { settledIds, myId, channelVisible: pageVisible })"
           :class="{ 'msg-no-anim': !isNewMessage(row.msg.id) }"
-          @hover="hoveredId=$event"
           @react="(msgId,emoji) => emit('react',msgId,emoji)"
           @openEmoji="(msgId) => emit('openEmoji',msgId)"
           @edit="startEdit($event)"
@@ -294,6 +414,16 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
     </TransitionGroup>
 
     <TypingIndicator :typers="typers" />
+    <!-- The one action bar, riding the hover surface (see placeBar). Its
+         buttons are out of the tab order: the keyboard uses each row's own. -->
+    <div ref="bar" class="ml-bar" :class="{ shown: barShown }" @click.stop>
+      <template v-if="barFor">
+        <button class="ap" tabindex="-1" @click.stop="emit('openEmoji', barFor.id)" v-tip="'React'">😀</button>
+        <button class="ap" tabindex="-1" @click.stop="emit('reply', barFor)" v-tip="'Reply'"><CornerUpLeft :size="16" :stroke-width="1.5"/></button>
+        <button v-if="isOwn(barFor)" class="ap" tabindex="-1" @click.stop="startEdit(barFor)" v-tip="'Edit'"><Pencil :size="16" :stroke-width="1.5"/></button>
+        <button class="ap" tabindex="-1" @click.stop="emit('openCtx', $event, barFor)" v-tip="'More'"><Ellipsis :size="16" :stroke-width="1.5"/></button>
+      </template>
+    </div>
   </div>
 
     <Transition name="jump">
@@ -320,7 +450,24 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
 /* min-height:0 — without it the flex child refuses to shrink and the scroller
    never actually scrolls. */
 .ml-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
-.ml{flex:1;overflow: hidden auto;padding: 8px 0 0;display:flex;flex-direction:column}
+.ml{flex:1;overflow: hidden auto;padding: 8px 0 0;display:flex;flex-direction:column;position:relative}
+/* The hover surface (useSharedHighlight): the old per-row tint, full width. */
+.ml{--hl-bg: var(--hover); --hl-radius: 0}
+/* Same look as the per-row bar in MessageItem; it rides the surface. */
+.ml-bar{
+  position:absolute;left:0;top:0;z-index:10;
+  background:var(--bg-panel);border:1px solid var(--border);border-radius: var(--edge-lg);
+  display:none;gap: 1px;padding: 4px;box-shadow:var(--shadow-sm);
+  opacity:0;pointer-events:none;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine){
+  .ml-bar{display:flex}
+  .ml-bar.shown{opacity:1;pointer-events:auto}
+}
+.ap{width:28px;height:28px;border-radius: var(--edge-md);display:flex;align-items:center;justify-content:center;color:var(--text-3);font-size:16px;background:none;border:none;cursor:pointer;transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out)}
+.ap:hover{background:var(--hover-strong);color:var(--text-1)}
+.ap:active{transform:scale(.9)}
 .ml-older{padding: 10px 16px;font-size:13px;color:var(--text-3);text-align:center}
 /* A bar, not a pill: while you are back in history it stays for as long as you
    are there, so it sits across the foot of the list instead of floating. */
@@ -346,9 +493,15 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
   box-shadow:var(--shadow-sm);
 }
 .ml-jump:hover{filter:brightness(1.08)}
-.jump-enter-active{transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out)}
+/* The jump pill floats up 20px on a spring with a little bounce and drops 8px
+   away quickly (owner-approved M-04). The away bar is anchored left and right,
+   so it moves without the pill's -50% centring. */
+.jump-enter-active{transition: opacity var(--dur-2) var(--ease-out), transform var(--spring-float-rise-dur) var(--spring-float-rise)}
 .jump-leave-active{transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in)}
-.jump-enter-from,.jump-leave-to{opacity:0;transform:translateX(-50%) translateY(6px)}
+.ml-jump.jump-enter-from{opacity:0;transform:translateX(-50%) translateY(20px)}
+.ml-jump.jump-leave-to{opacity:0;transform:translateX(-50%) translateY(8px)}
+.ml-away.jump-enter-from{opacity:0;transform:translateY(20px)}
+.ml-away.jump-leave-to{opacity:0;transform:translateY(8px)}
 .welcome{padding: 20px 16px 16px;border-bottom:1px solid var(--divider);margin-bottom: 8px}
 .ch-icon{width:52px;height:52px;border-radius: var(--edge-xl);background:var(--accent);color:var(--text-on-accent);display:flex;align-items:center;justify-content:center;margin-bottom: 12px}
 .ch-icon svg{stroke:var(--text-on-accent)}
@@ -363,7 +516,7 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
 .ml-sk-g{display:flex;gap: 14px;align-items:flex-start}
 .ml-sk-body{flex:1;min-width:0;display:flex;flex-direction:column;gap: 8px}
 .ml-sk-head{display:flex;align-items:center;gap: 8px;margin-bottom: 1px}
-@keyframes spin{to{transform:rotate(360deg)}}.spin{animation:spin .8s linear infinite;flex-shrink:0}
+.spin{animation:spin .8s linear infinite;flex-shrink:0}
 .ml::-webkit-scrollbar{width:4px}.ml::-webkit-scrollbar-track{background:transparent}.ml::-webkit-scrollbar-thumb{background:var(--track);border-radius: 2px}
 
 /* New message pop-in — only applies to genuinely new sends/receives via the
@@ -384,8 +537,10 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
    Charming once, noise by the hundredth, and it is the one animation nobody in
    a busy channel can look away from. And the fade ran at --dur-3 (240ms), the
    band for popovers and panels; a message is neither. */
-.msg-pop-enter-active { transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
-.msg-pop-enter-from   { opacity: 0; transform: translateY(8px) scale(.97); }
+/* A new row rises 10px into place (owner-approved M-01, the pass-1 rise); a
+   message from someone else then types itself out (v-type-out). */
+.msg-pop-enter-active { transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out); }
+.msg-pop-enter-from { opacity: 0; transform: translateY(10px); }
 .msg-no-anim.msg-pop-enter-active { transition:none; }
 .msg-no-anim.msg-pop-enter-from   { opacity: 1; transform: none; }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 /**
  * Settings › Performance. Three levels, the switches underneath for anyone who
  * wants them, and the real number.
@@ -162,11 +163,7 @@ const overridden = computed(() => Object.keys(perfState.overrides).length > 0)
         <span class="st-field-label">Pause video when the window is hidden</span>
         <span class="st-field-value prose">Sound always keeps going.</span>
       </div>
-      <button
-        class="st-toggle" :class="{ on: perf.pauseVideoWhenHidden }"
-        role="switch" :aria-checked="perf.pauseVideoWhenHidden" aria-label="Pause video when the window is hidden"
-        @click="setPerfOverride('pauseVideoWhenHidden', !perf.pauseVideoWhenHidden)"
-      ><span /></button>
+      <ToggleSwitch :model-value="perf.pauseVideoWhenHidden" label="Pause video when the window is hidden" @update:model-value="setPerfOverride('pauseVideoWhenHidden', !perf.pauseVideoWhenHidden)" />
     </div>
 
     <div class="st-field">
@@ -179,17 +176,21 @@ const overridden = computed(() => Object.keys(perfState.overrides).length > 0)
       </select>
     </div>
 
+    <div class="st-field">
+      <div class="st-field-left">
+        <span class="st-field-label">Blur effects</span>
+        <span class="st-field-value prose">Soft blur behind menus and dialogs. Off is lighter on older machines.</span>
+      </div>
+      <ToggleSwitch :model-value="perf.blur" label="Blur effects" @update:model-value="setPerfOverride('blur', !perf.blur)" />
+    </div>
+
     <template v-if="desktop?.performance">
       <div class="st-field">
         <div class="st-field-left">
           <span class="st-field-label">Skycord's title bar</span>
           <span class="st-field-value prose">Turning it off uses the plain Windows one and saves a whole process. Takes effect on restart.</span>
         </div>
-        <button
-        class="st-toggle" :class="{ on: perf.skycordTitleBar }"
-        role="switch" :aria-checked="perf.skycordTitleBar" aria-label="Skycord's title bar"
-        @click="setPerfOverride('skycordTitleBar', !perf.skycordTitleBar)"
-      ><span /></button>
+        <ToggleSwitch :model-value="perf.skycordTitleBar" label="Skycord's title bar" @update:model-value="setPerfOverride('skycordTitleBar', !perf.skycordTitleBar)" />
       </div>
 
       <div class="st-field">
@@ -197,11 +198,7 @@ const overridden = computed(() => Object.keys(perfState.overrides).length > 0)
           <span class="st-field-label">Use the graphics card</span>
           <span class="st-field-value prose">Off is where most of Light's saving comes from — measured at 135 MB less on this machine. The drawing moves to the processor instead, so video can look worse and the fan can work harder. Takes effect on restart.</span>
         </div>
-        <button
-          class="st-toggle" :class="{ on: perf.hardwareAcceleration }"
-          role="switch" :aria-checked="perf.hardwareAcceleration" aria-label="Use the graphics card"
-          @click="setPerfOverride('hardwareAcceleration', !perf.hardwareAcceleration)"
-        ><span /></button>
+        <ToggleSwitch :model-value="perf.hardwareAcceleration" label="Use the graphics card" @update:model-value="setPerfOverride('hardwareAcceleration', !perf.hardwareAcceleration)" />
       </div>
 
       <div class="st-field">

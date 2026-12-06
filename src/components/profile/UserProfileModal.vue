@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AnimatedTabs from '@/components/ui/AnimatedTabs.vue'
 /**
  * Someone else's profile: the card on the left, mutual friends on the right.
  *
@@ -191,11 +192,11 @@ const copyId = () => {
 
         <!-- right: mutual friends (never for yourself) -->
         <div v-if="!isSelf" class="up-right">
-          <div class="up-tabs" role="tablist">
-            <button class="up-tab" role="tab" :aria-selected="tab === 'mutuals'" @click="tab = 'mutuals'">
-              {{ mutuals.length }} Mutual {{ mutuals.length === 1 ? 'Friend' : 'Friends' }}
-            </button>
-          </div>
+          <AnimatedTabs
+            class="up-tabs" label="Profile"
+            :tabs="[{ id: 'mutuals', label: `${mutuals.length} Mutual ${mutuals.length === 1 ? 'Friend' : 'Friends'}` }]"
+            :model-value="tab" @update:model-value="tab = $event as typeof tab"
+          />
 
           <div v-if="!mutuals.length" class="empty-pane up-empty">
             <p class="empty-pane-title">No mutual friends yet</p>
@@ -317,11 +318,8 @@ img { display: block; object-fit: cover; }
   background: var(--hover); border-radius: var(--edge-lg); padding: 8px 12px;
 }
 
-.up-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
-.up-tab {
-  padding: 0 0 12px; font-size: 14.5px; font-weight: 600; color: var(--text-strong);
-  border-bottom: 2px solid var(--accent); margin-bottom: -1px;
-}
+.up-tabs { border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.up-tabs :deep(.at-tab) { font-size: 14.5px; }
 
 .up-empty { flex: 1; }
 

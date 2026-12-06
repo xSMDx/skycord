@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpringSlider from '@/components/ui/SpringSlider.vue'
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { ChevronRight, Check, Settings } from 'lucide-vue-next'
 import { Track } from 'livekit-client'
@@ -162,13 +163,13 @@ onBeforeUnmount(() => {
     <div class="fr-sep" />
     <template v-if="show('input')">
       <span class="fr-label">Input Volume — {{ voiceSettings.inputVolume }}%</span>
-      <div class="fr static"><input class="fr-slider" type="range" min="0" max="100" :value="voiceSettings.inputVolume" @input="onInputVolume" /></div>
+      <div class="fr static"><SpringSlider class="fr-slider" min="0" max="100" :value="voiceSettings.inputVolume" @input="onInputVolume" /></div>
       <span class="fr-label">Input Level</span>
       <div class="fr static"><div class="mf-meter"><div class="mf-fill" :style="{ '--level': level.toFixed(3) }" /></div></div>
     </template>
     <template v-if="show('output')">
       <span class="fr-label">Output Volume — {{ voiceSettings.outputVolume }}%</span>
-      <div class="fr static"><input class="fr-slider" type="range" min="0" max="100" :value="voiceSettings.outputVolume" @input="onOutputVolume" /></div>
+      <div class="fr static"><SpringSlider class="fr-slider" min="0" max="100" :value="voiceSettings.outputVolume" @input="onOutputVolume" /></div>
     </template>
 
     <div class="fr-sep" />

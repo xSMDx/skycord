@@ -95,10 +95,9 @@ describe('text on an accent background', () => {
     'App.vue:.splash-fill',                                     // progress fill, no label — splash screen is explicitly out of scope for this task
     'components/appearance/ThemePreviewBanner.vue:.tpb-dot',     // status dot
     'components/chat/TypingIndicator.vue:.dot',                  // typing-indicator dot
-    'components/chat/ConversationDetails.vue:.cd-tab.on::after', // content: '' underline, never carries text
-    'components/voice/VoiceVideoSettings.vue:.vv-tog.on',        // toggle-switch track
-    'components/modals/SettingsModal.vue:.ap-toggle.on',         // toggle-switch track
-    'styles/settingsShared.css:.st-toggle.on',                   // toggle-switch track
+    'components/ui/ToggleSwitch.vue:.tsw.on .tsw-track',         // toggle-switch track (every switch)
+    'components/ui/SpringSlider.vue:.ss-fill',                   // slider fill (every slider)
+    'components/ui/SpringSlider.vue:.ss-thumb',                  // slider thumb knob (every slider)
     'components/voice/CallFlyout.vue:.fly .fr-tog.on',           // toggle-switch track
     'components/modals/SettingsModal.vue:.ap-slider::-webkit-slider-thumb', // slider thumb knob
     'components/modals/SettingsModal.vue:.ap-slider::-moz-range-thumb',    // slider thumb knob
@@ -224,6 +223,15 @@ describe('text on an accent background', () => {
   const INLINE_ACCENT_EXCEPTIONS = new Set([
     'components/modals/SettingsModal.vue:.ap-prev-av',
   ])
+  // The accent is one moving surface under the row, not the row's own fill
+  // (owner-approved O-04): ContextMenu sets --hl-bg: var(--accent) and
+  // useSharedHighlight paints it behind whichever row is pointed at or arrowed
+  // to. The rows only wear the text colour. Read by hand and verified.
+  // .lit is set only on the row the surface is on (litMain / litSub follow
+  // useSharedHighlight's current row), so the accent is always under it.
+  const SURFACE_ACCENT_EXCEPTIONS = new Set([
+    'components/ui/ContextMenu.vue:.cm-row.lit',
+  ])
   it('never uses --text-on-accent as a colour except in a rule whose own background is the accent', () => {
     // A DESCENDANT of a rule that paints the accent is still "on the accent"
     // for this question — CallFlyout's hovered row (.fly .fr:hover) fills with
@@ -247,6 +255,7 @@ describe('text on an accent background', () => {
       if (ACCENT_BG.test(r.body)) continue
       if (r.selectors.some(s => hasAccentAncestor(r.file, s))) continue
       if (r.selectors.some(s => INLINE_ACCENT_EXCEPTIONS.has(`${r.file}:${s}`))) continue
+      if (r.selectors.every(s => SURFACE_ACCENT_EXCEPTIONS.has(`${r.file}:${s}`))) continue
       const bg = backgroundValue(r.body)
       if (bg && /gradient/.test(bg)) {
         for (const s of r.selectors) expect(GRADIENT_EXCEPTIONS.has(`${r.file}:${s}`), `${describeRule(r)} uses a gradient background with --text-on-accent — verify it's the documented exception, not a new site`).toBe(true)

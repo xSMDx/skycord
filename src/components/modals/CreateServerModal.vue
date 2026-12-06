@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onBeforeUnmount } from 'vue'
+import LiquidButton from '@/components/ui/LiquidButton.vue'
 import { X } from 'lucide-vue-next'
 import ModalBase from './ModalBase.vue'
 import { useApi } from '@/composables/useApi'
@@ -86,9 +87,9 @@ const submit = async () => {
       <!-- Footer -->
       <div class="csm-footer">
         <button class="csm-cancel" @click="emit('close')">Cancel</button>
-        <button class="csm-create" :disabled="!name.trim() || busy" @click="submit">
+        <LiquidButton class="csm-create" :disabled="!name.trim() || busy" @click="submit">
           {{ busy ? 'Creating…' : 'Create' }}
-        </button>
+        </LiquidButton>
       </div>
     </div>
   </ModalBase>
@@ -145,6 +146,5 @@ input  { background: none; border: none; outline: none; color: inherit; font: in
   font-size: 14px; font-weight: 600; color: var(--text-on-accent);
   background: var(--accent); transition: background var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out);
 }
-.csm-create:hover:not(:disabled) { background: var(--accent-hover); transform: translateY(-1px); }
 .csm-create:disabled { opacity: .5; cursor: not-allowed; }
 </style>

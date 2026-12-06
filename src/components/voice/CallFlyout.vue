@@ -97,7 +97,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="root" class="fly-anchor">
     <Teleport to="body">
-      <Transition name="fly" :duration="{ enter: 120, leave: 140 }" @after-leave="onAfterLeave">
+      <Transition name="fly" :duration="{ enter: 220, leave: 140 }" @after-leave="onAfterLeave">
       <div
         v-if="shown"
         ref="panel"
@@ -129,27 +129,14 @@ onBeforeUnmount(() => {
 }
 /* Grows from the control that opened it rather than from its own middle —
    a menu that expands out of its button reads as belonging to it. */
-.fly-down { animation: fly-pop-down var(--dur-1) var(--ease-out); transform-origin: top center; }
-.fly-up   { animation: fly-pop-up   var(--dur-1) var(--ease-out); transform-origin: bottom center; }
-
-/* Leaves back along the path it arrived on. `animation: none` is load-bearing:
-   an animation outranks a transition on the same property, so the entrance
-   keyframes would otherwise pin transform and opacity and nothing would move. */
-.fly-leave-active {
-  animation: none;
-  transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in);
-}
-.fly-leave-to.fly-down { opacity: 0; transform: scale(.96) translateY(-4px); }
-.fly-leave-to.fly-up   { opacity: 0; transform: scale(.96) translateY(4px); }
-
-@keyframes fly-pop-down {
-  from { opacity: 0; transform: scale(.94) translateY(-4px); }
-  to   { opacity: 1; transform: scale(1)   translateY(0); }
-}
-@keyframes fly-pop-up {
-  from { opacity: 0; transform: scale(.94) translateY(4px); }
-  to   { opacity: 1; transform: scale(1)   translateY(0); }
-}
+.fly-down { transform-origin: top center; }
+.fly-up   { transform-origin: bottom center; }
+/* Grows from .9 like the menus (owner-approved O-04), and leaves back along
+   the same path, quicker. */
+.fly-enter-active { transition: opacity var(--dur-menu) var(--ease-dialog-in), transform var(--dur-menu) var(--ease-dialog-in); }
+.fly-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in); }
+.fly-enter-from { opacity: 0; transform: scale(.9); }
+.fly-leave-to   { opacity: 0; transform: scale(.9); }
 </style>
 
 <!-- Row primitives are intentionally UNSCOPED (global): slot content belongs to

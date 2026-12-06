@@ -58,8 +58,7 @@ watch(() => props.load, run)
   color: var(--text-link); cursor: pointer;
 }
 .ld-retry:hover { text-decoration: underline; }
-.ld-spin { animation: ld-rot 1s linear infinite; }
-@keyframes ld-rot { to { transform: rotate(360deg); } }
+.ld-spin { animation: spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .ld-spin { animation: none; } }
 
 .ld-body { max-width: 72ch; overflow-wrap: anywhere; }

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SpringSlider from '@/components/ui/SpringSlider.vue'
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import {
   X, CircleCheck, ArrowRight, LogOut, ChevronLeft, ChevronRight,
@@ -27,6 +29,7 @@ import VoiceVideoSettings from '@/components/voice/VoiceVideoSettings.vue'
 // Shared with Server Settings — one vocabulary for both, so they cannot drift.
 import '@/styles/settingsShared.css'
 import { applyClickOrigin, lastClickOrigin } from '@/composables/useClickOrigin'
+import { useSharedHighlight, pageOut, pageIn, travelDirection, growFrom, staggerIn, tweenAnimate, PALETTE } from '@/motion'
 import {
   savedThemes, saveCurrentTheme, applySavedTheme, renameSavedTheme, deleteSavedTheme,
   MAX_NAME, type SavedTheme,
@@ -179,7 +182,7 @@ const fillPct = (value: number, min: number, max: number) =>
 // Which pane to land on. Context-menu items like "Voice Settings" have to open
 // the voice pane directly — dumping the user on the account page and making
 // them find it is the difference between a shortcut and a nuisance.
-const props = withDefaults(defineProps<{ initialPage?: 'account' | 'profile' | 'appearance' | 'voice' }>(),
+const props = withDefaults(defineProps<{ initialPage?: 'account' | 'profile' | 'appearance' | 'voice'; origin?: Element | null }>(),
   { initialPage: 'account' })
 const page = ref<string>(props.initialPage)
 
@@ -539,6 +542,36 @@ const contentEl = ref<HTMLElement | null>(null)
 const { isMobile } = useViewport()
 const mobileDetail = ref(false)
 
+/*
+ * Settings navigation (owner-approved N-09): one surface sits behind the page
+ * you are on and glides to the next on the highlight spring when you click;
+ * the page swaps through src/motion/pages (old page fades out of the flow,
+ * new one slides in from the direction you moved). On a phone the list is a
+ * screen of its own with no selected row, and the page is pushed (N-10), so
+ * neither runs there.
+ */
+const navEl = ref<HTMLElement | null>(null)
+const navHl = useSharedHighlight(navEl, '.sm-nav-item', { hover: false })
+const lightActivePage = () => {
+  if (isMobile.value) return
+  const item = navEl.value?.querySelector('.sm-nav-item.active')
+  if (item) navHl.to(item)
+}
+watch([page, navEl, isMobile], () => nextTick(lightActivePage), { flush: 'post' })
+const navOrder = computed(() => navSections.value.flatMap(s => s.items.map(i => i.id)))
+let pageFrom = page.value
+watch(page, (_to, from) => { pageFrom = from }, { flush: 'pre' })
+const onPageLeave = (el: Element, done: () => void) => {
+  if (isMobile.value) { done(); return }
+  // The tail is measured from scrollHeight, which counts the leaving page
+  // until it is gone.
+  pageOut(el as HTMLElement).finished.then(() => { done(); nextTick(measureTail) }, done)
+}
+const onPageEnter = (el: Element, done: () => void) => {
+  if (isMobile.value) { done(); return }
+  pageIn(el as HTMLElement, travelDirection(navOrder.value, pageFrom, page.value)).finished.then(done, done)
+}
+
 // Opened via a deep link (Voice Settings, "open settings at X") — that names a
 // page, so on a phone it should land ON that page rather than on the list the
 // user then has to navigate again.
@@ -686,6 +719,43 @@ const onPopEnter = (el: Element) => {
   applyClickOrigin(panel)
 }
 
+/*
+ * Opening from the gear (owner-approved O-03): the panel grows out of the gear
+ * the way the image viewer grows out of its thumbnail, corners rounding out as
+ * it expands, and the rows unfold just after it lands; closing shrinks it back
+ * into the gear on the firmer growBack spring. Without a gear (a shortcut, a
+ * profile card) or on a phone, the usual fade runs instead.
+ */
+const grows = computed(() => !!props.origin && !isMobile.value)
+// Never wait on an animation forever: a hidden tab pauses them, and a modal
+// that never finishes leaving stays mounted.
+const settle = (a: Animation, done: () => void) => {
+  const t = setTimeout(done, 1200)
+  a.finished.then(() => { clearTimeout(t); done() }, () => { clearTimeout(t); done() })
+}
+const onGrowEnter = (el: Element, done: () => void) => {
+  const panel = (el as HTMLElement).querySelector<HTMLElement>('.sm-modal')
+  if (!panel || !props.origin) { done(); return }
+  const toRadius = getComputedStyle(panel).borderRadius || '12px'
+  tweenAnimate(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: 'cubic-bezier(.32, .72, 0, 1)', fill: 'none' })
+  settle(growFrom(panel, props.origin, { spring: PALETTE.grow, fromRadius: '50%', toRadius }), done)
+  // The rows unfold once the panel has nearly landed. Each animation is let go
+  // when it ends, so no row keeps a filter (which would re-anchor any fixed
+  // pop-up inside it).
+  const rows = [...panel.querySelectorAll<HTMLElement>('.sm-nav-item, .sm-page > *')].slice(0, 24)
+  staggerIn(rows, { delay: 160 }).forEach(a => a.finished.then(() => a.cancel(), () => {}))
+}
+const onGrowLeave = (el: Element, done: () => void) => {
+  const panel = (el as HTMLElement).querySelector<HTMLElement>('.sm-modal')
+  if (!panel || !props.origin) { done(); return }
+  const toRadius = getComputedStyle(panel).borderRadius || '12px'
+  tweenAnimate(el, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
+  settle(growFrom(panel, props.origin, { reverse: true, spring: PALETTE.growBack, fromRadius: '50%', toRadius }), done)
+}
+// Bound as an object so that without a gear no JS hooks exist at all and the
+// CSS transition runs as it always has.
+const growHooks = computed(() => (grows.value ? { css: false, onEnter: onGrowEnter, onLeave: onGrowLeave } : {}))
+
 onMounted(() => {
   shown.value = true
   nextTick(measureTail)
@@ -709,12 +779,12 @@ const handleSelfRevoked = () => handleLogout()
          and a transition that never runs (a backgrounded tab pauses rAF) would
          mean @after-leave never fires and Settings stays mounted forever.
          Stuck open is a worse failure than an unanimated close. -->
-    <Transition name="sm" appear :duration="{ enter: 240, leave: 140 }" @after-leave="emit('close')">
+    <Transition name="sm" appear :duration="{ enter: 240, leave: 140 }" v-bind="growHooks" @after-leave="emit('close')">
     <div v-if="shown" class="sm-overlay" data-overlay @click.self="requestClose">
       <div class="sm-modal" :class="{ mobile: isMobile, 'm-detail': mobileDetail }">
 
         <!-- Nav sidebar -->
-        <div class="sm-nav">
+        <div ref="navEl" class="sm-nav">
           <!-- On a phone the nav IS a screen, so it needs its own title and a
                way out — the content pane's close button is off-screen here. -->
           <div v-if="isMobile" class="sm-mhead">
@@ -783,6 +853,10 @@ const handleSelfRevoked = () => handleLogout()
             <span class="sm-close-esc">ESC</span>
           </button>
 
+          <!-- One keyed wrapper per page, so the page switch can animate the
+               old page out while the new one comes in (owner-approved N-09). -->
+          <Transition :css="false" @enter="onPageEnter" @leave="onPageLeave">
+          <div :key="page" class="sm-page">
           <!-- ── Account page ── -->
           <template v-if="page === 'account'">
             <!-- The profile header card used to sit here; it moved to its own
@@ -832,8 +906,8 @@ const handleSelfRevoked = () => handleLogout()
                     and Invisible stay as you set them.</span>
                 </div>
                 <div class="acc-idlerow">
-                  <input
-                    class="pf-idle" type="range" :min="IDLE_MIN" :max="IDLE_MAX" step="1"
+                  <SpringSlider
+                    class="pf-idle" :min="IDLE_MIN" :max="IDLE_MAX" step="1"
                     :value="idleMinutes"
                     aria-label="Minutes of inactivity before your status turns to Idle"
                     @input="setIdleMinutes(+($event.target as HTMLInputElement).value)" />
@@ -1046,7 +1120,7 @@ const handleSelfRevoked = () => handleLogout()
                   <span class="st-field-label">Automatic</span>
                   <span class="st-field-value muted">{{ autoHint }}</span>
                 </div>
-                <button class="ap-toggle" :class="{ on: appearance.automatic }" role="switch" :aria-checked="appearance.automatic" aria-label="Match the system's light or dark setting" @click="setAutomaticTheme(!appearance.automatic)"><span /></button>
+                <ToggleSwitch :model-value="appearance.automatic" label="Match the system's light or dark setting" @update:model-value="setAutomaticTheme(!appearance.automatic)" />
               </div>
             </div>
             <div v-if="activeFamily" class="ap-variants" role="radiogroup" :aria-label="activeFamily === 'light' ? 'Light variant' : 'Dark variant'">
@@ -1154,14 +1228,14 @@ const handleSelfRevoked = () => handleLogout()
             </div>
             <template v-if="appearance.scheme !== 'off'">
               <h3 class="ap-sub">Contrast — {{ CONTRAST_LABELS[contrastIdx] }}</h3>
-              <input class="ap-slider" aria-label="Contrast" type="range" min="0" max="3" step="1" :value="contrastIdx" :style="{ '--fill': fillPct(contrastIdx, 0, 3) }" @input="setAppearance({ contrast: CONTRAST_STEPS[+($event.target as HTMLInputElement).value] })" />
+              <SpringSlider class="ap-slider" aria-label="Contrast" min="0" max="3" step="1" :value="contrastIdx" :style="{ '--fill': fillPct(contrastIdx, 0, 3) }" @input="setAppearance({ contrast: CONTRAST_STEPS[+($event.target as HTMLInputElement).value] })" />
               <p class="ap-hint">Scheme generates the whole palette from your accent color. Set the scheme to <strong>Off</strong> to use the theme presets above.</p>
             </template>
 
             <!-- ── Text Readability ── -->
             <h2 id="ap-readability" class="st-section">Text Readability</h2>
             <h3 class="ap-sub">Text size in chat — {{ appearance.msgSize }}px</h3>
-            <input class="ap-slider" aria-label="Message font size" type="range" min="13" max="20" step="1" :value="appearance.msgSize" :style="{ '--fill': fillPct(appearance.msgSize, 13, 20) }" @input="setAppearance({ msgSize: +($event.target as HTMLInputElement).value })" />
+            <SpringSlider class="ap-slider" aria-label="Message font size" min="13" max="20" step="1" :value="appearance.msgSize" :style="{ '--fill': fillPct(appearance.msgSize, 13, 20) }" @input="setAppearance({ msgSize: +($event.target as HTMLInputElement).value })" />
 
             <div class="st-card">
               <!-- Only where this server runs music: off, there is no music to colour. -->
@@ -1170,26 +1244,21 @@ const handleSelfRevoked = () => handleLogout()
                   <span class="st-field-label">Colour music from the artwork</span>
                   <span class="st-field-value muted">The music room takes its colour from the record that is playing. Off keeps your accent.</span>
                 </div>
-                <button
-                  class="ap-toggle" :class="{ on: appearance.musicColour === 'artwork' }"
-                  role="switch" :aria-checked="appearance.musicColour === 'artwork'"
-                  aria-label="Colour music from the artwork"
-                  @click="setAppearance({ musicColour: appearance.musicColour === 'artwork' ? 'accent' : 'artwork' })"
-                ><span /></button>
+                <ToggleSwitch :model-value="appearance.musicColour === 'artwork'" label="Colour music from the artwork" @update:model-value="setAppearance({ musicColour: appearance.musicColour === 'artwork' ? 'accent' : 'artwork' })" />
               </div>
               <div class="st-field" :class="{ 'st-field-sep': musicAvailable }">
                 <div class="st-field-left">
                   <span class="st-field-label">Always underline links</span>
                   <span class="st-field-value muted">Make links stand out more.</span>
                 </div>
-                <button class="ap-toggle" :class="{ on: appearance.underlineLinks }" role="switch" :aria-checked="appearance.underlineLinks" aria-label="Always underline links" @click="setAppearance({ underlineLinks: !appearance.underlineLinks })"><span /></button>
+                <ToggleSwitch :model-value="appearance.underlineLinks" label="Always underline links" @update:model-value="setAppearance({ underlineLinks: !appearance.underlineLinks })" />
               </div>
               <div class="st-field st-field-sep">
                 <div class="st-field-left">
                   <span class="st-field-label">Display Name Styles</span>
                   <span class="st-field-value muted">Enable custom display-name colors and effects across Skycord.</span>
                 </div>
-                <button class="ap-toggle" :class="{ on: appearance.displayNameStyles }" role="switch" :aria-checked="appearance.displayNameStyles" aria-label="Display name styles" @click="setAppearance({ displayNameStyles: !appearance.displayNameStyles })"><span /></button>
+                <ToggleSwitch :model-value="appearance.displayNameStyles" label="Display name styles" @update:model-value="setAppearance({ displayNameStyles: !appearance.displayNameStyles })" />
               </div>
             </div>
 
@@ -1219,7 +1288,7 @@ const handleSelfRevoked = () => handleLogout()
 
             <h3 class="ap-sub">Space Between Message Groups — {{ appearance.groupSpacing }}px</h3>
             <div class="ap-stepwrap">
-              <input class="ap-slider" aria-label="Space between message groups" type="range" min="0" :max="GAP_STEPS.length - 1" step="1" :value="gapIdx" :style="{ '--fill': fillPct(gapIdx, 0, GAP_STEPS.length - 1) }" @input="setAppearance({ groupSpacing: GAP_STEPS[+($event.target as HTMLInputElement).value] })" />
+              <SpringSlider class="ap-slider" aria-label="Space between message groups" min="0" :max="GAP_STEPS.length - 1" step="1" :value="gapIdx" :style="{ '--fill': fillPct(gapIdx, 0, GAP_STEPS.length - 1) }" @input="setAppearance({ groupSpacing: GAP_STEPS[+($event.target as HTMLInputElement).value] })" />
               <div class="ap-ticks"><span v-for="g in GAP_STEPS" :key="g" :class="{ on: GAP_STEPS[gapIdx] === g }">{{ g }}px</span></div>
             </div>
 
@@ -1229,7 +1298,7 @@ const handleSelfRevoked = () => handleLogout()
               <h3 class="ap-sub">Zoom level — {{ appearance.zoom }}%</h3>
               <p class="ap-hint ap-hint-top">Adjust the size of the interface.</p>
               <div class="ap-stepwrap">
-                <input class="ap-slider" aria-label="Interface zoom" type="range" min="0" :max="ZOOM_STEPS.length - 1" step="1" :value="zoomIdx" :style="{ '--fill': fillPct(zoomIdx, 0, ZOOM_STEPS.length - 1) }" @input="setAppearance({ zoom: ZOOM_STEPS[+($event.target as HTMLInputElement).value] })" />
+                <SpringSlider class="ap-slider" aria-label="Interface zoom" min="0" :max="ZOOM_STEPS.length - 1" step="1" :value="zoomIdx" :style="{ '--fill': fillPct(zoomIdx, 0, ZOOM_STEPS.length - 1) }" @input="setAppearance({ zoom: ZOOM_STEPS[+($event.target as HTMLInputElement).value] })" />
                 <div class="ap-ticks ap-ticks-zoom"><span v-for="z in ZOOM_STEPS" :key="z" :class="{ on: ZOOM_STEPS[zoomIdx] === z }">{{ z }}</span></div>
               </div>
             </template>
@@ -1240,7 +1309,7 @@ const handleSelfRevoked = () => handleLogout()
                   <span class="st-field-label">Show send button</span>
                   <span class="st-field-value muted">When off, press Enter to send.</span>
                 </div>
-                <button class="ap-toggle" :class="{ on: appearance.showSendButton }" role="switch" :aria-checked="appearance.showSendButton" aria-label="Show send button" @click="setAppearance({ showSendButton: !appearance.showSendButton })"><span /></button>
+                <ToggleSwitch :model-value="appearance.showSendButton" label="Show send button" @update:model-value="setAppearance({ showSendButton: !appearance.showSendButton })" />
               </div>
             </div>
 
@@ -1255,11 +1324,7 @@ const handleSelfRevoked = () => handleLogout()
                     feels sluggish on an older machine, or if movement bothers you.
                   </span>
                 </div>
-                <button
-                  class="ap-toggle" :class="{ on: appearance.reduceMotion }"
-                  role="switch" :aria-checked="appearance.reduceMotion" aria-label="Reduce motion"
-                  @click="setAppearance({ reduceMotion: !appearance.reduceMotion })"
-                ><span /></button>
+                <ToggleSwitch :model-value="appearance.reduceMotion" label="Reduce motion" @update:model-value="setAppearance({ reduceMotion: !appearance.reduceMotion })" />
               </div>
             </div>
             <p class="ap-hint ap-hint-under">
@@ -1393,6 +1458,8 @@ const handleSelfRevoked = () => handleLogout()
           <template v-else-if="page === 'legal'">
             <LegalPage />
           </template>
+          </div>
+          </Transition>
 
           <!-- See measureTail(): lets the last section reach the top of the
                pane so the sub-nav can actually select it. 0 on pages without
@@ -1696,21 +1763,22 @@ img    { display: block; object-fit: cover; }
   font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px;
   color: var(--text-3); padding: 6px 12px;
 }
+/* The selected page's fill is one surface (useSharedHighlight) that glides
+   between rows; the row keeps only its text colour. Fill, no outline
+   (owner-approved N-05, N-09). Rows sit above the surface. */
+.sm-nav { --hl-bg: var(--hover-strong); --hl-radius: var(--edge-lg); }
+.sm-modal.mobile .sm-nav :deep(.shared-hl) { display: none; }
 .sm-nav-item {
+  position: relative; z-index: 1;
   display: flex; align-items: center; gap: 10px;
   width: 100%; text-align: left; padding: 10px 12px; border-radius: var(--edge-lg);
   font-size: 16px; color: var(--text-2); transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .sm-nav-item:hover { background: var(--hover); color: var(--text-strong); }
-/* DESIGN.md's anti-patterns table forbids filling a selected row with the
-   accent — "competes with hover, mentions and primary buttons; the row becomes
-   one more coloured thing in a column of coloured things". --active-bg and
-   --active-ring exist for exactly this and this nav was ignoring them. */
-.sm-nav-item.active {
-  background: var(--active-bg);
-  box-shadow: inset 0 0 0 1px var(--active-ring);
-  color: var(--text-strong);
-}
+/* Never an accent fill (DESIGN.md's anti-patterns: "the row becomes one more
+   coloured thing in a column of coloured things"). The neutral fill is the
+   shared surface above. */
+.sm-nav-item.active { color: var(--text-strong); }
 .sm-nav-item.danger { color: var(--danger-text); margin-top: 4px; }
 .sm-nav-item.danger:hover { background: rgba(var(--danger-rgb), .12); }
 .sm-nav-divider { height: 1px; background: var(--divider); margin: 8px 10px; }
@@ -2020,12 +2088,8 @@ img    { display: block; object-fit: cover; }
 .ap-name-input:focus { outline: none; border-color: var(--accent); }
 
 /* Toggle */
-.ap-toggle { width: 42px; height: 24px; border-radius: var(--edge-xl); background: var(--toggle-off); position: relative; transition: background var(--dur-2) var(--ease-out); flex-shrink: 0; }
-.ap-toggle.on { background: var(--accent); }
-.ap-toggle span { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--toggle-knob); transition: transform var(--dur-2) var(--ease-out), background var(--dur-2) var(--ease-out); }
 /* On the accent the knob takes the accent's own measured ink: --toggle-knob
    is tuned to the grey track, and the member may set any accent. */
-.ap-toggle.on span { transform: translateX(18px); background: var(--text-on-accent); }
 
 /* Scrollbar */
 /* ══ MOBILE ═══════════════════════════════════════════════════════════════
@@ -2056,7 +2120,8 @@ img    { display: block; object-fit: cover; }
 .sm-modal.mobile .sm-content {
   position: absolute; inset: 0;
   width: 100%; padding-left: 0; padding-right: 0;
-  transition: transform var(--dur-4) var(--ease-out), opacity var(--dur-4) var(--ease-out);
+  /* Going back: 240ms on the house curve (owner-approved N-10). */
+  transition: transform var(--dur-3) var(--ease-out), box-shadow var(--dur-3) var(--ease-out);
 }
 .sm-modal.mobile .sm-nav     { padding-top: 0; z-index: 1; }
 /* Explicit background is required, not decorative. Side by side these panes sat
@@ -2068,9 +2133,13 @@ img    { display: block; object-fit: cover; }
   background: var(--bg-raised);
 }
 
-/* Same parallax as the shell, so the two stacks feel like one system. */
-.sm-modal.mobile.m-detail .sm-nav     { transform: translate3d(-28%, 0, 0); opacity: .65; }
+/* A push (owner-approved N-10): the page pushes the list fully out on the
+   page spring, and going back reverses it in 240ms (the rule above). Server
+   Settings does the same. */
+.sm-modal.mobile.m-detail .sm-nav     { transform: translate3d(-100%, 0, 0); }
 .sm-modal.mobile.m-detail .sm-content { transform: translate3d(0, 0, 0); box-shadow: var(--shadow-drawer); }
+.sm-modal.mobile.m-detail .sm-nav,
+.sm-modal.mobile.m-detail .sm-content { transition: transform var(--spring-page-dur) var(--spring-page), box-shadow var(--spring-page-dur) var(--spring-page); }
 
 /* Nav rows become list rows: full-bleed, 48px tall, chevron pushed right. */
 /* flex-start + gap, NOT space-between: rows like "Log Out" have an icon next to
@@ -2137,7 +2206,9 @@ img    { display: block; object-fit: cover; }
 
 @media (prefers-reduced-motion: reduce) {
   .sm-modal.mobile .sm-nav,
-  .sm-modal.mobile .sm-content { transition: opacity var(--dur-3) var(--ease-out); }
+  .sm-modal.mobile .sm-content,
+  .sm-modal.mobile.m-detail .sm-nav,
+  .sm-modal.mobile.m-detail .sm-content { transition: none; }
 }
 
 .sm-content::-webkit-scrollbar, .sm-nav::-webkit-scrollbar { width: 4px; }
@@ -2282,10 +2353,6 @@ img    { display: block; object-fit: cover; }
 
 /* Toggles: the same look as the settings switches (48 x 28), with the hit area
    grown to 44px by a transparent box rather than by a bigger control. */
-.sm-modal.mobile .ap-toggle { width: 48px; height: 28px; }
-.sm-modal.mobile .ap-toggle span { width: 22px; height: 22px; }
-.sm-modal.mobile .ap-toggle.on span { transform: translateX(20px); }
-.sm-modal.mobile .ap-toggle::after { content: ''; position: absolute; inset: -8px -4px; }
 
 /* Text areas and fields typed into: 16px so the keyboard opens without a zoom. */
 .sm-modal.mobile .pf-textarea,

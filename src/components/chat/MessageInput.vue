@@ -545,6 +545,9 @@ onMounted(autoGrow)
 
     <!-- Reply strip — visually fused to the top of the input box. One chip per
          targeted message (multi-parent replies). -->
+    <!-- The clip lets the strip slide up out of the input box (owner-approved
+         M-06) instead of fading over the messages above. -->
+    <div class="reply-clip">
     <Transition name="reply-strip">
       <div v-if="replyTargets && replyTargets.length" class="reply-strip">
         <span class="reply-strip-label">Replying to</span>
@@ -562,6 +565,7 @@ onMounted(autoGrow)
         </button>
       </div>
     </Transition>
+    </div>
 
     <div class="input-wrapper" :class="{ sending, 'with-reply': replyTargets && replyTargets.length }">
       <button class="input-attach btn-attach" type="button"
@@ -604,6 +608,7 @@ onMounted(autoGrow)
       <button
         v-if="appearance.showSendButton"
         class="send-btn"
+        v-press="0.85"
         :class="{ ready: canSend }"
         @click.stop="submit"
         :disabled="!canSend"
@@ -694,9 +699,10 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .reply-strip-close:hover { background: var(--hover-strong); color: var(--text-strong); }
-.reply-strip-enter-active { transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
-.reply-strip-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in); }
-.reply-strip-enter-from, .reply-strip-leave-to { opacity: 0; transform: translateY(6px); }
+.reply-clip { overflow: hidden; }
+.reply-strip-enter-active { transition: transform var(--dur-3) var(--ease-out); }
+.reply-strip-leave-active { transition: transform var(--dur-exit) var(--ease-in); }
+.reply-strip-enter-from, .reply-strip-leave-to { transform: translateY(100%); }
 
 .input-wrapper {
   /* wrap: the attachment tray takes a full row of its own above the text. */
@@ -773,18 +779,18 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
 .input-action-btn:active { transform: scale(.94); }
 .gif-label { font-size: 11px; font-weight: 800; letter-spacing: -.3px; }
 
+/* Press is a quick dip to .85 that springs back (v-press, owner-approved
+   C-02); hover only changes the colour, no tilt. */
 .send-btn {
   width: 32px; height: 32px; border-radius: var(--edge-lg);
   display: flex; align-items: center; justify-content: center;
   color: var(--text-faint); background: var(--hover);
   transition: background var(--dur-1) var(--ease-out),
               color      var(--dur-1) var(--ease-out),
-              opacity    var(--dur-1) var(--ease-out),
-              transform  var(--dur-1) var(--ease-out);
+              opacity    var(--dur-1) var(--ease-out);
 }
 .send-btn.ready { background: var(--accent); color: var(--text-on-accent); }
-.send-btn.ready:hover  { background: var(--accent-hover); transform: scale(1.06) rotate(8deg); }
-.send-btn.ready:active { transform: scale(.93); }
+.send-btn.ready:hover  { background: var(--accent-hover); }
 .send-btn:disabled { cursor: not-allowed; }
 
 /* ── Phone ────────────────────────────────────────────────────────────────
@@ -830,7 +836,6 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
      transform that never fired. Press states, on pointer-down. */
   .input-attach:active,
   .input-action-btn:active { color: var(--text-1); transform: scale(.92); }
-  .send-btn:active { transform: scale(.92); }
 
   /* Send, with nothing typed, carried a faint plate (rgba(255,255,255,.04))
      that reads as a subtle affordance at its desktop 32px. Blown up to the
@@ -849,7 +854,6 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
   .send-btn svg { width: 20px; height: 20px; }
 }
 
-@keyframes spin { to { transform: rotate(360deg) } }
 .spin { animation: spin .8s linear infinite; }
 
 /* Selection formatting toolbar (teleported to body, fixed at the cursor) */

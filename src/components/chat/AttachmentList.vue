@@ -47,12 +47,17 @@ const iconFor = (a: Attachment) => ICONS[fileIconFor(a.name)]
 
 const viewerAt = ref<number | null>(null)
 const open = (i: number) => { viewerAt.value = i }
+// The thumbnail each item opens from, so the viewer can grow out of it
+// (owner-approved M-10). Items past the "+N" tile have none.
+const thumbs: (HTMLElement | null)[] = []
+const setThumb = (i: number, el: unknown) => { thumbs[i] = el instanceof HTMLElement ? el : null }
+const thumbAt = (i: number) => thumbs[i] ?? null
 </script>
 
 <template>
   <div class="att">
     <!-- One photo or GIF: its own shape. -->
-    <button v-if="single && single.kind === 'image'" type="button" class="media one" :style="singleBox"
+    <button v-if="single && single.kind === 'image'" :ref="el => setThumb(0, el)" type="button" class="media one" :style="singleBox"
       :aria-label="`Open ${single.name}`" @click="open(0)">
       <span v-if="broken[single.key]" class="broken"><ImageOff :size="22" :stroke-width="1.5" />{{ single.name }}</span>
       <GifImage v-else-if="isGif(single)" :src="single.url" :alt="single.name" />
@@ -60,7 +65,7 @@ const open = (i: number) => { viewerAt.value = i }
     </button>
 
     <!-- One video: plays here, with its own controls. -->
-    <div v-else-if="single" class="media one video">
+    <div v-else-if="single" :ref="el => setThumb(0, el)" class="media one video">
       <video :src="single.url" preload="metadata" controls playsinline :aria-label="single.name" />
       <button type="button" class="expand" v-tip="'Open large'" :aria-label="`Open ${single.name} large`" @click="open(0)">
         <Maximize2 :size="16" :stroke-width="2" />
@@ -69,7 +74,7 @@ const open = (i: number) => { viewerAt.value = i }
 
     <!-- Two or more: one box. -->
     <div v-else-if="media.length" :class="['mosaic', layout.template]">
-      <button v-for="(a, i) in tiles" :key="a.key" type="button" class="media tile"
+      <button v-for="(a, i) in tiles" :key="a.key" :ref="el => setThumb(i, el)" type="button" class="media tile"
         :aria-label="`Open ${a.name}`" @click="open(i)">
         <span v-if="broken[a.key]" class="broken"><ImageOff :size="20" :stroke-width="1.5" /></span>
         <template v-else-if="a.kind === 'video'">
@@ -96,7 +101,7 @@ const open = (i: number) => { viewerAt.value = i }
       </a>
     </div>
 
-    <MediaViewer v-if="viewerAt !== null" :items="media" :start="viewerAt" :author="author" @close="viewerAt = null" />
+    <MediaViewer v-if="viewerAt !== null" :items="media" :start="viewerAt" :author="author" :origin-of="thumbAt" @close="viewerAt = null" />
   </div>
 </template>
 

@@ -21,6 +21,7 @@ vi.mock('../materialScheme', () => ({
 
 let setAppearance: (patch: any, persist?: boolean) => void
 let accentHex: { value: string }
+let applyAppearance: () => void
 let styleStore: Map<string, string>
 let classSet: Set<string>
 
@@ -70,7 +71,7 @@ beforeAll(async () => {
   }
 
   const m = await import('../useAppearance')
-  ;({ setAppearance, accentHex } = m as any)
+  ;({ setAppearance, accentHex, applyAppearance } = m as any)
 })
 
 // applyAppearance's own removeProperty/setProperty calls for the DERIVED_KEYS
@@ -188,5 +189,48 @@ describe('applyAppearance — only colours reach the page', () => {
       custom: { '--bg-chat': OUTSIDE, '--text-1': OUTSIDE, background: OUTSIDE },
     }, false)
     for (const [k, v] of styleStore) expect(v, k).not.toMatch(/url\(/i)
+  })
+})
+
+describe('theme changes cross-fade (owner-approved S-02)', () => {
+  const withTransition = () => {
+    const calls: number[] = []
+    ;(globalThis as any).document.startViewTransition = (cb: () => void) => { calls.push(1); cb(); return { finished: Promise.resolve() } }
+    return calls
+  }
+  it('a user colour change runs inside a view transition when the browser has one', () => {
+    const calls = withTransition()
+    setAppearance({ theme: 'midnight' }, false)
+    expect(calls).toHaveLength(1)
+    expect((globalThis as any).document.documentElement.dataset.theme).toBe('midnight')
+    delete (globalThis as any).document.startViewTransition
+  })
+  it('a change that is not a colour (text size) applies plainly', () => {
+    const calls = withTransition()
+    setAppearance({ msgSize: 16 }, false)
+    expect(calls).toHaveLength(0)
+    delete (globalThis as any).document.startViewTransition
+  })
+  it('without the API, or at boot, it applies plainly', () => {
+    setAppearance({ theme: 'amoled' }, false)
+    expect((globalThis as any).document.documentElement.dataset.theme).toBe('amoled')
+    const calls = withTransition()
+    applyAppearance()
+    expect(calls).toHaveLength(0)
+    delete (globalThis as any).document.startViewTransition
+  })
+})
+
+describe('theme cross-fade review fix: continuous pickers', () => {
+  // Found in the final review: the accent and custom colour pickers call
+  // setAppearance on every input event; each started a page-wide fade.
+  it('fades the first change of a burst and applies the rest plainly', () => {
+    const calls: number[] = []
+    ;(globalThis as any).document.startViewTransition = (cb: () => void) => { calls.push(1); cb(); return { finished: Promise.resolve() } }
+    setAppearance({ accent: '#5865f2' }, false)
+    setAppearance({ accent: '#5a66f0' }, false)
+    setAppearance({ accent: '#5c67ee' }, false)
+    expect(calls).toHaveLength(1)
+    delete (globalThis as any).document.startViewTransition
   })
 })

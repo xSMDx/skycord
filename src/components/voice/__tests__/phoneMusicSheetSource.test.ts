@@ -126,8 +126,9 @@ describe('the phone music sheet', () => {
 
   it('shows the volume only on the channel you can hear, inside its card', () => {
     const vol = elementWith(tpl, 'v-if="music.listeningTo === c.id"')
-    expect(vol).toContain('v-model.number="music.volume"')
-    expect(vol).toContain('type="range"')
+    // The shared slider (owner-approved K-03); it wraps the native range input.
+    expect(vol).toContain('v-model="music.volume"')
+    expect(vol).toContain('<SpringSlider')
     expect(vol).toContain('Music volume')
     expect(elementWith(tpl, 'class="pms-ch"')).toContain(vol)
   })
@@ -135,7 +136,8 @@ describe('the phone music sheet', () => {
   it('keeps a slider drag from dragging the sheet down with it', () => {
     // BottomSheet follows every vertical pointer move one for one; a thumb
     // that wanders a few px while setting the volume would carry it along.
-    expect(tagWith(tpl, 'type="range"')).toContain('@pointermove.stop')
+    // SpringSlider passes the listener to the native input it wraps.
+    expect(tagWith(tpl, '<SpringSlider')).toContain('@pointermove.stop')
   })
 
   it('puts the cursor in a form as it opens, so it scrolls into view and the keyboard comes up', () => {

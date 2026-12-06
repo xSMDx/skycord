@@ -59,7 +59,7 @@ const selectUser = (u: ApiUser) => {
 </script>
 
 <template>
-  <ModalBase width="min(520px, 95vw)" align="top" @close="emit('close')">
+  <ModalBase width="min(520px, 95vw)" align="top" motion="fade" @close="emit('close')">
     <div class="qs-modal">
         <!-- Search input -->
         <div class="qs-search">
@@ -153,8 +153,6 @@ const selectUser = (u: ApiUser) => {
 button { background: none; border: none; cursor: pointer; color: inherit; font: inherit; }
 input  { background: none; border: none; outline: none; color: inherit; font: inherit; }
 img    { display: block; width: 100%; height: 100%; object-fit: cover; }
-@keyframes fade { from{opacity:0} to{opacity:1} }
-@keyframes drop { from{transform:translateY(-12px);opacity:0} to{transform:translateY(0);opacity:1} }
 
 .qs-search {
   display: flex; align-items: center; gap: 10px;
@@ -164,8 +162,7 @@ img    { display: block; width: 100%; height: 100%; object-fit: cover; }
 .qs-search input { flex: 1; font-size: 16px; color: var(--text-strong); }
 .qs-search input::placeholder { color: var(--text-faint); }
 .qs-spin { flex-shrink: 0; }
-.spin { animation: rot .7s linear infinite; }
-@keyframes rot { to{transform:rotate(360deg)} }
+.spin { animation: spin .7s linear infinite; }
 
 .qs-results { padding: 8px 0 4px; max-height: 320px; overflow: hidden auto; }
 .qs-section-label {

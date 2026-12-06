@@ -3,6 +3,7 @@
  * custom-color mode. Applied by flipping CSS custom properties / data-attributes
  * on <html>, persisted to localStorage, restored in main.ts before first paint.
  */
+import { motionMode } from '@/motion/mode'
 import { reactive, computed } from 'vue'
 import { buildSchemeTokens, SCHEME_TOKEN_KEYS, type SchemeName } from './materialScheme'
 import { onAccentText, resolveAccentHex, isLightTheme, isAutoAccent, accentTintsOnDark, accentTintsOnLight } from './onAccent'
@@ -354,11 +355,40 @@ export const applyAppearance = () => {
   root.classList.toggle('names-plain', !a.displayNameStyles)
 }
 
+/*
+ * A change of colour that the person makes cross-fades the whole app
+ * (owner-approved S-02) through the View Transitions API where it exists.
+ * Only colour (theme, accent, scheme, contrast, custom colours): a text-size
+ * or zoom slider fires on every step and must apply as it moves. Never at boot
+ * (main.ts calls applyAppearance directly), never under Off motion or the OS
+ * setting.
+ */
+const RECOLOURS: (keyof Appearance)[] = ['theme', 'accent', 'scheme', 'contrast', 'custom', 'automatic']
+type ViewTransitionDoc = Document & { startViewTransition?: (cb: () => void) => unknown }
+// A colour picker being dragged (accent, custom tokens) and the contrast
+// slider call this on every input event: only the first change of a burst of
+// the same kind fades; the rest apply as they come (a page-wide fade per event
+// would smear and lag).
+const BURST_MS = 400
+let lastFadeKind = ''
+let lastFadeAt = 0
+const applyWithFade = (kind: string) => {
+  const now = Date.now()
+  const burst = kind === lastFadeKind && now - lastFadeAt < BURST_MS
+  lastFadeKind = kind
+  lastFadeAt = now
+  const doc = typeof document === 'undefined' ? null : (document as ViewTransitionDoc)
+  if (!burst && doc?.startViewTransition && !motionMode().snap) doc.startViewTransition(() => applyAppearance())
+  else applyAppearance()
+}
+
 // persist=false applies live without writing localStorage — used by theme preview.
 export const setAppearance = (patch: Partial<Appearance>, persist = true) => {
   Object.assign(appearance, patch)
   if (persist) localStorage.setItem(KEY, JSON.stringify({ ...appearance, v: APPEARANCE_VERSION }))
-  applyAppearance()
+  const kind = RECOLOURS.filter(k => k in patch).join()
+  if (kind) applyWithFade(kind)
+  else applyAppearance()
 }
 export const setCustomToken = (key: string, value: string) => {
   setAppearance({ theme: 'custom', automatic: false, custom: { ...appearance.custom, [key]: value } })

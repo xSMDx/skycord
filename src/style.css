@@ -66,6 +66,25 @@ summary:active {
   box-shadow: inset 0 0 0 100vmax var(--press-veil);
 }
 
+/* The one spinner (owner-approved S-03): every loading spinner turns on this,
+   at the speed its own rule sets. The motion switches keep it turning (tokens.css). */
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin .8s linear infinite; }
+
+/* A change of theme or accent cross-fades the whole app (owner-approved S-02;
+   useAppearance starts the view transition). */
+::view-transition-old(root),
+::view-transition-new(root) { animation-duration: var(--dur-3); animation-timing-function: var(--ease-inout); }
+
+/* Messages typing in (src/directives/vTypeOut.ts, owner-approved M-01): a 1px
+   cursor in the text colour that blinks once the line is done. Inserted by the
+   directive, so it lives here rather than in a scoped block. */
+.type-cursor{display:inline-block;width:1px;height:1.15em;margin-left:1px;vertical-align:text-bottom;background:currentColor}
+.type-cursor.done{animation: type-blink var(--dur-blink) step-end 3}
+@keyframes type-blink{50%{opacity:0}}
+/* Read by screen readers, not drawn. */
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+
 /* The server rail opts out, and it is the one place this rectangle is wrong.
    `.ri` is a 68x54 hit box wrapping a 44px ROUND icon and carries
    role="button", so the veil filled the whole box — white into the four
@@ -173,3 +192,14 @@ button:disabled:active,
  * ServerSettingsModal, SearchScreen) and drops its status-bar inset while the
  * strip is up, since --conn-h already includes it. A bottom sheet leaves the top
  * uncovered and needs nothing. */
+
+/* Soft blur (menus coming into focus, the dimmed room behind a dialog) is
+   costly on old hardware. The Light performance level, or the Blur switch in
+   Settings → Performance, sets data-blur="off"; anything that blurs carries
+   .blurs so this one rule can take it away. JS motion asks blurOn() instead. */
+:root[data-blur="off"] .blurs,
+:root[data-blur="off"] .blurs * {
+  filter: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}

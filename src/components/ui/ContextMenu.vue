@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpringSlider from '@/components/ui/SpringSlider.vue'
 /**
  * The single context menu surface. Mounted ONCE at the app root; every
  * right-clickable target drives it through useContextMenu's openMenu().
@@ -14,6 +15,7 @@ import { useViewport } from '@/composables/useViewport'
 import { useSheetDrag } from '@/composables/useSheetDrag'
 import { menu, menuItems as items, closeMenu, isSeparator, isSlider, isAction, hasSubmenu, menuGroups, navigableIndices, actionOrdinal, type MenuAction, type MenuItem } from '@/composables/useContextMenu'
 import { applyClickOrigin } from '@/composables/useClickOrigin'
+import { useSharedHighlight, staggerIn, tweenAnimate } from '@/motion'
 
 const el   = ref<HTMLElement | null>(null)
 const subEl = ref<HTMLElement | null>(null)
@@ -150,6 +152,8 @@ const select = (item: MenuAction) => {
     return
   }
   if (item.keepOpen) { void item.onSelect?.(); return }   // toggles stay open
+  // A checkable choice shows its tick for a moment before the menu goes.
+  if (item.check !== undefined) { void item.onSelect?.(); setTimeout(closeMenu, 250); return }
   closeMenu()
   void item.onSelect?.()
 }
@@ -260,6 +264,47 @@ const onBeforeEnter = (el: Element) => {
   const panel = el as HTMLElement
   if (!panel.classList.contains('sheet')) applyClickOrigin(panel)
 }
+
+/*
+ * Owner-approved O-04 (animate-ui's context menu): the rows unfold one after
+ * another as the menu grows (33ms apart, 8px in from the right, out of a soft
+ * blur), and one accent surface glides behind the row you point at or arrow
+ * to. The phone sheet keeps its own rise and per-row press.
+ */
+const onEnter = (node: Element) => {
+  const panel = node as HTMLElement
+  if (panel.classList.contains('sheet')) return
+  const rows = [...panel.querySelectorAll<HTMLElement>('.cm-row, .cm-section, .cm-slider')]
+  // Let each go when it ends, so no row keeps a filter.
+  staggerIn(rows).forEach(a => a.finished.then(() => a.cancel(), () => {}))
+}
+const ROW = '.cm-row:not(.disabled)'
+const hl = useSharedHighlight(el, ROW)
+const subHl = useSharedHighlight(subEl, ROW)
+// The row the surface is actually on: only that label takes the on-accent
+// colour, so a label is never on-accent over the bare panel (a submenu open,
+// the pointer gone, a phone sheet's sticky :hover).
+const litMain = computed(() => Number(hl.current.value?.getAttribute('data-i') ?? -1))
+const litSub = computed(() => Number(subHl.current.value?.getAttribute('data-j') ?? -1))
+const rowAt = (panel: HTMLElement | null, list: MenuItem[], i: number) =>
+  i < 0 ? null : (panel?.querySelectorAll<HTMLElement>('.cm-row')[actionOrdinal(list, i)] ?? null)
+watch(active, i => nextTick(() => {
+  const row = rowAt(el.value, items.value, i)
+  if (row && !isMobile.value && !row.classList.contains('disabled')) hl.to(row)
+}))
+watch(subActive, i => nextTick(() => {
+  const row = rowAt(subEl.value, sub.value?.items ?? [], i)
+  if (row && !row.classList.contains('disabled')) subHl.to(row)
+}))
+// A toggle that turns on draws its tick (300ms) rather than popping it in.
+watch(() => items.value.map(it => (isAction(it) ? !!it.check : false)), (now, was) => {
+  if (!menu.open || !was) return
+  now.forEach((on, i) => {
+    if (!on || was[i]) return
+    const path = rowAt(el.value, items.value, i)?.querySelector('.cm-check path, .cm-check polyline')
+    if (path) tweenAnimate(path, [{ strokeDasharray: '24', strokeDashoffset: 24 }, { strokeDasharray: '24', strokeDashoffset: 0 }], { duration: 300, easing: 'ease-out', fill: 'none' })
+  })
+}, { flush: 'post' })
 </script>
 
 <template>
@@ -269,7 +314,7 @@ const onBeforeEnter = (el: Element) => {
     <Transition name="cm-scrim">
       <div v-if="menu.open && isMobile" class="cm-scrim" @click="closeMenu" @contextmenu.prevent />
     </Transition>
-    <Transition name="cm" :duration="{ enter: 120, leave: 140 }" @before-enter="onBeforeEnter">
+    <Transition name="cm" :duration="{ enter: 220, leave: 140 }" @before-enter="onBeforeEnter" @enter="onEnter">
     <div
       v-if="menu.open"
       ref="el"
@@ -322,7 +367,7 @@ const onBeforeEnter = (el: Element) => {
               <span>{{ item.label }}</span>
               <span class="cm-slider-val">{{ (item.format ?? (v => String(v)))(item.value) }}</span>
             </div>
-            <input type="range"
+            <SpringSlider
                    :min="item.min ?? 0" :max="item.max ?? 200" :value="item.value"
                    :aria-label="item.label"
                    :aria-describedby="item.hint ? `cm-hint-${i}` : undefined"
@@ -338,7 +383,8 @@ const onBeforeEnter = (el: Element) => {
             v-if="isAction(item)"
             class="cm-row"
             role="menuitem"
-            :class="{ danger: item.danger, active: i === active, disabled: item.disabled }"
+            :class="{ danger: item.danger, active: i === active, disabled: item.disabled, lit: i === litMain }"
+            :data-i="i"
             :disabled="item.disabled"
             :aria-haspopup="item.submenu ? 'menu' : undefined"
             :aria-expanded="item.submenu ? sub?.index === i : undefined"
@@ -357,7 +403,7 @@ const onBeforeEnter = (el: Element) => {
 
     <!-- Submenu flyout. A sibling of the parent menu, not a child, so it can't
          be clipped by the parent's rounded corners or overflow. -->
-    <Transition name="cm" :duration="{ enter: 120, leave: 140 }" @before-enter="onBeforeEnter">
+    <Transition name="cm" :duration="{ enter: 220, leave: 140 }" @before-enter="onBeforeEnter" @enter="onEnter">
     <div
       v-if="sub && !isMobile"
       ref="subEl"
@@ -388,7 +434,8 @@ const onBeforeEnter = (el: Element) => {
             v-if="isAction(item)"
             class="cm-row"
             role="menuitem"
-            :class="{ danger: item.danger, active: j === subActive, disabled: item.disabled }"
+            :class="{ danger: item.danger, active: j === subActive, disabled: item.disabled, lit: j === litSub }"
+            :data-j="j"
             :disabled="item.disabled"
             @click="select(item)"
             @mouseenter="subActive = j"
@@ -417,18 +464,23 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
   border: 1px solid var(--border);
   border-radius: var(--edge-lg); padding: 6px 0; min-width: 200px; max-width: 280px;
   box-shadow: var(--shadow-md);
-  animation: cm-pop var(--dur-1) var(--ease-out);
   outline: none;
+  /* The row highlight is one surface (useSharedHighlight), square like the rows. */
+  --hl-bg: var(--accent);
+  --hl-radius: 0;
 }
+/* Grows from the pointer at 90% (owner-approved O-04). */
+.cm-enter-active:not(.sheet) { transition: opacity var(--dur-menu) var(--ease-dialog-in), transform var(--dur-menu) var(--ease-dialog-in); }
+.cm-enter-from:not(.sheet) { opacity: 0; transform: scale(.9); }
+.cm.sheet :deep(.shared-hl) { display: none; }
 
-/* Collapses back toward the cursor it grew from. `animation: none` is
-   load-bearing: an animation outranks a transition on the same property, so
-   the entrance keyframes would pin transform and opacity flat. */
+/* Collapses back toward the cursor it grew from, quicker than it came.
+   `animation: none` keeps the sheet's rise from pinning its leave. */
 .cm-leave-active {
   animation: none;
   transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in);
 }
-.cm-leave-to { opacity: 0; transform: scale(.96); }
+.cm-leave-to { opacity: 0; transform: scale(.9); }
 /* The sheet leaves downward, the way it came up — not by shrinking. */
 .cm-leave-to.sheet { transform: translateY(100%); opacity: 1; }
 
@@ -455,7 +507,8 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
   animation: cm-sheet-up var(--dur-3) var(--ease-out);
   /* No transition while a finger is on it: the drag IS the position, and
      easing it would put the sheet behind the thumb. */
-  transition:transform .22s cubic-bezier(.2,.8,.3,1);
+  /* Let go after a drag, it settles on the sheet spring (owner-approved O-08). */
+  transition: transform var(--spring-sheet-dur) var(--spring-sheet);
 }
 .cm.sheet.dragging { transition:none; }
 @keyframes cm-sheet-up { from { transform: translateY(100%) } to { transform: translateY(0) } }
@@ -493,10 +546,6 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
   .cm-scrim { animation: none; }
 }
 
-@keyframes cm-pop {
-  from { opacity: 0; transform: scale(.94) translateY(-4px); }
-  to   { opacity: 1; transform: scale(1)   translateY(0);    }
-}
 
 .cm-sep { height: 1px; background: var(--divider); margin: 4px 0; }
 
@@ -511,14 +560,18 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 }
 
 .cm-row {
+  position: relative;
   display: flex; align-items: center; gap: 10px;
   padding: 8px 14px; font-size: 14px; color: var(--text-1);
   width: 100%; text-align: left;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
-/* Hover and keyboard focus share one state, so arrowing through the menu looks
-   identical to mousing through it. */
-.cm-row:hover, .cm-row.active         { background: var(--accent); color: var(--text-on-accent); }
+/* Hover and keyboard focus share one surface (useSharedHighlight); the label
+   takes the on-accent colour only on the row that surface is on. */
+.cm-row.lit { color: var(--text-on-accent); }
+/* The row whose submenu is open, once the pointer is in the submenu: a neutral
+   fill, readable on its own. */
+.cm-row[aria-expanded="true"]:not(.lit) { background: var(--hover-strong); }
 .cm-row.danger                        { color: var(--danger-text); }
 .cm-row.danger:hover,
 .cm-row.danger.active                 { background: var(--danger); color: var(--text-on-danger); }
@@ -543,7 +596,7 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
   background: var(--text-1); border: none; cursor: pointer;
 }
 .cm-caret { flex: none; opacity: .55; }
-.cm-row:hover .cm-caret, .cm-row.active .cm-caret { opacity: 1; }
+.cm-row.lit .cm-caret, .cm-row[aria-expanded="true"] .cm-caret { opacity: 1; }
 /* Above the parent, so an overlapping flyout is never rendered behind it. */
 .cm-sub { z-index: 9002; }
 </style>

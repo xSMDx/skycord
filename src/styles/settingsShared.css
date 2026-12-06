@@ -116,22 +116,6 @@
 
 .st-actions { display: flex; gap: 10px; align-items: center; }
 
-/* ── Toggle ────────────────────────────────────────────────────────────── */
-.st-toggle {
-  width: 42px; height: 24px; border-radius: var(--edge-xl); flex-shrink: 0;
-  background: var(--toggle-off); position: relative; border: none; cursor: pointer;
-  transition: background var(--dur-2) var(--ease-out);
-}
-.st-toggle.on { background: var(--accent); }
-.st-toggle:disabled { opacity: .5; cursor: not-allowed; }
-.st-toggle span {
-  position: absolute; top: 3px; left: 3px; width: 18px; height: 18px;
-  border-radius: 50%; background: var(--toggle-knob);
-  transition: transform var(--dur-2) var(--ease-out), background var(--dur-2) var(--ease-out);
-}
-/* On the accent the knob takes the accent's own measured ink: --toggle-knob
-   is tuned to the grey track, and the member may set any accent. */
-.st-toggle.on span { transform: translateX(18px); background: var(--text-on-accent); }
 
 /* ── Row (label + control) ─────────────────────────────────────────────── */
 .st-row { display: flex; align-items: center; gap: 18px; padding: 14px 0; }
@@ -212,12 +196,6 @@ details[open] > .st-summary .st-summary-ico { transform: rotate(90deg); }
   .st-btn { min-height: 44px; }
   .st-select { min-height: 44px; font-size: 16px; max-width: 100%; }
   .st-summary { min-height: 44px; }
-  .st-toggle { width: 48px; height: 28px; }
-  .st-toggle span { width: 22px; height: 22px; }
-  .st-toggle.on span { transform: translateX(20px); }
-  /* The switch keeps its look; the part you can press grows to 44px tall with
-     a transparent box (the control is `position: relative`). */
-  .st-toggle::after { content: ''; position: absolute; inset: -8px -4px; }
 
   /* A description that is longer than the screen wraps instead of being cut
      mid-word with no ellipsis (a flex box never shows one). `anywhere` so a long

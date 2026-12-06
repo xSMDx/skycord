@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpringSlider from '@/components/ui/SpringSlider.vue'
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { X, Hash, Volume2 } from 'lucide-vue-next'
 import ModalBase from './ModalBase.vue'
@@ -250,15 +251,13 @@ const expiry = (iso: string | null) => {
 
           <template v-else>
             <label class="ec-label" for="ec-bitrate">Bitrate — {{ form.bitrate }} kbps</label>
-            <input id="ec-bitrate" v-model.number="form.bitrate" class="ec-range"
-                   type="range" min="8" max="96" step="8" />
+            <SpringSlider id="ec-bitrate" v-model="form.bitrate" class="ec-range" min="8" max="96" step="8" />
             <p class="ec-hint">Above 64 kbps sounds no better for speech and costs anyone on a poor connection.</p>
 
             <label class="ec-label" for="ec-limit">
               User limit — {{ form.userLimit === 0 ? 'unlimited' : form.userLimit }}
             </label>
-            <input id="ec-limit" v-model.number="form.userLimit" class="ec-range"
-                   type="range" min="0" max="99" step="1" />
+            <SpringSlider id="ec-limit" v-model="form.userLimit" class="ec-range" min="0" max="99" step="1" />
             <p class="ec-hint">0 means no limit. You can always join a full channel.</p>
 
             <!-- Always shown, never hidden. An owner who has registered

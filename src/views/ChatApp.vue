@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import {
   ref, computed, nextTick, onMounted, onBeforeUnmount, watch, watchEffect } from 'vue'
+import type { Directive } from 'vue'
+// layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
+import { glideHeight, glideWidth, tweenAnimate, EASE_CONTENT, PALETTE } from '@/motion'
 import {
-  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, MicOff, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, HeadphoneOff, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
+  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
 } from 'lucide-vue-next'
 
 import { useAuth }                          from '@/composables/useAuth'
@@ -124,6 +127,11 @@ import { stripMarkers } from '@/utils/richText'
 import type { DM, Server, Channel, Category, Message, ReplyGraph, Group, AvatarCrop } from '@/types'
 import EditCategoryModal from '@/components/modals/EditCategoryModal.vue'
 import StatusDot from '@/components/ui/StatusDot.vue'
+import UnreadBadge from '@/components/ui/UnreadBadge.vue'
+import SlashIcon from '@/components/ui/SlashIcon.vue'
+import ToastStack from '@/components/ui/ToastStack.vue'
+import { pushToast, dismissToast } from '@/composables/useToasts'
+import VoiceAvatarGroup from '@/components/voice/VoiceAvatarGroup.vue'
 import { useDesktopTitleBar } from '@/composables/desktopTitleBar'
 
 // A /join/<code> link opened while logged out is captured by App.vue before
@@ -545,14 +553,8 @@ const memberQuery = ref('')
 const shownMembers = computed(() => filterMembers(activeMembers.value, memberQuery.value))
 watch(activeServerId, () => { memberQuery.value = '' })
 
-// Lightweight toast (e.g. @everyone pings)
-const toast = ref('')
-let _toastT: ReturnType<typeof setTimeout> | null = null
-const showToast = (msg: string) => {
-  toast.value = msg
-  if (_toastT) clearTimeout(_toastT)
-  _toastT = setTimeout(() => { toast.value = '' }, 3500)
-}
+// Every toast goes into the one stack (owner-approved O-07, ToastStack).
+const showToast = (msg: string) => { pushToast(msg) }
 
 /*
  * "An update is ready" — the one prompt the app raises on its own.
@@ -566,14 +568,19 @@ const showToast = (msg: string) => {
 const { state: updateState, install: installUpdate } = useUpdates()
 // On Android the button hands the update to Android's installer; there is no restart.
 const onAndroid = appBridge()?.platform === 'android'
-const updateReady = ref('')
+// A sticky toast in the same stack: it waits for an answer.
+let updateToastId = ''
 let promptedVersion = ''
 // Watches the call too: an update that lands mid-call must still be offered
 // once the call ends, and nothing about the update itself changes then.
 watch([updateState, () => voice.connected], ([s, inCall]) => {
   if (!shouldPrompt(s, promptedVersion, inCall)) return
   promptedVersion = s.version
-  updateReady.value = s.version
+  if (updateToastId) dismissToast(updateToastId)
+  updateToastId = pushToast(`Skycord ${s.version} is ready to install.`, { sticky: true, actions: [
+    { label: onAndroid ? 'Install' : 'Restart now', primary: true, run: () => installUpdate() },
+    { label: 'Later', run: () => dismissToast(updateToastId) },
+  ] })
 }, { immediate: true })
 
 // Hidden conversations (Close/Hide) — persisted so they stay hidden across
@@ -1635,8 +1642,13 @@ const { profile: instanceProfile } = useInstance()
 // actually opened rather than running for everyone on every page load.
 watch(musicModal, (open) => { if (open) void resolveRoomPeople() })
 
-const openSettings = (p: 'account' | 'profile' | 'appearance' | 'voice' = 'account') => {
+// The element Settings grows out of (owner-approved O-03): the gear that was
+// clicked. Opened any other way (a shortcut, a profile card) it has none and
+// opens as before.
+const settingsOrigin = ref<Element | null>(null)
+const openSettings = (p: 'account' | 'profile' | 'appearance' | 'voice' = 'account', from: Element | null = null) => {
   settingsPage.value = p
+  settingsOrigin.value = from
   showSettings.value = true
 }
 // Call "hide chat" mode — CallBar's expand button hands the whole chat column
@@ -1915,6 +1927,58 @@ const shownUnread = (c: Channel): number => (channelMuted(c) ? 0 : unreadChannel
  *  uncategorised group, which has nothing to fold and no header to click. */
 const toggleGroup = (g: SidebarGroup) => {
   if (g.category) toggleCategory(g.category.serverId, g.category.id)
+}
+
+/**
+ * v-fold: a row glides shut or open when its folded state changes, instead of
+ * jumping (owner-approved N-06). Runs after the class has flipped, so it
+ * measures the row's content rather than the row. First render never animates.
+ */
+const vFold: Directive<HTMLElement, boolean> = {
+  updated(el, b) {
+    if (b.value === b.oldValue) return
+    const inner = el.firstElementChild as HTMLElement | null
+    const h = inner?.scrollHeight ?? 0
+    // Toggled again mid-glide: carry on from the height it has now, before the
+    // running glide is cancelled, rather than jumping back to the start.
+    const now = el.getBoundingClientRect().height
+    const running = el.getAnimations().length > 0
+    el.getAnimations().forEach(a => a.cancel())
+    inner?.getAnimations().forEach(a => a.cancel())
+    // layout glide: category fold (owner-approved N-06)
+    glideHeight(el, running ? now : (b.value ? h : 0), b.value ? 0 : h, { duration: 350, easing: EASE_CONTENT })
+    if (inner) tweenAnimate(inner, b.value
+      ? [{ opacity: 1, filter: 'blur(0px)' }, { opacity: 0, filter: 'blur(2px)' }]
+      : [{ opacity: 0, filter: 'blur(2px)' }, { opacity: 1, filter: 'blur(0px)' }],
+    { duration: 350, easing: EASE_CONTENT, fill: b.value ? 'forwards' : 'none' })
+  },
+}
+
+/**
+ * v-drawer-glide: the chat column eases narrower as the member list slides in,
+ * and wider as it leaves (owner-approved N-07). CSS moves the panel itself
+ * (transform and shadow on --dur-drawer / --ease-drawer); this animates only
+ * the width it takes from the chat, on the same curves. Measures only when the
+ * open state changes, so ordinary re-renders of the view cost nothing. The
+ * phone sheet keeps its own slide.
+ */
+const DRAWER_IN = { duration: 400, easing: 'cubic-bezier(.34, 1.2, .64, 1)' }
+const DRAWER_OUT = { duration: 160, easing: 'cubic-bezier(.4, 0, 1, 1)' }
+const drawerFrom = new WeakMap<HTMLElement, number>()
+const drawerGlide = new WeakMap<HTMLElement, Animation>()
+const vDrawerGlide: Directive<HTMLElement, boolean> = {
+  beforeUpdate(el, b) {
+    if (b.value !== b.oldValue) drawerFrom.set(el, el.getBoundingClientRect().width)
+  },
+  updated(el, b) {
+    if (b.value === b.oldValue || el.closest('.shell.mobile')) return
+    drawerGlide.get(el)?.cancel()
+    const to = el.getBoundingClientRect().width
+    const from = drawerFrom.get(el) ?? (b.value ? 0 : to)
+    if (from === to) return
+    // layout glide: member list (owner-approved N-07)
+    drawerGlide.set(el, glideWidth(el, from, to, b.value ? DRAWER_IN : DRAWER_OUT))
+  },
 }
 
 /**
@@ -4918,7 +4982,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       @close="showInviteGroup = false"
       @added="handleGroupUpdated"
     />
-    <SettingsModal    v-if="showSettings"      :initial-page="settingsPage" @close="showSettings = false" />
+    <SettingsModal    v-if="showSettings"      :initial-page="settingsPage" :origin="settingsOrigin" @close="showSettings = false" />
     <CameraPreviewModal v-if="showCameraPreview" @close="showCameraPreview = false" @confirm="onCameraConfirmed" />
     <InviteToVoice
       v-if="inviteVoiceModal"
@@ -5094,21 +5158,9 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       @openGroup="(g) => { showQuickSwitcher = false; unhideConv(g.id); openGroup(g) }"
     />
 
-    <!-- Toast (e.g. @everyone ping) -->
+    <!-- Toasts, and the update notice as a sticky one (owner-approved O-07). -->
     <Teleport to="body">
-      <Transition name="toast-pop">
-        <div v-if="toast" class="app-toast">{{ toast }}</div>
-      </Transition>
-
-      <!-- An update that reached the disk and was never applied is the failure
-           this ends, so unlike the toast it waits for an answer. -->
-      <Transition name="toast-pop">
-        <div v-if="updateReady" class="app-update" role="status">
-          <span class="app-update-text">Skycord {{ updateReady }} is ready to install.</span>
-          <button type="button" class="app-update-btn primary" @click="installUpdate()">{{ onAndroid ? 'Install' : 'Restart now' }}</button>
-          <button type="button" class="app-update-btn" @click="updateReady = ''">Later</button>
-        </div>
-      </Transition>
+      <ToastStack />
     </Teleport>
 
     <!--
@@ -5288,7 +5340,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           <div class="ri-pip" />
           <div class="ri-icon"><img :src="srv.img" :alt="srv.name" @error="fallBackToInitials($event, srv.name)" /></div>
           <!--
-            Lower-LEFT, deliberately: `.ri-badge` (unread) already owns the
+            Lower-LEFT, deliberately: the unread badge (.ri-badge-pos) already owns the
             lower-right of every rail icon, and the two must never stack. They
             are told apart by three things at once so a glance is enough —
             side, colour (voice green vs unread red) and content (a glyph vs a
@@ -5300,7 +5352,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :class="{ mine: myVoiceServerId === srv.id }" aria-hidden="true">
             <Volume2 :size="11" :stroke-width="2.75"/>
           </span>
-          <span v-if="serverUnread(srv.id, channelMuted)" class="ri-badge">{{ serverUnread(srv.id, channelMuted) }}</span>
+          <UnreadBadge class="ri-badge-pos" :count="serverUnread(srv.id, channelMuted)" ring="var(--bg-floor)" />
         </div>
         <div class="ri-divider" />
         <button class="ri add"     v-tip:right="'Add server'" @click.stop="showCreateServer = true">  <div class="ri-pip"/><div class="ri-icon add-icon"><Plus :size="20" :stroke-width="1.5"/></div></button>
@@ -5369,7 +5421,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <span v-if="isPinned(c.dm.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
               <span v-if="isConvMuted(c.dm.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
               <span v-if="convHasCall('dm', c.dm.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <span v-if="c.dm.unread" class="dm-unread" :class="{ muted: isConvMuted(c.dm.id) }">{{ c.dm.unread }}</span>
+              <UnreadBadge :count="c.dm.unread ?? 0" :muted="isConvMuted(c.dm.id)" />
               <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
                 <X :size="14" :stroke-width="1.5" />
               </button>
@@ -5392,7 +5444,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <span v-if="isPinned(c.group.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
               <span v-if="isConvMuted(c.group.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
               <span v-if="convHasCall('group', c.group.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <span v-if="c.group.unread" class="dm-unread" :class="{ muted: isConvMuted(c.group.id) }">{{ c.group.unread }}</span>
+              <UnreadBadge :count="c.group.unread ?? 0" :muted="isConvMuted(c.group.id)" />
               <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
                 <X :size="14" :stroke-width="1.5" />
               </button>
@@ -5422,21 +5474,20 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           </div>
           <div class="up-btns">
             <div class="up-split">
-              <button class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
-                <MicOff v-if="micOff" :size="16" :stroke-width="1.5"/>
-                <Mic v-else :size="16" :stroke-width="1.5"/>
+              <button v-press="{ depth: 0.94, spring: PALETTE.expressive }" class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
+                <SlashIcon :icon="Mic" :off="micOff" />
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'mic' }" v-tip="'Input device'" @click.stop="upMenu = upMenu === 'mic' ? '' : 'mic'" @contextmenu.prevent.stop="upMenu = 'mic'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'mic'" mode="input" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
             <div class="up-split">
-              <button class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
-                <Headphones :size="16" :stroke-width="1.5"/>
+              <button v-press="{ depth: 0.94, spring: PALETTE.expressive }" class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
+                <SlashIcon :icon="Headphones" :off="deafOff" />
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'out' }" v-tip="'Output device'" @click.stop="upMenu = upMenu === 'out' ? '' : 'out'" @contextmenu.prevent.stop="upMenu = 'out'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'out'" mode="output" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
-            <button class="up-btn btn-settings" @click.stop="openSettings()" v-tip="'User Settings'">
+            <button v-press="0.94" class="up-btn btn-settings" @click.stop="openSettings('account', $event.currentTarget as Element)" v-tip="'User Settings'">
               <Settings :size="16" :stroke-width="1.5"/>
             </button>
           </div>
@@ -5555,7 +5606,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <button class="ch-add-btn" v-tip="'More'"
                 @click.stop="openCategoryMenu($event, group.category)"><Ellipsis :size="14" :stroke-width="1.5"/></button>
             </div>
-            <div v-for="ch in group.text" :key="ch.id" class="ch-fold" :class="{ folded: rowFolded(group, ch) }">
+            <div v-for="ch in group.text" :key="ch.id" class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
             <div class="ch-fold-in">
             <!-- The insertion line. A sibling rather than a border on the row so
                  it sits BETWEEN two rows visually, and so showing it never
@@ -5584,9 +5635,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               </button>
               <!-- Outside the button: a count is a description of the row, not
                    part of the name of the control that opens it. -->
-              <span v-if="shownUnread(ch)" class="ch-unread"
-                :aria-label="`${shownUnread(ch)} unread`">{{ shownUnread(ch) }}</span>
-              <span v-else-if="channelMuted(ch)" class="ch-muted" v-tip="'Muted'" aria-label="Muted"><BellOff :size="12" :stroke-width="2.25"/></span>
+              <UnreadBadge :count="shownUnread(ch)" :label="`${shownUnread(ch)} unread`" />
+              <span v-if="!shownUnread(ch) && channelMuted(ch)" class="ch-muted" v-tip="'Muted'" aria-label="Muted"><BellOff :size="12" :stroke-width="2.25"/></span>
               <button class="ch-more" type="button" :tabindex="rowFolded(group, ch) ? -1 : 0"
                 @click.stop="openChannelMenu($event, ch)" v-tip="'More'"
                 :aria-label="`More options for ${ch.name}`">
@@ -5611,7 +5661,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                  the stage owns the pane (`&& !voiceStageOpen`), this row is
                  already the one lit — no second selected-look needed. -->
             <template v-for="ch in group.voice" :key="ch.id">
-              <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }">
+              <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
               <div class="ch-fold-in">
               <div v-if="dragChannelId && dropBeforeId === ch.id" class="ch-drop-line" aria-hidden="true" />
               <div class="ch-item voice" :class="{ active: liveVoiceChannel?.id === ch.id, dragging: dragChannelId===ch.id }"
@@ -5630,6 +5680,17 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                   <Volume2 class="ch-icon" :class="{ occupied: voiceOccupants(ch.id).length > 0 }" :size="16" :stroke-width="1.5"/>
                   <span class="ch-name">{{ ch.name }}</span>
                 </button>
+                <!-- Who is in the room, as faces on the row itself (owner-approved
+                     N-08). Siblings of the label, not inside it: each face is its
+                     own button. LIVE stays a word, once per room; who is sharing
+                     is in that face's tooltip. -->
+                <span v-if="voiceOccupants(ch.id).some(o => o.sharing)" class="vc-live" v-tip="'Someone is sharing their screen'">LIVE</span>
+                <VoiceAvatarGroup
+                  :occupants="voiceOccupants(ch.id)"
+                  :tabbable="!rowFolded(group, ch)"
+                  @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
+                  @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
+                />
                 <button class="ch-more" type="button" :tabindex="rowFolded(group, ch) ? -1 : 0"
                   @click.stop="openChannelMenu($event, ch)" v-tip="'More'"
                   :aria-label="`More options for ${ch.name}`">
@@ -5638,20 +5699,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               </div>
               </div>
               </div>
-              <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }">
+              <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
               <div class="ch-fold-in">
-              <button v-for="o in voiceOccupants(ch.id)" :key="ch.id + ':' + o.id"
-                class="vc-occ" @click.stop="openProfilePopout($event, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
-                @contextmenu.prevent.stop="openVoiceOccupantMenu($event, ch.id, o)">
-                <span class="vc-occ-av"><Avatar :src="o.avatar" :alt="o.name" :crop="o.avatarCrop" :ring="o.speaking ? 'var(--green-text)' : null" /></span>
-                <span class="vc-occ-name">{{ o.name }}</span>
-                <!-- Deafened implies muted, so only the stronger of the two is
-                     shown: a row wearing both icons says the same thing twice
-                     and leaves less room for the name. -->
-                <span v-if="o.deafened" class="vc-occ-ic" v-tip="'Deafened'"><HeadphoneOff :size="14" :stroke-width="2.25"/></span>
-                <span v-else-if="o.muted" class="vc-occ-ic" v-tip="'Muted'"><MicOff :size="14" :stroke-width="2.25"/></span>
-                <span v-if="o.sharing" class="vc-live" v-tip="'Sharing their screen'">LIVE</span>
-              </button>
               <!-- Only for the channel you are actually in: an invite to a
                    room you are not sitting in is a link to an empty room,
                    and Discord scopes it the same way. Inside the occupant
@@ -5702,21 +5751,20 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           </div>
           <div class="up-btns">
             <div class="up-split">
-              <button class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
-                <MicOff v-if="micOff" :size="16" :stroke-width="1.5"/>
-                <Mic v-else :size="16" :stroke-width="1.5"/>
+              <button v-press="{ depth: 0.94, spring: PALETTE.expressive }" class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
+                <SlashIcon :icon="Mic" :off="micOff" />
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'mic' }" v-tip="'Input device'" @click.stop="upMenu = upMenu === 'mic' ? '' : 'mic'" @contextmenu.prevent.stop="upMenu = 'mic'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'mic'" mode="input" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
             <div class="up-split">
-              <button class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
-                <Headphones :size="16" :stroke-width="1.5"/>
+              <button v-press="{ depth: 0.94, spring: PALETTE.expressive }" class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
+                <SlashIcon :icon="Headphones" :off="deafOff" />
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'out' }" v-tip="'Output device'" @click.stop="upMenu = upMenu === 'out' ? '' : 'out'" @contextmenu.prevent.stop="upMenu = 'out'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'out'" mode="output" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
-            <button class="up-btn btn-settings" @click.stop="openSettings()" v-tip="'User Settings'">
+            <button v-press="0.94" class="up-btn btn-settings" @click.stop="openSettings('account', $event.currentTarget as Element)" v-tip="'User Settings'">
               <Settings :size="16" :stroke-width="1.5"/>
             </button>
           </div>
@@ -5729,7 +5777,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       <div v-if="view==='friends'" class="main-content">
         <div class="friends-header">
           <!-- Friends is a pushed screen on mobile, so it needs its own way back. -->
-          <button v-if="isMobile" class="icon-btn m-back" aria-label="Back to conversations" @click.stop="mobileNav.backToList()">
+          <button v-press="0.94" v-if="isMobile" class="icon-btn m-back" aria-label="Back to conversations" @click.stop="mobileNav.backToList()">
             <ChevronLeft :size="20" :stroke-width="2.25"/>
           </button>
           <Users :size="20" :stroke-width="1.5" class="fh-icon"/>
@@ -5864,7 +5912,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
            suggestion step that could surface a private one. -->
       <div v-else-if="view==='discover'" class="main-content dsc">
         <div class="friends-header">
-          <button v-if="isMobile" class="icon-btn m-back" aria-label="Back to conversations" @click.stop="mobileNav.backToList()">
+          <button v-press="0.94" v-if="isMobile" class="icon-btn m-back" aria-label="Back to conversations" @click.stop="mobileNav.backToList()">
             <ChevronLeft :size="20" :stroke-width="2.25"/>
           </button>
           <Compass :size="20" :stroke-width="1.5" class="fh-icon"/>
@@ -6014,11 +6062,11 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                    tab the OS owns that edge), so in a tab this is the only way
                    back. It's also the platform-conventional affordance — a
                    gesture with no visible control is undiscoverable. -->
-              <button v-if="isMobile" class="icon-btn m-back" :aria-label="otherUnread ? `Back to conversations, ${otherUnread} unread` : 'Back to conversations'" @click.stop="mobileNav.backToList()">
+              <button v-press="0.94" v-if="isMobile" class="icon-btn m-back" :aria-label="otherUnread ? `Back to conversations, ${otherUnread} unread` : 'Back to conversations'" @click.stop="mobileNav.backToList()">
                 <span v-if="otherUnread" class="m-back-badge">{{ otherUnread > 99 ? '99+' : otherUnread }}</span>
                 <ChevronLeft :size="20" :stroke-width="2.25"/>
               </button>
-              <button v-if="view==='server'" class="icon-btn icon-btn-sidebar" :aria-label="sidebarOpen ? 'Hide member list' : 'Show member list'" @click.stop="sidebarOpen=!sidebarOpen">
+              <button v-press="0.94" v-if="view==='server'" class="icon-btn icon-btn-sidebar" :aria-label="sidebarOpen ? 'Hide member list' : 'Show member list'" @click.stop="sidebarOpen=!sidebarOpen">
                 <PanelLeft :size="18" :stroke-width="1.5"/>
               </button>
               <template v-if="view==='dm' && activeDM">
@@ -6090,12 +6138,12 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <div class="chat-header-right">
               <!-- Voice / video call -->
               <template v-if="view==='dm' || view==='group'">
-                <button class="icon-btn call-btn" :class="{ calling: callActiveHere }" v-tip="callActiveHere ? 'Leave Call' : 'Start Voice Call'" @click.stop="toggleCall">
+                <button v-press="0.94" class="icon-btn call-btn" :class="{ calling: callActiveHere }" v-tip="callActiveHere ? 'Leave Call' : 'Start Voice Call'" @click.stop="toggleCall">
                   <!-- Phone, not PhoneCall: the waves read as "ringing", which is
                        wrong for a button that starts a call. -->
                   <component :is="callActiveHere ? PhoneOff : Phone" :size="18" :stroke-width="2.25"/>
                 </button>
-                <button
+                <button v-press="0.94"
                   class="icon-btn call-btn video"
                   :class="{ calling: callActiveHere && media.localCamOn }"
                   v-tip="callActiveHere && media.localCamOn ? 'Turn Camera Off' : 'Start Video Call'"
@@ -6103,14 +6151,14 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                   <component :is="callActiveHere && media.localCamOn ? CameraOff : Camera" :size="18" :stroke-width="2.25"/>
                 </button>
               </template>
-              <button v-if="view==='group' && activeGroup" class="icon-btn icon-btn-invite" v-tip="'Add friends to DM'" @click.stop="showInviteGroup = true">
+              <button v-press="0.94" v-if="view==='group' && activeGroup" class="icon-btn icon-btn-invite" v-tip="'Add friends to DM'" @click.stop="showInviteGroup = true">
                 <UserPlus :size="18" :stroke-width="1.5"/>
               </button>
               <!-- Not while the stage owns the column: `.chat.call-expanded ~
                    .members-panel` already hides the panel, so the toggle would
                    be a button with no visible outcome — the same reason the
                    CallBar's hide-chat control is suppressed for a channel. -->
-              <button v-if="(view==='server' || view==='group') && !voiceStageOpen" class="icon-btn icon-btn-members" :class="{ active: membersShown, 'members-in-group': view==='group' }" :aria-label="membersShown ? 'Hide Member List' : 'Show Member List'" v-tip="isMobile ? '' : (membersShown ? 'Hide Member List' : 'Show Member List')" @click.stop="toggleMembers">
+              <button v-press="0.94" v-if="(view==='server' || view==='group') && !voiceStageOpen" class="icon-btn icon-btn-members" :class="{ active: membersShown, 'members-in-group': view==='group' }" :aria-label="membersShown ? 'Hide Member List' : 'Show Member List'" v-tip="isMobile ? '' : (membersShown ? 'Hide Member List' : 'Show Member List')" @click.stop="toggleMembers">
                 <Users :size="18" :stroke-width="1.5"/>
               </button>
 
@@ -6121,7 +6169,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                 :placeholder="searchPlaceholder" :members="searchMembers" :channels="searchChannels"
                 @more-filters="showSearchFilters = true"
               />
-              <button v-else-if="searchScope" class="icon-btn icon-btn-search" v-tip="'Search'" @click.stop="onSearchTap">
+              <button v-press="0.94" v-else-if="searchScope" class="icon-btn icon-btn-search" v-tip="'Search'" @click.stop="onSearchTap">
                 <Search :size="18" :stroke-width="1.5"/>
               </button>
             </div>
@@ -6240,7 +6288,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           :channels="searchChannels" :active-id="openedResultId"
           @open="openSearchResult" @close="closeSearch()"
         />
-        <aside v-if="view==='server' && !searchPanelShown" class="members-panel" :class="{ closed: !membersOpen }" v-bind="membersSheetAttrs" @keydown.esc="closeMembersSheet">
+        <aside v-if="view==='server' && !searchPanelShown" class="members-panel" :class="{ closed: !membersOpen }" v-drawer-glide="membersOpen" v-bind="membersSheetAttrs" @keydown.esc="closeMembersSheet">
           <div class="mp-header"><h3>Members <span class="mp-count">{{ activeMembers.online.length + activeMembers.offline.length }}</span></h3></div>
           <div class="mp-search">
             <Search :size="14" :stroke-width="1.5"/>
@@ -6284,7 +6332,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         </aside>
 
         <!-- Members sidebar (group DM) -->
-        <aside v-if="view==='group' && activeGroup && !searchPanelShown" class="members-panel" :class="{ closed: !membersOpen }" v-bind="membersSheetAttrs" @keydown.esc="closeMembersSheet">
+        <aside v-if="view==='group' && activeGroup && !searchPanelShown" class="members-panel" :class="{ closed: !membersOpen }" v-drawer-glide="membersOpen" v-bind="membersSheetAttrs" @keydown.esc="closeMembersSheet">
           <div class="mp-header"><h3>Members <span class="mp-count">{{ activeGroup.memberCount }}</span></h3></div>
           <div class="mp-list">
             <div v-for="m in activeGroup.members" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left')"
@@ -6430,20 +6478,26 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    `inset 0 0 0 100vmax` across the whole rectangle — white into the four
    corners around the circle, with no border-radius to clip it. That read as a
    white block appearing behind the server on every click, which is what it
-   was mistaken for. style.css opts the rail out; this is what replaces it. */
-.ri:active .ri-icon{transform:scale(.94)}
-.ri-icon{width:44px;height:44px;border-radius: 50%;overflow:hidden;background:var(--bg-panel);transition: border-radius var(--dur-3) var(--ease-out), transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);display:flex;align-items:center;justify-content:center}
+   was mistaken for. style.css opts the rail out; this is what replaces it.
+
+   Hover changes the corners only (N-02: growing every icon the cursor swept
+   past made the rail bob). The press rule sits AFTER the hover rule: at equal
+   specificity the later one wins, and the press used to come first, so with a
+   mouse the hover's scale(1.05) won and pressing showed nothing (N-03). It
+   lands at once (`transform 0s`) and the release springs back. */
+.ri-icon{width:44px;height:44px;border-radius: 50%;overflow:hidden;background:var(--bg-panel);transition: border-radius var(--dur-2) var(--ease-out), transform var(--spring-rail-press-dur) var(--spring-rail-press), box-shadow var(--dur-3) var(--ease-out);display:flex;align-items:center;justify-content:center}
 .ri-icon img{width:100%;height:100%}
-.ri:hover .ri-icon{border-radius: var(--edge-xl);transform:scale(1.05)}
+.ri:hover .ri-icon{border-radius: var(--edge-xl)}
 .ri.active .ri-icon{border-radius: var(--edge-xl);box-shadow:0 4px 16px rgba(var(--accent-rgb),.4)}
+.ri:active .ri-icon{transform:scale(.94);transition: border-radius var(--dur-2) var(--ease-out), transform 0s, box-shadow var(--dur-3) var(--ease-out)}
 /* Home logo colour is driven by the SkycordIcon `color` prop (accent in the
    friend zone, currentColor=--text-1 in a channel), so the icon colour is NOT
    set here — only the surrounding circle's surface changes. */
 .ri.home .ri-icon{background:var(--bg-chat);color:var(--text-1)}
 .ri.home:hover .ri-icon{background:var(--bg-panel)}
 .ri.home.active .ri-icon{background:rgba(var(--accent-rgb),.15)}
-.ri-badge{position:absolute;bottom:6px;right:8px;min-width:16px;height:16px;padding: 0 4px;background:var(--danger);color:var(--text-on-danger);font-size:10px;font-weight:700;border-radius: var(--edge-lg);border:2px solid var(--bg-floor);display:flex;align-items:center;justify-content:center}
-/* Voice-activity mark. Opposite corner from .ri-badge above, so a server that
+.ri-badge-pos{position:absolute;bottom:4px;right:6px}
+/* Voice-activity mark. Opposite corner from .ri-badge-pos above, so a server that
    is both unread and occupied shows two marks that never touch: this one at
    x 10–28, that one at x 44–60, with the 4px pip at x 0–4 clear of both.
    Same 18px circle + 2px floor-coloured ring as .dm-call in the DM list, so a
@@ -6506,7 +6560,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .sb-nav{padding: 4px 8px}
 .sb-nav-item{display:flex;align-items:center;gap: 10px;width:100%;padding: 8px 10px;border-radius: var(--edge-md);font-size:14px;font-weight:500;color:var(--text-3);transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
 .sb-nav-item:hover{background:var(--hover);color:var(--text-1)}
-.sb-nav-item.active{color:var(--text-strong);outline:1px solid var(--active-ring);outline-offset:-1px}
+/* Selected rows show it by fill and white text, never a line (owner-approved N-05:
+   the outline read as a box drawn around the row). Same for DMs and channels. */
+.sb-nav-item.active{color:var(--text-strong);background:var(--hover)}
 
 .sb-section-label{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--text-3);padding: 12px 16px 4px;white-space:nowrap}
 .sb-add-btn{color:var(--icon);opacity:0;transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
@@ -6521,8 +6577,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    a mic wiggling 15, a magnifier scaling 1.22. Every one of these controls
    already reported hover with a tint in 120ms. Deleted; the press response
    they never had takes their place. */
-.icon-btn:active:not(:disabled),
-.up-btn:active:not(:disabled) { transform: scale(.94); }
+/* Icon buttons press through v-press (.94, springs back; owner-approved K-01). */
 .icon-btn, .up-btn { transition:
   background var(--dur-1) var(--ease-out),
   color      var(--dur-1) var(--ease-out),
@@ -6546,31 +6601,30 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .sb-hvoice-avs{display:flex;align-items:center}
 /* Overlapped, each ringed in the sidebar's own background so the stack reads
    as separate faces rather than one smeared one. */
-/* display:flex, matching .vc-occ-av: Avatar's own span is inline-block at
+/* display:flex: Avatar's own span is inline-block at
    100%/100%, and an inline-block in a block box picks up a baseline gap. */
-.sb-hvoice-av{position:relative;display:flex;width:20px;height:20px;border-radius: 50%;overflow:hidden;flex-shrink:0;margin-left: -6px;box-shadow:0 0 0 2px var(--bg-raised)}
+.sb-hvoice-av{position:relative;display:flex;width:20px;height:20px;border-radius: 50%;overflow:hidden;flex-shrink:0;margin-left: -6px;box-shadow:0 0 0 2px var(--bg-raised);transition: box-shadow var(--dur-3) var(--ease-out) var(--dur-2)}
 .sb-hvoice-av:first-child{margin-left: 0}
 /* Speaking ring, same green as the sidebar occupant rows' Avatar `ring`. Done
    with box-shadow rather than that prop because these faces overlap: the prop
    draws inside the image, which the neighbour would then cover. The z-index
    lifts a speaking face above the one stacked on top of it, so its ring is a
    whole ring rather than a crescent. */
-.sb-hvoice-av.speaking{z-index:1;box-shadow:0 0 0 2px var(--bg-raised),0 0 0 3.5px var(--green)}
+/* Speaking: on at once, off slowly after a beat (owner-approved V-02). */
+.sb-hvoice-av.speaking{z-index:1;box-shadow:0 0 0 2px var(--bg-raised),0 0 0 3.5px var(--green);transition: box-shadow var(--dur-1) var(--ease-out)}
 .sb-hvoice-more{font-size:10px;font-weight:700;color:var(--text-3);flex-shrink:0}
 .sb-body{flex:1;overflow: hidden auto;padding: 8px 0}
 
 .dm-item{display:flex;align-items:center;gap: 10px;padding: 6px 10px;margin: 0 6px;border-radius: var(--edge-md);cursor:pointer;transition: background var(--dur-1) var(--ease-out);position:relative}
 .dm-item:hover{background:var(--hover)}
-.dm-item.active{outline:1px solid var(--active-ring);outline-offset:-1px}
+.dm-item.active{background:var(--hover)}
 .dm-av{position:relative;width:32px;height:32px;flex-shrink:0}
 .dm-av img{border-radius: 50%}
 .dm-dot{background:var(--bg-raised);position:absolute;bottom:-1px;right:-1px;width:10px;height:10px;border-radius: 50%;border:2px solid var(--bg-raised)}
 .dm-info{flex:1;min-width:0}
 .dm-name{display:block;font-size:14px;font-weight:500;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dm-last{display:block;font-size:12px;color:var(--text-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dm-unread{min-width:18px;height:18px;padding: 0 6px;background:var(--danger);color:var(--text-on-danger);font-size:11px;font-weight:700;border-radius: var(--edge-lg);display:flex;align-items:center;justify-content:center;flex-shrink:0}
 /* Muted: the count still matters, it just stops shouting. */
-.dm-unread.muted{background:var(--text-3);opacity:.6}
 .dm-pin{display:flex;align-items:center;color:var(--text-3);flex-shrink:0}
 .dm-muted{display:flex;align-items:center;color:var(--text-3);flex-shrink:0}
 /* The NAME also reads back a shade, so muted state is legible while scanning the
@@ -6610,21 +6664,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .icon-btn-leave{color:var(--danger-text) !important}
 .icon-btn-leave:hover{background:rgba(var(--danger-rgb), .12) !important}
 
-/* @everyone toast */
-.app-toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:1600;background:var(--green);color: var(--text-strong);font-size:14px;font-weight:600;padding: 10px 18px;border-radius: var(--edge-lg);box-shadow:var(--shadow-md)}
-.toast-pop-enter-active{transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out)}
-.toast-pop-leave-active{transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in)}
-.toast-pop-enter-from,.toast-pop-leave-to{opacity:0;transform:translateX(-50%) translateY(10px)}
-
-/* The update prompt. Same place and same entrance as the toast, but it stays
-   until it is answered. */
-.app-update{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:1600;display:flex;align-items:center;gap:10px;max-width:min(560px,calc(100vw - 32px));flex-wrap:wrap;justify-content:center;background:var(--bg-raised);color:var(--text-1);border:1px solid var(--border);font-size:14px;padding:10px 12px 10px 16px;border-radius:var(--edge-xl);box-shadow:var(--shadow-md)}
-.app-update-text{font-weight:600}
-.app-update-btn{border:0;border-radius: var(--edge-md);padding:7px 12px;background:transparent;color:var(--text-2);font:inherit;font-weight:600;cursor:pointer;transition:background var(--dur-1) var(--ease-out),color var(--dur-1) var(--ease-out)}
-.app-update-btn:hover{background:var(--hover);color:var(--text-1)}
-.app-update-btn:active{transform:scale(.97)}
-.app-update-btn.primary{background:var(--accent);color:var(--text-on-accent)}
-.app-update-btn.primary:hover{background:var(--accent-hover);color:var(--text-on-accent)}
 
 /* Search results hide with the member list when a call takes the pane. */
 .chat.call-expanded ~ .search-panel{display:none}
@@ -6672,20 +6711,14 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .ch-group-chev{flex-shrink:0;transition: transform var(--dur-2) var(--ease-out)}
 .ch-group-chev.open{transform:rotate(90deg)}
 /* Folding a category is a class, not a v-if, so the rows keep their state.
-   The height no longer animates: animating it laid out the whole channel list
-   on every frame, which is the cost the motion rules exist to avoid (audit
-   finding 19). The rows fade instead: opening on --dur-2, which is the
-   chevron's own timing, so the two read as one motion; closing on --dur-exit,
-   because a departure is quicker than an arrival, while the chevron keeps
-   --dur-2 in both directions. They no longer match on the way out, and that
-   is deliberate. (The grid 0fr/1fr trick is not an option either way: in this
-   Chromium it settles on the wrong endpoint, verified in isolation.) */
-.ch-fold{overflow:hidden;height:auto;transition: opacity var(--dur-2) var(--ease-out), height 0s}
-/* pointer-events from the landing frame, as .sidebar.collapsed and
-   .members-panel.closed already do. The height snap is held back for the
-   length of the fade, so without this a folded group's rows stay full-height,
-   clickable and focusable for 140ms after they have visually gone. */
-.ch-fold.folded{height:0;opacity:0;pointer-events:none;transition: opacity var(--dur-exit) var(--ease-in), height 0s var(--dur-exit)}
+   The rows glide shut and open (owner-approved N-06, after a review on working
+   previews): the vFold directive in this file's script animates each row's
+   height over 350ms while its content fades through a 2px blur. That is
+   layout animation, which the motion rules ban elsewhere; this is one of the
+   three named exceptions (DESIGN.md "Motion", glideAllowList.test.ts). A
+   folded row rests at zero height and out of the pointer's way. */
+.ch-fold{overflow:hidden}
+.ch-fold.folded{height:0;pointer-events:none}
 
 /* Where the drag would land. min-height keeps the headerless uncategorised
    group hittable while it is empty — during a drag it is the only visible
@@ -6761,7 +6794,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    every frame of the hover. */
 .ch-open{transition: transform var(--dur-1) var(--ease-out)}
 .ch-item:hover .ch-open{transform:translateX(4px)}
-.ch-item.active{color:var(--text-strong);background:var(--active-bg);outline:1px solid var(--active-ring);outline-offset:-1px}
+.ch-item.active{color:var(--text-strong);background:var(--hover)}
 /* Hover still has somewhere to go on a selected row: without this the
    active fill would swallow the hover tint, since both are (0,2,0) and
    .active is declared later. */
@@ -6797,7 +6830,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    row again, as it always did. The occupied voice icon keeps its green. */
 .ch-item:hover .ch-icon:not(.occupied),.ch-item.active .ch-icon:not(.occupied),.ch-item.unread .ch-icon:not(.occupied){color:inherit}
 .ch-name{flex:1;overflow:hidden;text-overflow:ellipsis}
-.ch-unread{min-width:16px;height:16px;padding: 0 4px;background:var(--danger);color:var(--text-on-danger);font-size:10px;font-weight:700;border-radius: var(--edge-lg);display:flex;align-items:center;justify-content:center}
 /* Who is sitting in a voice channel. Indented under its row so the nesting is
    read from the left edge, and deliberately quieter than the channel name —
    these are occupants of the row above, not siblings of it. The reference also
@@ -6805,19 +6837,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    (a per-server setting, or a count threshold) and is not built here. */
 .vc-invite{display:flex;align-items:center;gap: 6px;width:calc(100% - 22px);margin-left: 22px;padding: 4px 8px;border-radius: var(--edge-sm);background:none;border:none;cursor:pointer;color:var(--text-3);font-size:12.5px;text-align:left}
 .vc-invite:hover{background:var(--hover);color:var(--text-1)}
-.vc-occ-ic{display:flex;flex-shrink:0;color:var(--text-3)}
 /* Not an icon: the reference uses a word, and a word survives being the
    only red thing in a list of grey ones. */
 .vc-live{flex-shrink:0;font-size:9.5px;font-weight:800;letter-spacing:.4px;color:var(--text-on-danger);background:var(--danger);border-radius: var(--edge-sm);padding: 1px 4px;line-height:1.4}
-.vc-occ{display:flex;align-items:center;gap: 8px;width:100%;padding: 6px 8px 6px 26px;border:none;background:none;border-radius: var(--edge-md);cursor:pointer;text-align:left;color:var(--text-3);transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
-.vc-occ:hover{background:var(--hover);color:var(--text-2)}
-.vc-occ-av{width:20px;height:20px;flex-shrink:0;display:flex}
-.vc-occ-name{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* Occupants are a group hanging off the channel above them, not more rows in
-   the same list. Without this they butt straight against the channel name and
-   against the next channel, and the hierarchy disappears. */
-.ch-item.voice + .vc-occ{margin-top: 4px}
-.vc-occ:last-child{margin-bottom: 6px}
 
 /* User Panel */
 .user-panel{flex-shrink:0;height:52px;background:var(--bg-deep);border-top:1px solid var(--seam);display:flex;align-items:center;justify-content:space-between;padding: 0 8px}
@@ -6846,7 +6868,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .up-btns{display:flex;gap: 1px;flex-shrink:0}
 .up-btn{width:30px;height:30px;border-radius: var(--edge-md);display:flex;align-items:center;justify-content:center;color:var(--icon);transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
 .up-btn:hover{background:var(--hover);color:var(--text-1)}
-.up-btn:active{transform:scale(.88)}
 .up-btn.danger{color:var(--danger-text);background:rgba(var(--danger-rgb), .12)}
 /* relative: anchors the upward device flyout to this control pair */
 .up-split{display:flex;align-items:center;position:relative}
@@ -6952,7 +6973,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    min-height rather than padding so a wrapping name still grows the row
    instead of overflowing it. */
 .shell.mobile .ch-item{min-height:44px}
-.shell.mobile .vc-occ{min-height:44px}
 .shell.mobile .vc-invite{min-height:44px}
 .shell.mobile .ch-group-label{min-height:44px}
 .shell.mobile .dm-item{min-height:44px}
@@ -7298,12 +7318,12 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   box-shadow:var(--shadow-sheet);
   padding-bottom: env(safe-area-inset-bottom);
   transform:translate3d(0,0,0);
-  transition: transform var(--dur-4) var(--ease-out);
+  transition: transform var(--dur-4) var(--ease-out), box-shadow var(--dur-4) var(--ease-out);
 }
 /* .closed is the desktop collapse (width:0). On mobile it has to mean
    "off the bottom" instead, or the sheet would still occupy the screen. */
 .shell.mobile .members-panel.closed{
-  width:100%;transform:translate3d(0,100%,0);
+  width:100%;transform:translate3d(0,100%,0);box-shadow:none;
 }
 /* Grab handle, so it reads as a sheet rather than a panel that appeared. */
 .shell.mobile .members-panel::before{
@@ -7373,7 +7393,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 
 .icon-btn{width:32px;height:32px;border-radius: var(--edge-md);display:flex;align-items:center;justify-content:center;color:var(--icon);transition: background var(--dur-1) var(--ease-out), color var(--dur-2) var(--ease-out)}
 .icon-btn:hover{background:var(--hover);color:var(--text-1)}
-.icon-btn:active{transform:scale(.88)}
 .icon-btn.active{color:var(--accent-text);background:rgba(var(--accent-rgb),.15)}
 
 /* Pinned sidebar */
@@ -7381,8 +7400,13 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 @keyframes slide-in{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:translateX(0)}}
 
 /* Members panel */
-.members-panel{width:234px;flex-shrink:0;background:var(--bg-panel);border-left:1px solid var(--seam);display:flex;flex-direction:column;transition: opacity var(--dur-3) var(--ease-out), width 0s;overflow:hidden}
-.members-panel.closed{width:0;opacity:0;pointer-events:none;transition: opacity var(--dur-exit) var(--ease-in), width 0s var(--dur-exit)}
+/* A drawer (owner-approved N-07): it slides in from the right edge with a 1%
+   overshoot while its shadow grows, and leaves in 160ms. The width it takes
+   from the chat glides in v-drawer-glide on the same curves. The contents
+   keep their full width throughout, so names do not re-wrap mid-slide. */
+.members-panel{width:234px;flex-shrink:0;background:var(--bg-panel);border-left:1px solid var(--seam);display:flex;flex-direction:column;box-shadow:var(--shadow-drawer);transition: transform var(--dur-drawer) var(--ease-drawer), box-shadow var(--dur-drawer) var(--ease-drawer), border-color var(--dur-drawer) var(--ease-drawer);overflow:hidden}
+.members-panel.closed{width:0;transform:translateX(100%);box-shadow:none;border-left-color:transparent;pointer-events:none;transition: transform var(--dur-drawer-exit) var(--ease-drawer-exit), box-shadow var(--dur-drawer-exit) var(--ease-drawer-exit), border-color var(--dur-drawer-exit) var(--ease-drawer-exit)}
+.members-panel > *{min-width:234px}
 .mp-header{height:48px;flex-shrink:0;border-bottom:1px solid var(--seam);display:flex;align-items:center;padding: 0 14px}
 .mp-header h3{font-size:13px;font-weight:700;color: var(--text-strong);display:flex;align-items:center;gap: 6px}
 .mp-count{font-size:11px;background:var(--hover-strong);padding: 1px 6px;border-radius: var(--edge-lg);color:var(--text-3)}
@@ -7451,7 +7475,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 }
 
 /* Spin utility */
-@keyframes spin{to{transform:rotate(360deg)}}
 .spin{animation:spin .8s linear infinite}
 
 /* Scrollbars */
@@ -7494,14 +7517,15 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 }
 .reply-banner-close:hover { background: var(--hover-strong); color: var(--text-strong); }
 
-/* Jump-to-message highlight flash. Its 1.2s is how long the highlight stays
-   readable, not a UI duration, so it stays a literal. */
+/* Jump-to-message flash (owner-approved M-05): the tint and a 2px accent edge
+   hold for the first 30% so the eye finds the row, then let go over the rest
+   of --dur-linger. */
 :global(.msg-flash) {
-  animation: msg-flash-anim 1.2s ease;
+  animation: msg-flash-anim var(--dur-linger) var(--ease-out);
 }
 @keyframes msg-flash-anim {
-  0%   { background: rgba(var(--accent-rgb),.18); }
-  100% { background: transparent; }
+  0%, 30% { background: rgba(var(--accent-rgb),.18); box-shadow: inset 2px 0 0 var(--accent); }
+  100%    { background: transparent; box-shadow: inset 2px 0 0 transparent; }
 }
 </style>
 
