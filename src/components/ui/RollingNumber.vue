@@ -19,17 +19,22 @@ onMounted(() => { settled.value = true })
 </script>
 
 <template>
-  <span class="rn" :aria-label="label" role="img">
-    <RollingDigit
-      v-for="(d, i) in digits"
-      :key="digits.length - 1 - i"
-      :digit="d"
-      :spring="spring"
-      :still="!settled"
-    />
+  <!-- Screen readers read the value as text; the wheels are only drawn. -->
+  <span class="rn">
+    <span class="sr-only">{{ label }}</span>
+    <span class="rn-wheels" aria-hidden="true">
+      <RollingDigit
+        v-for="(d, i) in digits"
+        :key="digits.length - 1 - i"
+        :digit="d"
+        :spring="spring"
+        :still="!settled"
+      />
+    </span>
   </span>
 </template>
 
 <style scoped>
-.rn { display: inline-flex; font-variant-numeric: tabular-nums; line-height: 1; }
+.rn { position: relative; display: inline-flex; font-variant-numeric: tabular-nums; line-height: 1; }
+.rn-wheels { display: inline-flex; }
 </style>
