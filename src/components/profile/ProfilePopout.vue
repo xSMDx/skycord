@@ -22,6 +22,7 @@ import { useAuth } from '@/composables/useAuth'
 import { useApi } from '@/composables/useApi'
 import { chosenStatus } from '@/composables/usePresence'
 import StatusDot from '@/components/ui/StatusDot.vue'
+import SwapText from '@/components/ui/SwapText.vue'
 
 const props = withDefaults(defineProps<{
   /** Whose profile. When it matches the signed-in user, the self rows show. */
@@ -277,7 +278,7 @@ onBeforeUnmount(() => {
 
             <button class="pp-row" @click="togglePresence($event)">
               <StatusDot class="pp-dot" :status="currentPresence.id" :named="false" />
-              <span>{{ currentPresence.label }}</span>
+              <SwapText :text="currentPresence.label" />
               <ChevronRight :size="14" :stroke-width="2.25" class="pp-chev" :class="{ open: showPresence }" />
             </button>
             <!-- Beside the popout, not inside it. The reference cascades: the

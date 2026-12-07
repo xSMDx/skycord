@@ -89,10 +89,11 @@ export function growFrom(
  * and content can still grow afterwards. (Keeping a closing glide filled
  * pinned a fold that opened 0 → 0 shut, hiding what appeared in it later.)
  */
-function glide(prop: 'height' | 'width', el: HTMLElement, from: number, to: number, opts: { duration: number; easing: string }): Animation {
-  const a = tweenAnimate(el, [{ [prop]: `${from}px` }, { [prop]: `${to}px` }], { duration: opts.duration, easing: opts.easing, fill: 'forwards' })
+type GlideOpts = { duration: number; easing: string; delay?: number }
+function glide(prop: 'height' | 'width', el: HTMLElement, from: number, to: number, opts: GlideOpts): Animation {
+  const a = tweenAnimate(el, [{ [prop]: `${from}px` }, { [prop]: `${to}px` }], { duration: opts.duration, easing: opts.easing, delay: opts.delay, fill: 'forwards' })
   a.finished.then(() => a.cancel(), () => {})
   return a
 }
-export const glideHeight = (el: HTMLElement, from: number, to: number, opts: { duration: number; easing: string }) => glide('height', el, from, to, opts)
-export const glideWidth = (el: HTMLElement, from: number, to: number, opts: { duration: number; easing: string }) => glide('width', el, from, to, opts)
+export const glideHeight = (el: HTMLElement, from: number, to: number, opts: GlideOpts) => glide('height', el, from, to, opts)
+export const glideWidth = (el: HTMLElement, from: number, to: number, opts: GlideOpts) => glide('width', el, from, to, opts)

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { springAnimate, tweenAnimate, staggerIn, growFrom, glideHeight } from '../dom'
+import { springAnimate, tweenAnimate, staggerIn, growFrom, glideHeight, glideWidth } from '../dom'
 import { setMotionSource } from '../mode'
 import { setBlurSource } from '../blur'
 import { PALETTE, springCurve } from '../springs'
@@ -88,5 +88,15 @@ describe('glides', () => {
       await new Promise(r => setTimeout(r, 0))
       expect(cancelled, `${from} → ${to}`).toBe(1)
     }
+  })
+
+  // S-01: each changed letter's width starts one gap after the last.
+  it('can wait before they start, scaled like every other delay', () => {
+    const a = fakeEl()
+    glideWidth(a.el, 10, 20, { duration: 290, easing: 'ease', delay: 58 })
+    expect(a.calls[0].o.delay).toBe(58)
+    const b = fakeEl(); setMotionSource(() => 'reduced')
+    glideWidth(b.el, 10, 20, { duration: 290, easing: 'ease', delay: 58 })
+    expect(b.calls[0].o.delay).toBe(29)
   })
 })

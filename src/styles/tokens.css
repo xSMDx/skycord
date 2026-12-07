@@ -858,6 +858,10 @@ html.names-plain { --name-hover: var(--text-strong); }
      overshoot and leaves decisively, in less than half the time. */
   --dur-drawer: 400ms;
   --dur-drawer-exit: 160ms;
+
+  /* Your status changing (owner-approved S-01, pass 3): the dot's colour
+     fade, the card's 180ms at the owner's tempo ×1.45. */
+  --dur-status: 261ms;
   --ease-drawer: cubic-bezier(.34, 1.2, .64, 1);
   --ease-drawer-exit: cubic-bezier(.4, 0, 1, 1);
 
@@ -945,6 +949,7 @@ html.names-plain { --name-hover: var(--text-strong); }
   --dur-linger: 600ms;
   --dur-drawer: 200ms;
   --dur-drawer-exit: 80ms;
+  --dur-status: 131ms;
   --dur-dialog-in: 200ms;
   --dur-dialog-out: 100ms;
   --dur-menu: 110ms;
@@ -980,7 +985,7 @@ html.names-plain { --name-hover: var(--text-strong); }
 
 :root[data-motion="off"] {
   --dur-1: 1ms; --dur-2: 1ms; --dur-3: 1ms; --dur-4: 1ms; --dur-exit: 1ms; --dur-linger: 1ms;
-  --dur-drawer: 1ms; --dur-drawer-exit: 1ms;
+  --dur-drawer: 1ms; --dur-drawer-exit: 1ms; --dur-status: 1ms;
   --dur-dialog-in: 1ms; --dur-dialog-out: 1ms; --dur-menu: 1ms;
   /* spring durations off:start */
   --spring-highlight-dur: 1ms;
@@ -1033,7 +1038,7 @@ html.names-plain { --name-hover: var(--text-strong); }
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur-1: 1ms; --dur-2: 1ms; --dur-3: 1ms; --dur-4: 1ms; --dur-exit: 1ms; --dur-linger: 1ms;
-    --dur-drawer: 1ms; --dur-drawer-exit: 1ms;
+    --dur-drawer: 1ms; --dur-drawer-exit: 1ms; --dur-status: 1ms;
     --dur-dialog-in: 1ms; --dur-dialog-out: 1ms; --dur-menu: 1ms;
     /* spring durations os:start */
     --spring-highlight-dur: 1ms;
