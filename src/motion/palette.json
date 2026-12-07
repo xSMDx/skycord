@@ -22,5 +22,7 @@
   "viewer": { "stiffness": 490, "damping": 40 },
   "railPress": { "stiffness": 990, "damping": 50 },
   "growBack": { "stiffness": 400, "damping": 40 },
-  "thumb": { "stiffness": 500, "damping": 26 }
+  "thumb": { "stiffness": 500, "damping": 26 },
+  "tile": { "stiffness": 260, "damping": 28 },
+  "statusDot": { "stiffness": 143, "damping": 17.2 }
 }

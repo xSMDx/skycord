@@ -55,6 +55,10 @@ const emit = defineEmits<{
 const tray = useAttachmentTray()
 const fileInput = ref<HTMLInputElement | null>(null)
 const trayItems = computed(() => tray.items(props.convKey))
+// True for the one render where the conversation changes, so the other
+// conversation's tiles appear at once instead of arriving (C-03).
+const convSwitching = ref(false)
+watch(() => props.convKey, () => { convSwitching.value = true; nextTick(() => { convSwitching.value = false }) }, { flush: 'pre' })
 const trayReady = computed(() => tray.ready(props.convKey))
 /** A file still going up, or one that cannot go, holds Send. */
 const trayBlocked = computed(() => trayReady.value === null)
@@ -576,7 +580,7 @@ onMounted(autoGrow)
       </button>
       <input ref="fileInput" type="file" multiple hidden tabindex="-1" @change="onFilesPicked" />
 
-      <AttachmentTray v-if="trayItems.length" :items="trayItems"
+      <AttachmentTray v-if="trayItems.length" :items="trayItems" :animate="!convSwitching"
         @remove="id => tray.remove(convKey, id)" @retry="id => tray.retry(convKey, id)" />
 
       <textarea
