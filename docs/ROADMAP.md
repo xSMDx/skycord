@@ -82,6 +82,10 @@ Changelog: `docs/changelog/v0.22.1.md`.
 (PRs #31 and #32), web client only: springs, soft blur and shared highlights across the app, one
 switch and one slider everywhere, and a Blur effects switch. Changelog: `docs/changelog/v0.23.0.md`.
 
+**v0.24.0 (drafted 2026-12-07):** the owner's two changes after v0.23.0 (PRs #34 and #35), web
+client only: people in a voice channel are rows again and each channel folds to faces, and
+Settings is a card over the app again. Changelog: `docs/changelog/v0.24.0.md`.
+
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
 (server `v0.20.99` and Windows `desktop-v0.20.99`): the phone call screen in the browser, hold
 to talk on phones, the new logo, the music and screen-share batch, and the phone UI fixes.
