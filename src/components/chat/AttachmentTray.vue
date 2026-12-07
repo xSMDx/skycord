@@ -7,13 +7,48 @@
  * The bar under a tile is its upload. A tile that cannot go says why under
  * it, in red, and keeps Send blocked until it is removed — or retried, when
  * the failure was the network rather than the file.
+ *
+ * Tiles arrive and leave smoothly (owner-approved C-03, pass 3: "use the old
+ * one with smoother animations"): a new tile comes into focus from a soft
+ * blur as it grows to size; a removed one leaves the row at once and shrinks
+ * into a blur while its neighbours slide over on the same spring, so there is
+ * no pause and then a jump. No dragging. Switching conversations never
+ * animates (`animate` is false for that render).
  */
 import { X, RotateCw, CircleAlert, Film, FileText, FileSpreadsheet, FileArchive, FileAudio, FileCode, File as FileIcon } from 'lucide-vue-next'
 import type { TrayItem } from '@/composables/useAttachmentTray'
 import { fileIconFor } from '@/utils/attachments'
+import { PALETTE } from '@/motion/springs'
+import { springAnimate, tweenAnimate } from '@/motion/dom'
 
-defineProps<{ items: TrayItem[] }>()
+const props = withDefaults(defineProps<{ items: TrayItem[]; animate?: boolean }>(), { animate: true })
 const emit = defineEmits<{ remove: [id: string]; retry: [id: string] }>()
+
+const onEnter = (el: Element, done: () => void) => {
+  if (!props.animate) return done()
+  const a = springAnimate(el, [{ transform: 'scale(.9)', opacity: 0, filter: 'blur(4px)' }, { transform: 'none', opacity: 1, filter: 'blur(0px)' }], PALETTE.tile)
+  a.finished.then(() => { a.cancel(); done() }, done)
+}
+
+const onLeave = (el: Element, done: () => void) => {
+  if (!props.animate) return done()
+  const tile = el as HTMLElement
+  const sibs = [...(tile.parentElement?.children ?? [])].filter(s => s !== tile) as HTMLElement[]
+  const before = sibs.map(s => s.getBoundingClientRect().left)
+  // Out of the row now, pinned where it was, so the gap starts closing at once.
+  const { offsetLeft, offsetTop } = tile
+  tile.style.position = 'absolute'
+  tile.style.left = `${offsetLeft}px`
+  tile.style.top = `${offsetTop}px`
+  sibs.forEach((s, i) => {
+    const dx = before[i] - s.getBoundingClientRect().left
+    if (!dx) return
+    const a = springAnimate(s, [{ transform: `translateX(${dx}px)` }, { transform: 'none' }], PALETTE.tile)
+    a.finished.then(() => a.cancel(), () => {})
+  })
+  tweenAnimate(tile, [{ transform: 'none', opacity: 1, filter: 'blur(0px)' }, { transform: 'scale(.9)', opacity: 0, filter: 'blur(4px)' }], { duration: 160, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
+    .finished.then(done, done)
+}
 
 const ICONS = { doc: FileText, sheet: FileSpreadsheet, archive: FileArchive, audio: FileAudio, code: FileCode, file: FileIcon }
 const iconFor = (item: TrayItem) => (item.kind === 'video' ? Film : ICONS[fileIconFor(item.name)])
@@ -24,7 +59,7 @@ const label = (item: TrayItem) =>
 </script>
 
 <template>
-  <ul class="tray" aria-label="Files to send">
+  <TransitionGroup tag="ul" class="tray" aria-label="Files to send" :css="false" :appear="animate" @enter="onEnter" @leave="onLeave">
     <li v-for="item in items" :key="item.id" class="tile" :class="item.state" :aria-label="label(item)">
       <div class="thumb">
         <img v-if="item.previewUrl" :src="item.previewUrl" alt="" draggable="false" />
@@ -46,7 +81,7 @@ const label = (item: TrayItem) =>
         <X :size="13" :stroke-width="2.25" />
       </button>
     </li>
-  </ul>
+  </TransitionGroup>
 </template>
 
 <style scoped>
@@ -56,6 +91,8 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 /* A full-width row of its own inside the composer's flex box, cut off from
    the text by a hairline — the same box, not a second one. */
 .tray {
+  /* relative: a leaving tile is pinned against the row while it shrinks. */
+  position: relative;
   flex: 1 0 100%; order: -1;
   display: flex; gap: 12px; list-style: none;
   padding: 12px 8px 10px 8px; margin: 0 -8px 0 -4px;
