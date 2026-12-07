@@ -780,7 +780,7 @@ const handleSelfRevoked = () => handleLogout()
          mean @after-leave never fires and Settings stays mounted forever.
          Stuck open is a worse failure than an unanimated close. -->
     <Transition name="sm" appear :duration="{ enter: 240, leave: 140 }" v-bind="growHooks" @after-leave="emit('close')">
-    <div v-if="shown" class="sm-overlay" data-overlay @click.self="requestClose">
+    <div v-if="shown" class="sm-overlay" data-overlay @mousedown.self="requestClose">
       <div class="sm-modal" :class="{ mobile: isMobile, 'm-detail': mobileDetail }">
 
         <!-- Nav sidebar -->
@@ -1716,22 +1716,30 @@ img    { display: block; object-fit: cover; }
 .pf-count { font-size: 11px; color: var(--text-3); text-align: right; margin-top: 6px; font-variant-numeric: tabular-nums; }
 
 
-/* Full-bleed rather than a dimmed card. Settings is not a dialog you glance
-   at over the app — it is a place you go, and it was already 96vw x 92vh, so
-   the 4% ring of blurred chat was decoration that only made the edges busier.
-   Server Settings is built this way and these two are the same kind of
-   surface; two settings screens with different chrome read as two products. */
+/* A card over the dimmed app again (owner, 2026-12-07: "make setting a modal
+   again so it suits this ui better"). It filled the screen from 2026-09-02.
+   The room behind dims and softens exactly as it does behind every dialog
+   (ModalBase, owner-approved O-01), and the Blur switch removes the blur.
+   The card is as large as the September rebuild needs: at 1240px wide the page
+   area is 972px, so Profile and Appearance keep their side-by-side preview on
+   a 1080p screen. Server Settings stays full screen by the owner's choice.
+   Pressing on the dim closes, on mousedown like ModalBase: a click would also
+   fire for a drag that starts in a field inside the card and ends out here. */
 .sm-overlay {
   position: fixed; inset: 0;
-  background: var(--bg-raised);
-  display: flex;
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(var(--blur-pop));
+  backdrop-filter: blur(var(--blur-pop));
+  display: flex; align-items: center; justify-content: center;
   z-index: 1000;
 }
 
 .sm-modal {
-  width: 100%; height: 100%;
+  width: min(1240px, 92vw); height: min(860px, 92vh);
   display: flex; overflow: hidden;
   background: var(--bg-raised);
+  border-radius: var(--edge-xl);
+  box-shadow: var(--shadow-lg);
   position: relative;
 }
 
@@ -1750,12 +1758,12 @@ img    { display: block; object-fit: cover; }
 .sm-enter-from, .sm-leave-to { opacity: 0; }
 
 /* Nav */
-/* Same geometry as Server Settings: a 268px rail whose inner column is
-   right-aligned, so the nav hugs the content instead of floating in a wide
-   gutter. The two surfaces now line up when you switch between them. */
+/* The same 268px rail as Server Settings. Inside the card it needs no wide
+   gutter: the card's edge is the gutter, so the padding is the card's own
+   (36px down to the first row, level with the page title). */
 .sm-nav {
   width: 268px; flex-shrink: 0; background: var(--bg-floor);
-  padding: 60px 12px 40px 38px;
+  padding: 36px 12px 24px 16px;
   display: flex; flex-direction: column; gap: 2px; overflow: hidden auto;
 }
 .sm-nav-section { margin-bottom: 10px; }
@@ -1835,15 +1843,16 @@ img    { display: block; object-fit: cover; }
 
 /* Content */
 /* The right padding is a gutter for the close button, which floats over this
-   area — without it the X lands on whatever sits top-right of a page. */
+   area — without it the X lands on whatever sits top-right of a page.
+   84px = 24px from the card's edge + the 36px circle + 24px clear of it. */
 .sm-content {
-  flex: 1; padding: 60px 104px 80px 40px; overflow: hidden auto; position: relative;
+  flex: 1; padding: 36px 84px 48px 40px; overflow: hidden auto; position: relative;
 }
 /* A circled X with ESC beneath it — the key that already closes this, said out
    loud. It was a bare 20px glyph in the corner, which is the one control on the
    screen people hunt for. */
 .sm-close {
-  position: absolute; top: 60px; right: 40px;
+  position: absolute; top: 32px; right: 24px;
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   color: var(--text-3); background: none; border: none; cursor: pointer;
   transition: color var(--dur-1) var(--ease-out);
@@ -2098,12 +2107,17 @@ img    { display: block; object-fit: cover; }
    two-screen model the app shell uses. Nav is the root; picking a category
    pushes the page over it. */
 .sm-modal.mobile {
-  width: 100%; height: 100%;
-  max-width: none; border-radius: 0;
-  position: relative; box-shadow: none;
+  width: 100%; height: 100%; border-radius: 0; box-shadow: none;
+  max-width: none;
+  position: relative;
 }
-/* Full-bleed, so it reads as a screen rather than a card floating on a phone. */
-.sm-overlay:has(.sm-modal.mobile) { background: var(--bg-raised); }
+/* Full-bleed, so it reads as a screen rather than a card floating on a phone.
+   No backdrop blur either: nothing behind it shows, and phones are where the
+   blur costs most (ModalBase drops it on phones too). */
+.sm-overlay:has(.sm-modal.mobile) {
+  background: var(--bg-raised);
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
 /* The connection strip (ConnectionBanner, z-index 10000) is pinned over the top
    edge and publishes its height as --conn-h while it is up. This overlay is
    position:fixed against the viewport, so it has to start below the strip
@@ -2235,8 +2249,12 @@ img    { display: block; object-fit: cover; }
  * Below this the pane is too narrow for a column plus a 380px preview without
  * squeezing the controls back to where they started. Preview goes on top
  * rather than to the bottom — it is the thing being watched.
+ *
+ * The columns need 768px of page content. Full screen that arrived at a
+ * 1180px window; in the card (min(1240px, 92vw), less the 268px nav and the
+ * page's 40 + 84px padding) it arrives at 1261px.
  */
-@media (max-width: 1180px) {
+@media (max-width: 1260px) {
   .pf-stage, .ap-stage { flex-direction: column-reverse; gap: 24px; }
   .pf-stagecard, .ap-previewcol { width: 100%; position: static; }
   .pf-stagecard { max-width: 420px; }
