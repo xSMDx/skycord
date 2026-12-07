@@ -92,7 +92,7 @@ class FakeStorage {
 // is in place. `vi.mock('../useApi', …)` above still applies to it: Vitest's
 // mocking intercepts module resolution regardless of static vs. dynamic
 // import.
-const { useServers, serverIconFor, fallBackToInitials, COLLAPSED_CATEGORIES_KEY } = await import('../useServers')
+const { useServers, serverIconFor, fallBackToInitials, COLLAPSED_CATEGORIES_KEY, COLLAPSED_VOICE_KEY } = await import('../useServers')
 const { applyPresence, resetPresenceMap } = await import('../usePresence')
 
 describe('useServers', () => {
@@ -117,6 +117,7 @@ describe('useServers', () => {
     // that changed. collapsedCategories is new module-level state of exactly
     // the same shape; it goes in the reset from day one.
     s.collapsedCategories.value = {}
+    s.collapsedVoice.value = {}
     // Same rule applies to viewedVoiceId: new module-level state goes in this
     // reset the moment it's added, not after it bites someone.
     s.viewedVoiceId.value = null
@@ -361,6 +362,53 @@ describe('useServers', () => {
     s.viewedVoiceId.value = 'v1'
     s.resetServers()
     expect(s.viewedVoiceId.value).toBeNull()
+  })
+
+  // ── voice channels folded to faces ───────────────────────────────────────
+  // The owner, 2026-12-07: people in a voice channel are a list again, and
+  // each channel can collapse to the faces. Remembered per channel on this
+  // device, like a folded category.
+  it('toggleVoiceCollapsed flips one channel and the state survives a simulated reload', () => {
+    expect(s.collapsedVoice.value['v1']).toBeFalsy()
+    s.toggleVoiceCollapsed('v1')
+    expect(s.collapsedVoice.value['v1']).toBe(true)
+    expect(s.collapsedVoice.value['v2']).toBeFalsy()
+    s.toggleVoiceCollapsed('v1')
+    expect(s.collapsedVoice.value['v1']).toBeUndefined()
+    s.toggleVoiceCollapsed('v1')
+
+    s.collapsedVoice.value = {}
+    const persisted = JSON.parse(localStorage.getItem(COLLAPSED_VOICE_KEY) || '{}')
+    expect(persisted).toEqual({ v1: true })
+  })
+
+  it('removeChannel drops a deleted voice channel from the folded set, in memory and in storage', () => {
+    s.receiveDetail(wireServer('s1'), [
+      wireChannel('v1', 's1', 'Lounge', 'voice', 0),
+      wireChannel('v2', 's1', 'Games',  'voice', 1),
+    ])
+    s.toggleVoiceCollapsed('v1')
+    s.toggleVoiceCollapsed('v2')
+    s.removeChannel('s1', 'v1')
+    expect(s.collapsedVoice.value).toEqual({ v2: true })
+    expect(JSON.parse(localStorage.getItem(COLLAPSED_VOICE_KEY) || '{}')).toEqual({ v2: true })
+  })
+
+  it('removeServer drops the folds of its voice channels, and only those', () => {
+    s.receiveDetail(wireServer('s1'), [wireChannel('v1', 's1', 'Lounge', 'voice', 0)])
+    s.receiveDetail(wireServer('s2'), [wireChannel('v9', 's2', 'Den', 'voice', 0)])
+    s.toggleVoiceCollapsed('v1')
+    s.toggleVoiceCollapsed('v9')
+    s.removeServer('s1')
+    expect(s.collapsedVoice.value).toEqual({ v9: true })
+    expect(JSON.parse(localStorage.getItem(COLLAPSED_VOICE_KEY) || '{}')).toEqual({ v9: true })
+  })
+
+  it('resetServers clears the folded voice channels, and the clear survives a re-read from storage', () => {
+    s.toggleVoiceCollapsed('v1')
+    s.resetServers()
+    expect(s.collapsedVoice.value).toEqual({})
+    expect(JSON.parse(localStorage.getItem(COLLAPSED_VOICE_KEY) || '{}')).toEqual({})
   })
 
   // ── categories ─────────────────────────────────────────────────────────
