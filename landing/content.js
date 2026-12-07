@@ -121,6 +121,19 @@
 ];
 
   var RELEASES = [{
+    v: 'v0.23.0', date: 'Dec 7, 2026', time: '18:00 UTC+1', title: 'A smoother Skycord',
+    items: [
+      ['add', 'The app moves. Things used to jump into place. Now buttons press and spring back, panels and menus come into focus out of a soft blur, and menus and Settings grow out of whatever you clicked. All of it follows the Motion setting (Full, Less or None) and your system’s reduce-motion setting, which always wins.'],
+      ['add', 'A Blur effects switch in Settings, Performance, Advanced. Off is lighter on older machines. The Light level turns it off for you.'],
+      ['imp', 'Getting around. Server icons press and spring back, and unread badges roll their digits. Categories glide shut, and the member list slides in as a drawer. A voice channel shows who is in it as a row of faces; a busy one folds the rest into a count that opens to show everyone. In Settings, one highlight glides down the list and pages swap softly. On a phone, a settings page pushes the list aside.'],
+      ['imp', 'Messages. One highlight follows your pointer down the conversation, with the action bar riding on it. Reaction counts roll. Messages from other people type themselves out as they arrive. A deleted message squeezes out while the gap closes, and an image grows out of its thumbnail. The reply bar slides up out of the composer, the typing dots wave, and the jump-to-new button floats.'],
+      ['imp', 'Menus, dialogs and notices. Dialogs tip upright and the quick switcher fades in. Menus grow from the pointer, their rows unfold, and one highlight follows the arrow keys. Tooltips spring in. Notices stack three high, unfold when you hover them, and can be swiped away; the update notice is one of them. On a phone, sheets settle on a spring.'],
+      ['imp', 'Switches, sliders and tabs. Every switch and every slider in the app is now the same one. A switch’s knob stretches while you hold it. A slider’s thumb swells, its fill trails and a bubble shows the value. Tabs get a pill that glides between them, and the main button on sign-in and Create Server fills like liquid.'],
+      ['imp', 'Calls. Mute, deafen and camera draw a slash through the same icon. The speaking ring comes on fast and lets go slowly. Tiles spring in and out while the others slide over, and the connection bars rise on a spring.'],
+      ['imp', 'Files and status. A file you attach comes into focus as its tile grows in, and one you remove shrinks away while the others slide over. When your status changes, every status dot fades to its new colour as its cut-out springs into shape, and the status on your profile card swaps only the letters that change.'],
+      ['imp', 'Themes. Changing the theme or the accent colour cross-fades.'],
+    ]
+  }, {
     v: 'v0.22.1', date: 'Dec 6, 2026', time: '23:00 UTC+1', title: 'Calls that say why, and firmer rules',
     items: [
       ['fix', 'People on a shaky connection stay in the voice list. Someone whose connection dropped and came back could stay in a call, heard by everyone, and still vanish from the voice channel’s list until they left and joined again. The list now stays right however the connection drops, and the server checks it against the call itself. Joining on a second tab or device hands the call over cleanly, and muted and deafened icons survive a reconnect. A call that ended while you were offline leaves your list, and “Call ended” is no longer written into a call that hasn’t ended.'],
