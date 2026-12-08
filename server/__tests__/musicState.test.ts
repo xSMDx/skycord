@@ -476,6 +476,31 @@ describe('going back in a shared channel', () => {
     expect(nowTitle(m)).toBe('One')
   })
 
+  it('previousRestarts is true only past three seconds in, and respects a pause', () => {
+    const { m, tick } = clockRooms()
+    const id = idOf(m.create(ROOM, 'C', lib('One'), 'u1'))
+    expect(m.previousRestarts(ROOM, id)).toBe(false)
+    tick(RESTART_AFTER_MS)
+    expect(m.previousRestarts(ROOM, id)).toBe(false)   // exactly three seconds still steps back
+    tick(1)
+    expect(m.previousRestarts(ROOM, id)).toBe(true)
+    expect(m.previousRestarts(ROOM, 'gone')).toBe(false)
+    // Paused a second in and left for a minute: still at its start.
+    const b = clockRooms()
+    const id2 = idOf(b.m.create(ROOM, 'C', lib('One'), 'u1'))
+    b.tick(1_000); b.m.pause(ROOM, id2); b.tick(60_000)
+    expect(b.m.previousRestarts(ROOM, id2)).toBe(false)
+  })
+
+  it('queue answers with the entry it made', () => {
+    const { m } = clockRooms()
+    const id = idOf(m.create(ROOM, 'C', lib('One'), 'u1'))
+    const r = m.queue(ROOM, id, lib('Two'), 'u1')
+    expect(r.ok).toBe(true)
+    expect(r.entryId).toBe(m.get(ROOM, id)!.queue[0].entryId)
+    expect(m.queue(ROOM, 'gone', lib('Two'), 'u1').entryId).toBeUndefined()
+  })
+
   it('refuses with nothing before and nothing to restart', () => {
     const { m } = clockRooms()
     const id = idOf(m.create(ROOM, 'C', lib('One'), 'u1'))

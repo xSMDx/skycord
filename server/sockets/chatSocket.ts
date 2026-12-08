@@ -16,6 +16,9 @@ import { createWithAttachments, hasKeys, wireAttachments, removeAttachmentsOf } 
 import * as presence from '../state/presence'
 import { config }   from '../config/env'
 import { MusicRooms } from './musicState'
+import { canControl, decideSkip, type MusicSettings } from './musicRules'
+import { loadMusicSettings, peekMusicSettings, dropMusicSettings } from '../utils/musicSettings'
+import { hasManageMusic } from '../utils/musicAccess'
 import { ActionRate, capsFromEnv, checkChannelName, checkUrlShape } from '../utils/musicLimits'
 import {
   musicPlay, musicPlayTrack, musicClose, musicPause, musicResume,
@@ -84,9 +87,20 @@ export const musicRooms = new MusicRooms(
     // stops the audio, and a failure there must not stop the broadcast.
     broadcastMusic(room)
     void musicClose(room, channelId)
+    // The room's settings are cached for as long as it has music. Dropping on
+    // every close would send its other channels back to the defaults, so only
+    // the last one out forgets them (tearDown has already removed this one).
+    if (musicRooms.channelsHere(room) === 0) dropMusicSettings(room)
   },
   Date.now,
   musicCanPause,
+  {
+    // The server's rules, read as a plain value: the state machine asks in the
+    // middle of deciding things and cannot wait for a database.
+    settings: peekMusicSettings,
+    // Task 6 records the play here. Starting the service is the caller's job.
+    onStarted: () => {},
+  },
 )
 
 // The service turned out able to pause, or stopped being able to: every room
@@ -181,7 +195,60 @@ const startSource = (room: string, channelId: string, now: MusicSource, startSec
   void playFrom(room, channelId, now, startSec)
 }
 
-export const musicTrackEnded = (room: string, channelId: string): void => {
+/** Start a song the state machine chose, or stop the service when nothing is left. */
+const startOrClose = (room: string, channelId: string, now: MusicSource | null): void => {
+  if (now) startSource(room, channelId, now)
+  else void musicClose(room, channelId)
+}
+
+const NOT_LISTENING = 'Only people listening can change this channel.'
+
+/**
+ * What this person may do to this channel right now. Settings come from the
+ * server (loaded once per room and cached), Manage music from their roles.
+ * `control` is the rule every changing handler checks; `manage` is also what
+ * lets someone skip, play now or go back without a vote.
+ */
+const musicRights = async (
+  room: string,
+  channelId: string,
+  userId: string,
+): Promise<{ control: boolean; manage: boolean; settings: MusicSettings }> => {
+  const settings = await loadMusicSettings(room)
+  const manage = await hasManageMusic(room, userId)
+  const listening = musicRooms.get(room, channelId)?.listeners.has(userId) ?? false
+  return { control: canControl({ control: settings.control, listening, manageMusic: manage }), manage, settings }
+}
+
+/**
+ * Drop votes whose voter no longer has control, and start whatever the rest
+ * now carry past the bar. Someone with Manage music skips without voting, so
+ * they never hold a vote and this stays a synchronous check. True when any
+ * channel skipped.
+ */
+const settleMusicVotes = (room: string): boolean => {
+  const passed = musicRooms.settleVotes(room, (cid, uid) =>
+    activeCalls.get(room)?.has(uid) === true &&
+    canControl({
+      control: peekMusicSettings(room).control,
+      listening: musicRooms.get(room, cid)?.listeners.has(uid) ?? false,
+      manageMusic: false,
+    }))
+  for (const p of passed) startOrClose(room, p.channelId, p.now)
+  return passed.length > 0
+}
+
+/**
+ * Tell a room its music state again after something outside the music
+ * handlers changed the rules (the server's settings). A setting can take
+ * control away from voters, so the votes are settled first.
+ */
+export const rebroadcastMusic = (room: string): void => {
+  settleMusicVotes(room)
+  broadcastMusic(room)
+}
+
+export const musicTrackEnded = (room: string, channelId: string, failed = false): void => {
   const channel = musicRooms.get(room, channelId)
   if (!channel) return
   // The service holds a paused song and reports no end for it, so an end
@@ -190,9 +257,19 @@ export const musicTrackEnded = (room: string, channelId: string): void => {
   // really have lost the song, resume finds out (a 409) and starts it again
   // from the frozen point — see resumeMusic.
   if (channel.pausedAt !== null) return
-  const next = musicRooms.skip(room, channelId)
+  const title = channel.now && 'title' in channel.now ? channel.now.title : ''
+  const next = musicRooms.ended(room, channelId, { failed })
   broadcastMusic(room)
   if (next.ok && next.now) startSource(room, channelId, next.now)
+  if (failed) {
+    const io = getIO()
+    if (io) {
+      musicAudience(io, room).emit('music:error', {
+        reason: title ? `Couldn't play ${title}.` : "Couldn't play that link.",
+        channelId,
+      })
+    }
+  }
 }
 
 /** How often, and for how long, a resync pause is retried while a song starts. */
@@ -613,7 +690,10 @@ const seatHolders = (room: string, userId: string): number =>
  * hang-up says so, anything else waits out the grace period (scheduleCallEnd).
  */
 const personLeft = (room: string, userId: string, conclusive: boolean, author: CallAuthor): void => {
-  if (musicRooms.forget(userId).includes(room)) broadcastMusic(room)
+  const stopped = musicRooms.forget(userId).includes(room)
+  // Their vote goes with them, and what is left may now be enough to skip.
+  const settled = settleMusicVotes(room)
+  if (stopped || settled) broadcastMusic(room)
   const st = voiceStates.get(room)
   if (st) { st.delete(userId); if (st.size === 0) voiceStates.delete(room) }
   if ((activeCalls.get(room)?.size ?? 0) > 0) return
@@ -2186,9 +2266,9 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
      * One gate serves all of them, and it is the same shape as the call
      * handlers': the member must be IN the call right now, checked against
      * `activeCalls` on the server rather than asserted by the client. A member
-     * who left, or who never joined, cannot queue, skip or close anything —
-     * and since v1 has no roles, this membership check is the whole of the
-     * permission model. What limits the damage is the caps, not who you are.
+     * who left, or who never joined, cannot queue, skip or close anything.
+     * Being in the call is only the first test: changing a channel also needs
+     * control of it (see musicRights), and the caps still bound the damage.
      */
     const musicGate = (data: unknown): { room: string } | null => {
       const d = data as { conversationId?: string; kind?: string } | null
@@ -2205,8 +2285,33 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
     const musicRefuse = (reason: string, channelId?: string) =>
       socket.emit('music:error', channelId === undefined ? { reason } : { reason, channelId })
 
+    /**
+     * Async handlers fail loudly in the log and quietly to the member: a
+     * rejected promise nobody awaits would otherwise take the process down.
+     */
+    const runMusic = (work: () => Promise<unknown>): void => {
+      void work().catch(err => console.error('[WS] music', err))
+    }
+
+    /** Still in the call after waiting on the database? The gate was checked before. */
+    const stillHere = (room: string): boolean => activeCalls.get(room)?.has(userId) === true
+
+    /**
+     * Cast a skip vote for the playing song. `toggle` is for the Skip button,
+     * where pressing again withdraws it; Play now and Previous only ever add
+     * one, because asking twice must not take the first ask back. A vote that
+     * tips the count skips, and the song that follows is started.
+     */
+    const castVote = (room: string, channelId: string, entryId: string, toggle: boolean): void => {
+      const channel = musicRooms.get(room, channelId)
+      if (!channel) return
+      if (!toggle && channel.votes.has(userId)) return
+      const r = musicRooms.vote(room, channelId, userId, entryId)
+      if (r.ok && r.passed) startOrClose(room, channelId, r.now ?? null)
+    }
+
     socket.on('music:create', (data: { conversationId: string; kind: string; name: string; url?: string; trackId?: string }) => {
-      void (async () => {
+      runMusic(async () => {
         const gate = musicGate(data); if (!gate) return
         if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
         const name = checkChannelName(data?.name)
@@ -2215,113 +2320,305 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         const source = await resolveSource(data, userId)
         if (!source.ok) return musicRefuse(source.reason)
 
+        // Loaded before the channel exists, so its first broadcast already
+        // carries the server's rules rather than the defaults.
+        await loadMusicSettings(gate.room)
         const made = musicRooms.create(gate.room, String(data.name).trim(), source.value, userId)
         if (!made.ok) return musicRefuse(made.reason)
         broadcastMusic(gate.room)
         startSource(gate.room, made.id!, source.value)
-      })()
+      })
     })
 
-    socket.on('music:queue', (data: { conversationId: string; kind: string; channelId: string; url?: string; trackId?: string }) => {
-      void (async () => {
+    socket.on('music:queue', (data: { conversationId: string; kind: string; channelId: string; url?: string; trackId?: string; at?: 'end' | 'next' | 'now' }) => {
+      runMusic(async () => {
         const gate = musicGate(data); if (!gate) return
         if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
 
+        const channelId = String(data?.channelId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!rights.control) return musicRefuse(NOT_LISTENING)
+
         const source = await resolveSource(data, userId)
         if (!source.ok) return musicRefuse(source.reason)
+        if (!stillHere(gate.room)) return
 
-        const channelId = String(data?.channelId ?? '')
+        const at = data?.at === 'next' || data?.at === 'now' ? data.at : 'end'
         const wasSilent = musicRooms.get(gate.room, channelId)?.now == null
-        const r = musicRooms.queue(gate.room, channelId, source.value, userId)
+        const r = musicRooms.queue(gate.room, channelId, source.value, userId, at === 'end' ? 'end' : 'next')
         if (!r.ok) return musicRefuse(r.reason)
         // A channel whose queue ran dry is stopped, and nothing is going to
         // report an end for it — so the thing just queued has to be started
-        // here or it waits for a skip that nobody will press.
+        // here or it waits for a skip that nobody will press. There is no
+        // song to cut, so "now" needs no vote either.
         if (wasSilent) {
           const next = musicRooms.skip(gate.room, channelId)
           if (next.ok && next.now) startSource(gate.room, channelId, next.now)
+        } else if (at === 'now') {
+          // Pinned at the front already. Cutting the playing song follows the
+          // vote rule: now, or the entry waits and this counts as a skip vote.
+          const playing = musicRooms.get(gate.room, channelId)!
+          const how = decideSkip({
+            listeners: playing.listeners.size,
+            voteSkip: rights.settings.voteSkip,
+            bypass: rights.manage || playing.now?.addedBy === userId,
+          })
+          if (how === 'now') {
+            const p = musicRooms.playNow(gate.room, channelId, r.entryId!)
+            if (p.ok && p.now) startSource(gate.room, channelId, p.now)
+          } else if (playing.now) {
+            castVote(gate.room, channelId, playing.now.entryId, false)
+          }
         }
         broadcastMusic(gate.room)
-      })()
+      })
     })
 
-    socket.on('music:skip', (data: { conversationId: string; kind: string; channelId: string }) => {
-      const gate = musicGate(data); if (!gate) return
-      const skipId = String(data?.channelId ?? '')
-      const r = musicRooms.skip(gate.room, skipId)
-      if (!r.ok) return musicRefuse(r.reason)
-      broadcastMusic(gate.room)
-      if (r.now) startSource(gate.room, skipId, r.now)
-      else void musicClose(gate.room, skipId)
+    socket.on('music:skip', (data: { conversationId: string; kind: string; channelId: string; entryId?: string }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        const channel = musicRooms.get(gate.room, channelId)
+        if (!channel) return musicRefuse('That music channel is gone.')
+        const adder = channel.now?.addedBy === userId
+        if (!rights.control && !adder) return musicRefuse(NOT_LISTENING)
+
+        if (channel.now) {
+          // A press made about a song that has since changed is a stale or
+          // doubled one, and must not skip whatever is playing now.
+          if (data?.entryId !== undefined && data.entryId !== channel.now.entryId) return
+          const how = decideSkip({
+            listeners: channel.listeners.size,
+            voteSkip: rights.settings.voteSkip,
+            bypass: rights.manage || adder,
+          })
+          if (how === 'vote') {
+            castVote(gate.room, channelId, channel.now.entryId, true)
+            broadcastMusic(gate.room)
+            return
+          }
+        }
+        // Instant, or nothing playing: the queued song starts, as it always has.
+        const r = musicRooms.skip(gate.room, channelId)
+        if (!r.ok) return musicRefuse(r.reason)
+        broadcastMusic(gate.room)
+        startOrClose(gate.room, channelId, r.now ?? null)
+      })
     })
 
-    // Anyone in the call may move the song or play a queued one now, as
-    // anyone may skip: a shared channel has one position, and it belongs to
-    // the room. Rate limited like every other music action.
+    // Seek, pause and resume move the one position a channel has, so they
+    // need control like every other change. Rate limited like every other
+    // music action. Seeking never ends the song, so it is never a vote.
     socket.on('music:seek', (data: { conversationId: string; kind: string; channelId: string; sec: unknown }) => {
-      const gate = musicGate(data); if (!gate) return
-      if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
-      const channelId = String(data?.channelId ?? '')
-      const r = musicRooms.seek(gate.room, channelId, data?.sec)
-      if (!r.ok) return musicRefuse(r.reason)
-      broadcastMusic(gate.room)
-      // Paused, it stays paused at the new point: resume starts it there.
-      if (!r.paused) startSource(gate.room, channelId, r.now!, r.sec)
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
+        const channelId = String(data?.channelId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!rights.control) return musicRefuse(NOT_LISTENING)
+        const r = musicRooms.seek(gate.room, channelId, data?.sec)
+        if (!r.ok) return musicRefuse(r.reason)
+        broadcastMusic(gate.room)
+        // Paused, it stays paused at the new point: resume starts it there.
+        if (!r.paused) startSource(gate.room, channelId, r.now!, r.sec)
+      })
     })
 
     /**
-     * Pause and resume, for everyone, as anyone may skip. The service is
-     * asked first and the room told only once it has done it — see
-     * pauseMusic. Rate limited in the same bucket as seek.
+     * Pause and resume, for everyone, with control. The service is asked first
+     * and the room told only once it has done it — see pauseMusic. Rate
+     * limited in the same bucket as seek.
      */
     socket.on('music:pause', (data: { conversationId: string; kind: string; channelId: string }) => {
-      void (async () => {
+      runMusic(async () => {
         const gate = musicGate(data); if (!gate) return
         const channelId = String(data?.channelId ?? '')
         if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!rights.control) return musicRefuse(NOT_LISTENING, channelId)
         const r = await pauseMusic(gate.room, channelId)
         if (!r.ok) return musicRefuse(r.reason, channelId)
         if (r.changed) broadcastMusic(gate.room)
-      })()
+      })
     })
 
     socket.on('music:resume', (data: { conversationId: string; kind: string; channelId: string }) => {
-      void (async () => {
+      runMusic(async () => {
         const gate = musicGate(data); if (!gate) return
         const channelId = String(data?.channelId ?? '')
         if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!rights.control) return musicRefuse(NOT_LISTENING, channelId)
         const r = await resumeMusic(gate.room, channelId)
         if (!r.ok) return musicRefuse(r.reason, channelId)
         if (r.changed) broadcastMusic(gate.room)
-      })()
+      })
     })
 
     socket.on('music:previous', (data: { conversationId: string; kind: string; channelId: string }) => {
-      const gate = musicGate(data); if (!gate) return
-      if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
-      const channelId = String(data?.channelId ?? '')
-      const r = musicRooms.previous(gate.room, channelId)
-      if (!r.ok) return musicRefuse(r.reason)
-      broadcastMusic(gate.room)
-      // A restart and a step back both start a song from the top.
-      startSource(gate.room, channelId, r.now!)
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
+        const channelId = String(data?.channelId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!rights.control) return musicRefuse(NOT_LISTENING)
+        const channel = musicRooms.get(gate.room, channelId)
+        if (!channel) return musicRefuse('That music channel is gone.')
+
+        // A restart ends nothing, and stepping back with nothing playing has
+        // nothing to cut: both are free, like a seek.
+        const cuts = channel.now && !musicRooms.previousRestarts(gate.room, channelId)
+        const how = cuts
+          ? decideSkip({
+              listeners: channel.listeners.size,
+              voteSkip: rights.settings.voteSkip,
+              bypass: rights.manage || channel.now!.addedBy === userId,
+            })
+          : 'now'
+        if (how === 'vote') {
+          // The song before waits as Play next, and this counts as a skip vote.
+          const pinned = musicRooms.pinPrevious(gate.room, channelId)
+          if (!pinned.ok) return musicRefuse(pinned.reason)
+          castVote(gate.room, channelId, channel.now!.entryId, false)
+          broadcastMusic(gate.room)
+          return
+        }
+        const r = musicRooms.previous(gate.room, channelId)
+        if (!r.ok) return musicRefuse(r.reason)
+        broadcastMusic(gate.room)
+        // A restart and a step back both start a song from the top.
+        startSource(gate.room, channelId, r.now!)
+      })
     })
 
     socket.on('music:play-now', (data: { conversationId: string; kind: string; channelId: string; entryId: string }) => {
-      const gate = musicGate(data); if (!gate) return
-      if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
-      const channelId = String(data?.channelId ?? '')
-      const r = musicRooms.playNow(gate.room, channelId, String(data?.entryId ?? ''))
-      if (!r.ok) return musicRefuse(r.reason)
-      broadcastMusic(gate.room)
-      startSource(gate.room, channelId, r.now!)
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
+        const channelId = String(data?.channelId ?? '')
+        const entryId = String(data?.entryId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!rights.control) return musicRefuse(NOT_LISTENING)
+        const channel = musicRooms.get(gate.room, channelId)
+        if (!channel) return musicRefuse('That music channel is gone.')
+
+        const how = channel.now
+          ? decideSkip({
+              listeners: channel.listeners.size,
+              voteSkip: rights.settings.voteSkip,
+              bypass: rights.manage || channel.now.addedBy === userId,
+            })
+          : 'now'
+        if (how === 'vote') {
+          // The chosen song waits as Play next, and this counts as a skip vote.
+          const pinned = musicRooms.pinNext(gate.room, channelId, entryId)
+          if (!pinned.ok) return musicRefuse(pinned.reason)
+          castVote(gate.room, channelId, channel.now!.entryId, false)
+          broadcastMusic(gate.room)
+          return
+        }
+        const r = musicRooms.playNow(gate.room, channelId, entryId)
+        if (!r.ok) return musicRefuse(r.reason)
+        broadcastMusic(gate.room)
+        startSource(gate.room, channelId, r.now!)
+      })
     })
 
+    /**
+     * Editing the queue. Each needs control; none costs a fetch, so none is
+     * rate limited, like listen. Remove also lets the person who added the
+     * entry take it back.
+     */
+    socket.on('music:move', (data: { conversationId: string; kind: string; channelId: string; entryId: string; toIndex: number }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!rights.control) return musicRefuse(NOT_LISTENING)
+        const r = musicRooms.move(gate.room, channelId, String(data?.entryId ?? ''), Number(data?.toIndex))
+        if (!r.ok) return musicRefuse(r.reason)
+        broadcastMusic(gate.room)
+      })
+    })
+
+    socket.on('music:remove', (data: { conversationId: string; kind: string; channelId: string; entryId: string }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        const entryId = String(data?.entryId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        // Read before removing: afterwards the entry, and who added it, is gone.
+        const addedBy = musicRooms.get(gate.room, channelId)?.queue.find(t => t.entryId === entryId)?.addedBy
+        if (!rights.control && addedBy !== userId) return musicRefuse(NOT_LISTENING)
+        const r = musicRooms.remove(gate.room, channelId, entryId)
+        if (!r.ok) return musicRefuse(r.reason)
+        broadcastMusic(gate.room)
+      })
+    })
+
+    socket.on('music:clear', (data: { conversationId: string; kind: string; channelId: string }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!rights.control) return musicRefuse(NOT_LISTENING)
+        const r = musicRooms.clear(gate.room, channelId)
+        if (!r.ok) return musicRefuse(r.reason)
+        broadcastMusic(gate.room)
+      })
+    })
+
+    socket.on('music:shuffle', (data: { conversationId: string; kind: string; channelId: string; on: boolean }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!rights.control) return musicRefuse(NOT_LISTENING)
+        const r = musicRooms.setShuffle(gate.room, channelId, data?.on)
+        if (!r.ok) return musicRefuse(r.reason)
+        broadcastMusic(gate.room)
+      })
+    })
+
+    socket.on('music:loop', (data: { conversationId: string; kind: string; channelId: string; mode: string }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!rights.control) return musicRefuse(NOT_LISTENING)
+        const r = musicRooms.setLoop(gate.room, channelId, data?.mode)
+        if (!r.ok) return musicRefuse(r.reason)
+        broadcastMusic(gate.room)
+      })
+    })
+
+    // Whoever opened a channel can close it, and so can anyone with control.
     socket.on('music:close', (data: { conversationId: string; kind: string; channelId: string }) => {
-      const gate = musicGate(data); if (!gate) return
-      const r = musicRooms.close(gate.room, String(data?.channelId ?? ''))
-      if (!r.ok) return musicRefuse(r.reason)
-      broadcastMusic(gate.room)
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        const channel = musicRooms.get(gate.room, channelId)
+        if (!channel) return musicRefuse('That music channel is gone.')
+        if (channel.createdBy !== userId && !rights.control) return musicRefuse(NOT_LISTENING)
+        const r = musicRooms.close(gate.room, channelId)
+        if (!r.ok) return musicRefuse(r.reason)
+        broadcastMusic(gate.room)
+      })
     })
 
     /**
@@ -2330,12 +2627,16 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
      * Not rate limited: this is the one music action a member does while
      * simply using the feature, and it is free — it moves a name between two
      * sets. The rate limit is on the actions that cost a fetch.
+     *
+     * Who is listening is who has control, so this can change whose votes
+     * count: leaving takes your vote with you, and the rest may now be enough.
      */
     socket.on('music:listen', (data: { conversationId: string; kind: string; channelId: string | null }) => {
       const gate = musicGate(data); if (!gate) return
       const id = data?.channelId == null ? null : String(data.channelId)
       const r = musicRooms.listen(gate.room, userId, id)
       if (!r.ok) return musicRefuse(r.reason)
+      settleMusicVotes(gate.room)
       broadcastMusic(gate.room)
     })
 

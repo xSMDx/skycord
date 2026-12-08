@@ -215,7 +215,7 @@ export class MusicRooms {
       random?: () => number
       /** The server's music settings, asked whenever a rule needs them. */
       settings?: (room: string) => MusicSettings
-      /** Called for every song that starts, so the service can be told to play it. */
+      /** Called for every song that starts, to record the play. It does not start the service. */
       onStarted?: (room: string, channelId: string, t: Track) => void
     } = {},
   ) {}
@@ -245,6 +245,16 @@ export class MusicRooms {
   private elapsed(c: MusicChannel): number | null {
     if (c.startedAt === null) return null
     return Math.max(0, (c.pausedAt ?? this.now()) - c.startedAt)
+  }
+
+  /**
+   * Whether Previous would restart the playing song (it is past three seconds
+   * in) rather than step back. A restart ends nothing, so it needs no vote.
+   */
+  previousRestarts(room: string, channelId: string): boolean {
+    const c = this.get(room, channelId)
+    if (!c?.now) return false
+    return (this.elapsed(c) ?? 0) > RESTART_AFTER_MS
   }
 
   private ticket(c: MusicChannel): PauseTicket {
@@ -340,7 +350,8 @@ export class MusicRooms {
    * forgotten by one of the many ways a song changes: the clock starts, a
    * pause ends (skipping while paused means "play the next one", not "queue
    * it paused"), the skip vote is over, the adder's turn is stamped, the room
-   * learns why, and the service is told to play it.
+   * learns why, and `onStarted` runs, which is the hook for recording a play.
+   * Callers still tell the music service to play the song themselves.
    *
    * `tally` is only kept for a vote, where the toast says how many agreed.
    */
@@ -395,7 +406,7 @@ export class MusicRooms {
     return i
   }
 
-  queue(room: string, channelId: string, source: Source, by: string, at: 'end' | 'next' = 'end'): Check {
+  queue(room: string, channelId: string, source: Source, by: string, at: 'end' | 'next' = 'end'): Check & { entryId?: string } {
     const channel = this.get(room, channelId)
     if (!channel) return no('That music channel is gone.')
     const room_ok = canQueue(channel.queue.length, this.caps)
@@ -411,7 +422,7 @@ export class MusicRooms {
       channel.queue.push(t)
     }
     this.fairOrder(room, channel)
-    return { ok: true }
+    return { ok: true, entryId: t.entryId }
   }
 
   /**

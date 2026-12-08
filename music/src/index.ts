@@ -48,12 +48,12 @@ const publisher = new MusicPublisher({
  */
 const apiUrl = process.env.API_INTERNAL_URL ?? ''
 const secret = req('MUSIC_INTERNAL_SECRET')
-const onEnded = (room: string, channelId: string): void => {
+const onEnded = (room: string, channelId: string, failed = false): void => {
   if (!apiUrl) return
   void fetch(`${apiUrl.replace(/\/$/, '')}/internal/music/ended`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-music-secret': secret },
-    body: JSON.stringify({ room, channelId }),
+    body: JSON.stringify({ room, channelId, failed }),
     signal: AbortSignal.timeout(5_000),
   }).catch(e => log(`could not report the end of ${room}/${channelId}: ${String(e).slice(0, 120)}`))
 }

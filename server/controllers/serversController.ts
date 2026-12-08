@@ -8,7 +8,7 @@ import { VoiceServer } from '../models/VoiceServer'
 import { Role } from '../models/Role'
 import { User } from '../models/User'
 import { effectiveStatus } from '../state/presence'
-import { getIO } from '../sockets/chatSocket'
+import { getIO, rebroadcastMusic } from '../sockets/chatSocket'
 import { loadAccess, channelBits, categoryOverwriteMap, channelViewOf, has, requirePerm } from '../utils/access'
 import { parseOverwrites, canActOnMember, serializeBits } from '../permissions'
 import { wellFormed } from '../utils/wellFormed'
@@ -409,8 +409,9 @@ export const updateServer = async (req: Request, res: Response, next: NextFuncti
     }
     if (musicValue) server.music = musicValue
     await server.save()
-    // Task 5 re-broadcasts the rooms this returns.
-    if (musicValue) applyMusicSettings(server._id.toString(), musicValue)
+    // Rooms that already have music are told again: the new rules change who
+    // may control a channel, and which votes still count.
+    if (musicValue) for (const room of applyMusicSettings(server._id.toString(), musicValue)) rebroadcastMusic(room)
     emitToServer(server, 'server:updated', { server: shapeServer(server) })
     res.json({ server: shapeServer(server) })
   } catch (err) { next(err) }

@@ -38,8 +38,12 @@ export interface ServerConfig {
   ingestLimits?: IngestLimits
   /** Null when no scanner is configured; ingest then reports `skipped`. */
   clam?: ClamConfig | null
-  /** Told when a track finishes on its own, so the API can advance its queue. */
-  onEnded?: (room: string, channelId: string) => void
+  /**
+   * Told when a track finishes, so the API can advance its queue. `failed` is
+   * true when there was nothing to play (the link or the track could not be
+   * read), so the room can be told and the song is never repeated.
+   */
+  onEnded?: (room: string, channelId: string, failed?: boolean) => void
   log?: (msg: string) => void
 }
 
@@ -196,7 +200,7 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       if (got.kind !== 'stream') {
         log(`${room}/${channelId}: ${got.kind === 'error' ? got.reason : 'unexpected redirect'}`)
         started()
-        cfg.onEnded?.(room, channelId)        // nothing to play: treat as finished
+        cfg.onEnded?.(room, channelId, true)  // nothing to play: finished, and failed
         return
       }
 
@@ -249,7 +253,7 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
     if (!base) {
       log(`${room}/${channelId}: no API_INTERNAL_URL, cannot read library tracks`)
       started()
-      cfg.onEnded?.(room, channelId)
+      cfg.onEnded?.(room, channelId, true)
       return
     }
     const read = async (): Promise<Readable | null> => {
@@ -274,7 +278,7 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       if (!current()) { body?.destroy(); stale(); return }
       if (!body) {
         started()
-        cfg.onEnded?.(room, channelId)
+        cfg.onEnded?.(room, channelId, true)
         return
       }
       if (startSec) log(`${room}/${channelId}: starting at ${startSec}s`)
@@ -284,7 +288,7 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       if (!current()) { stale(); return }
       log(`${room}/${channelId}: could not read track ${trackId}: ${String(e).slice(0, 160)}`)
       started()
-      cfg.onEnded?.(room, channelId)
+      cfg.onEnded?.(room, channelId, true)
     } finally {
       started()
     }

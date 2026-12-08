@@ -6,10 +6,11 @@
  * here — including the case nobody thinks about, where music is not
  * configured at all and the expected secret is the empty string.
  */
-import { beforeAll, afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import express from 'express'
 import { internalMusicRouter } from '../routes/internalMusic'
+import { musicRooms } from '../sockets/chatSocket'
 import { connectDb, disconnectDb, resetDb } from './helpers'
 
 const SECRET = 'music-secret-for-tests'
@@ -59,5 +60,39 @@ describe('input', () => {
     // The service can report an end for a channel the API tore down a moment
     // earlier. That is ordinary, not an error.
     await post({ room: 'voice:gone', channelId: 'also-gone' }, SECRET).expect(200)
+  })
+})
+
+describe('a song that could not be played', () => {
+  const LINK = (n: number) => ({ kind: 'link' as const, url: `https://cdn.example.com/${n}.mp3` })
+  const room = 'voice:internal-ended'
+  const setup = () => {
+    musicRooms.clearAll()
+    const made = musicRooms.create(room, 'Chill', LINK(1), 'ana')
+    const id = made.id!
+    musicRooms.queue(room, id, LINK(2), 'ana')
+    musicRooms.setLoop(room, id, 'song')
+    return id
+  }
+  afterEach(() => musicRooms.clearAll())
+
+  it('failed: true reaches the queue, so loop song does not repeat it', async () => {
+    const id = setup()
+    await post({ room, channelId: id, failed: true }, SECRET).expect(200)
+    const c = musicRooms.get(room, id)!
+    expect(c.now).toMatchObject({ url: 'https://cdn.example.com/2.mp3' })
+    expect(c.lastChange?.why).toBe('failed')
+  })
+
+  it('without failed, a song on loop repeats as before', async () => {
+    const id = setup()
+    await post({ room, channelId: id }, SECRET).expect(200)
+    expect(musicRooms.get(room, id)!.now).toMatchObject({ url: 'https://cdn.example.com/1.mp3' })
+  })
+
+  it('only the boolean true counts: the string "true" is a song that played out', async () => {
+    const id = setup()
+    await post({ room, channelId: id, failed: 'true' }, SECRET).expect(200)
+    expect(musicRooms.get(room, id)!.now).toMatchObject({ url: 'https://cdn.example.com/1.mp3' })
   })
 })

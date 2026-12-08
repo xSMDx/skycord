@@ -18,6 +18,10 @@ import { Readable } from 'stream'
 import http from 'http'
 import type { AddressInfo } from 'net'
 import { Server } from '../models/Server'
+import { Role } from '../models/Role'
+import { applyMusicSettings } from '../utils/musicSettings'
+import { DEFAULT_MUSIC_SETTINGS } from '../sockets/musicRules'
+import { PERMISSIONS, serializeBits } from '../permissions'
 import { Track } from '../models/Track'
 import { trackStore } from '../utils/trackStore'
 import { config } from '../config/env'
@@ -98,6 +102,12 @@ const joinCall = async (s: ClientSocket, channelId: string) => {
   s.emit('call:join', { conversationId: channelId, kind: 'channel' })
   await Promise.all([call, music])
   return s
+}
+
+/** Tune a socket into a music channel and wait until the room says so. */
+const tuneIn = async (watch: ClientSocket, who: ClientSocket, voiceId: string, channelId: string, count: number) => {
+  who.emit('music:listen', { conversationId: voiceId, kind: 'channel', channelId })
+  await musicStateWhere(watch, v => v.channels.find(c => c.id === channelId)?.listeners.length === count)
 }
 
 /** In a voice channel, with a socket, ready to use music. */
@@ -411,6 +421,7 @@ describe('moving through a shared song', () => {
     const id = await giveTrack(a, 'Long One')
     sa.emit('music:create', { conversationId: voice.id, kind: 'channel', name: 'C', trackId: id })
     const v = await musicStateWhere(sb, x => x.channels.length === 1)
+    await tuneIn(sa, sb, voice.id, v.channels[0].id, 1)     // changing a channel takes listening to it
     sb.emit('music:seek', { conversationId: voice.id, kind: 'channel', channelId: v.channels[0].id, sec: 120 })
     const after = await musicStateWhere(sa, x => (chans(x)[0]?.now?.elapsedMs ?? 0) >= 119_000)
     expect(chans(after)[0].now!.elapsedMs!).toBeLessThan(125_000)
@@ -442,6 +453,7 @@ describe('moving through a shared song', () => {
     const q = await musicStateWhere(sb, x => chans(x)[0]?.queue.length === 2)
     const third = chans(q)[0].queue[1]
     expect(third.title).toBe('Three')
+    await tuneIn(sa, sb, voice.id, ch, 1)
     sb.emit('music:play-now', { conversationId: voice.id, kind: 'channel', channelId: ch, entryId: third.id })
     const after = await musicStateWhere(sa, x => chans(x)[0]?.now?.title === 'Three')
     expect(chans(after)[0].queue.map(e => e.title)).toEqual(['Two'])
@@ -515,6 +527,7 @@ describe('going back, from the socket', () => {
     await musicStateWhere(sa, x => chans(x)[0]?.queue.length === 1)
     sa.emit('music:skip', { conversationId: voice.id, kind: 'channel', channelId: ch })
     await musicStateWhere(sb, x => chans(x)[0]?.now?.title === 'Two' && chans(x)[0].previous)
+    await tuneIn(sa, sb, voice.id, ch, 1)
     sb.emit('music:previous', { conversationId: voice.id, kind: 'channel', channelId: ch })
     const back = await musicStateWhere(sa, x => chans(x)[0]?.now?.title === 'One')
     expect(chans(back)[0].queue.map(e => e.title)).toEqual(['Two'])
@@ -609,6 +622,10 @@ describe('pausing a shared song', () => {
     const v = await musicStateWhere(sb, x => chans(x)[0]?.pausable === true)
     const ch = v.channels[0].id
     const at = { conversationId: voice.id, kind: 'channel', channelId: ch }
+    // Both are listening: pause, resume, seek and skip all need control, and
+    // two listeners keep a skip instant.
+    await tuneIn(sa, sa, voice.id, ch, 1)
+    await tuneIn(sa, sb, voice.id, ch, 2)
     return { a, b, sa, sb, voice, ch, at, room: `voice:${voice.id}` }
   }
 
@@ -629,6 +646,7 @@ describe('pausing a shared song', () => {
   it('a refused service call refuses the pause and broadcasts nothing', async () => {
     const { sa, sb, at, room } = await playing()
     stub.status['/pause'] = 500
+    await sleep(200)                                   // let the listening broadcasts land first
     let benSaw = 0
     sb.on('music:state', () => { benSaw++ })
     const err = nextEvent(sa, 'music:error')
@@ -1058,5 +1076,388 @@ describe('pausing a shared song', () => {
     await sleep(300)
     expect(paths()).not.toContain('/pause')
     expect(musicRooms.view(room).channels[0].paused).toBe(false)
+  })
+})
+
+describe('who may change a channel, and skipping by vote', () => {
+  // The server's owner holds Manage music, so the owner is used as the person
+  // who sets a channel up and the others are ordinary members: the rule is
+  // only visible on people who do not have it.
+  const NOT_LISTENING = 'Only people listening can change this channel.'
+  const L1 = 'https://cdn.example.com/one.mp3'
+  const L2 = 'https://cdn.example.com/two.mp3'
+  const L3 = 'https://cdn.example.com/three.mp3'
+  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+  type Entry = { id: string; addedBy: string; pinned: boolean }
+  type Ch = {
+    id: string; createdBy: string; control: string; shuffle: boolean; loop: string
+    now: { url: string | null; entryId?: string; id: string; elapsedMs: number } | null
+    queue: Entry[]; queued: number; listeners: string[]
+    vote: { voters: string[]; needed: number } | null
+    lastChange: { why: string; votes: number; listeners: number } | null
+  }
+  const chans = (v: MusicView) => v.channels as unknown as Ch[]
+
+  /** An owner and `n` ordinary members, all in the call. */
+  const crew = async (n: number) => {
+    const owner = await register()
+    const people: TestUser[] = []
+    for (let i = 0; i < n; i++) people.push(await register())
+    const { server, channels } = await mkServer(owner)
+    await Server.updateOne({ _id: server.id }, { $push: { members: { $each: people.map(p => p.id) } } })
+    const voice = channels.find((c: { type: string }) => c.type === 'voice')
+    const so = await inCall(owner, voice.id)
+    const sp: ClientSocket[] = []
+    for (const p of people) sp.push(await inCall(p, voice.id))
+    return { owner, people, server, voice, so, sp, room: `voice:${voice.id}` }
+  }
+  type Crew = Awaited<ReturnType<typeof crew>>
+  const at = (c: Crew, channelId: string) => ({ conversationId: c.voice.id, kind: 'channel', channelId })
+
+  /** The owner starts a channel playing L1; returns its id. */
+  const start = async (c: Crew, url = L1, by: ClientSocket = c.so) => {
+    by.emit('music:create', { conversationId: c.voice.id, kind: 'channel', name: 'Chill', url })
+    return (await musicStateWhere(c.so, x => x.channels.length >= 1)).channels[0].id
+  }
+  const queueLink = async (c: Crew, ch: string, url: string, by: ClientSocket = c.so, extra: object = {}) => {
+    const had = chans(musicRooms.view(c.room) as unknown as MusicView)[0].queued
+    by.emit('music:queue', { ...at(c, ch), url, ...extra })
+    await musicStateWhere(c.so, x => (chans(x)[0]?.queued ?? 0) === had + 1)
+  }
+  const listen = async (c: Crew, ch: string, ...who: ClientSocket[]) => {
+    for (const s of who) s.emit('music:listen', at(c, ch))
+    await musicStateWhere(c.so, x => chans(x)[0]?.listeners.length === who.length)
+  }
+  const nowUrl = (c: Crew) => chans(musicRooms.view(c.room) as unknown as MusicView)[0]?.now?.url
+
+  const grantManage = async (c: Crew, who: TestUser) => {
+    const role = await Role.create({
+      server: c.server.id, name: 'DJ', position: 5, permissions: serializeBits(PERMISSIONS.ManageMusic),
+    })
+    await Server.updateOne({ _id: c.server.id }, { $push: { memberRoles: { user: who.id, roles: [role._id] } } })
+  }
+
+  it('a member in the call but not listening cannot skip', async () => {
+    const c = await crew(1)
+    const ch = await start(c)
+    const err = nextEvent(c.sp[0], 'music:error')
+    c.sp[0].emit('music:skip', at(c, ch))
+    expect((await err).reason).toBe(NOT_LISTENING)
+    expect(nowUrl(c)).toBe(L1)
+  })
+
+  it('with control set to the call, a non-listener can skip', async () => {
+    const c = await crew(1)
+    await Server.updateOne({ _id: c.server.id }, { $set: { music: { control: 'call' } } })
+    const ch = await start(c)
+    await queueLink(c, ch, L2)
+    c.sp[0].emit('music:skip', at(c, ch))
+    const after = await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+    expect(chans(after)[0].control).toBe('call')
+  })
+
+  it('Manage music skips without listening or voting', async () => {
+    const c = await crew(4)
+    const [dj, b, d, e] = c.people
+    await grantManage(c, dj)
+    const ch = await start(c)
+    await queueLink(c, ch, L2)
+    await listen(c, ch, c.sp[1], c.sp[2], c.sp[3])      // three listening: a vote is needed
+    c.sp[0].emit('music:skip', at(c, ch))                 // the DJ is not one of them
+    const after = await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+    expect(chans(after)[0].vote).toBeNull()
+    expect(chans(after)[0].lastChange?.why).toBe('skip')
+    void [b, d, e]
+  })
+
+  it('with three listening, skip starts a vote; a second voter passes it', async () => {
+    const c = await crew(3)
+    const ch = await start(c)
+    await queueLink(c, ch, L2)
+    await listen(c, ch, ...c.sp)
+
+    c.sp[0].emit('music:skip', at(c, ch))
+    const open = await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
+    expect(chans(open)[0].vote).toEqual({ voters: [c.people[0].id], needed: 2 })
+    expect(chans(open)[0].now?.url).toBe(L1)
+
+    c.sp[1].emit('music:skip', at(c, ch))
+    const after = await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+    expect(chans(after)[0].vote).toBeNull()
+    expect(chans(after)[0].lastChange).toEqual({ why: 'vote', votes: 2, listeners: 3 })
+  })
+
+  it('pressing skip again withdraws the vote', async () => {
+    const c = await crew(3)
+    const ch = await start(c)
+    await listen(c, ch, ...c.sp)
+    c.sp[0].emit('music:skip', at(c, ch))
+    await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
+    c.sp[0].emit('music:skip', at(c, ch))
+    await musicStateWhere(c.so, x => chans(x)[0]?.vote === null)
+    expect(nowUrl(c)).toBe(L1)
+  })
+
+  it('a skip about a song that has since changed does nothing', async () => {
+    const c = await crew(1)
+    await Server.updateOne({ _id: c.server.id }, { $set: { music: { control: 'call' } } })
+    const ch = await start(c)
+    await queueLink(c, ch, L2)
+    await queueLink(c, ch, L3)
+    const playing = chans(musicRooms.view(c.room) as unknown as MusicView)[0].now!.id
+    c.sp[0].emit('music:skip', { ...at(c, ch), entryId: playing })
+    await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+    // The same press again, now stale: it must not skip L2.
+    c.sp[0].emit('music:skip', { ...at(c, ch), entryId: playing })
+    await sleep(300)
+    expect(nowUrl(c)).toBe(L2)
+  })
+
+  it('the adder skips their own song alone, even without control', async () => {
+    const c = await crew(4)
+    // Member 0 opens the channel and does not listen; 1-3 do, so three listen.
+    const ch = await start(c, L1, c.sp[0])
+    await queueLink(c, ch, L2)
+    await listen(c, ch, c.sp[1], c.sp[2], c.sp[3])
+    c.sp[0].emit('music:skip', at(c, ch))
+    const after = await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+    expect(chans(after)[0].lastChange?.why).toBe('skip')
+  })
+
+  it('play now under a vote pins the song next and counts as a vote', async () => {
+    const c = await crew(3)
+    const ch = await start(c)
+    await queueLink(c, ch, L2)
+    await queueLink(c, ch, L3)
+    await listen(c, ch, ...c.sp)
+    const third = chans(musicRooms.view(c.room) as unknown as MusicView)[0].queue[1].id
+
+    c.sp[0].emit('music:play-now', { ...at(c, ch), entryId: third })
+    const open = await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
+    expect(chans(open)[0].now?.url).toBe(L1)                    // not cut
+    expect(chans(open)[0].queue[0].id).toBe(third)              // waiting as Play next
+    expect(chans(open)[0].vote!.voters).toEqual([c.people[0].id])
+
+    // Asking again must not take the first ask back.
+    c.sp[0].emit('music:play-now', { ...at(c, ch), entryId: third })
+    await sleep(300)
+    expect(chans(musicRooms.view(c.room) as unknown as MusicView)[0].vote!.voters).toEqual([c.people[0].id])
+
+    c.sp[1].emit('music:skip', at(c, ch))                       // the second vote passes it
+    await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L3)
+  })
+
+  it('previous under a vote pins the song before and counts as a vote', async () => {
+    const c = await crew(3)
+    const ch = await start(c)
+    await queueLink(c, ch, L2)
+    c.so.emit('music:skip', at(c, ch))                          // the owner skips alone: now L2, L1 behind
+    await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+    await listen(c, ch, ...c.sp)
+
+    c.sp[0].emit('music:previous', at(c, ch))
+    const open = await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
+    expect(chans(open)[0].now?.url).toBe(L2)
+    expect(chans(open)[0].vote!.voters).toEqual([c.people[0].id])
+    expect(chans(open)[0].queue[0].pinned).toBe(true)
+    c.sp[1].emit('music:skip', at(c, ch))
+    await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L1)
+  })
+
+  it('queueing with at "now" plays at once when it can, and waits for a vote when it cannot', async () => {
+    const c = await crew(3)
+    await Server.updateOne({ _id: c.server.id }, { $set: { music: { control: 'call' } } })
+    const ch = await start(c)
+    // Nobody listening: nothing to outvote, so it plays now.
+    c.sp[0].emit('music:queue', { ...at(c, ch), url: L2, at: 'now' })
+    await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+    await listen(c, ch, ...c.sp)
+    c.sp[1].emit('music:queue', { ...at(c, ch), url: L3, at: 'now' })   // not the adder of L2
+    const open = await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
+    expect(chans(open)[0].now?.url).toBe(L2)
+    expect(chans(open)[0].queue[0].pinned).toBe(true)
+    expect(chans(open)[0].queued).toBe(1)
+  })
+
+  it('anyone with control can remove any song and clear', async () => {
+    const c = await crew(2)
+    const ch = await start(c)
+    await queueLink(c, ch, L2)
+    await queueLink(c, ch, L3)
+    await listen(c, ch, c.sp[0])
+    const [first, second] = chans(musicRooms.view(c.room) as unknown as MusicView)[0].queue
+    // Not theirs: the owner added both.
+    c.sp[0].emit('music:remove', { ...at(c, ch), entryId: first.id })
+    await musicStateWhere(c.so, x => chans(x)[0]?.queued === 1)
+    c.sp[0].emit('music:clear', at(c, ch))
+    await musicStateWhere(c.so, x => chans(x)[0]?.queued === 0)
+    expect(nowUrl(c)).toBe(L1)
+    void second
+  })
+
+  it('someone without control can take back only their own entry', async () => {
+    const c = await crew(2)
+    await Server.updateOne({ _id: c.server.id }, { $set: { music: { control: 'call' } } })
+    const ch = await start(c)
+    c.sp[0].emit('music:queue', { ...at(c, ch), url: L2 })
+    await musicStateWhere(c.so, x => chans(x)[0]?.queued === 1)
+    // Put the rule back to listeners without going through the API: the
+    // cached value is what handlers read.
+    applyMusicSettings(String(c.server.id), { ...DEFAULT_MUSIC_SETTINGS })
+    const mine = chans(musicRooms.view(c.room) as unknown as MusicView)[0].queue[0].id
+    c.so.emit('music:queue', { ...at(c, ch), url: L3 })
+    await musicStateWhere(c.so, x => chans(x)[0]?.queued === 2)
+    const theirs = chans(musicRooms.view(c.room) as unknown as MusicView)[0].queue.find(e => e.id !== mine)!.id
+
+    const err = nextEvent(c.sp[0], 'music:error')
+    c.sp[0].emit('music:remove', { ...at(c, ch), entryId: theirs })
+    expect((await err).reason).toBe(NOT_LISTENING)
+    c.sp[0].emit('music:remove', { ...at(c, ch), entryId: mine })
+    await musicStateWhere(c.so, x => chans(x)[0]?.queued === 1)
+  })
+
+  it('move, shuffle and loop need control and reach the room', async () => {
+    const c = await crew(1)
+    const ch = await start(c)
+    await queueLink(c, ch, L2)
+    await queueLink(c, ch, L3)
+    const err = nextEvent(c.sp[0], 'music:error')
+    c.sp[0].emit('music:shuffle', { ...at(c, ch), on: true })
+    expect((await err).reason).toBe(NOT_LISTENING)
+
+    await listen(c, ch, c.sp[0])
+    c.sp[0].emit('music:shuffle', { ...at(c, ch), on: true })
+    await musicStateWhere(c.so, x => chans(x)[0]?.shuffle === true)
+    c.sp[0].emit('music:loop', { ...at(c, ch), mode: 'queue' })
+    await musicStateWhere(c.so, x => chans(x)[0]?.loop === 'queue')
+    const last = chans(musicRooms.view(c.room) as unknown as MusicView)[0].queue[1].id
+    c.sp[0].emit('music:move', { ...at(c, ch), entryId: last, toIndex: 0 })
+    await musicStateWhere(c.so, x => chans(x)[0]?.queue[0]?.id === last)
+  })
+
+  it('stopping listening removes your vote', async () => {
+    const c = await crew(3)
+    const ch = await start(c)
+    await listen(c, ch, ...c.sp)
+    c.sp[0].emit('music:skip', at(c, ch))
+    await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
+    c.sp[0].emit('music:listen', { ...at(c, ch), channelId: null })
+    const after = await musicStateWhere(c.so, x => chans(x)[0]?.listeners.length === 2)
+    expect(chans(after)[0].vote).toBeNull()
+    expect(nowUrl(c)).toBe(L1)
+  })
+
+  it('stopping listening can pass the rest', async () => {
+    const c = await crew(3)
+    const ch = await start(c)
+    await queueLink(c, ch, L2)
+    await listen(c, ch, ...c.sp)
+    c.sp[0].emit('music:skip', at(c, ch))                  // one of the two it takes
+    await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
+    // Two left listening: a skip is instant, so the one vote in hand is enough.
+    c.sp[2].emit('music:listen', { ...at(c, ch), channelId: null })
+    const after = await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+    expect(chans(after)[0].lastChange?.why).toBe('vote')
+  })
+
+  it('leaving the call takes your vote and can pass the rest', async () => {
+    const c = await crew(3)
+    const ch = await start(c)
+    await queueLink(c, ch, L2)
+    await listen(c, ch, ...c.sp)
+    c.sp[0].emit('music:skip', at(c, ch))
+    await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
+    c.sp[2].emit('call:leave', { conversationId: c.voice.id, kind: 'channel' })
+    await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+  })
+
+  it('changing music settings re-broadcasts that server\'s rooms', async () => {
+    const c = await crew(1)
+    await start(c)
+    const seen = musicStateWhere(c.sp[0], x => (x.channels as unknown as Ch[])[0]?.control === 'call')
+    const res = await app().patch(`/servers/${c.server.id}`).set(auth(c.owner)).send({ music: { control: 'call' } })
+    expect(res.status).toBe(200)
+    expect(chans(await seen)[0].control).toBe('call')
+  })
+
+  it('a settings change drops votes from people who lost control by it', async () => {
+    const c = await crew(4)
+    await Server.updateOne({ _id: c.server.id }, { $set: { music: { control: 'call' } } })
+    const ch = await start(c)
+    await listen(c, ch, c.sp[0], c.sp[1], c.sp[2])
+    c.sp[3].emit('music:skip', at(c, ch))                  // not listening, but may under "call"
+    await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
+    // Watching before the change: the broadcast can land before the reply does.
+    const seen = musicStateWhere(c.so, x => chans(x)[0]?.control === 'listeners')
+    const res = await app().patch(`/servers/${c.server.id}`).set(auth(c.owner)).send({ music: { control: 'listeners' } })
+    expect(res.status).toBe(200)
+    const after = await seen
+    expect(chans(after)[0].vote).toBeNull()
+  })
+
+  it('the natural end follows loop song', async () => {
+    const c = await crew(1)
+    const ch = await start(c)
+    await queueLink(c, ch, L2)
+    c.so.emit('music:loop', { ...at(c, ch), mode: 'song' })
+    await musicStateWhere(c.so, x => chans(x)[0]?.loop === 'song')
+    musicTrackEnded(c.room, ch)
+    const after = await musicStateWhere(c.so, x => chans(x)[0]?.lastChange?.why === 'end')
+    expect(chans(after)[0].now?.url).toBe(L1)
+    expect(chans(after)[0].queued).toBe(1)
+  })
+
+  it('a link that cannot be fetched ends as failed and the call is told', async () => {
+    const c = await crew(1)
+    const ch = await start(c)
+    await queueLink(c, ch, L2)
+    c.so.emit('music:loop', { ...at(c, ch), mode: 'song' })
+    await musicStateWhere(c.so, x => chans(x)[0]?.loop === 'song')
+    const told = nextEvent(c.sp[0], 'music:error')
+    musicTrackEnded(c.room, ch, true)
+    expect(await told).toEqual({ reason: "Couldn't play that link.", channelId: ch })
+    // Repeating what cannot play would be an endless loop of errors.
+    const after = await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+    expect(chans(after)[0].lastChange?.why).toBe('failed')
+  })
+
+  it('seek, pause and resume need control', async () => {
+    const c = await crew(1)
+    const ch = await start(c)
+    for (const [ev, extra] of [['music:seek', { sec: 30 }], ['music:pause', {}], ['music:resume', {}]] as const) {
+      const err = nextEvent(c.sp[0], 'music:error')
+      c.sp[0].emit(ev, { ...at(c, ch), ...extra })
+      expect((await err).reason, ev).toBe(NOT_LISTENING)
+    }
+  })
+
+  it('close is allowed to the creator, to control and to Manage music, and refused otherwise', async () => {
+    const c = await crew(4)
+    const [maker, hearer, dj, outsider] = c.sp
+    await grantManage(c, c.people[2])
+    const make = async () => {
+      maker.emit('music:create', { conversationId: c.voice.id, kind: 'channel', name: 'Chill', url: L1 })
+      return (await musicStateWhere(c.so, x => x.channels.length === 1)).channels[0].id
+    }
+    const closes = async (s: ClientSocket, ch: string) => {
+      s.emit('music:close', at(c, ch))
+      await musicStateWhere(c.so, x => x.channels.length === 0)
+    }
+
+    await closes(maker, await make())                      // the creator, not listening
+
+    let ch = await make()
+    await listen(c, ch, hearer)
+    await closes(hearer, ch)                               // control by listening
+
+    ch = await make()
+    await closes(dj, ch)                                   // Manage music, not listening
+
+    ch = await make()
+    const err = nextEvent(outsider, 'music:error')
+    outsider.emit('music:close', at(c, ch))
+    expect((await err).reason).toBe(NOT_LISTENING)
+    expect(musicRooms.channelsHere(c.room)).toBe(1)
   })
 })
