@@ -388,6 +388,13 @@ export class MusicRooms {
     return channel.queue.splice(Math.min(channel.queue.length - 1, roll), 1)[0]
   }
 
+  /** Behind the "play next" entries already stacked at the front, so they play in the order made. */
+  private playNextSlot(channel: MusicChannel): number {
+    let i = 0
+    while (i < channel.queue.length && channel.queue[i].pinned) i++
+    return i
+  }
+
   queue(room: string, channelId: string, source: Source, by: string, at: 'end' | 'next' = 'end'): Check {
     const channel = this.get(room, channelId)
     if (!channel) return no('That music channel is gone.')
@@ -399,10 +406,7 @@ export class MusicRooms {
     }
     const t: Track = { ...source, entryId: randomUUID(), addedBy: by, addedAt: this.now(), pinned: at === 'next' }
     if (at === 'next') {
-      // Behind the "play next" entries already stacked there, so they play in the order made.
-      let i = 0
-      while (i < channel.queue.length && channel.queue[i].pinned) i++
-      channel.queue.splice(i, 0, t)
+      channel.queue.splice(this.playNextSlot(channel), 0, t)
     } else {
       channel.queue.push(t)
     }
@@ -499,11 +503,8 @@ export class MusicRooms {
   skip(room: string, channelId: string): Check & { now?: Track | null } {
     const channel = this.get(room, channelId)
     if (!channel) return no('That music channel is gone.')
-    // A song on loop is skipped like any other; only a natural end repeats it.
     // Skipping a channel that was silent is how a song queued into silence starts.
-    const why: ChangeWhy = channel.now ? 'skip' : 'start'
-    this.retire(channel)
-    this.setNow(room, channel, this.takeNext(channel), why)
+    this.advance(room, channel, channel.now ? 'skip' : 'start')
     /*
      * An empty channel is not closed here.
      *
@@ -513,6 +514,94 @@ export class MusicRooms {
      * conversation about what to play next.
      */
     return { ok: true, now: channel.now }
+  }
+
+  /**
+   * Leave the playing song for the next one. A song on loop is skipped like
+   * any other; only a natural end repeats it. Shared by a skip and a vote that
+   * passes, so the two cannot choose differently.
+   */
+  private advance(
+    room: string,
+    channel: MusicChannel,
+    why: ChangeWhy,
+    tally?: { votes: number; listeners: number },
+  ): void {
+    this.retire(channel)
+    this.setNow(room, channel, this.takeNext(channel), why, tally)
+  }
+
+  /** Whether the votes in hand are enough for the people listening. One is always needed. */
+  private votePasses(channel: MusicChannel): boolean {
+    return channel.votes.size > 0 && channel.votes.size >= Math.max(1, votesNeeded(channel.listeners.size))
+  }
+
+  /**
+   * Ask to skip the playing song, or take the request back.
+   *
+   * `entryId` names the song the voter was looking at. A vote that arrives
+   * after the song changed is for something nobody is hearing now, so it is
+   * dropped quietly rather than counted against the next song.
+   */
+  vote(
+    room: string,
+    channelId: string,
+    userId: string,
+    entryId?: string,
+  ): Check & { voted?: boolean; passed?: boolean; now?: Track | null } {
+    const channel = this.get(room, channelId)
+    if (!channel) return no('That music channel is gone.')
+    if (!channel.now || (entryId !== undefined && entryId !== channel.now.entryId)) {
+      return { ok: true, voted: false }
+    }
+    if (channel.votes.delete(userId)) return { ok: true, voted: false, passed: false }
+    channel.votes.add(userId)
+    if (!this.votePasses(channel)) return { ok: true, voted: true, passed: false }
+    this.advance(room, channel, 'vote', { votes: channel.votes.size, listeners: channel.listeners.size })
+    return { ok: true, voted: true, passed: true, now: channel.now }
+  }
+
+  /**
+   * Called after something that can change who may control a channel (a
+   * setting, a role, someone leaving). A vote lasts only while its voter has
+   * control, so the others are dropped, and a channel whose remaining votes
+   * now reach the bar skips. Returns the channels that skipped.
+   */
+  settleVotes(
+    room: string,
+    eligible: (channelId: string, userId: string) => boolean,
+  ): { channelId: string; now: Track | null }[] {
+    const passed: { channelId: string; now: Track | null }[] = []
+    for (const channel of this.rooms.get(room)?.values() ?? []) {
+      for (const u of [...channel.votes]) if (!eligible(channel.id, u)) channel.votes.delete(u)
+      if (!this.votePasses(channel)) continue
+      this.advance(room, channel, 'vote', { votes: channel.votes.size, listeners: channel.listeners.size })
+      passed.push({ channelId: channel.id, now: channel.now })
+    }
+    return passed
+  }
+
+  /** Put a queued song at the front, pinned: "Play now" for someone who can only vote. */
+  pinNext(room: string, channelId: string, entryId: string): Check {
+    const channel = this.get(room, channelId)
+    if (!channel) return no('That music channel is gone.')
+    const i = channel.queue.findIndex(t => t.entryId === entryId)
+    if (i < 0) return no('That song is not in the queue any more.')
+    const [t] = channel.queue.splice(i, 1)
+    channel.queue.splice(this.playNextSlot(channel), 0, { ...t, pinned: true })
+    return { ok: true }
+  }
+
+  /** Put the last song that played at the front, pinned: "Previous" for someone who can only vote. */
+  pinPrevious(room: string, channelId: string): Check {
+    const channel = this.get(room, channelId)
+    if (!channel) return no('That music channel is gone.')
+    const back = channel.history.pop()
+    if (!back) return no('There is no song to go back to.')
+    channel.queue.splice(this.playNextSlot(channel), 0, {
+      ...back, entryId: randomUUID(), addedAt: this.now(), pinned: true,
+    })
+    return { ok: true }
   }
 
   /**

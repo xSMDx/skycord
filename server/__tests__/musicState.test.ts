@@ -992,3 +992,151 @@ describe('queue editing, turns and playback modes', () => {
     expect(v.lastChange).toEqual({ why: 'start', votes: 0, listeners: 0 })
   })
 })
+
+// ── skip votes ────────────────────────────────────────────────────────────
+
+describe('skip votes and pins under a vote', () => {
+  const big = { ...DEFAULT_CAPS, channelsPerCall: 3, channelsPerInstance: 4, queuePerChannel: 20 }
+  const song = (title: string) => ({
+    kind: 'library' as const, trackId: title, title, artist: '', durationSec: 200, cover: null,
+  })
+  const build = () =>
+    new MusicRooms(big, () => {}, Date.now, () => false, {
+      settings: () => ({ ...DEFAULT_MUSIC_SETTINGS, takeTurns: false }),
+    })
+  const open = (m: MusicRooms, listeners: string[]) => {
+    const id = idOf(m.create(ROOM, 'Chill', song('now'), 'sam'))
+    for (const u of listeners) m.listen(ROOM, u, id)
+    return id
+  }
+  const view = (m: MusicRooms) => m.view(ROOM).channels[0]
+  const nowId = (m: MusicRooms) => view(m).now!.id
+
+  it('a vote with four listening waits for a second vote', () => {
+    const m = build()
+    const id = open(m, ['ana', 'ben', 'cat', 'dan'])
+    m.queue(ROOM, id, song('next'), 'sam')
+    expect(m.vote(ROOM, id, 'ana')).toEqual({ ok: true, voted: true, passed: false })
+    expect(view(m).vote).toEqual({ voters: ['ana'], needed: 2 })
+    expect(view(m).now?.title).toBe('now')
+    const r = m.vote(ROOM, id, 'ben')
+    expect(r.ok && r.passed).toBe(true)
+    expect(r.now?.kind === 'library' && r.now.title).toBe('next')
+    expect(view(m).now?.title).toBe('next')
+    expect(view(m).vote).toBeNull()
+    expect(view(m).lastChange).toEqual({ why: 'vote', votes: 2, listeners: 4 })
+  })
+
+  it('voting again withdraws the vote', () => {
+    const m = build()
+    const id = open(m, ['ana', 'ben', 'cat', 'dan'])
+    m.vote(ROOM, id, 'ana')
+    expect(m.vote(ROOM, id, 'ana')).toEqual({ ok: true, voted: false, passed: false })
+    expect(view(m).vote).toBeNull()
+  })
+
+  it('with two or fewer listening one vote passes at once', () => {
+    const m = build()
+    const id = open(m, ['ana', 'ben'])
+    m.queue(ROOM, id, song('next'), 'sam')
+    const r = m.vote(ROOM, id, 'ana')
+    expect(r.ok && r.passed).toBe(true)
+    expect(view(m).lastChange).toEqual({ why: 'vote', votes: 1, listeners: 2 })
+  })
+
+  it('ignores a vote for a song that already changed', () => {
+    const m = build()
+    const id = open(m, ['ana', 'ben', 'cat', 'dan'])
+    m.queue(ROOM, id, song('next'), 'sam')
+    const stale = nowId(m)
+    m.skip(ROOM, id)
+    expect(m.vote(ROOM, id, 'ana', stale)).toEqual({ ok: true, voted: false })
+    expect(view(m).vote).toBeNull()
+    expect(m.get(ROOM, id)!.votes.size).toBe(0)
+    // The current song's id still counts.
+    expect(m.vote(ROOM, id, 'ana', nowId(m))).toEqual({ ok: true, voted: true, passed: false })
+  })
+
+  it('a vote that passes does not hold a song on loop', () => {
+    const m = build()
+    const id = open(m, ['ana'])
+    m.queue(ROOM, id, song('next'), 'sam')
+    m.setLoop(ROOM, id, 'song')
+    m.vote(ROOM, id, 'ana')
+    expect(view(m).now?.title).toBe('next')
+    expect(m.get(ROOM, id)!.history.map(t => (t as { title: string }).title)).toEqual(['now'])
+  })
+
+  it('refuses a vote in a channel that is gone', () => {
+    const m = build()
+    expect(m.vote(ROOM, 'nope', 'ana')).toEqual({ ok: false, reason: 'That music channel is gone.' })
+  })
+
+  it('a voter who loses control loses their vote and the rest can pass', () => {
+    const m = build()
+    const id = open(m, ['ana', 'ben', 'cat', 'dan', 'eve'])
+    m.queue(ROOM, id, song('next'), 'sam')
+    const eligible = (cid: string, uid: string) => m.get(ROOM, cid)!.listeners.has(uid)
+    m.vote(ROOM, id, 'ana')
+    m.vote(ROOM, id, 'ben')
+    expect(view(m).vote).toEqual({ voters: ['ana', 'ben'], needed: 3 })
+
+    m.listen(ROOM, 'ben', null)
+    expect(m.settleVotes(ROOM, eligible)).toEqual([])
+    expect(view(m).vote).toEqual({ voters: ['ana'], needed: 2 })
+    expect(view(m).now?.title).toBe('now')
+
+    m.listen(ROOM, 'cat', null)
+    m.listen(ROOM, 'dan', null)
+    const passed = m.settleVotes(ROOM, eligible)
+    expect(passed).toHaveLength(1)
+    expect(passed[0].channelId).toBe(id)
+    expect((passed[0].now as { title: string }).title).toBe('next')
+    expect(view(m).lastChange).toEqual({ why: 'vote', votes: 1, listeners: 2 })
+    expect(view(m).vote).toBeNull()
+  })
+
+  it('settling with nobody who lost control changes nothing', () => {
+    const m = build()
+    const id = open(m, ['ana', 'ben', 'cat', 'dan'])
+    m.vote(ROOM, id, 'ana')
+    expect(m.settleVotes(ROOM, () => true)).toEqual([])
+    expect(view(m).vote).toEqual({ voters: ['ana'], needed: 2 })
+  })
+
+  it('pinNext and pinPrevious put the song first, pinned, without cutting the playing song', () => {
+    const m = build()
+    const id = open(m, ['ana'])
+    for (const t of ['a', 'b', 'c']) m.queue(ROOM, id, song(t), 'sam')
+    const idOfTitle = (t: string) => view(m).queue.find(e => e.title === t)!.id
+
+    expect(m.pinNext(ROOM, id, idOfTitle('c')).ok).toBe(true)
+    expect(view(m).queue.map(e => e.title)).toEqual(['c', 'a', 'b'])
+    expect(view(m).queue.map(e => e.pinned)).toEqual([true, false, false])
+    // A second one lands behind the first, as play next does.
+    expect(m.pinNext(ROOM, id, idOfTitle('b')).ok).toBe(true)
+    expect(view(m).queue.map(e => e.title)).toEqual(['c', 'b', 'a'])
+    expect(view(m).now?.title).toBe('now')
+
+    m.skip(ROOM, id)
+    expect(view(m).now?.title).toBe('c')
+    const before = nowId(m)
+    expect(m.pinPrevious(ROOM, id).ok).toBe(true)
+    const q = view(m).queue
+    // Behind b, which is still pinned from above, as play next does.
+    expect(q.map(e => e.title)).toEqual(['b', 'now', 'a'])
+    expect(q[1].pinned).toBe(true)
+    expect(q[1].addedBy).toBe('sam')
+    expect(nowId(m)).toBe(before)
+    expect(view(m).previous).toBe(false)
+  })
+
+  it('pinNext refuses a song that is gone and pinPrevious one with no history', () => {
+    const m = build()
+    const id = open(m, ['ana'])
+    expect(m.pinNext(ROOM, id, 'nope')).toEqual({ ok: false, reason: 'That song is not in the queue any more.' })
+    expect(m.pinPrevious(ROOM, id)).toEqual({ ok: false, reason: 'There is no song to go back to.' })
+    expect(m.pinNext(ROOM, 'gone', 'x')).toEqual({ ok: false, reason: 'That music channel is gone.' })
+    expect(m.pinPrevious(ROOM, 'gone')).toEqual({ ok: false, reason: 'That music channel is gone.' })
+  })
+})
