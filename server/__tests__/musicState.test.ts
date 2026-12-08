@@ -901,6 +901,32 @@ describe('queue editing, turns and playback modes', () => {
     expect(m.view(ROOM).channels[0].now?.title).toBe('c')
   })
 
+  it('shuffle plays a pin dragged behind unpinned songs before any of them', () => {
+    const m = build({ takeTurns: false }, { random: () => 0 })
+    const id = open(m)
+    for (const t of ['a', 'b', 'x']) m.queue(ROOM, id, song(t), 'sam')
+    m.setShuffle(ROOM, id, true)
+    m.move(ROOM, id, idByTitle(m, 'x'), 2)
+    expect(titles(m)).toEqual(['a', 'b', 'x'])
+    m.skip(ROOM, id)
+    expect(m.view(ROOM).channels[0].now?.title).toBe('x')
+    m.skip(ROOM, id)
+    expect(m.view(ROOM).channels[0].now?.title).toBe('a')
+  })
+
+  it('remove re-deals the turns of what is left', () => {
+    let t = 0
+    const m = build({}, {}, () => ++t)
+    const id = open(m, 'nima')
+    for (const [title, by] of [['s1', 'sam'], ['n1', 'nima'], ['s2', 'sam'], ['n2', 'nima']] as const) {
+      m.queue(ROOM, id, song(title), by)
+    }
+    expect(titles(m)).toEqual(['s1', 'n1', 's2', 'n2'])
+    m.remove(ROOM, id, idByTitle(m, 's1'))
+    // Nima's song is the one playing, so sam is next in turn.
+    expect(titles(m)).toEqual(['s2', 'n1', 'n2'])
+  })
+
   it('shuffle suspends turns and they resume when it is off', () => {
     const m = build()
     const id = open(m, 'sam')

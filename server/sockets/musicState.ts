@@ -374,14 +374,18 @@ export class MusicRooms {
     channel.queue = orderUpNext(channel.queue, channel.lastPlayed)
   }
 
-  /** The entry that plays next: the front one, or a random unpinned one while shuffling. */
+  /**
+   * The entry that plays next: the front one, or while shuffling the first
+   * pinned one wherever it sits (a pin can be dragged to any slot), and only
+   * with no pin waiting a random unpinned one.
+   */
   private takeNext(channel: MusicChannel): Track | null {
     if (channel.queue.length === 0) return null
-    if (!channel.shuffle || channel.queue[0].pinned) return channel.queue.shift()!
-    const loose: number[] = []
-    channel.queue.forEach((t, i) => { if (!t.pinned) loose.push(i) })
-    const roll = Math.floor((this.opts.random ?? Math.random)() * loose.length)
-    return channel.queue.splice(loose[Math.min(loose.length - 1, roll)], 1)[0]
+    if (!channel.shuffle) return channel.queue.shift()!
+    const pin = channel.queue.findIndex(t => t.pinned)
+    if (pin >= 0) return channel.queue.splice(pin, 1)[0]
+    const roll = Math.floor((this.opts.random ?? Math.random)() * channel.queue.length)
+    return channel.queue.splice(Math.min(channel.queue.length - 1, roll), 1)[0]
   }
 
   queue(room: string, channelId: string, source: Source, by: string, at: 'end' | 'next' = 'end'): Check {
@@ -461,6 +465,7 @@ export class MusicRooms {
     const i = channel.queue.findIndex(t => t.entryId === entryId)
     if (i < 0) return no('That song is not in the queue any more.')
     const [t] = channel.queue.splice(i, 1)
+    this.fairOrder(room, channel)
     return { ok: true, addedBy: t.addedBy }
   }
 
