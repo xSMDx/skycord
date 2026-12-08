@@ -749,6 +749,16 @@ export interface ApiMessage {
 }
 
 /** Exactly `shapeServer` in server/controllers/serversController.ts:11. */
+/** Mirrors `MusicSettings` in server/sockets/musicRules.ts (the client never
+ *  imports server code). */
+export interface WireMusicSettings {
+  autoplay:  boolean
+  takeTurns: boolean
+  perPerson: number
+  control:   'listeners' | 'call'
+  voteSkip:  boolean
+}
+
 export interface WireServer {
   id:          string
   name:        string
@@ -759,6 +769,8 @@ export interface WireServer {
   owner:       string
   memberCount: number
   isPublic:    boolean
+  /** Always the full merged settings, defaults filled in. */
+  music:       WireMusicSettings
   createdAt:   string
 }
 

@@ -12,6 +12,8 @@ import { getIO } from '../sockets/chatSocket'
 import { loadAccess, channelBits, categoryOverwriteMap, channelViewOf, has, requirePerm } from '../utils/access'
 import { parseOverwrites, canActOnMember, serializeBits } from '../permissions'
 import { wellFormed } from '../utils/wellFormed'
+import { mergeMusicSettings, parseMusicSettings, applyMusicSettings } from '../utils/musicSettings'
+import { capsFromEnv } from '../utils/musicLimits'
 
 /** Discover is a directory, not a feed: one page, no pagination yet. */
 const DISCOVER_LIMIT = 50
@@ -27,6 +29,7 @@ export const shapeServer = (s: any) => ({
   owner:       s.owner.toString(),
   memberCount: s.members.length,
   isPublic:    !!s.isPublic,
+  music:       mergeMusicSettings(s.music),
   createdAt:   s.createdAt,
 })
 
@@ -369,7 +372,13 @@ export const updateServer = async (req: Request, res: Response, next: NextFuncti
     const server = await loadServer(req, res); if (!server) return
     if (!await requirePerm(server, req.user!.sub, 'ManageServer', res)) return
 
-    const { name, icon, iconCrop, bannerColor, description, isPublic } = req.body
+    const { name, icon, iconCrop, bannerColor, description, isPublic, music } = req.body
+    let musicValue: ReturnType<typeof mergeMusicSettings> | null = null
+    if (music !== undefined) {
+      const parsed = parseMusicSettings(music, mergeMusicSettings(server.music), capsFromEnv())
+      if (!parsed.ok) { res.status(400).json({ message: parsed.reason }); return }
+      musicValue = parsed.value
+    }
     if (name !== undefined) {
       const n = wellFormed(String(name).trim())
       if (!n || n.length > 100) { res.status(400).json({ message: 'Give the server a name' }); return }
@@ -398,7 +407,10 @@ export const updateServer = async (req: Request, res: Response, next: NextFuncti
         ? { zoom: Number(c.zoom) || 1, x: Number(c.x) || 0, y: Number(c.y) || 0 }
         : null
     }
+    if (musicValue) server.music = musicValue
     await server.save()
+    // Task 5 re-broadcasts the rooms this returns.
+    if (musicValue) applyMusicSettings(server._id.toString(), musicValue)
     emitToServer(server, 'server:updated', { server: shapeServer(server) })
     res.json({ server: shapeServer(server) })
   } catch (err) { next(err) }
