@@ -422,12 +422,20 @@ export class MusicRooms {
       return { ok: true, now: channel.now }
     }
     this.retire(channel)
-    if (done && !failed && channel.loop === 'queue' && channel.queue.length < this.caps.queuePerChannel) {
-      // A new entry, so it goes to the back of its adder's turn like a fresh add.
+    let next = this.takeNext(channel)
+    if (done && !failed && channel.loop === 'queue') {
+      /*
+       * Returned AFTER the next song is taken, so Up next never grows past
+       * where it was, and exempt from the channel cap and the per-person
+       * limit: it was counted when it was first added, and a full queue must
+       * not make a song drop out of the loop.
+       */
       channel.queue.push({ ...done, entryId: randomUUID(), addedAt: this.now(), pinned: false })
       this.fairOrder(room, channel)
+      // A queue of one has nothing else to play: the returned song is next.
+      next ??= this.takeNext(channel)
     }
-    this.setNow(room, channel, this.takeNext(channel), failed ? 'failed' : 'end')
+    this.setNow(room, channel, next, failed ? 'failed' : 'end')
     return { ok: true, now: channel.now }
   }
 

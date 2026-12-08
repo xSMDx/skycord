@@ -860,6 +860,25 @@ describe('queue editing, turns and playback modes', () => {
     expect(v.queue[0].addedBy).toBe('sam')
   })
 
+  it('loop queue at the channel cap keeps every song', () => {
+    const m = make()
+    const id = idOf(m.create(ROOM, 'Chill', { kind: 'link' as const, url: 'https://x/0.mp3' }, 'ana'))
+    m.queue(ROOM, id, { kind: 'link' as const, url: 'https://x/1.mp3' }, 'ben')
+    m.queue(ROOM, id, { kind: 'link' as const, url: 'https://x/2.mp3' }, 'cat')
+    m.setLoop(ROOM, id, 'queue')
+    const all = () => {
+      const c = m.get(ROOM, id)!
+      return [c.now, ...c.queue].map(t => (t as { url: string }).url).sort()
+    }
+    const before = all()
+    expect(before).toHaveLength(3)
+    for (let i = 0; i < 5; i++) {
+      m.ended(ROOM, id)
+      expect(all()).toEqual(before)
+      expect(m.view(ROOM).channels[0].queued).toBe(2)
+    }
+  })
+
   it('loop queue with one song replays it', () => {
     const m = build()
     const id = open(m, 'sam', 'solo')
