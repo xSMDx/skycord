@@ -67,6 +67,14 @@ export type Track = Source & {
 /** Why the playing song last changed. The client words its toast from this. */
 export type ChangeWhy = 'start' | 'end' | 'failed' | 'skip' | 'vote' | 'play' | 'previous'
 
+/**
+ * Why the playing song last changed, for the room to be told. `votes` and
+ * `listeners` are filled only for 'vote'. `failed` is the notice for a song
+ * that could not be played ("Couldn't play <title>.", or "Couldn't play that
+ * link." when it has no title), and null for every other change.
+ */
+export interface ChangeNotice { why: ChangeWhy; votes: number; listeners: number; failed: string | null }
+
 export interface MusicChannel {
   id: string
   name: string
@@ -98,7 +106,7 @@ export interface MusicChannel {
   /** Person -> when a song of theirs last started. What "longest ago" means for turns. */
   lastPlayed: Map<string, number>
   /** Why `now` last changed, for the room to be told. Null before the first song. */
-  lastChange: { why: ChangeWhy; votes: number; listeners: number } | null
+  lastChange: ChangeNotice | null
 }
 
 /** What a client is told. Sets become counts and arrays; nothing else leaks. */
@@ -153,8 +161,8 @@ export interface MusicChannelView {
   control: 'listeners' | 'call'
   /** Open skip vote, or null. `needed` is how many it takes with today's listeners. */
   vote: { voters: string[]; needed: number } | null
-  /** Why the song last changed; `votes` and `listeners` are filled only for 'vote'. */
-  lastChange: { why: ChangeWhy; votes: number; listeners: number } | null
+  /** Why the song last changed; `votes` and `listeners` only for 'vote', `failed` (the notice text) only for a song that could not play. */
+  lastChange: ChangeNotice | null
 }
 
 /**
@@ -361,6 +369,7 @@ export class MusicRooms {
     track: Track | null,
     why: ChangeWhy,
     tally?: { votes: number; listeners: number },
+    failed: string | null = null,
   ): void {
     channel.now = track
     channel.startedAt = track ? this.now() : null
@@ -370,6 +379,7 @@ export class MusicRooms {
       why,
       votes: why === 'vote' ? tally?.votes ?? 0 : 0,
       listeners: why === 'vote' ? tally?.listeners ?? 0 : 0,
+      failed,
     }
     if (track) {
       channel.lastPlayed.set(track.addedBy, this.now())
@@ -454,7 +464,9 @@ export class MusicRooms {
       // A queue of one has nothing else to play: the returned song is next.
       next ??= this.takeNext(channel)
     }
-    this.setNow(room, channel, next, failed ? 'failed' : 'end')
+    const title = done && 'title' in done ? done.title : ''
+    const notice = failed ? (title ? `Couldn't play ${title}.` : "Couldn't play that link.") : null
+    this.setNow(room, channel, next, failed ? 'failed' : 'end', undefined, notice)
     return { ok: true, now: channel.now }
   }
 

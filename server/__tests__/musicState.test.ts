@@ -433,6 +433,33 @@ describe('whose state this is', () => {
   })
 })
 
+describe('a song that could not be played', () => {
+  const lib = (title: string) => ({
+    kind: 'library' as const, trackId: 'a'.repeat(24), title, artist: 'X', durationSec: 200, cover: null,
+  })
+
+  it("names the song in lastChange.failed, and says 'that link' when it has no title", () => {
+    const m = make()
+    const id = idOf(m.create(ROOM, 'C', lib('Blue Monday'), 'u1'))
+    m.queue(ROOM, id, { kind: 'link' as const, url: 'https://x/a.mp3' }, 'u1')
+    m.queue(ROOM, id, lib(''), 'u1')
+    m.ended(ROOM, id, { failed: true })
+    expect(m.get(ROOM, id)!.lastChange).toEqual({ why: 'failed', votes: 0, listeners: 0, failed: "Couldn't play Blue Monday." })
+    m.ended(ROOM, id, { failed: true })
+    expect(m.get(ROOM, id)!.lastChange?.failed).toBe("Couldn't play that link.")
+    m.ended(ROOM, id, { failed: true })
+    expect(m.get(ROOM, id)!.lastChange?.failed).toBe("Couldn't play that link.")
+  })
+
+  it('every other change carries failed: null', () => {
+    const m = make()
+    const id = idOf(m.create(ROOM, 'C', lib('One'), 'u1'))
+    m.queue(ROOM, id, lib('Two'), 'u1')
+    m.ended(ROOM, id)
+    expect(m.get(ROOM, id)!.lastChange).toEqual({ why: 'end', votes: 0, listeners: 0, failed: null })
+  })
+})
+
 describe('going back in a shared channel', () => {
   // The same rule as your own player: "previous" past three seconds in
   // restarts the song; before that it goes to the one before.
@@ -992,7 +1019,7 @@ describe('queue editing, turns and playback modes', () => {
     m.skip(ROOM, id)
     let v = m.view(ROOM).channels[0]
     expect(v.vote).toBeNull()
-    expect(v.lastChange).toEqual({ why: 'skip', votes: 0, listeners: 0 })
+    expect(v.lastChange).toEqual({ why: 'skip', votes: 0, listeners: 0, failed: null })
     expect(m.get(ROOM, id)!.lastPlayed.has('nima')).toBe(true)
     m.ended(ROOM, id)
     v = m.view(ROOM).channels[0]
@@ -1014,7 +1041,7 @@ describe('queue editing, turns and playback modes', () => {
     expect(v.createdBy).toBe('sam')
     expect(v.control).toBe('call')
     expect(v.fairOrder).toBe(false)
-    expect(v.lastChange).toEqual({ why: 'start', votes: 0, listeners: 0 })
+    expect(v.lastChange).toEqual({ why: 'start', votes: 0, listeners: 0, failed: null })
   })
 })
 
@@ -1049,7 +1076,7 @@ describe('skip votes and pins under a vote', () => {
     expect(r.now?.kind === 'library' && r.now.title).toBe('next')
     expect(view(m).now?.title).toBe('next')
     expect(view(m).vote).toBeNull()
-    expect(view(m).lastChange).toEqual({ why: 'vote', votes: 2, listeners: 4 })
+    expect(view(m).lastChange).toEqual({ why: 'vote', votes: 2, listeners: 4, failed: null })
   })
 
   it('voting again withdraws the vote', () => {
@@ -1066,7 +1093,7 @@ describe('skip votes and pins under a vote', () => {
     m.queue(ROOM, id, song('next'), 'sam')
     const r = m.vote(ROOM, id, 'ana')
     expect(r.ok && r.passed).toBe(true)
-    expect(view(m).lastChange).toEqual({ why: 'vote', votes: 1, listeners: 2 })
+    expect(view(m).lastChange).toEqual({ why: 'vote', votes: 1, listeners: 2, failed: null })
   })
 
   it('ignores a vote for a song that already changed', () => {
@@ -1117,7 +1144,7 @@ describe('skip votes and pins under a vote', () => {
     expect(passed).toHaveLength(1)
     expect(passed[0].channelId).toBe(id)
     expect((passed[0].now as { title: string }).title).toBe('next')
-    expect(view(m).lastChange).toEqual({ why: 'vote', votes: 1, listeners: 2 })
+    expect(view(m).lastChange).toEqual({ why: 'vote', votes: 1, listeners: 2, failed: null })
     expect(view(m).vote).toBeNull()
   })
 
