@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from 'express'
 import { Types } from 'mongoose'
 import { Server, MAX_SERVER_MEMBERS } from '../models/Server'
 import { Channel } from '../models/Channel'
+import { MusicHistory } from '../models/MusicHistory'
 import { Category } from '../models/Category'
 import { ServerInvite } from '../models/ServerInvite'
 import { VoiceServer } from '../models/VoiceServer'
@@ -461,6 +462,9 @@ export const deleteServer = async (req: Request, res: Response, next: NextFuncti
       if (io) io.in(server.members.map(m => `user:${m.toString()}`)).socketsLeave(rooms)
     }
 
+    // Channel history, by channel id: voiceChannelId is the indexed key, and
+    // the ids were gathered above, before the channels were deleted.
+    await MusicHistory.deleteMany({ voiceChannelId: { $in: channels.map(c => c._id) } })
     await Channel.deleteMany({ server: server._id })
     // Categories have nothing to outlive once the channels they grouped are
     // gone, and nothing else ever reads them — same reasoning as the invite

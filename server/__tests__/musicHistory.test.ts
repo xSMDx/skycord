@@ -102,3 +102,29 @@ describe('GET /music/history/:voiceChannelId', () => {
     expect((await app().get(`/music/history/${hidden._id}`).set(auth(owner))).status).toBe(200)
   })
 })
+
+describe('history is deleted with its channel or server', () => {
+  it('deleting a voice channel removes its history', async () => {
+    const { owner, sid, chan, room } = await mk()
+    const keep = await Channel.create({ server: sid, name: 'Keep', type: 'voice', position: 1 })
+    await recordPlayed(room, lib(1))
+    await recordPlayed(`voice:${keep._id}`, lib(2))
+    const res = await app().delete(`/servers/${sid}/channels/${chan._id}`).set(auth(owner))
+    expect(res.status).toBe(200)
+    expect(await MusicHistory.countDocuments({ voiceChannelId: chan._id })).toBe(0)
+    expect(await MusicHistory.countDocuments({ voiceChannelId: keep._id })).toBe(1)
+  })
+
+  it("deleting a server removes every voice channel's history and no other server's", async () => {
+    const a = await mk()
+    const a2 = await Channel.create({ server: a.sid, name: 'Two', type: 'voice', position: 1 })
+    const b = await mk()
+    await recordPlayed(a.room, lib(1))
+    await recordPlayed(`voice:${a2._id}`, lib(2))
+    await recordPlayed(b.room, lib(3))
+    const res = await app().delete(`/servers/${a.sid}`).set(auth(a.owner))
+    expect(res.status).toBe(200)
+    expect(await MusicHistory.countDocuments({ voiceChannelId: { $in: [a.chan._id, a2._id] } })).toBe(0)
+    expect(await MusicHistory.countDocuments({ voiceChannelId: b.chan._id })).toBe(1)
+  })
+})
