@@ -215,6 +215,12 @@ const _h: Record<string, CB<any>> = {
   onMemberRoles:        ((_p: any) => {}) as CB<any>,
   /** Who may see or do what in a server changed for this user: refetch it. */
   onServerAccessChanged: ((_p: any) => {}) as CB<any>,
+  /** A role was made, edited or deleted. Emitted since roles shipped; until
+   *  now nothing on the client listened, so every screen but the one that
+   *  made the change kept the old role. */
+  onRoleCreated:        ((_p: any) => {}) as CB<any>,
+  onRoleUpdated:        ((_p: any) => {}) as CB<any>,
+  onRoleDeleted:        ((_p: any) => {}) as CB<any>,
   /** Somebody declined a call: told to the caller (a DM), and to the decliner's own sockets. */
   onCallDeclined:       ((_p: any) => {}) as CB<any>,
 }
@@ -444,6 +450,9 @@ export const useSocket = () => {
     _socket.on('voice:disconnected',     (p: any) => _h.onVoiceDisconnected(p))
     _socket.on('member:roles',           (p: any) => _h.onMemberRoles(p))
     _socket.on('server:accessChanged',   (p: any) => _h.onServerAccessChanged(p))
+    _socket.on('role:created',           (p: any) => _h.onRoleCreated(p))
+    _socket.on('role:updated',           (p: any) => _h.onRoleUpdated(p))
+    _socket.on('role:deleted',           (p: any) => _h.onRoleDeleted(p))
 
     // @everyone in a DM or group — a toast in the UI. Its sound comes with the
     // message itself (notifyRules.chime), so it no longer plays twice.

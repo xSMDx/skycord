@@ -34,6 +34,7 @@ import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundS
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { useServers, resetServers, fallBackToInitials } from '@/composables/useServers'
+import { useServerRoles } from '@/composables/serverRoles'
 import { filterMembers } from '@/composables/memberFilter'
 import { canActOnMemberUI } from '@/composables/permissionMeta'
 import { hideTip, OPEN_DELAY as TIP_OPEN_DELAY } from '@/composables/useTooltip'
@@ -3037,6 +3038,13 @@ const setupSocket = () => {
   socketOn('onMemberRoles', (p: any) => {
     applyMemberRoles(p.serverId, p.userId, p.roles ?? [], p.highestPosition ?? -1)
   })
+
+  // A role was made, edited or deleted — into the shared role store, which
+  // the Roles page draws from. Emitted since roles shipped; nothing listened.
+  const serverRoles = useServerRoles()
+  socketOn('onRoleCreated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
+  socketOn('onRoleUpdated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
+  socketOn('onRoleDeleted', (p: any) => serverRoles.removeRole(p.serverId, p.roleId))
 
   // Who may see or do what here changed for this user — a channel locked or
   // opened, a role granted or taken. The server has already moved this

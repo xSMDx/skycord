@@ -16,14 +16,20 @@ import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
  * That is enforced in resolve()/canActOnMember() on the server; here it is
  * said in the copy and shown in the hierarchy, so nobody has to discover it.
  */
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { Plus, Search, Trash2, ShieldAlert, Crown, X, UserPlus } from 'lucide-vue-next'
 import {
-  PERMISSION_META, PERMISSION_UI_GROUPS, ROLE_COLORS,
-  namesToBits, bitsToNames, canActOnMemberUI, canManageRoleUI,
+  PERMISSION_META, PERMISSION_UI_GROUPS, ROLE_COLORS, PERMISSION_BIT,
+  namesToBits, parseWireBits, canActOnMemberUI, canManageRoleUI,
   type PermissionName,
 } from '@/composables/permissionMeta'
-import { useApi, type WireRole } from '@/composables/useApi'
+import { useApi } from '@/composables/useApi'
+import { useServerRoles } from '@/composables/serverRoles'
+import { createRoleSaver, type RoleBody, type RoleField } from '@/composables/roleSaver'
+import {
+  mergeRemoteRoles, revertFields, canEditRole, canTogglePermission, canCreateRole,
+  type EditableRole as Role,
+} from '@/composables/roleEditing'
 import { useServers, type ServerMember } from '@/composables/useServers'
 import Avatar from '@/components/ui/Avatar.vue'
 import { avatarFor } from '@/composables/useAvatar'
@@ -31,7 +37,14 @@ import '@/styles/settingsShared.css'
 
 const props = defineProps<{ serverId: string; isOwner: boolean }>()
 const emit = defineEmits<{ toast: [msg: string] }>()
-const { listRolesApi, createRoleApi, updateRoleApi, deleteRoleApi, setMemberRolesApi } = useApi()
+const { createRoleApi, updateRoleApi, deleteRoleApi, setMemberRolesApi } = useApi()
+/*
+ * The roles come from the shared store, kept live by the role:* socket events,
+ * so another moderator's rename, recolour or delete lands here as it happens.
+ * The page edits a COPY (`roles` below); the store is what the server last
+ * confirmed, which is what a refused edit is put back to.
+ */
+const { rolesByServer, loadServerRoles, applyRole, removeRole } = useServerRoles()
 /*
  * Members come from the shared store rather than a fetch of this page's own.
  * One copy means the `member:roles` socket event keeps this tab live for free,
@@ -40,51 +53,74 @@ const { listRolesApi, createRoleApi, updateRoleApi, deleteRoleApi, setMemberRole
  */
 const { membersByServer, loadServerMembers, myAccessIn, applyMemberRoles } = useServers()
 
-interface Role {
-  id: string
-  /** Higher outranks lower; @everyone is 0. Decides who may manage the role,
-   *  and what rank holding it gives a member. */
-  position: number
-  name: string
-  color: string | null          // null = "no colour", inherits default text
-  hoist: boolean                // show members separately in the sidebar
-  mentionable: boolean
-  perms: Set<PermissionName>
-  /** @everyone. Cannot be renamed, recoloured, reordered or deleted. */
-  base?: boolean
-}
-
 const loading = ref(true)
 const roles = ref<Role[]>([])
-
-/** Wire shape -> the names the UI edits in. */
-const fromWire = (r: WireRole): Role => ({
-  id: r.id,
-  position: r.position,
-  name: r.name,
-  color: r.color,
-  hoist: r.hoist,
-  mentionable: r.mentionable,
-  perms: new Set(bitsToNames(r.permissions)),
-  base: r.isEveryone,
-})
 
 const selectedId = ref('')
 const selected = computed(() => roles.value.find(r => r.id === selectedId.value) ?? roles.value[0])
 
-/** Highest first, @everyone pinned last — the list IS the hierarchy. */
-const ordered = computed(() => [
-  ...roles.value.filter(r => !r.base),
-  ...roles.value.filter(r => r.base),
-])
+/** Highest first, @everyone pinned last — the list IS the hierarchy, and
+ *  mergeRemoteRoles keeps it in that order. */
+const ordered = computed(() => roles.value)
+
+// ── What the viewer may do ────────────────────────────────────────────────
+/*
+ * Server Settings opens for every member, so this page is read by people who
+ * may change nothing on it. Controls they cannot use are hidden (Create,
+ * Delete) or locked (fields and switches), and the page says why, rather than
+ * offering every one and toasting the server's refusal afterwards.
+ *
+ * Presentation only, like every mirror in permissionMeta: the server runs the
+ * real check on every request.
+ */
+const me = computed(() => myAccessIn(props.serverId))
+const hasManageRoles = computed(() => !!me.value && (me.value.isOwner
+  || (parseWireBits(me.value.permissions) & PERMISSION_BIT.ManageRoles) === PERMISSION_BIT.ManageRoles))
+const canCreate = computed(() => canCreateRole(me.value))
+const canEditSelected = computed(() => !!selected.value && canEditRole(me.value, selected.value))
+
+// ── Saving ────────────────────────────────────────────────────────────────
+/*
+ * Every edit is a debounced PATCH, merged per role (roleSaver.ts): a rename
+ * typed straight after a permission toggle carries both. A refusal puts the
+ * refused fields back to what the server last confirmed, and says so — a
+ * silent failure here is someone believing a role is locked down when the
+ * server disagreed.
+ */
+const saver = createRoleSaver({
+  delay: 400,
+  send: (rid, body) => updateRoleApi(props.serverId, rid, body),
+  onSaved: role => applyRole(props.serverId, role),
+  onError: (rid, body, e: any) => {
+    const confirmed = rolesByServer.value[props.serverId]?.find(r => r.id === rid)
+    const local = roles.value.find(r => r.id === rid)
+    if (confirmed && local) revertFields(local, confirmed, Object.keys(body) as RoleField[], saver.unsettled(rid))
+    emit('toast', e?.message || 'That change did not save')
+  },
+})
+// Closing the page must not lose an edit still waiting out the debounce.
+onBeforeUnmount(() => saver.flushAll())
+
+const save = (r: Role, body: RoleBody) => {
+  if (!canEditRole(me.value, r)) return
+  saver.save(r.id, body)
+}
+
+/*
+ * Server truth in, without undoing what is being typed: fields this page has
+ * not finished saving keep the page's value.
+ */
+watch(() => rolesByServer.value[props.serverId], remote => {
+  if (!remote) return
+  roles.value = mergeRemoteRoles(roles.value, remote, saver.unsettled)
+  if (!roles.value.some(r => r.id === selectedId.value)) selectedId.value = roles.value[0]?.id ?? ''
+}, { immediate: true })
 
 onMounted(async () => {
   try {
-    const { roles: wire } = await listRolesApi(props.serverId)
-    // The server returns them highest-first; @everyone is separated out by
-    // `ordered`, so nothing here needs to know where it sits.
-    roles.value = wire.map(fromWire)
-    selectedId.value = roles.value[0]?.id ?? ''
+    // Fetched fresh on every open: the store is only live for as long as its
+    // events have been arriving, and this is the screen that edits roles.
+    await loadServerRoles(props.serverId)
   } catch (e: any) {
     emit('toast', e?.message || 'Could not load roles')
   } finally {
@@ -102,7 +138,7 @@ onMounted(async () => {
 const createRole = async () => {
   try {
     const { role } = await createRoleApi(props.serverId, { name: 'new role' })
-    roles.value.unshift(fromWire(role))
+    applyRole(props.serverId, role)
     selectedId.value = role.id
     tab.value = 'display'
   } catch (e: any) {
@@ -114,33 +150,11 @@ const deleteRole = async (r: Role) => {
   if (r.base) return
   try {
     await deleteRoleApi(props.serverId, r.id)
-    roles.value = roles.value.filter(x => x.id !== r.id)
-    if (selectedId.value === r.id) selectedId.value = roles.value[0]?.id ?? ''
+    saver.forget(r.id)
+    removeRole(props.serverId, r.id)
   } catch (e: any) {
     emit('toast', e?.message || 'Could not delete that role')
   }
-}
-
-/*
- * Every edit is a PATCH, debounced.
- *
- * Coalesced per role rather than globally: typing a name while a permission
- * toggle is still in flight must not have one overwrite the other, and the two
- * are separate fields on the same document.
- */
-const timers = new Map<string, ReturnType<typeof setTimeout>>()
-const save = (r: Role, body: Partial<WireRole>) => {
-  clearTimeout(timers.get(r.id))
-  timers.set(r.id, setTimeout(async () => {
-    try {
-      await updateRoleApi(props.serverId, r.id, body)
-    } catch (e: any) {
-      // Say so rather than leaving the screen showing a change the server
-      // refused — a silent failure here is someone believing a role is locked
-      // down when it is not.
-      emit('toast', e?.message || 'That change did not save')
-    }
-  }, 400))
 }
 
 const rename = (r: Role, name: string) => { r.name = name; save(r, { name }) }
@@ -178,7 +192,7 @@ const grantedCount = computed(() => selected.value?.perms.size ?? 0)
 
 const toggle = (p: PermissionName) => {
   const r = selected.value
-  if (!r) return
+  if (!r || !canTogglePermission(me.value, r, p)) return
   r.perms.has(p) ? r.perms.delete(p) : r.perms.add(p)
   // Rebuilt so Vue sees a new Set; mutating one in place is not reactive.
   r.perms = new Set(r.perms)
@@ -197,7 +211,6 @@ const effectivelyOn = (p: PermissionName) =>
 // ── Members ───────────────────────────────────────────────────────────────
 const members = computed<ServerMember[]>(() => membersByServer.value[props.serverId] ?? [])
 const membersLoaded = computed(() => !!membersByServer.value[props.serverId])
-const me = computed(() => myAccessIn(props.serverId))
 
 /** Holders per role id, counted once rather than once per row. */
 const holderCounts = computed(() => {
@@ -323,7 +336,7 @@ const removeFromRole = (m: ServerMember) => {
       people are surprised by — including administrators, who hold every
       permission and still cannot touch the owner.
     -->
-    <div v-if="!props.isOwner" class="rl-tbd rl-rank">
+    <div v-if="!props.isOwner && hasManageRoles" class="rl-tbd rl-rank">
       <Crown :size="15" :stroke-width="2.25" class="rl-rank-ic" />
       <span>
         You are not the owner of this server, so you will only be able to manage
@@ -337,7 +350,7 @@ const removeFromRole = (m: ServerMember) => {
     <div class="rl-stage">
       <!-- ── The hierarchy ── -->
       <aside class="rl-list">
-        <button class="st-btn st-btn--primary rl-new" @click="createRole">
+        <button v-if="canCreate" class="st-btn st-btn--primary rl-new" @click="createRole">
           <Plus :size="15" :stroke-width="2.25" /> Create role
         </button>
 
@@ -369,13 +382,29 @@ const removeFromRole = (m: ServerMember) => {
           <span class="rl-dot rl-dot-lg" :style="{ background: selected.color || 'var(--text-faint)' }" />
           <h2 class="rl-head-name">{{ selected.name }}</h2>
           <button
-            v-if="!selected.base"
+            v-if="!selected.base && canEditSelected"
             class="st-btn st-btn--danger st-btn--sm rl-del"
             @click="deleteRole(selected)"
           >
             <Trash2 :size="14" :stroke-width="2" /> Delete
           </button>
         </header>
+
+        <!-- Said once, above every tab: a page of locked controls with no
+             reason given reads as broken, not as the hierarchy at work. -->
+        <p v-if="!selected.base && !canEditSelected" class="rl-tbd rl-mem-note">
+          <template v-if="hasManageRoles">
+            This role sits at or above your own highest role, so you can see what
+            it allows and who holds it, but not change either.
+          </template>
+          <template v-else>
+            Changing roles needs Manage Roles. You can still see what each role
+            allows and who holds it.
+          </template>
+        </p>
+        <p v-else-if="selected.base && !canEditSelected" class="rl-tbd rl-mem-note">
+          Changing what everyone can do needs Manage Roles and a role of your own.
+        </p>
 
         <nav class="rl-tabs" aria-label="Role sections">
           <button class="rl-tab" :class="{ on: tab === 'display' }" @click="tab = 'display'">Display</button>
@@ -401,7 +430,7 @@ const removeFromRole = (m: ServerMember) => {
             <label class="st-label" for="rl-name">Role name</label>
             <input
               id="rl-name" class="st-input" maxlength="100"
-              :value="selected.name"
+              :value="selected.name" :disabled="!canEditSelected"
               @input="rename(selected, ($event.target as HTMLInputElement).value)"
             />
 
@@ -416,6 +445,7 @@ const removeFromRole = (m: ServerMember) => {
               <button
                 class="rl-swatch rl-swatch-none" :class="{ on: !selected.color }"
                 role="radio" :aria-checked="!selected.color" aria-label="No colour"
+                :disabled="!canEditSelected"
                 @click="recolor(selected, null)"
               />
               <button
@@ -423,6 +453,7 @@ const removeFromRole = (m: ServerMember) => {
                 class="rl-swatch" :class="{ on: selected.color === c }"
                 role="radio" :aria-checked="selected.color === c" :aria-label="`Colour ${c}`"
                 :style="{ background: c }"
+                :disabled="!canEditSelected"
                 @click="recolor(selected, c)"
               />
             </div>
@@ -438,7 +469,7 @@ const removeFromRole = (m: ServerMember) => {
                     list, above everyone without it.
                   </span>
                 </div>
-                <ToggleSwitch :model-value="selected.hoist" label="Show members separately" @update:model-value="setFlag(selected, 'hoist', !selected.hoist)" />
+                <ToggleSwitch :model-value="selected.hoist" label="Show members separately" :disabled="!canEditSelected" @update:model-value="setFlag(selected, 'hoist', !selected.hoist)" />
               </div>
               <div class="st-field">
                 <div class="st-field-left">
@@ -447,7 +478,7 @@ const removeFromRole = (m: ServerMember) => {
                     Off, only people who can mention @everyone can ping it.
                   </span>
                 </div>
-                <ToggleSwitch :model-value="selected.mentionable" label="Allow anyone to mention this role" @update:model-value="setFlag(selected, 'mentionable', !selected.mentionable)" />
+                <ToggleSwitch :model-value="selected.mentionable" label="Allow anyone to mention this role" :disabled="!canEditSelected" @update:model-value="setFlag(selected, 'mentionable', !selected.mentionable)" />
               </div>
             </div>
           </template>
@@ -499,7 +530,7 @@ const removeFromRole = (m: ServerMember) => {
                   <span class="st-field-value muted">{{ PERMISSION_META[p].desc }}</span>
                 </div>
                 <ToggleSwitch
-                  :disabled="PERMISSION_META[p].soon || PERMISSION_META[p].unenforced"
+                  :disabled="PERMISSION_META[p].soon || PERMISSION_META[p].unenforced || !canTogglePermission(me, selected, p)"
                   :model-value="effectivelyOn(p)"
                   :class="{ implied: isAdmin && p !== 'Administrator' }"
                   :label="PERMISSION_META[p].label"
@@ -526,13 +557,6 @@ const removeFromRole = (m: ServerMember) => {
           </p>
 
           <template v-else>
-            <!-- Said, not just shown by a missing button: otherwise the absence
-                 reads as a bug rather than as the hierarchy doing its job. -->
-            <p v-if="!canManageSelected" class="rl-tbd rl-mem-note">
-              This role sits at or above your own highest role, so you can see who
-              holds it but cannot change that.
-            </p>
-
             <div class="rl-mem-head">
               <div class="rl-search rl-mem-search">
                 <Search :size="15" :stroke-width="2" class="rl-search-ic" />
@@ -699,9 +723,12 @@ const removeFromRole = (m: ServerMember) => {
   transition: box-shadow var(--dur-2) var(--ease-out), transform var(--dur-1) var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
-  .rl-swatch:hover { box-shadow: inset 0 0 0 1px var(--active-ring); }
+  .rl-swatch:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--active-ring); }
 }
-.rl-swatch:active { transform: scale(.94); }
+.rl-swatch:active:not(:disabled) { transform: scale(.94); }
+/* Locked: the chosen ring still shows which colour it is, nothing invites a click. */
+.rl-swatch:disabled { cursor: not-allowed; opacity: .5; }
+.rl-swatch.on:disabled { opacity: 1; }
 /* Offset ring in a neutral colour — an accent ring vanishes against a swatch
    that happens to be near the accent's own hue. */
 .rl-swatch.on { box-shadow: 0 0 0 2px var(--bg-raised), 0 0 0 4px var(--text-strong); }

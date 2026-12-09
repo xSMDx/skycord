@@ -1,0 +1,75 @@
+/**
+ * The Roles page offers only what the viewer may do, and never leaves a
+ * refused edit on screen.
+ *
+ * Server Settings opens for every member. The page used to give all of them
+ * Create, Delete, the name field, the colour swatches and every permission
+ * switch, then toast the server's 403 while the screen kept the change. The
+ * rules themselves are tested in roleEditing.test.ts; this holds the page to
+ * using them.
+ */
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'fs'
+import { resolve } from 'path'
+
+const src = readFileSync(resolve(__dirname, '../RolesPage.vue'), 'utf8')
+const template = src.slice(src.indexOf('<template>'))
+const script = src.slice(0, src.indexOf('<template>'))
+
+const tagWith = (marker: string) => {
+  const at = template.indexOf(marker)
+  expect(at, `no "${marker}" in the template`).toBeGreaterThan(-1)
+  const start = template.lastIndexOf('<', at)
+  return template.slice(start, template.indexOf('>', at) + 1)
+}
+
+describe('RolesPage gating', () => {
+  it('shows Create role only to someone who may create one', () => {
+    expect(tagWith('@click="createRole"')).toMatch(/v-if="canCreate"/)
+    expect(script).toMatch(/canCreate\s*=\s*computed\(\(\)\s*=>\s*canCreateRole\(/)
+  })
+
+  it('shows Delete only on a role the viewer may edit', () => {
+    expect(tagWith('@click="deleteRole(selected)"')).toMatch(/v-if="!selected\.base && canEditSelected"/)
+  })
+
+  it('locks the name field and colour swatches on a role the viewer may not edit', () => {
+    expect(tagWith('id="rl-name"')).toMatch(/:disabled="!canEditSelected"/)
+    expect(tagWith('@click="recolor(selected, null)"')).toMatch(/:disabled="!canEditSelected"/)
+    expect(tagWith('@click="recolor(selected, c)"')).toMatch(/:disabled="!canEditSelected"/)
+  })
+
+  it('locks the hoist and mention switches on a role the viewer may not edit', () => {
+    expect(tagWith(`setFlag(selected, 'hoist'`)).toMatch(/:disabled="!canEditSelected"/)
+    expect(tagWith(`setFlag(selected, 'mentionable'`)).toMatch(/:disabled="!canEditSelected"/)
+  })
+
+  it('locks each permission switch the viewer may not flip', () => {
+    expect(tagWith('@update:model-value="toggle(p)"'))
+      .toMatch(/:disabled="PERMISSION_META\[p\]\.soon \|\| PERMISSION_META\[p\]\.unenforced \|\| !canTogglePermission\(me, selected, p\)"/)
+  })
+
+  it('says why a role is read-only rather than leaving dead controls unexplained', () => {
+    expect(template).toMatch(/v-if="!selected\.base && !canEditSelected"/)
+  })
+})
+
+describe('RolesPage saving', () => {
+  it('saves through the merging queue, not a per-role timer of its own', () => {
+    expect(script).toMatch(/createRoleSaver\(/)
+    expect(script).not.toMatch(/new Map<string, ReturnType<typeof setTimeout>>/)
+  })
+
+  it('puts a refused edit back to what the server confirmed', () => {
+    expect(script).toMatch(/revertFields\(/)
+  })
+
+  it('draws the roles from the live store, so other people’s edits arrive', () => {
+    expect(script).toMatch(/useServerRoles\(\)/)
+    expect(script).toMatch(/mergeRemoteRoles\(/)
+  })
+
+  it('sends what is still queued when the page closes', () => {
+    expect(script).toMatch(/onBeforeUnmount\(\(\)\s*=>\s*saver\.flushAll\(\)\)/)
+  })
+})
