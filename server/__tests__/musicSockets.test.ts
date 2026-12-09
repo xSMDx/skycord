@@ -1521,3 +1521,25 @@ describe('who may change a channel, and skipping by vote', () => {
     expect(musicRooms.channelsHere(c.room)).toBe(1)
   })
 })
+
+describe('channel history from a live call', () => {
+  it('a song that starts in a voice channel shows up in the history', async () => {
+    const a = await register()
+    const { voice } = await seed(a)
+    const s = await inCall(a, voice.id)
+    const made = musicStateWhere(s, x => x.channels.length === 1)
+    s.emit('music:create', {
+      conversationId: voice.id, kind: 'channel', name: 'Chill', url: 'https://cdn.example.com/h.mp3',
+    })
+    await made
+    let entries: { kind: string; ref: unknown; title: unknown; addedBy: string }[] = []
+    for (let i = 0; i < 40 && entries.length === 0; i++) {
+      await new Promise(r => setTimeout(r, 50))
+      entries = (await app().get(`/music/history/${voice.id}`).set(auth(a))).body.entries
+    }
+    expect(entries).toEqual([
+      expect.objectContaining({ kind: 'link', ref: null, title: null, addedBy: a.id }),
+    ])
+    expect(JSON.stringify(entries)).not.toContain('cdn.example.com')
+  })
+})

@@ -223,7 +223,7 @@ export class MusicRooms {
       random?: () => number
       /** The server's music settings, asked whenever a rule needs them. */
       settings?: (room: string) => MusicSettings
-      /** Called for every song that starts, to record the play. It does not start the service. */
+      /** Called for every song that starts, to record the play, except a loop-song repeat. It does not start the service. */
       onStarted?: (room: string, channelId: string, t: Track) => void
     } = {},
   ) {}
@@ -371,6 +371,9 @@ export class MusicRooms {
     tally?: { votes: number; listeners: number },
     failed: string | null = null,
   ): void {
+    // A loop-song repeat plays the same entry again. It is not a new line in
+    // the history, or an hour of one looped song would wipe the other 49.
+    const before = channel.now?.entryId
     channel.now = track
     channel.startedAt = track ? this.now() : null
     this.unpause(channel)
@@ -385,7 +388,7 @@ export class MusicRooms {
       channel.lastPlayed.set(track.addedBy, this.now())
       // Someone's turn just came round, so everyone else's moves up.
       this.fairOrder(room, channel)
-      this.opts.onStarted?.(room, channel.id, track)
+      if (track.entryId !== before) this.opts.onStarted?.(room, channel.id, track)
     }
   }
 

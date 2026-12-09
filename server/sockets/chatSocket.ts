@@ -19,6 +19,7 @@ import { MusicRooms } from './musicState'
 import { canControl, decideSkip, type MusicSettings } from './musicRules'
 import { loadMusicSettings, peekMusicSettings, dropMusicSettings } from '../utils/musicSettings'
 import { hasManageMusic } from '../utils/musicAccess'
+import { recordPlayed } from '../utils/musicHistory'
 import { ActionRate, capsFromEnv, checkChannelName, checkUrlShape } from '../utils/musicLimits'
 import {
   musicPlay, musicPlayTrack, musicClose, musicPause, musicResume,
@@ -101,8 +102,9 @@ export const musicRooms = new MusicRooms(
     // The server's rules, read as a plain value: the state machine asks in the
     // middle of deciding things and cannot wait for a database.
     settings: peekMusicSettings,
-    // Task 6 records the play here. Starting the service is the caller's job.
-    onStarted: () => {},
+    // Every song that starts goes into the channel's history. Starting the
+    // service is the caller's job; recording never throws and is not awaited.
+    onStarted: (room, _channelId, t) => void recordPlayed(room, t),
   },
 )
 

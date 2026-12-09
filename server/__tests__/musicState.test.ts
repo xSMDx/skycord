@@ -1192,3 +1192,30 @@ describe('skip votes and pins under a vote', () => {
     expect(m.pinPrevious(ROOM, 'gone')).toEqual({ ok: false, reason: 'That music channel is gone.' })
   })
 })
+
+describe('recording plays (onStarted)', () => {
+  const song = (title: string) => ({
+    kind: 'library' as const, trackId: title, title, artist: '', durationSec: 200, cover: null,
+  })
+
+  it('a loop-song repeat is not a new play, but a skip after it is', () => {
+    const started: string[] = []
+    const m = new MusicRooms(
+      { ...DEFAULT_CAPS, channelsPerCall: 3, channelsPerInstance: 4, queuePerChannel: 20 },
+      () => {}, Date.now, () => false,
+      {
+        settings: () => ({ ...DEFAULT_MUSIC_SETTINGS, takeTurns: false }),
+        onStarted: (_r, _c, t) => started.push((t as { title: string }).title),
+      },
+    )
+    const id = idOf(m.create(ROOM, 'Chill', song('one'), 'sam'))
+    m.queue(ROOM, id, song('two'), 'sam')
+    expect(m.setLoop(ROOM, id, 'song').ok).toBe(true)
+    expect(started).toEqual(['one'])
+    m.ended(ROOM, id)
+    m.ended(ROOM, id)
+    expect(started).toEqual(['one'])
+    m.skip(ROOM, id)
+    expect(started).toEqual(['one', 'two'])
+  })
+})
