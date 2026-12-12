@@ -112,6 +112,9 @@ const save = (r: Role, body: RoleBody) => {
  */
 watch(() => rolesByServer.value[props.serverId], remote => {
   if (!remote) return
+  // Deleted elsewhere: an edit still queued for it has nowhere to go.
+  const still = new Set(remote.map(r => r.id))
+  for (const r of roles.value) if (!still.has(r.id)) saver.forget(r.id)
   roles.value = mergeRemoteRoles(roles.value, remote, saver.unsettled)
   if (!roles.value.some(r => r.id === selectedId.value)) selectedId.value = roles.value[0]?.id ?? ''
 }, { immediate: true })

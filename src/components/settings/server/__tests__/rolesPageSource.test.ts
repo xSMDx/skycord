@@ -73,3 +73,14 @@ describe('RolesPage saving', () => {
     expect(script).toMatch(/onBeforeUnmount\(\(\)\s*=>\s*saver\.flushAll\(\)\)/)
   })
 })
+
+describe('a role deleted by someone else', () => {
+  it('drops its queued edit, rather than sending it to a 404', () => {
+    // Only a delete made on this page used to forget the role's pending
+    // save; one arriving from another moderator still fired the timer, and
+    // the 404 came back as a "Role not found" toast about nothing.
+    const watchBody = src.slice(src.indexOf('watch(() => rolesByServer.value[props.serverId]'))
+      .split('}, { immediate: true })')[0]
+    expect(watchBody).toMatch(/saver\.forget\(/)
+  })
+})

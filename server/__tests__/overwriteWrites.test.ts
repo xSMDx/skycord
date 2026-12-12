@@ -5,6 +5,7 @@ import { Channel } from '../models/Channel'
 import { Category } from '../models/Category'
 import { Role } from '../models/Role'
 import { PERMISSIONS, ALL_PERMISSIONS } from '../permissions'
+import { withServerLock } from '../controllers/channelsController'
 
 /**
  * Writing overwrites.
@@ -448,5 +449,58 @@ describe('entries whose target is gone', () => {
       overwrites: [{ id: '64b000000000000000000000', type: 'role', allow: '0', deny: '1' }],
     })
     expect(res.status).toBe(400)
+  })
+})
+
+/*
+ * ── Review follow-up, 2026-12-12 ───────────────────────────────────────────
+ * A save is judged against the list stored when it arrived, then replaces the
+ * whole list. Somebody else's save landing between the two used to be wiped
+ * by it, unjudged — an owner's lock on a channel undone by a moderator who
+ * never saw it. The save now refuses when the list it was judged against is
+ * no longer the one stored.
+ *
+ * Forced by holding the server's lock: the moderator's save is judged, then
+ * waits; the owner's change lands; the save goes on.
+ */
+const whileHeld = async (sid: string, send: () => Promise<any>, meanwhile: () => Promise<unknown>) => {
+  let release!: () => void
+  const held = new Promise<void>(r => { release = r })
+  const locked = withServerLock(sid, () => held)
+  const pending = send()
+  await new Promise(r => setTimeout(r, 400))
+  await meanwhile()
+  release()
+  await locked
+  return pending
+}
+
+describe('a save judged against a list that has since changed', () => {
+  it('is refused on a channel, and the newer list stays', async () => {
+    const { mod, server, boss, text, everyone } = await setupMod(MOD_BITS)
+    const bossEntry = { id: boss._id.toString(), type: 'role', allow: '0', deny: PERMISSIONS.ViewChannels.toString() }
+    const mine = { id: everyone, type: 'role', allow: '0', deny: PERMISSIONS.SendMessages.toString() }
+
+    const res = await whileHeld(server.id,
+      () => patchChannel(mod, server.id, text.id, { overwrites: [mine] }).then(r => r),
+      () => Channel.updateOne({ _id: text.id }, { $set: { overwrites: [{ ...bossEntry, id: boss._id }] } }))
+
+    expect(res.status).toBe(409)
+    expect(await stored(text.id)).toEqual([bossEntry])
+  })
+
+  it('is refused on a category, and the newer list stays', async () => {
+    const { mod, server, boss, everyone } = await setupMod(MOD_BITS)
+    const cat = await Category.create({ server: server.id, name: 'Staff' })
+    const bossEntry = { id: boss._id.toString(), type: 'role', allow: '0', deny: PERMISSIONS.ViewChannels.toString() }
+    const mine = { id: everyone, type: 'role', allow: '0', deny: PERMISSIONS.SendMessages.toString() }
+
+    const res = await whileHeld(server.id,
+      () => app().patch(`/servers/${server.id}/categories/${cat._id}`).set(auth(mod)).send({ overwrites: [mine] }).then(r => r),
+      () => Category.updateOne({ _id: cat._id }, { $set: { overwrites: [{ ...bossEntry, id: boss._id }] } }))
+
+    expect(res.status).toBe(409)
+    const back = (await Category.findById(cat._id).lean())!.overwrites.map((o: any) => o.id.toString())
+    expect(back).toEqual([boss._id.toString()])
   })
 })

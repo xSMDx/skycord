@@ -281,6 +281,22 @@ export const MAX_OVERWRITES = 100
  *
  * The owner is exempt from the authority checks — they already hold everything.
  */
+/**
+ * A stored permission list as one comparable string, order-free.
+ *
+ * A save is judged against the list stored when it arrived and then replaces
+ * the whole list, so before writing it must still be THAT list: a save that
+ * landed in between would otherwise be wiped without ever being judged. Taken
+ * under the server's lock, where every permission list is written.
+ */
+export const overwritesKey = (list: StoredOverwrite[] | null | undefined): string =>
+  (list ?? [])
+    .map(o => `${o.type}:${String(o.id)}:${String(o.allow ?? '0')}:${String(o.deny ?? '0')}`)
+    .sort()
+    .join('|')
+
+export const STALE_OVERWRITES = 'These permissions changed while you were editing them. Reopen them and try again.'
+
 export const validateOverwrites = async (
   raw: unknown,
   server: any,

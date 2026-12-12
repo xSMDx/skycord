@@ -54,3 +54,17 @@ describe('role events', () => {
     expect(cb).toHaveBeenCalledWith(payload)
   })
 })
+
+describe('a deleted role’s former holders', () => {
+  it('get their new rank from role:deleted itself', async () => {
+    // The server sends each holder's remaining roles and rank inside the
+    // deletion (one event, not one per holder). ChatApp must apply them, or
+    // every member list keeps the deleted role's rank until a reload.
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../../views/ChatApp.vue', import.meta.url), 'utf8')
+    const handler = src.slice(src.indexOf("socketOn('onRoleDeleted'"), src.indexOf("socketOn('onRolesReordered'"))
+    expect(handler).toMatch(/removeRole\(p\.serverId, p\.roleId\)/)
+    expect(handler).toMatch(/p\.holders/)
+    expect(handler).toMatch(/applyMemberRoles\(p\.serverId, h\.userId, h\.roles, h\.highestPosition\)/)
+  })
+})

@@ -3044,7 +3044,12 @@ const setupSocket = () => {
   const serverRoles = useServerRoles()
   socketOn('onRoleCreated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
   socketOn('onRoleUpdated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
-  socketOn('onRoleDeleted', (p: any) => serverRoles.removeRole(p.serverId, p.roleId))
+  // A deleted role moves the rank of everyone who held it; their remaining
+  // roles and new rank ride in the deletion itself.
+  socketOn('onRoleDeleted', (p: any) => {
+    serverRoles.removeRole(p.serverId, p.roleId)
+    for (const h of p.holders ?? []) applyMemberRoles(p.serverId, h.userId, h.roles, h.highestPosition)
+  })
   // Roles moved — a new one slotted in, or the list was reordered. Positions
   // into the role store, ranks into the member list. This client's own rank
   // arrives separately, as a server:accessChanged refetch.

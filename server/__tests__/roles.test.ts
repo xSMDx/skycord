@@ -2,6 +2,10 @@ import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vites
 import {
   app, connectDb, disconnectDb, resetDb, register, auth, type TestUser,
 } from './helpers'
+import http from 'http'
+import { Types } from 'mongoose'
+import request from 'supertest'
+import { createApp } from '../app'
 import { Server } from '../models/Server'
 import { Role } from '../models/Role'
 import { PERMISSIONS, serializeBits, parseBits, ALL_PERMISSIONS } from '../permissions'
@@ -478,5 +482,91 @@ describe('assigning roles to someone who is leaving', () => {
     const doc = await Server.findById(server.id).lean()
     const entries = (doc!.memberRoles ?? []).filter((e: any) => e.user.toString() === member.id)
     expect(entries).toHaveLength(1)
+  })
+})
+
+/*
+ * ── Review follow-ups, 2026-12-12 ──────────────────────────────────────────
+ */
+
+describe('colours stored before they were checked', () => {
+  it('go out as no colour, never as the stored text', async () => {
+    // Only writes were checked. A row written before that still holds
+    // whatever it was given, and every app binds it into CSS.
+    const owner = await register()
+    const server = await mkServer(owner)
+    await Role.create({ server: server.id, name: 'Old', position: 1, color: 'url(https://example.com/x.png)' })
+    const res = await listRoles(owner, server.id)
+    expect(res.body.roles.find((r: any) => r.name === 'Old').color).toBeNull()
+  })
+})
+
+describe('two moderators creating roles at once', () => {
+  it('never leaves two roles on one rank', async () => {
+    const owner = await register()
+    const a = await register()
+    const b = await register()
+    const server = await mkServer(owner)
+    await joinAsMember(server.id, a.id)
+    await joinAsMember(server.id, b.id)
+    const mods = await Role.create({
+      server: server.id, name: 'Mods', position: 5, permissions: serializeBits(PERMISSIONS.ManageRoles),
+    })
+    await Server.updateOne({ _id: server.id }, { $push: { memberRoles: { $each: [
+      { user: a.id, roles: [mods._id] }, { user: b.id, roles: [mods._id] },
+    ] } } })
+
+    // One listening server, so the two requests really overlap (see
+    // categories.test.ts on why two app() calls tend to serialise).
+    const httpServer = http.createServer(createApp())
+    await new Promise<void>(resolve => httpServer.listen(0, resolve))
+    try {
+      const made = await Promise.all([a, b, a, b].map((u, i) =>
+        request(httpServer).post(`/servers/${server.id}/roles`).set(auth(u)).send({ name: `r${i}` })))
+      expect(made.map(r => r.status)).toEqual([201, 201, 201, 201])
+    } finally {
+      await new Promise<void>(resolve => httpServer.close(() => resolve()))
+    }
+    const positions = (await Role.find({ server: server.id, isEveryone: { $ne: true } }).lean()).map(r => r.position)
+    expect(new Set(positions).size).toBe(positions.length)
+    // And Mods is still above everything its holders made.
+    const fresh = await Role.find({ server: server.id }).lean()
+    const modsNow = fresh.find(r => r.name === 'Mods')!.position
+    for (const r of fresh.filter(r => r.name.startsWith('r'))) expect(r.position).toBeLessThan(modsNow)
+  })
+})
+
+describe('a role deleted while it is being given', () => {
+  it('is not left on the member', async () => {
+    // setMemberRoles reads the roles, then writes. A delete between the two
+    // used to leave the member holding an id that resolves to nothing today
+    // and to whatever reuses it tomorrow. Simulated here by deleting the role
+    // the moment the assignment has read it — the way deleteRole does it,
+    // the document first and then the pull.
+    const owner = await register()
+    const member = await register()
+    const server = await mkServer(owner)
+    await joinAsMember(server.id, member.id)
+    const doomed = (await mkRole(owner, server.id, { name: 'Doomed' })).body.role
+
+    const realFind = Role.find.bind(Role)
+    const spy = vi.spyOn(Role, 'find').mockImplementation(((filter: any, ...rest: any[]) => {
+      const q = (realFind as any)(filter, ...rest)
+      const ids = filter?._id?.$in
+      if (!Array.isArray(ids) || !ids.map(String).includes(doomed.id)) return q
+      spy.mockImplementation(realFind as any)
+      return q.then(async (rows: any) => {
+        await Role.deleteOne({ _id: doomed.id })
+        await Server.updateOne({ _id: server.id }, { $pull: { 'memberRoles.$[].roles': new Types.ObjectId(doomed.id) } })
+        return rows
+      })
+    }) as any)
+    try {
+      await setRoles(owner, server.id, member.id, [doomed.id])
+    } finally { spy.mockRestore() }
+
+    const entry = (await Server.findById(server.id).lean())!.memberRoles
+      .find((e: any) => e.user.toString() === member.id)
+    expect((entry?.roles ?? []).map(String)).not.toContain(doomed.id)
   })
 })

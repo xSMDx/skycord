@@ -158,12 +158,15 @@ describe('deleting a role', () => {
     const high = await mkRole(owner, server.id, 'high')
     await setRoles(owner, server.id, member.id, [low.id, high.id])
 
+    // In the role:deleted event itself, once — not a member:roles per holder,
+    // which is holders × members emits for one click.
     const sock = track(await connectSocket(sockets.url, owner.token))
-    const received = nextEvent<any>(sock, 'member:roles')
+    const received = nextEvent<any>(sock, 'role:deleted')
     await app().delete(`/servers/${server.id}/roles/${high.id}`).set(auth(owner))
 
     expect(await received).toMatchObject({
-      serverId: server.id, userId: member.id, roles: [low.id], highestPosition: low.position,
+      serverId: server.id, roleId: high.id,
+      holders: [{ userId: member.id, roles: [low.id], highestPosition: low.position }],
     })
   })
 })

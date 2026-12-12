@@ -10,7 +10,10 @@ import { User } from '../models/User'
 import { resolveMessages, toReplyPreview } from './messagesController'
 import { createWithAttachments, hasKeys, wireAttachments } from '../services/attachments'
 import { getIO, rememberChannelServer, forgetChannelServer } from '../sockets/chatSocket'
-import { loadAccess, channelBits, has, requirePerm, requireBits, validateOverwrites } from '../utils/access'
+import {
+  loadAccess, channelBits, has, requirePerm, requireBits, validateOverwrites,
+  overwritesKey, STALE_OVERWRITES,
+} from '../utils/access'
 import { parseOverwrites } from '../permissions'
 import { emitChannelEvent, refreshChannelAccess } from '../sockets/visibility'
 import { loadHistoryWindow, type HistoryQuery } from '../utils/historyWindow'
@@ -234,9 +237,13 @@ export const updateChannel = async (req: Request, res: Response, next: NextFunct
      * unlock #incidents, and the reference splits them the same way.
      */
     let overwrites: Awaited<ReturnType<typeof validateOverwrites>> = null
+    // The list this save was judged against — it must still be the stored one
+    // when the write happens (see overwritesKey).
+    let judged = ''
     if (wantsPerms) {
       if (!requireBits(found.bits, 'ManageRoles', res)) return
       if (req.body.overwrites !== undefined) {
+        judged = overwritesKey(found.channel.overwrites as never)
         overwrites = await validateOverwrites(
           req.body.overwrites, found.server, found.access, res, found.channel.overwrites as never,
         )
@@ -309,7 +316,13 @@ export const updateChannel = async (req: Request, res: Response, next: NextFunct
     // category id. Locked with the same per-server mutex only when a category
     // is actually being touched; a name-only rename never reads or writes
     // `category`, so it has nothing to race and no need to queue behind it.
-    const applyUpdate = async (): Promise<{ error: string } | { ok: true }> => {
+    const applyUpdate = async (): Promise<{ error: string; status?: number } | { ok: true }> => {
+      if (overwrites !== null) {
+        const now = await Channel.findOne({ _id: found.channel._id, server: found.server._id })
+          .select('overwrites').lean()
+        if (!now) return { error: 'Channel not found', status: 404 }
+        if (overwritesKey(now.overwrites as never) !== judged) return { error: STALE_OVERWRITES, status: 409 }
+      }
       let category: Types.ObjectId | null | undefined
       if (wantsCategory) {
         const resolved = await resolveCategory(req.body.category, found.server._id)
@@ -330,10 +343,13 @@ export const updateChannel = async (req: Request, res: Response, next: NextFunct
       return { ok: true }
     }
 
-    const result = wantsCategory
+    // Locked for a permission save too: every permission list is written under
+    // this lock, so the stored-list check inside applyUpdate and the write
+    // after it cannot be split by another save.
+    const result = wantsCategory || overwrites !== null
       ? await withServerLock(found.server._id.toString(), applyUpdate)
       : await applyUpdate()
-    if ('error' in result) { res.status(400).json({ message: result.error }); return }
+    if ('error' in result) { res.status(result.status ?? 400).json({ message: result.error }); return }
 
     await emitChannelEvent(found.server._id, 'channel:updated', found.channel)
     // Who may see this channel can just have changed — its own overwrites, or
