@@ -17,7 +17,7 @@ import { useAuth, silentRefresh } from './useAuth'
 import { useApi } from './useApi'
 import { getRoom, setRoom } from './voiceRoom'
 import { callRefusal } from './callRefusal'
-import { MUSIC_IDENTITY, music, musicAvailable, setMusicTarget } from './useMusic'
+import { MUSIC_IDENTITY, music, musicAvailable, setMusicTarget, setMusicPeople } from './useMusic'
 import { applySubscriptions } from './subscriptionPolicy'
 import {
   volumePlan, sinkRoutable, sinkRefused, gainSupport, userVolumeMaxFor,
@@ -637,6 +637,9 @@ watch(() => [music.volume, voice.localDeafened], applyMusicVolume)
  * existed precisely because one of them had been missed — watching the state
  * the whole app already agrees on cannot be forgotten at a new call site.
  */
+// Names for the music notices; useMusic cannot import this file.
+setMusicPeople(() => voice.participants)
+
 watch(
   () => (voice.connected && voice.activeConvId && voice.activeKind
     ? { conversationId: voice.activeConvId, kind: voice.activeKind }

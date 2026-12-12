@@ -227,8 +227,8 @@ describe('tuning in and out', () => {
 
 /** A channel with a song on, as the server describes it. */
 const channelView = (id: string, over: Partial<MusicChannelView> = {}): MusicChannelView => ({
-  id, name: id.toUpperCase(), queue: [], queued: 0, listeners: [], previous: false,
-  now: { id: 'e1', kind: 'library', title: 'Song', artist: null, durationSec: 200, addedBy: 'a', url: null, cover: null, elapsedMs: 0 },
+  id, name: id.toUpperCase(), queue: [], queued: 0, listeners: [], previous: false, createdBy: 'u1', shuffle: false, loop: 'off' as const, fairOrder: true, control: 'listeners' as const, vote: null, lastChange: null,
+  now: { id: 'e1', kind: 'library', title: 'Song', artist: null, durationSec: 200, addedBy: 'a', pinned: false, url: null, cover: null, elapsedMs: 0 },
   ...over,
 })
 
