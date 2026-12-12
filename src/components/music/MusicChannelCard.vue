@@ -29,8 +29,7 @@ import SwapText from '@/components/ui/SwapText.vue'
 import Avatar from '@/components/ui/Avatar.vue'
 import MusicQueueList from './MusicQueueList.vue'
 import { voice } from '@/composables/useVoice'
-import { useAuth } from '@/composables/useAuth'
-import { useServers } from '@/composables/useServers'
+import { useMusicRights } from '@/composables/useMusicRights'
 import { useApi } from '@/composables/useApi'
 import {
   music, musicNow, channelElapsed, skipMusic, togglePauseMusic, previousMusic, setMusicShuffle, setMusicLoop,
@@ -60,20 +59,9 @@ const live = computed(() => !!chan.value)
 const c = computed(() => chan.value as MusicChannelView)
 watch(live, now => { if (!now) emit('back') })
 
-const { user } = useAuth()
-const me = computed(() => user.value?.id ?? '')
-
 // ── Who may control ─────────────────────────────────────────────────────────
-const { channelsByServer, canInServer } = useServers()
-/** The server that owns the call's voice channel; null for a DM or group call. */
-const serverId = computed(() => {
-  if (voice.activeKind !== 'channel' || !voice.activeConvId) return null
-  for (const [sid, list] of Object.entries(channelsByServer.value)) {
-    if (list.some(ch => ch.id === voice.activeConvId)) return sid
-  }
-  return null
-})
-const manageMusic = computed(() => canInServer(serverId.value, 'ManageMusic'))
+// One source for the card, the flyout, the phone sheet and the rail.
+const { me, manageMusic } = useMusicRights()
 const canControl = computed(() => !!chan.value && canControlMusic(chan.value, me.value, manageMusic.value))
 const locked = computed(() => !canControl.value)
 

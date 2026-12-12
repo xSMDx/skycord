@@ -350,6 +350,12 @@ describe('where an action came from', () => {
     expect(sent('music:skip')).toEqual([{ conversationId: 'c1', kind: 'channel', channelId: 's1' }])
     expect(music.error).toBe('')
   })
+
+  it('skipTrack names the song that is playing, so a skip that lands late cannot hit the next one', () => {
+    music.channels = [{ id: 's1', now: { id: 'e7' } } as never]
+    useCallMusic(() => people).skipTrack('s1')
+    expect(sent('music:skip')).toEqual([{ conversationId: 'c1', kind: 'channel', channelId: 's1', entryId: 'e7' }])
+  })
 })
 
 describe('where a refusal belongs', () => {

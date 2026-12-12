@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   canControlMusic, voteText, turnsText, nextLoop, playNextIndex,
-  canSkipMusic, showVoteBanner, skipCount, skipPassNote, whenText, historyRow, type HistoryEntry,
+  canSkipMusic, canCloseMusic, showVoteBanner, skipCount, skipPassNote, whenText, historyRow, type HistoryEntry,
 } from '../musicControl'
 import type { MusicChannelView, MusicEntryView } from '../useMusic'
 
@@ -191,5 +191,17 @@ describe('canSkipMusic', () => {
   })
   it('refuses when nothing is playing', () => {
     expect(canSkipMusic(chan(), 'n', true)).toBe(false)
+  })
+})
+
+describe('canCloseMusic', () => {
+  it('lets whoever opened the channel close it without control', () => {
+    expect(canCloseMusic(chan({ createdBy: 'n' }), 'n', false)).toBe(true)
+  })
+  it('lets someone with control close it', () => {
+    expect(canCloseMusic(chan({ createdBy: 'u1' }), 's', true)).toBe(true)
+  })
+  it('refuses someone who neither opened it nor controls it', () => {
+    expect(canCloseMusic(chan({ createdBy: 'u1' }), 's', false)).toBe(false)
   })
 })

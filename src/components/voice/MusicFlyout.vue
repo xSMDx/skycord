@@ -14,11 +14,15 @@ import SpringSlider from '@/components/ui/SpringSlider.vue'
  * sidebar, where it sat while this was being built and where it was a
  * second place to look during a call.
  */
-import { Music2, Pause, Play, Plus, SkipForward, X, Library } from 'lucide-vue-next'
+import { Music2, Pause, Play, Plus, SkipForward, X, Library, ChevronRight } from 'lucide-vue-next'
 import CallFlyout from './CallFlyout.vue'
+import MusicChannelCard from '@/components/music/MusicChannelCard.vue'
 import { voice } from '@/composables/useVoice'
 import { music, skipMusic, closeMusicChannel, isPaused, canPauseOrResume, isPausePending } from '@/composables/useMusic'
 import { useCallMusic } from '@/composables/callMusic'
+import { useMusicRights } from '@/composables/useMusicRights'
+import { useChannelPush } from '@/composables/useChannelPush'
+import { canControlMusic, canSkipMusic, canCloseMusic } from '@/composables/musicControl'
 
 defineProps<{ dir?: 'down' | 'up' }>()
 const emit = defineEmits<{ close: []; openLibrary: [] }>()
@@ -31,20 +35,27 @@ const {
   listeners, canAdd,
   openNew, cancelNew, submitNew, toggleQueue, submitQueue, toggleListen, togglePause,
 } = useCallMusic(() => voice.participants)
+
+// Who may do what, from the one place the card, the phone sheet and the rail
+// also read it, and the card's push in and back.
+const { me, manageMusic } = useMusicRights()
+const { openId, inertList, listEl, cardEl, open, back } = useChannelPush()
 </script>
 
 <template>
   <CallFlyout :dir="dir" @close="emit('close')">
+    <div class="mf-stage" :class="{ pushed: openId !== null }">
+    <div
+      ref="listEl" class="mf-pane"
+      :inert="inertList || undefined" :aria-hidden="inertList ? 'true' : undefined"
+    >
     <span class="fr-label">Music in this call</span>
 
     <ul v-if="music.channels.length" class="mf-list">
       <li v-for="c in music.channels" :key="c.id" class="mf-row" :class="{ on: music.listeningTo === c.id }">
-        <button
-          class="mf-tune"
-          :aria-pressed="music.listeningTo === c.id"
-          :aria-label="music.listeningTo === c.id ? `Stop listening to ${c.name}` : `Listen to ${c.name}`"
-          @click="toggleListen(c.id)"
-        >
+        <div class="mf-tune">
+        <!-- The row opens the channel's card; the pill beside it tunes you in. -->
+        <button class="mf-open" :aria-label="`Open ${c.name}`" @click="open(c.id, $event.currentTarget as HTMLElement)">
           <!-- The song's cover where it has one; the glyph only for a link,
                which arrives with no art to show. -->
           <span class="mf-badge" :class="{ live: music.listeningTo === c.id, art: !!c.now?.cover }">
@@ -63,8 +74,15 @@ const {
               {{ listeners(c.listeners) }}<template v-if="c.queued"> · {{ c.queued }} queued</template>
             </span>
           </span>
-          <span class="mf-join">{{ music.listeningTo === c.id ? 'Listening' : 'Join' }}</span>
         </button>
+        <button
+          class="mf-join"
+          :aria-pressed="music.listeningTo === c.id"
+          :aria-label="music.listeningTo === c.id ? `Stop listening to ${c.name}` : `Listen to ${c.name}`"
+          @click="toggleListen(c.id)"
+        >{{ music.listeningTo === c.id ? 'Listening' : 'Join' }}</button>
+        <ChevronRight class="mf-chev" :size="14" :stroke-width="2.25" aria-hidden="true" />
+        </div>
 
         <div class="mf-acts">
           <!-- Pause while it plays, Resume while it is held: one control,
@@ -73,17 +91,26 @@ const {
             v-if="canPauseOrResume(c)" class="mf-icon" :class="{ pending: isPausePending(c) }"
             :aria-label="isPaused(c) ? `Resume for everyone in ${c.name}` : `Pause for everyone in ${c.name}`"
             :aria-busy="isPausePending(c)" :aria-disabled="isPausePending(c)"
+            :disabled="!canControlMusic(c, me, manageMusic)"
             @click="togglePause(c.id)"
           >
             <component :is="isPaused(c) ? Play : Pause" :size="14" :stroke-width="2.25" />
           </button>
-          <button class="mf-icon" :aria-label="`Skip the track in ${c.name}`" @click="skipMusic(c.id)">
+          <button
+            class="mf-icon" :aria-label="`Skip the track in ${c.name}`"
+            :disabled="!canSkipMusic(c, me, canControlMusic(c, me, manageMusic))"
+            @click="skipMusic(c.id, c.now?.id)"
+          >
             <SkipForward :size="14" :stroke-width="2.25" />
           </button>
           <button class="mf-icon" :aria-label="`Add a track to ${c.name}`" @click="toggleQueue(c.id)">
             <Plus :size="14" :stroke-width="2.25" />
           </button>
-          <button class="mf-icon danger" :aria-label="`Close ${c.name} for everyone`" @click="closeMusicChannel(c.id)">
+          <button
+            class="mf-icon danger" :aria-label="`Close ${c.name} for everyone`"
+            :disabled="!canCloseMusic(c, me, canControlMusic(c, me, manageMusic))"
+            @click="closeMusicChannel(c.id)"
+          >
             <X :size="14" :stroke-width="2.25" />
           </button>
         </div>
@@ -136,6 +163,14 @@ const {
                min="0" max="1" step="0.01" aria-label="Music volume" />
       </label>
     </template>
+    </div>
+
+    <!-- The opened channel. In flow while open, so the flyout is as tall as the
+         card; the list is parked beside it. -->
+    <div v-if="openId" ref="cardEl" class="mf-card">
+      <MusicChannelCard :channel-id="openId" :people="voice.participants" @back="back" />
+    </div>
+    </div>
   </CallFlyout>
 </template>
 
@@ -146,7 +181,14 @@ const {
    it four, and the extra 28 keep the lines the room they had. Set on the
    CONTENT, not on .fly: that element belongs to CallFlyout, so a scoped rule
    here never matches it. */
-.mf-list { list-style: none; display: flex; flex-direction: column; gap: 4px; min-width: 312px; }
+.mf-list { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+
+/* The list and an opened card side by side in one clipped stage. While a card is
+   open the list is parked out of flow beside it, so the stage takes the card's
+   height at once: nothing glides a height or a width. */
+.mf-stage { position: relative; overflow: hidden; min-width: 312px; }
+.mf-stage.pushed .mf-pane { position: absolute; top: 0; left: 0; width: 100%; transform: translateX(-100%); }
+.mf-card { min-width: 0; }
 
 .mf-row {
   display: flex; align-items: center; flex-wrap: wrap;
@@ -160,13 +202,15 @@ const {
  */
 .mf-row.on { background: var(--active-bg); box-shadow: inset 0 0 0 1px var(--active-ring); }
 
-.mf-tune {
+.mf-tune { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding-right: 6px; }
+.mf-open {
   flex: 1; min-width: 0;
   display: flex; align-items: center; gap: 10px;
   text-align: left; padding: 9px 10px;
   background: none; border: none; cursor: pointer;
   border-radius: var(--edge-md);
 }
+.mf-chev { flex: none; color: var(--text-3); }
 .mf-lines { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 
 /* A filled square rather than a bare glyph: at three lines the row needs an
@@ -189,8 +233,9 @@ const {
 /* The verb. Quiet at rest so a list of channels does not shout, and it is
    the word that tells you the row is a thing you can do. */
 .mf-join {
-  flex-shrink: 0; margin-left: auto;
-  font-size: 10.5px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase;
+  flex-shrink: 0; margin-left: auto; padding: 5px 10px; border: none; cursor: pointer;
+  border-radius: var(--edge-pill); background: var(--bg-panel);
+  font-size: 10.5px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase; font-family: inherit;
   color: var(--text-3);
 }
 .mf-row.on .mf-join { color: var(--accent-text); }
@@ -198,6 +243,7 @@ const {
   .mf-row:hover .mf-join { color: var(--text-1); }
   .mf-row.on:hover .mf-join { color: var(--accent-text); }
 }
+.mf-join:active { transform: scale(0.97); }
 .mf-name {
   font-size: 13.5px; font-weight: 500; color: var(--text-1);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -226,6 +272,7 @@ const {
 }
 /* A pause on its way: dimmed like a disabled control and deaf to the pointer,
    after a beat, so an answer that comes at once never flickers it. */
+.mf-icon:disabled { opacity: .4; cursor: default; pointer-events: none; }
 .mf-icon.pending { opacity: .5; pointer-events: none; transition-delay: var(--dur-1); }
 @media (hover: hover) and (pointer: fine) {
   .mf-icon:hover { background: var(--hover); color: var(--text-1); }

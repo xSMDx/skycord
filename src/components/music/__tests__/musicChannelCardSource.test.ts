@@ -59,10 +59,9 @@ describe('card: History', () => {
 })
 
 describe('card: who controls', () => {
-  it('reads Manage music for the server that owns the call channel', () => {
-    expect(script).toMatch(/canInServer\(serverId\.value,\s*'ManageMusic'\)/)
-    expect(script).toMatch(/voice\.activeKind\s*!==\s*'channel'/)
-    expect(script).toMatch(/channelsByServer/)
+  it('reads who I am and Manage music from the one rights composable', () => {
+    expect(script).toContain("const { me, manageMusic } = useMusicRights()")
+    expect(script).not.toMatch(/canInServer|channelsByServer/)
   })
   it('decides control through canControlMusic', () => {
     expect(script).toMatch(/canControlMusic\(chan\.value,\s*me\.value,\s*manageMusic\.value\)/)

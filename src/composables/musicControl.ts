@@ -121,3 +121,11 @@ export const historyRow = (
  */
 export const canSkipMusic = (c: MusicChannelView, me: string, canControl: boolean): boolean =>
   !!c.now && (canControl || c.now.addedBy === me)
+
+/**
+ * Whether `me` may close the channel: whoever opened it, or anyone who has
+ * control. The server's `music:close` rule, so the Close button is disabled
+ * exactly where the server would refuse.
+ */
+export const canCloseMusic = (c: MusicChannelView, me: string, canControl: boolean): boolean =>
+  c.createdBy === me || canControl
