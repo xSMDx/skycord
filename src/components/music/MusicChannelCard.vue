@@ -21,7 +21,7 @@
  *   - a face that joins slides in, hover lifts it, one tooltip names it, and
  *     the first render sits still.
  */
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, nextTick, onBeforeUnmount } from 'vue'
 import { ChevronLeft, Shuffle, SkipBack, SkipForward, Pause, Play, Repeat, Repeat1, Headphones, Music } from 'lucide-vue-next'
 import AnimatedTabs, { type TabDef } from '@/components/ui/AnimatedTabs.vue'
 import RollingNumber from '@/components/ui/RollingNumber.vue'
@@ -44,7 +44,7 @@ import { avatarFor } from '@/composables/useAvatar'
 import { clock } from '@/composables/useMusicLibrary'
 import { showTip, hideTip } from '@/composables/useTooltip'
 import {
-  useSharedHighlight, flipDeltas, springAnimate, tweenAnimate, createSpring, pageOut, pageIn, PAGE_OUT, PAGE_IN, PALETTE,
+  useSharedHighlight, flipDeltas, closeUpSpring, springAnimate, tweenAnimate, createSpring, pageOut, pageIn, PAGE_OUT, PAGE_IN, PALETTE,
   type SpringHandle,
 } from '@/motion'
 
@@ -156,6 +156,26 @@ const FACE_IN: Keyframe[] = [{ transform: 'translateX(-8px) scale(.6)', opacity:
 const faceIn = (el: Element, done: () => void): void => {
   springAnimate(el, FACE_IN, PALETTE.slide, { fill: 'backwards' }).finished.then(done, done)
 }
+// A face that leaves fades where it stands; once it is gone the faces beside
+// it FLIP across the gap on the close-up spring (the flat one for a second
+// leave right behind the first), as the Up next rows do.
+let lastLeaveAt: number | null = null
+const faceOut = (el: Element, done: () => void): void => {
+  const sibs = [...(el.parentElement?.querySelectorAll<HTMLElement>('.mc-face') ?? [])].filter(f => f !== el)
+  const before = sibs.map(f => f.getBoundingClientRect())
+  fadeOut(el, () => {
+    done()
+    const spring = closeUpSpring(lastLeaveAt, performance.now())
+    lastLeaveAt = performance.now()
+    void nextTick(() => {
+      const live = sibs.filter(f => f.isConnected)
+      const kept = before.filter((_, i) => sibs[i].isConnected)
+      flipDeltas(kept, live.map(f => f.getBoundingClientRect())).forEach(({ dx }, i) => {
+        if (dx) springAnimate(live[i], [{ transform: `translateX(${dx}px)` }, { transform: 'none' }], spring, { fill: 'none' })
+      })
+    })
+  })
+}
 const lifts = new Map<HTMLElement, SpringHandle>()
 const liftOf = (el: HTMLElement): SpringHandle => {
   let s = lifts.get(el)
@@ -220,7 +240,7 @@ const historyRows = computed(() => history.value.map(e => historyRow(e, props.pe
         <ChevronLeft :size="18" :stroke-width="2.25" />
       </button>
       <h2 class="mc-name">{{ c.name }}</h2>
-      <TransitionGroup :css="false" tag="div" class="mc-faces" role="list" @enter="faceIn" @leave="fadeOut">
+      <TransitionGroup :css="false" tag="div" class="mc-faces" role="list" @enter="faceIn" @leave="faceOut">
         <span
           v-for="f in faces" :key="f.id" class="mc-face" role="listitem" :aria-label="f.name"
           @pointerenter="faceEnter($event, f.name)" @pointerleave="faceLeave($event)"
@@ -316,7 +336,7 @@ const historyRows = computed(() => history.value.map(e => historyRow(e, props.pe
           <template #panel="{ id }">
             <template v-if="id === 'next'">
               <p v-if="passNote" class="mc-note">{{ passNote }}</p>
-              <MusicQueueList :channel="c" :people="people" :can-control="canControl" :me="me" />
+              <MusicQueueList :channel="c" :people="people" :can-control="canControl" :me="me" hide-title />
             </template>
             <div v-else class="mc-hist">
               <p v-if="historyError" class="mc-msg" role="alert">{{ historyError }}</p>
@@ -335,7 +355,7 @@ const historyRows = computed(() => history.value.map(e => historyRow(e, props.pe
         </AnimatedTabs>
         <template v-else>
           <p v-if="passNote" class="mc-note">{{ passNote }}</p>
-          <MusicQueueList :channel="c" :people="people" :can-control="canControl" :me="me" />
+          <MusicQueueList :channel="c" :people="people" :can-control="canControl" :me="me" hide-title />
         </template>
       </div>
     </div>

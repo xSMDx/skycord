@@ -26,6 +26,8 @@ const props = defineProps<{
   people: readonly CallPerson[]
   canControl: boolean
   me: string
+  /** The card puts this list under an "Up next" tab, so its own title would say it twice. */
+  hideTitle?: boolean
 }>()
 
 const listEl = ref<HTMLElement | null>(null)
@@ -155,7 +157,7 @@ watch(
   <section class="mq" aria-label="Up next">
     <header class="mq-head">
       <div class="mq-titles">
-        <h3 class="mq-title">Up next</h3>
+        <h3 v-if="!hideTitle" class="mq-title">Up next</h3>
         <p v-if="turns" class="mq-turns">{{ turns }}</p>
       </div>
       <button

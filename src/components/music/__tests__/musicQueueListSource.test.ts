@@ -18,6 +18,15 @@ const tpl = templateOf(list)
 const script = scriptOf(list)
 const style = styleOf(list)
 
+describe('MusicQueueList: hide-title', () => {
+  it('can hide only its own title, keeping the turns line and Clear', () => {
+    expect(script).toMatch(/hideTitle\?:\s*boolean/)
+    expect(tpl).toMatch(/<h3 v-if="!hideTitle" class="mq-title">Up next<\/h3>/)
+    expect(tpl).toMatch(/<p v-if="turns" class="mq-turns">/)
+    expect(tpl).toContain('@click="confirming = true"')
+  })
+})
+
 describe('MusicQueueList: rows and highlight', () => {
   it('takes the channel, the people, control and who I am', () => {
     expect(script).toMatch(/channel:\s*MusicChannelView/)

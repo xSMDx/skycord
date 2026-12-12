@@ -143,6 +143,15 @@ describe('card: transport, shuffle and loop', () => {
   })
 })
 
+describe('card: under the tab', () => {
+  it('hides the list own Up next title, since the tab says it', () => {
+    expect(tpl.match(/<MusicQueueList[^>]*hide-title/g)?.length).toBe(2)
+  })
+  it('keeps the plain tab label: AnimatedTabs measures its pill only on mount and on select, so a count would misalign it', () => {
+    expect(script).toMatch(/label:\s*'Up next'/)
+  })
+})
+
 describe('card: now playing', () => {
   it('changes a title through a blur crossfade', () => {
     expect(tpl).toMatch(/<Transition :css="false" mode="out-in" @enter="blurIn" @leave="blurOut">\s*<div :key="c\.now\?\.id/)
@@ -161,6 +170,10 @@ describe('card: listener faces', () => {
     expect(script).toMatch(/showTip\(/)
     expect(script).toMatch(/hideTip\(\)/)
     expect(script).not.toMatch(/PALETTE\.tooltip/)
+  })
+  it('closes the gap when a face leaves, by FLIP on the close-up spring', () => {
+    expect(tpl).toMatch(/@leave="faceOut"/)
+    expect(script).toMatch(/const faceOut[\s\S]*closeUpSpring\(lastLeaveAt[\s\S]*flipDeltas\(/)
   })
   it('does not animate on the first render', () => {
     expect(tpl).toMatch(/<TransitionGroup[^>]*:css="false"/)
