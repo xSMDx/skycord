@@ -382,7 +382,18 @@ const main = async () => {
       check(`${label}: A is still deafened`, after.deafened === true)
       const sending = await micSent(room, A.id)
       check(`${label}: the media server has no open microphone from A`, !sending)
-      // The same ear, undeafened, must hear B: the check above could fail.
+      // livekit-client's own startAudio un-mutes every attached element. It
+      // runs on any capture (a first push-to-talk press, a share with sound)
+      // and on iOS whenever the page comes back. The fix keeps the capture out
+      // of a deafened rejoin, so run startAudio here directly: the ear must
+      // stay deaf through it.
+      await pageA.evaluate(async () => {
+        await (await import('/src/composables/voiceRoom.ts')).getRoom()?.startAudio()
+      }).catch(() => {})
+      const poked = await watchEars(pageA, async () => true, 1_000)
+      check(`${label}: the SDK's startAudio leaves A deaf`, poked.everHeard.length === 0,
+        poked.everHeard.length ? `heard: [${poked.everHeard}]` : '')
+      // The same ear, undeafened, must hear B: the checks above could fail.
       await press(pageA, 'deafen')
       await hearsB(`${label}, undeafened`)
     }
