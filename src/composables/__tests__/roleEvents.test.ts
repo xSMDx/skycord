@@ -44,6 +44,7 @@ describe('role events', () => {
     ['role:created', 'onRoleCreated'],
     ['role:updated', 'onRoleUpdated'],
     ['role:deleted', 'onRoleDeleted'],
+    ['roles:reordered', 'onRolesReordered'],
   ])('%s is handed to %s', (event, handler) => {
     const sock = live()
     const cb = vi.fn()

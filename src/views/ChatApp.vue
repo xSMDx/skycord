@@ -237,7 +237,7 @@ const {
   loadServers, loadServerDetail, loadServerMembers, openServer: enterServer, moveChannel,
   myAccessIn, canInServer, voiceRestrictionOf, applyVoiceRestriction, refreshServerAccess,
   reorderCategories,
-  reorderChannels, applyMemberRoles,
+  reorderChannels, applyMemberRoles, applyRolePositions,
 } = useServers()
 
 // ── Socket ─────────────────────────────────────────────────────────────────
@@ -3045,6 +3045,13 @@ const setupSocket = () => {
   socketOn('onRoleCreated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
   socketOn('onRoleUpdated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
   socketOn('onRoleDeleted', (p: any) => serverRoles.removeRole(p.serverId, p.roleId))
+  // Roles moved — a new one slotted in, or the list was reordered. Positions
+  // into the role store, ranks into the member list. This client's own rank
+  // arrives separately, as a server:accessChanged refetch.
+  socketOn('onRolesReordered', (p: any) => {
+    serverRoles.applyPositions(p.serverId, p.positions ?? {})
+    applyRolePositions(p.serverId, p.positions ?? {})
+  })
 
   // Who may see or do what here changed for this user — a channel locked or
   // opened, a role granted or taken. The server has already moved this

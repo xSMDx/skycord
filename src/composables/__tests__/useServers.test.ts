@@ -1002,6 +1002,23 @@ describe('useServers', () => {
     expect(s.membersByServer.value['s1'][0]).toMatchObject({ roles: ['r1', 'r2'], highestPosition: 7 })
   })
 
+  it('applyRolePositions re-ranks every loaded member from the new positions', async () => {
+    // Making room for a new role moves the roles above it. Each member's rank
+    // is the highest position among the roles they hold, so it moves too —
+    // and a client still holding the old rank gates moderation rows on it.
+    api.getServerMembers.mockResolvedValueOnce({
+      members: [
+        wireMember('u1', { roles: ['r1', 'r2'], highestPosition: 2 }),
+        wireMember('u2', { roles: [], highestPosition: -1 }),
+        wireMember('u3', { roles: ['gone'], highestPosition: 4 }),
+      ],
+    })
+    await s.loadServerMembers('s1')
+    s.applyRolePositions('s1', { r1: 1, r2: 3, everyone: 0 })
+    const byId = Object.fromEntries(s.membersByServer.value['s1'].map(m => [m.id, m.highestPosition]))
+    expect(byId).toEqual({ u1: 3, u2: -1, u3: -1 })
+  })
+
   it('applyMemberRoles leaves a member it never loaded alone', () => {
     // Inventing a row would half-populate a list the client has not fetched.
     s.applyMemberRoles('never-loaded', 'u9', ['r1'], 3)

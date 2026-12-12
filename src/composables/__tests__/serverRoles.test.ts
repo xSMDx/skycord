@@ -55,6 +55,13 @@ describe('useServerRoles', () => {
     expect(store.rolesByServer.value.s1.map(r => r.id)).toEqual(['everyone'])
   })
 
+  it('moves roles to new positions and keeps rank order', () => {
+    store.rolesByServer.value.s1 = [role('b', 2), role('a', 1), everyone]
+    store.applyPositions('s1', { a: 3, b: 2, everyone: 0 })
+    expect(store.rolesByServer.value.s1.map(r => [r.id, r.position]))
+      .toEqual([['a', 3], ['b', 2], ['everyone', 0]])
+  })
+
   it('ignores events for a server whose roles were never loaded', () => {
     store.applyRole('s2', role('a', 1))
     store.removeRole('s2', 'a')

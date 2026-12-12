@@ -498,6 +498,22 @@ export const useServers = () => {
     m.highestPosition = highestPosition
   }
 
+  /**
+   * Roles moved, so ranks moved: a member's rank is the highest position among
+   * the roles they hold. Recomputed here from the positions the event carries,
+   * for every member this client has loaded — the payload names every role, so
+   * this needs no role list of its own. A role id the payload does not name no
+   * longer exists and counts for nothing.
+   */
+  const applyRolePositions = (sid: string, positions: Record<string, number>) => {
+    const list = membersByServer.value[sid]
+    if (!list || !positions) return
+    for (const m of list) {
+      const held = m.roles.map(id => positions[id]).filter((p): p is number => typeof p === 'number')
+      m.highestPosition = held.length ? Math.max(...held) : -1
+    }
+  }
+
   /** Fold/unfold a category in the sidebar. A view concern only — it never
    *  touches which channel is active, even if that channel sits inside the
    *  category being collapsed. */
@@ -1010,7 +1026,7 @@ export const useServers = () => {
     loadServers, loadServerDetail, loadServerMembers, openServer, refreshServerAccess, moveChannel,
     myAccessIn, canInServer, voiceRestrictionOf, applyVoiceRestriction,
     applyChannelOrder, applyCategoryOrder, reorderChannels, reorderCategories,
-    applyMemberRoles,
+    applyMemberRoles, applyRolePositions,
   }
 }
 

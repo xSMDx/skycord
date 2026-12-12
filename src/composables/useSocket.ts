@@ -221,6 +221,8 @@ const _h: Record<string, CB<any>> = {
   onRoleCreated:        ((_p: any) => {}) as CB<any>,
   onRoleUpdated:        ((_p: any) => {}) as CB<any>,
   onRoleDeleted:        ((_p: any) => {}) as CB<any>,
+  /** Roles moved: `positions` is every role's position, by id. */
+  onRolesReordered:     ((_p: any) => {}) as CB<any>,
   /** Somebody declined a call: told to the caller (a DM), and to the decliner's own sockets. */
   onCallDeclined:       ((_p: any) => {}) as CB<any>,
 }
@@ -453,6 +455,7 @@ export const useSocket = () => {
     _socket.on('role:created',           (p: any) => _h.onRoleCreated(p))
     _socket.on('role:updated',           (p: any) => _h.onRoleUpdated(p))
     _socket.on('role:deleted',           (p: any) => _h.onRoleDeleted(p))
+    _socket.on('roles:reordered',        (p: any) => _h.onRolesReordered(p))
 
     // @everyone in a DM or group — a toast in the UI. Its sound comes with the
     // message itself (notifyRules.chime), so it no longer plays twice.

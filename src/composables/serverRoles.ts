@@ -46,8 +46,17 @@ export const useServerRoles = () => {
     rolesByServer.value[sid] = dropRole(list, roleId)
   }
 
+  /** Every role's position, by id, after roles moved. Unknown ids are ignored. */
+  const applyPositions = (sid: string, positions: Record<string, number>) => {
+    const list = rolesByServer.value[sid]
+    if (!list || !positions) return
+    rolesByServer.value[sid] = list
+      .map(r => (typeof positions[r.id] === 'number' ? { ...r, position: positions[r.id] } : r))
+      .sort(byRank)
+  }
+
   /** Forget a server — left, removed or deleted. */
   const forgetServerRoles = (sid: string) => { delete rolesByServer.value[sid] }
 
-  return { rolesByServer, loadServerRoles, applyRole, removeRole, forgetServerRoles }
+  return { rolesByServer, loadServerRoles, applyRole, removeRole, applyPositions, forgetServerRoles }
 }
