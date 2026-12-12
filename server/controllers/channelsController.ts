@@ -237,7 +237,9 @@ export const updateChannel = async (req: Request, res: Response, next: NextFunct
     if (wantsPerms) {
       if (!requireBits(found.bits, 'ManageRoles', res)) return
       if (req.body.overwrites !== undefined) {
-        overwrites = await validateOverwrites(req.body.overwrites, found.server, found.access, res)
+        overwrites = await validateOverwrites(
+          req.body.overwrites, found.server, found.access, res, found.channel.overwrites as never,
+        )
         if (!overwrites) return
       }
     }

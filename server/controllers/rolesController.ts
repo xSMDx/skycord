@@ -4,11 +4,11 @@ import { Role, MAX_ROLES, MAX_ROLE_NAME } from '../models/Role'
 import { Server } from '../models/Server'
 import { loadServer, emitToServer } from './serversController'
 import {
-  DEFAULT_EVERYONE, ALL_PERMISSIONS,
-  parseBits, serializeBits, resolve, has, canManageRole,
+  ALL_PERMISSIONS, parseBits, serializeBits, has, canManageRole,
 } from '../permissions'
 import { refreshChannelAccess } from '../sockets/visibility'
 import { wellFormed } from '../utils/wellFormed'
+import { loadAccess, ensureEveryone, type ServerAccess } from '../utils/access'
 
 /**
  * Roles: the first thing in this codebase to authorise on something other than
@@ -39,45 +39,58 @@ const shapeRole = (r: any) => ({
   isEveryone:  r.isEveryone,
 })
 
-/** The @everyone role, created on demand for servers that predate roles. */
-export const ensureEveryoneRole = async (serverId: Types.ObjectId) => {
-  const found = await Role.findOne({ server: serverId, isEveryone: true })
-  if (found) return found
-  return Role.create({
-    server:      serverId,
-    name:        '@everyone',
-    position:    0,
-    permissions: serializeBits(DEFAULT_EVERYONE),
-    isEveryone:  true,
-  })
-}
-
-interface Actor {
-  isOwner: boolean
-  bits: bigint
-  highestPosition: number
-}
-
 /**
- * What the caller may do in this server.
+ * What the caller may do in this server: utils/access's loadAccess, the same
+ * resolution every other controller uses. This file used to carry its own copy
+ * — and its own @everyone creator, without the duplicate-key recovery, so the
+ * first requests to reach a server older than roles together 409'd.
  *
  * `highestPosition` is -1 for a member with no roles beyond @everyone, NOT 0:
  * @everyone sits at position 0, and a strict `>` comparison must not let a
  * member with nothing manage the role every member holds.
  */
+type Actor = Pick<ServerAccess, 'isOwner' | 'highestPosition'> & { bits: bigint }
 const actorContext = async (server: any, userId: string): Promise<Actor> => {
-  const isOwner = server.owner.toString() === userId
-  const entry = (server.memberRoles ?? []).find((m: any) => m.user.toString() === userId)
-  const roleIds: Types.ObjectId[] = entry?.roles ?? []
-  const roles = roleIds.length
-    ? await Role.find({ _id: { $in: roleIds }, server: server._id })
-    : []
-  const everyone = await ensureEveryoneRole(server._id)
+  const a = await loadAccess(server, userId)
+  return { isOwner: a.isOwner, bits: a.base, highestPosition: a.highestPosition }
+}
 
-  const roleBits = [parseBits(everyone.permissions), ...roles.map(r => parseBits(r.permissions))]
-  const bits = resolve({ isOwner, roleBits })
-  const highestPosition = roles.length ? Math.max(...roles.map(r => r.position)) : -1
-  return { isOwner, bits, highestPosition }
+/**
+ * A role colour: `#rrggbb`, stored lower-case, or null for none.
+ *
+ * Checked because it is bound straight into CSS. Any string used to be stored,
+ * and `url(https://…)` as a role's colour makes every app that draws the role
+ * fetch that address — a tracking pixel with the whole server's IPs on it.
+ * Returns undefined when absent, false when unacceptable.
+ */
+const HEX_COLOUR = /^#[0-9a-f]{6}$/i
+const readColour = (raw: unknown): string | null | undefined | false => {
+  if (raw === undefined) return undefined
+  if (raw === null) return null
+  if (typeof raw !== 'string' || !HEX_COLOUR.test(raw)) return false
+  return raw.toLowerCase()
+}
+const BAD_COLOUR = 'A role colour is a hex value like #3498db'
+
+/**
+ * Every role's position, to every member, after positions moved — and a
+ * refetch for each member whose rank moved with them, so their own app stops
+ * judging what they may edit by the rank they used to have.
+ */
+export const announcePositions = async (server: any, movedRoleIds: string[]) => {
+  const sid = server._id.toString()
+  const roles = await Role.find({ server: server._id }).select('_id position').lean()
+  emitToServer(server, 'roles:reordered', {
+    serverId: sid,
+    positions: Object.fromEntries(roles.map(r => [r._id.toString(), r.position])),
+  })
+  if (!movedRoleIds.length) return
+  const moved = new Set(movedRoleIds)
+  const fresh = await Server.findById(server._id).select('memberRoles').lean()
+  const affected = (fresh?.memberRoles ?? [])
+    .filter((e: any) => (e.roles ?? []).some((r: any) => moved.has(r.toString())))
+    .map((e: any) => e.user.toString())
+  if (affected.length) await refreshChannelAccess(server._id, { only: affected })
 }
 
 /** Refuse anything the actor is not itself holding. Owners hold everything. */
@@ -87,7 +100,7 @@ const grantable = (actor: Actor, wanted: bigint): boolean =>
 export const listRoles = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const server = await loadServer(req, res); if (!server) return
-    await ensureEveryoneRole(server._id)
+    await ensureEveryone(server._id)
     const roles = await Role.find({ server: server._id }).sort({ position: -1 })
     res.json({ roles: roles.map(shapeRole) })
   } catch (e) { next(e) }
@@ -106,30 +119,60 @@ export const createRole = async (req: Request, res: Response, next: NextFunction
       res.status(409).json({ message: `A server can have at most ${MAX_ROLES} roles` }); return
     }
 
+    /*
+     * A new role goes directly BELOW its creator's highest — never at it (equal
+     * does not pass, so they could not edit what they had just made) and never
+     * above (privilege escalation with extra steps). Someone whose roles stop
+     * at @everyone has nowhere below them to put one.
+     */
+    if (!actor.isOwner && actor.highestPosition < 1) {
+      res.status(403).json({ message: 'A new role goes below your own, and you hold none' }); return
+    }
+
     const name = wellFormed(String(req.body.name ?? '').trim()) || 'new role'
     if (name.length > MAX_ROLE_NAME) { res.status(400).json({ message: 'That name is too long' }); return }
+    const color = readColour(req.body.color)
+    if (color === false) { res.status(400).json({ message: BAD_COLOUR }); return }
 
     // A new role starts from @everyone's set — never from nothing, which is a
     // role that cannot see a channel or speak, and never what anyone meant.
-    const everyone = await ensureEveryoneRole(server._id)
-    const wanted = req.body.permissions !== undefined
+    const everyone = await ensureEveryone(server._id)
+    const wanted = (req.body.permissions !== undefined
       ? parseBits(req.body.permissions)
-      : parseBits(everyone.permissions)
+      : parseBits(everyone.permissions)) & ALL_PERMISSIONS
     if (!grantable(actor, wanted)) {
       res.status(403).json({ message: 'You cannot grant a permission you do not have' }); return
     }
 
-    // Above every existing role but never above the actor's own — creating a
-    // role you then could not edit is a trap, and creating one ABOVE you is
-    // privilege escalation with extra steps.
-    const top = await Role.findOne({ server: server._id }).sort({ position: -1 })
-    const ceiling = actor.isOwner ? (top?.position ?? 0) + 1 : actor.highestPosition - 1
-    const position = Math.max(1, Math.min((top?.position ?? 0) + 1, ceiling))
+    /*
+     * The owner's go on top. Anyone else's takes their own highest position,
+     * and every role from there up moves one higher to make room — so the
+     * order of everything already there is kept, and no two roles share a
+     * rank. Picking a free number below instead put the new role ON an
+     * existing one whenever the gap was taken.
+     */
+    let position: number
+    let moved: string[] = []
+    if (actor.isOwner) {
+      const top = await Role.findOne({ server: server._id }).sort({ position: -1 })
+      position = Math.max(1, (top?.position ?? 0) + 1)
+    } else {
+      position = actor.highestPosition
+      const above = await Role.find({ server: server._id, isEveryone: { $ne: true }, position: { $gte: position } })
+        .select('_id').lean()
+      moved = above.map(r => r._id.toString())
+      if (moved.length) {
+        await Role.updateMany(
+          { _id: { $in: above.map(r => r._id) }, server: server._id },
+          { $inc: { position: 1 } },
+        )
+      }
+    }
 
     const role = await Role.create({
       server:      server._id,
       name,
-      color:       req.body.color ?? null,
+      color:       color ?? null,
       position,
       permissions: serializeBits(wanted),
       hoist:       !!req.body.hoist,
@@ -137,6 +180,7 @@ export const createRole = async (req: Request, res: Response, next: NextFunction
     })
 
     emitToServer(server, 'role:created', { serverId: server._id.toString(), role: shapeRole(role) })
+    if (moved.length) await announcePositions(server, moved)
     res.status(201).json({ role: shapeRole(role) })
   } catch (e) { next(e) }
 }
@@ -167,7 +211,9 @@ export const updateRole = async (req: Request, res: Response, next: NextFunction
     }
     if (req.body.color !== undefined) {
       if (role.isEveryone) { res.status(400).json({ message: '@everyone cannot have a colour' }); return }
-      role.color = req.body.color === null ? null : String(req.body.color)
+      const color = readColour(req.body.color)
+      if (color === false) { res.status(400).json({ message: BAD_COLOUR }); return }
+      role.color = color ?? null
     }
     if (req.body.permissions !== undefined) {
       const wanted = parseBits(req.body.permissions)
@@ -221,10 +267,75 @@ export const deleteRole = async (req: Request, res: Response, next: NextFunction
     )
 
     emitToServer(server, 'role:deleted', { serverId: server._id.toString(), roleId: rid })
+
+    /*
+     * Everyone who held it may have a new rank, and every app gates moderation
+     * rows on rank. Said the way an assignment says it — `member:roles` with
+     * the rank included — read back fresh, so it describes what is stored.
+     */
+    const fresh = await Server.findById(server._id).select('memberRoles').lean()
+    const holders = (fresh?.memberRoles ?? []).filter((e: any) =>
+      (server.memberRoles ?? []).some((old: any) =>
+        old.user.toString() === e.user.toString()
+        && (old.roles ?? []).some((r: any) => r.toString() === rid)))
+    if (holders.length) {
+      const remaining = await Role.find({
+        server: server._id,
+        _id: { $in: holders.flatMap((e: any) => e.roles ?? []) },
+      }).select('_id position').lean()
+      const positionOf = new Map(remaining.map(r => [r._id.toString(), r.position]))
+      for (const e of holders as any[]) {
+        const ids = (e.roles ?? []).map((r: any) => r.toString()).filter((id: string) => positionOf.has(id))
+        emitToServer(server, 'member:roles', {
+          serverId: server._id.toString(),
+          userId: e.user.toString(),
+          roles: ids,
+          highestPosition: ids.length ? Math.max(...ids.map((id: string) => positionOf.get(id)!)) : -1,
+        })
+      }
+    }
     // Whatever it granted, and any overwrite naming it, stopped applying.
     await refreshChannelAccess(server._id)
     res.json({ ok: true })
   } catch (e) { next(e) }
+}
+
+/**
+ * Store one member's role set, atomically, and only while they are a member.
+ *
+ * The membership check above reads a document that can already be stale, and
+ * the write used to trust it: a member who left in between got a fresh entry
+ * pushed anyway — an orphan that hands the roles back if that account ever
+ * rejoins, the exact thing removeMember pulls all three arrays at once to
+ * prevent. And two first assignments meeting each pushed one, leaving the
+ * member with two entries that different readers resolve differently.
+ *
+ * So every write carries `members: uid` in its filter, and the push only
+ * lands while no entry exists. Without transactions this is the whole
+ * guarantee: each step is one atomic document update.
+ *
+ *   1. Replace the entry if there is one.
+ *   2. Otherwise add one — only if there still is none.
+ *   3. If that lost a race to another first assignment, replace again.
+ *
+ * False when they are no longer a member.
+ */
+const writeMemberRoles = async (
+  serverId: Types.ObjectId, uid: string, ids: Types.ObjectId[],
+): Promise<boolean> => {
+  const user = new Types.ObjectId(uid)
+  const replace = () => Server.updateOne(
+    { _id: serverId, members: user, 'memberRoles.user': user },
+    { $set: { 'memberRoles.$[e].roles': ids } },
+    { arrayFilters: [{ 'e.user': user }] },
+  )
+  if ((await replace()).matchedCount) return true
+  const added = await Server.updateOne(
+    { _id: serverId, members: user, 'memberRoles.user': { $ne: user } },
+    { $push: { memberRoles: { user, roles: ids } } },
+  )
+  if (added.matchedCount) return true
+  return (await replace()).matchedCount > 0
 }
 
 /**
@@ -279,16 +390,8 @@ export const setMemberRoles = async (req: Request, res: Response, next: NextFunc
     }
 
     const ids = roles.map(r => r._id)
-    // Upsert into the side-car: replace the entry if present, append if not.
-    const updated = await Server.updateOne(
-      { _id: server._id, 'memberRoles.user': uid },
-      { $set: { 'memberRoles.$.roles': ids } },
-    )
-    if (updated.matchedCount === 0) {
-      await Server.updateOne(
-        { _id: server._id },
-        { $push: { memberRoles: { user: new Types.ObjectId(uid), roles: ids } } },
-      )
+    if (!await writeMemberRoles(server._id, uid, ids)) {
+      res.status(404).json({ message: 'Member not found' }); return
     }
 
     /*

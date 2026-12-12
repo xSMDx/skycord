@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   app, connectDb, disconnectDb, resetDb, register, auth, type TestUser,
 } from './helpers'
@@ -113,11 +113,14 @@ describe('creating roles', () => {
     const mod = await register()
     const server = await mkServer(owner)
     await joinAsMember(server.id, mod.id)
-    await grant(server.id, mod.id, PERMISSIONS.ManageRoles, 5)
+    const modRole = await grant(server.id, mod.id, PERMISSIONS.ManageRoles, 5)
 
     const res = await mkRole(mod, server.id, { name: 'Below' })
     expect(res.status).toBe(201)
-    expect(res.body.role.position).toBeLessThan(5)
+    // Below the creator's role as it stands now: making room moves that role
+    // up, so its old number is not the bar.
+    const theirs = (await Role.findById(modRole._id))!.position
+    expect(res.body.role.position).toBeLessThan(theirs)
   })
 })
 
@@ -306,5 +309,174 @@ describe('the side-car stays in step with membership', () => {
     doc = await Server.findById(server.id)
     expect(doc!.members.map(String)).not.toContain(member.id)
     expect(doc!.memberRoles).toHaveLength(0)
+  })
+})
+
+/*
+ * ── Fixes, 2026-12-09 ──────────────────────────────────────────────────────
+ * Each of these failed against v0.23.1.
+ */
+
+describe('role colour', () => {
+  it('accepts a six-digit hex colour and stores it lower-case', async () => {
+    const owner = await register()
+    const server = await mkServer(owner)
+    const res = await mkRole(owner, server.id, { name: 'c', color: '#3498DB' })
+    expect(res.status).toBe(201)
+    expect(res.body.role.color).toBe('#3498db')
+  })
+
+  it.each([
+    ['a CSS url, which every viewer would fetch', 'url(https://example.invalid/p.png)'],
+    ['a named colour with a declaration tacked on', 'red; background: url(x)'],
+    ['three digits', '#abc'],
+    ['an object', { $gt: '' }],
+    ['a number', 123],
+  ])('refuses %s on create', async (_what, color) => {
+    const owner = await register()
+    const server = await mkServer(owner)
+    const res = await mkRole(owner, server.id, { name: 'c', color })
+    expect(res.status).toBe(400)
+    expect(await Role.countDocuments({ server: server.id, name: 'c' })).toBe(0)
+  })
+
+  it('refuses a bad colour on update and keeps the old one', async () => {
+    const owner = await register()
+    const server = await mkServer(owner)
+    const role = (await mkRole(owner, server.id, { name: 'c', color: '#3498db' })).body.role
+    const res = await app().patch(`/servers/${server.id}/roles/${role.id}`)
+      .set(auth(owner)).send({ color: 'url(https://example.invalid/p.png)' })
+    expect(res.status).toBe(400)
+    expect((await Role.findById(role.id))!.color).toBe('#3498db')
+  })
+
+  it('still clears the colour with null', async () => {
+    const owner = await register()
+    const server = await mkServer(owner)
+    const role = (await mkRole(owner, server.id, { name: 'c', color: '#3498db' })).body.role
+    const res = await app().patch(`/servers/${server.id}/roles/${role.id}`)
+      .set(auth(owner)).send({ color: null })
+    expect(res.status).toBe(200)
+    expect(res.body.role.color).toBeNull()
+  })
+})
+
+describe('where a new role lands', () => {
+  it('lets a moderator edit the role they just made, however low their own', async () => {
+    // Their only role sits at 1, the lowest a role can. The new one used to
+    // land on 1 as well — equal, so they could not touch what they had made.
+    const owner = await register()
+    const mod = await register()
+    const server = await mkServer(owner)
+    await joinAsMember(server.id, mod.id)
+    await grant(server.id, mod.id, PERMISSIONS.ManageRoles, 1)
+
+    const made = await mkRole(mod, server.id, { name: 'helpers', permissions: '0' })
+    expect(made.status).toBe(201)
+    const res = await app().patch(`/servers/${server.id}/roles/${made.body.role.id}`)
+      .set(auth(mod)).send({ name: 'Helpers' })
+    expect(res.status).toBe(200)
+  })
+
+  it('puts it directly below the creator, with no two roles sharing a rank', async () => {
+    const owner = await register()
+    const mod = await register()
+    const server = await mkServer(owner)
+    await joinAsMember(server.id, mod.id)
+    const low  = await Role.create({ server: server.id, name: 'low',  position: 1 })
+    const mid  = await Role.create({ server: server.id, name: 'mid',  position: 2 })
+    const modRole = await grant(server.id, mod.id, PERMISSIONS.ManageRoles, 3)
+    const top  = await Role.create({ server: server.id, name: 'top',  position: 4 })
+
+    const made = (await mkRole(mod, server.id, { name: 'new', permissions: '0' })).body.role
+    const at = async (id: unknown) => (await Role.findById(id))!.position
+
+    const ranks = [await at(low._id), await at(mid._id), await at(made.id), await at(modRole._id), await at(top._id)]
+    expect(new Set(ranks).size).toBe(5)
+    // Order kept, and the new role slotted in between mid and the mod's own.
+    expect([...ranks].sort((a, b) => a - b)).toEqual(ranks)
+  })
+
+  it('refuses a creator who holds no role to put a new one under', async () => {
+    // Manage Roles granted through @everyone: nothing they create could ever
+    // sit below them, so it would be a role they cannot edit.
+    const owner = await register()
+    const member = await register()
+    const server = await mkServer(owner)
+    await joinAsMember(server.id, member.id)
+    await listRoles(owner, server.id)
+    await Role.updateOne({ server: server.id, isEveryone: true },
+      { $set: { permissions: serializeBits(PERMISSIONS.ManageRoles | PERMISSIONS.ViewChannels) } })
+
+    const res = await mkRole(member, server.id, { name: 'x', permissions: '0' })
+    expect(res.status).toBe(403)
+  })
+})
+
+describe('creating a role with bits this server does not know', () => {
+  it('masks them off, as an update already does', async () => {
+    // A bit nobody resolves today is one a later release may give a meaning.
+    const owner = await register()
+    const server = await mkServer(owner)
+    const unknown = 1n << 40n
+    const res = await mkRole(owner, server.id, {
+      name: 'x', permissions: serializeBits(unknown | PERMISSIONS.SendMessages),
+    })
+    expect(res.status).toBe(201)
+    expect(parseBits(res.body.role.permissions)).toBe(PERMISSIONS.SendMessages)
+  })
+})
+
+describe('a server older than roles', () => {
+  it('answers several first requests at once without a 500', async () => {
+    // Two requests both finding no @everyone both try to make one; the unique
+    // index refuses the second, which must re-read rather than fail.
+    const owner = await register()
+    const server = await mkServer(owner)
+    await Role.deleteMany({ server: server.id })
+    const results = await Promise.all(Array.from({ length: 5 }, () => listRoles(owner, server.id)))
+    expect(results.map(r => r.status)).toEqual([200, 200, 200, 200, 200])
+    expect(await Role.countDocuments({ server: server.id, isEveryone: true })).toBe(1)
+  })
+})
+
+describe('assigning roles to someone who is leaving', () => {
+  it('writes nothing for a member who left after the request was checked', async () => {
+    // The request read the server while they were still in it; they left
+    // before the write. The write used to push a fresh entry regardless — an
+    // orphan that hands the roles back if that account ever rejoins.
+    const owner = await register()
+    const member = await register()
+    const server = await mkServer(owner)
+    await joinAsMember(server.id, member.id)
+    const role = (await mkRole(owner, server.id, { name: 'r' })).body.role
+
+    const stale = await Server.findById(server.id)
+    await Server.updateOne({ _id: server.id }, { $pull: { members: member.id } })
+    const spy = vi.spyOn(Server, 'findById').mockResolvedValueOnce(stale as never)
+    try {
+      const res = await setRoles(owner, server.id, member.id, [role.id])
+      expect(res.status).toBe(404)
+    } finally { spy.mockRestore() }
+
+    const doc = await Server.findById(server.id).lean()
+    expect((doc!.memberRoles ?? []).some((e: any) => e.user.toString() === member.id)).toBe(false)
+  })
+
+  it('never stores two entries for one member when two first assignments meet', async () => {
+    const owner = await register()
+    const member = await register()
+    const server = await mkServer(owner)
+    await joinAsMember(server.id, member.id)
+    const a = (await mkRole(owner, server.id, { name: 'a' })).body.role
+    const b = (await mkRole(owner, server.id, { name: 'b' })).body.role
+
+    await Promise.all([
+      setRoles(owner, server.id, member.id, [a.id]),
+      setRoles(owner, server.id, member.id, [b.id]),
+    ])
+    const doc = await Server.findById(server.id).lean()
+    const entries = (doc!.memberRoles ?? []).filter((e: any) => e.user.toString() === member.id)
+    expect(entries).toHaveLength(1)
   })
 })
