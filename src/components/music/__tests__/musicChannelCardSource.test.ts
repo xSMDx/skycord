@@ -65,10 +65,12 @@ describe('card: who controls', () => {
     expect(script).toMatch(/channelsByServer/)
   })
   it('decides control through canControlMusic', () => {
-    expect(script).toMatch(/canControlMusic\(c\.value,\s*me\.value,\s*manageMusic\.value\)/)
+    expect(script).toMatch(/canControlMusic\(chan\.value,\s*me\.value,\s*manageMusic\.value\)/)
   })
   it('locks transport, shuffle and loop without control', () => {
-    expect(tpl.match(/:disabled="locked/g)?.length ?? 0).toBeGreaterThanOrEqual(5)
+    expect(tpl.match(/:disabled="locked/g)?.length ?? 0).toBeGreaterThanOrEqual(4)
+    // Skip has its own rule: the adder may skip without control.
+    expect(tpl).toMatch(/:disabled="!skippable"/)
   })
   it('shows Join and tunes in or out; the label swaps through SwapText', () => {
     expect(script).toMatch(/listenToMusic\(listening\.value\s*\?\s*null\s*:\s*c\.value\.id\)/)
@@ -95,8 +97,8 @@ describe('card: skip and the vote', () => {
     expect(tpl).toMatch(/:aria-pressed="voted"/)
   })
   it('shows the banner through voteText with a Skip too button, only by showVoteBanner', () => {
-    expect(script).toMatch(/voteText\(c\.value,\s*props\.people\)/)
-    expect(script).toMatch(/showVoteBanner\(c\.value,\s*me\.value,\s*canControl\.value\)/)
+    expect(script).toMatch(/voteText\(chan\.value,\s*props\.people\)/)
+    expect(script).toMatch(/showVoteBanner\(chan\.value,\s*me\.value,\s*canControl\.value\)/)
     expect(tpl).toMatch(/v-if="banner"/)
     expect(tpl).toContain('Skip too')
     expect(tpl).toMatch(/Skip too[\s\S]*<\/button>|@click="skip"[^>]*>Skip too/)
@@ -109,8 +111,32 @@ describe('card: skip and the vote', () => {
     expect(style).not.toMatch(/transition[^;]*(height|width|padding|margin|top|left)/)
   })
   it('notes the song that plays when the skip passes, above the list, via skipPassNote', () => {
-    expect(script).toMatch(/skipPassNote\(c\.value\)/)
+    expect(script).toMatch(/skipPassNote\(chan\.value\)/)
     expect(tpl).toMatch(/v-if="passNote"/)
+  })
+})
+
+describe('card: survives its channel closing', () => {
+  it('reads the channel honestly and leaves when it is gone', () => {
+    expect(script).toMatch(/const chan = computed\(\(\) => music\.channels\.find\(/)
+    expect(script).toMatch(/watch\(live, now => \{ if \(!now\) emit\('back'\) \}\)/)
+  })
+  it('no computed or watcher dereferences the asserted channel', () => {
+    const lines = script.split('\n').filter(l => /\bc\.value\b/.test(l))
+    // Only the click handlers may use it; they fire from a drawn control.
+    for (const l of lines) expect(l, l).toMatch(/^const (toggleListen|togglePause|previous|toggleShuffle|cycleLoop|skip) = \(\): void =>|^const c = computed/)
+  })
+  it('guards each computed on the channel being there', () => {
+    for (const name of ['canControl', 'elapsed', 'count', 'voted', 'banner', 'bannerText', 'passNote', 'skippable']) {
+      const line = new RegExp(`const ${name} = computed\\(.*`).exec(script)?.[0] ?? ''
+      expect(line, name).toMatch(/chan\.value/)
+    }
+    expect(script).toMatch(/if \(!ch\) return ''/)
+    expect(script).toMatch(/\(chan\.value\?\.listeners \?\? \[\]\)/)
+  })
+  it('lets the adder skip without control, through canSkipMusic', () => {
+    expect(script).toMatch(/canSkipMusic\(chan\.value,\s*me\.value,\s*canControl\.value\)/)
+    expect(tpl).toMatch(/class="mc-btn mc-skip"[^>]*:disabled="!skippable"/)
   })
 })
 

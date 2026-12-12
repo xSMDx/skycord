@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   canControlMusic, voteText, turnsText, nextLoop, playNextIndex,
-  showVoteBanner, skipCount, skipPassNote, whenText, historyRow, type HistoryEntry,
+  canSkipMusic, showVoteBanner, skipCount, skipPassNote, whenText, historyRow, type HistoryEntry,
 } from '../musicControl'
 import type { MusicChannelView, MusicEntryView } from '../useMusic'
 
@@ -175,5 +175,21 @@ describe('historyRow', () => {
   })
   it('omits an adder who is not in the call', () => {
     expect(historyRow({ ...lib, addedBy: 'gone' }, people, now).by).toBeNull()
+  })
+})
+
+describe('canSkipMusic', () => {
+  const now = { ...entry('e1', 'n'), url: null, cover: null, elapsedMs: 0 }
+  it('lets someone with control skip', () => {
+    expect(canSkipMusic(chan({ now }), 's', true)).toBe(true)
+  })
+  it('lets the adder skip without control', () => {
+    expect(canSkipMusic(chan({ now }), 'n', false)).toBe(true)
+  })
+  it('refuses someone else without control', () => {
+    expect(canSkipMusic(chan({ now }), 's', false)).toBe(false)
+  })
+  it('refuses when nothing is playing', () => {
+    expect(canSkipMusic(chan(), 'n', true)).toBe(false)
   })
 })

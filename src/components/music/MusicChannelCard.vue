@@ -37,7 +37,7 @@ import {
   listenToMusic, canPauseOrResume, isPaused, isPausePending, type MusicChannelView,
 } from '@/composables/useMusic'
 import {
-  canControlMusic, voteText, nextLoop, showVoteBanner, skipCount, skipPassNote, historyRow, type HistoryEntry,
+  canControlMusic, canSkipMusic, voteText, nextLoop, showVoteBanner, skipCount, skipPassNote, historyRow, type HistoryEntry,
 } from '@/composables/musicControl'
 import { listenersText, type CallPerson } from '@/composables/callMusic'
 import { avatarFor } from '@/composables/useAvatar'
@@ -51,10 +51,13 @@ import {
 const props = defineProps<{ channelId: string; people: readonly CallPerson[] }>()
 const emit = defineEmits<{ back: [] }>()
 
-// The card draws only while its channel exists (`live`), and every handler
-// fires from a drawn control, so `c` is never read empty.
-const live = computed(() => music.channels.some(x => x.id === props.channelId))
-const c = computed(() => music.channels.find(x => x.id === props.channelId) as MusicChannelView)
+// The channel can close under an open card. `chan` says so honestly, and every
+// computed and watcher below reads it and returns a safe value when it is gone.
+// `c` is the same channel for the template and the click handlers only: the
+// template draws under v-if="live" and a handler fires from a drawn control.
+const chan = computed(() => music.channels.find(x => x.id === props.channelId))
+const live = computed(() => !!chan.value)
+const c = computed(() => chan.value as MusicChannelView)
 watch(live, now => { if (!now) emit('back') })
 
 const { user } = useAuth()
@@ -71,7 +74,7 @@ const serverId = computed(() => {
   return null
 })
 const manageMusic = computed(() => canInServer(serverId.value, 'ManageMusic'))
-const canControl = computed(() => canControlMusic(c.value, me.value, manageMusic.value))
+const canControl = computed(() => !!chan.value && canControlMusic(chan.value, me.value, manageMusic.value))
 const locked = computed(() => !canControl.value)
 
 const listening = computed(() => music.listeningTo === props.channelId)
@@ -79,9 +82,11 @@ const joinLabel = computed(() => (listening.value ? 'Listening' : 'Join'))
 const toggleListen = (): void => listenToMusic(listening.value ? null : c.value.id)
 
 const lockText = computed(() => {
-  const ids = c.value.listeners
+  const ch = chan.value
+  if (!ch) return ''
+  const ids = ch.listeners
   const who = ids.length ? ` ${listenersText(ids, props.people)} ${ids.length === 1 ? 'is' : 'are'} listening.` : ''
-  return `Join to control ${c.value.name}.${who}`
+  return `Join to control ${ch.name}.${who}`
 })
 
 // ── Transport, shuffle, loop ────────────────────────────────────────────────
@@ -89,8 +94,8 @@ const togglePause = (): void => togglePauseMusic(c.value)
 const previous = (): void => previousMusic(c.value.id)
 const toggleShuffle = (): void => setMusicShuffle(c.value.id, !c.value.shuffle)
 const cycleLoop = (): void => setMusicLoop(c.value.id, nextLoop(c.value.loop))
-const loopIcon = computed(() => (c.value.loop === 'song' ? Repeat1 : Repeat))
-const loopLabel = computed(() => ({ off: 'Loop off', song: 'Looping this song', queue: 'Looping the queue' })[c.value.loop])
+const loopIcon = computed(() => (chan.value?.loop === 'song' ? Repeat1 : Repeat))
+const loopLabel = computed(() => ({ off: 'Loop off', song: 'Looping this song', queue: 'Looping the queue' })[chan.value?.loop ?? 'off'])
 
 const transportEl = ref<HTMLElement | null>(null)
 useSharedHighlight(transportEl, '.mc-btn:not(:disabled)')
@@ -106,23 +111,24 @@ const blurIn = (el: Element, done: () => void): void => {
 }
 
 // ── Progress ────────────────────────────────────────────────────────────────
-const elapsed = computed(() => channelElapsed(c.value, musicNow.value))
+const elapsed = computed(() => (chan.value ? channelElapsed(chan.value, musicNow.value) : null))
 const fraction = computed(() => {
-  const d = c.value.now?.durationSec
+  const d = chan.value?.now?.durationSec
   return d && elapsed.value !== null ? Math.min(1, elapsed.value / d) : 0
 })
 const addedByName = computed(() => {
-  const id = c.value.now?.addedBy
+  const id = chan.value?.now?.addedBy
   return props.people.find(p => p.id === id)?.name ?? null
 })
 
 // ── Skip and the vote ───────────────────────────────────────────────────────
 const skip = (): void => skipMusic(c.value.id, c.value.now?.id)
-const count = computed(() => skipCount(c.value))
-const voted = computed(() => !!c.value.vote?.voters.includes(me.value))
-const banner = computed(() => showVoteBanner(c.value, me.value, canControl.value))
-const bannerText = computed(() => voteText(c.value, props.people))
-const passNote = computed(() => skipPassNote(c.value))
+const count = computed(() => (chan.value ? skipCount(chan.value) : null))
+const voted = computed(() => !!chan.value?.vote?.voters.includes(me.value))
+const banner = computed(() => !!chan.value && showVoteBanner(chan.value, me.value, canControl.value))
+const bannerText = computed(() => (chan.value ? voteText(chan.value, props.people) : null))
+const passNote = computed(() => (chan.value ? skipPassNote(chan.value) : null))
+const skippable = computed(() => !!chan.value && canSkipMusic(chan.value, me.value, canControl.value))
 
 const BADGE_IN: Keyframe[] = [{ transform: 'scale(.6)', opacity: 0 }, { transform: 'none', opacity: 1 }]
 const badgeIn = (el: Element, done: () => void): void => {
@@ -148,7 +154,7 @@ watch(banner, () => {
 }, { flush: 'post' })
 
 // ── Listener faces ──────────────────────────────────────────────────────────
-const faces = computed(() => c.value.listeners.map(id => {
+const faces = computed(() => (chan.value?.listeners ?? []).map(id => {
   const name = props.people.find(p => p.id === id)?.name ?? 'Someone'
   return { id, name, src: avatarFor(name) }
 }))
@@ -298,7 +304,7 @@ const historyRows = computed(() => history.value.map(e => historyRow(e, props.pe
         </Transition>
       </button>
       <button
-        v-press="0.94" type="button" class="mc-btn mc-skip" :disabled="locked || !c.now"
+        v-press="0.94" type="button" class="mc-btn mc-skip" :disabled="!skippable"
         :aria-pressed="voted" aria-label="Skip" @click="skip"
       >
         <SkipForward :size="18" :stroke-width="2.25" />

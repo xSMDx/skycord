@@ -114,3 +114,10 @@ export const historyRow = (
   by: people.find(p => p.id === e.addedBy)?.name ?? null,
   when: whenText(e.playedAt, nowMs),
 })
+
+/**
+ * Whether Skip is live: a song is playing, and I may change the channel or I
+ * added that song (whoever added it skips it alone, like Remove).
+ */
+export const canSkipMusic = (c: MusicChannelView, me: string, canControl: boolean): boolean =>
+  !!c.now && (canControl || c.now.addedBy === me)
