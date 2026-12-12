@@ -51,13 +51,14 @@ export const nextLoop = (mode: LoopMode): LoopMode =>
 /**
  * Where "Play next" moves a queued entry: just after the leading run of
  * pinned entries, so several play-nexts stack in the order they were made.
- * Null when the entry is already in that run (or right after it), or is not
- * queued: there is nothing to move.
+ * The first loose entry gets `run` too: moving it there keeps it in place and
+ * pins it (the server pins every move). Null when the entry is already inside
+ * that run, or is not queued.
  */
 export const playNextIndex = (queue: readonly { id: string; pinned: boolean }[], entryId: string): number | null => {
   const at = queue.findIndex(e => e.id === entryId)
   if (at < 0) return null
   let run = 0
   while (run < queue.length && queue[run].pinned) run++
-  return at <= run ? null : run
+  return at < run ? null : run
 }

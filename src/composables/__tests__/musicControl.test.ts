@@ -91,9 +91,9 @@ describe('playNextIndex', () => {
     expect(playNextIndex(q('p', 'p', '-'), 'e0')).toBeNull()
     expect(playNextIndex(q('p', 'p', '-'), 'e1')).toBeNull()
   })
-  it('does nothing for the loose entry already right after the run', () => {
-    expect(playNextIndex(q('p', '-', '-'), 'e1')).toBeNull()
-    expect(playNextIndex(q('-', '-'), 'e0')).toBeNull()
+  it('pins the first loose entry where it is, so it stays next', () => {
+    expect(playNextIndex(q('p', '-', '-'), 'e1')).toBe(1)
+    expect(playNextIndex(q('-', '-'), 'e0')).toBe(0)
   })
   it('counts only the leading run, not pins further down', () => {
     expect(playNextIndex(q('p', '-', 'p', '-'), 'e3')).toBe(1)
