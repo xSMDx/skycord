@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { canControlMusic, voteText, turnsText, nextLoop, playNextIndex } from '../musicControl'
+import {
+  canControlMusic, voteText, turnsText, nextLoop, playNextIndex,
+  showVoteBanner, skipCount, skipPassNote, whenText, historyRow, type HistoryEntry,
+} from '../musicControl'
 import type { MusicChannelView, MusicEntryView } from '../useMusic'
 
 const entry = (id: string, addedBy: string): MusicEntryView => ({
@@ -100,5 +103,77 @@ describe('playNextIndex', () => {
   })
   it('is null for an entry that is not queued', () => {
     expect(playNextIndex(q('-'), 'zz')).toBeNull()
+  })
+})
+
+describe('showVoteBanner', () => {
+  const open = chan({ vote: { voters: ['n'], needed: 2 }, listeners: ['n', 's'] })
+  it('shows to someone who can control and has not voted', () => {
+    expect(showVoteBanner(open, 's', true)).toBe(true)
+  })
+  it('hides once I have voted', () => {
+    expect(showVoteBanner(open, 'n', true)).toBe(false)
+  })
+  it('hides from someone who cannot control', () => {
+    expect(showVoteBanner(open, 'x', false)).toBe(false)
+  })
+  it('hides with no vote open', () => {
+    expect(showVoteBanner(chan(), 's', true)).toBe(false)
+  })
+})
+
+describe('skipCount', () => {
+  it('is null with no vote', () => {
+    expect(skipCount(chan())).toBeNull()
+  })
+  it('reads voters over needed', () => {
+    expect(skipCount(chan({ vote: { voters: ['n'], needed: 3 } }))).toEqual({ votes: 1, needed: 3, text: '1/3' })
+  })
+})
+
+describe('skipPassNote', () => {
+  const pinned = { ...entry('e1', 'n'), pinned: true }
+  const vote = { voters: ['n', 's'], needed: 3 }
+  it('notes a pinned first song added by a voter', () => {
+    expect(skipPassNote(chan({ vote, queue: [pinned] }))).toBe('Plays when the skip passes')
+  })
+  it('is null with no vote', () => {
+    expect(skipPassNote(chan({ queue: [pinned] }))).toBeNull()
+  })
+  it('is null when the first song is not pinned', () => {
+    expect(skipPassNote(chan({ vote, queue: [entry('e1', 'n')] }))).toBeNull()
+  })
+  it('is null when its adder did not vote', () => {
+    expect(skipPassNote(chan({ vote, queue: [{ ...pinned, addedBy: 'b' }] }))).toBeNull()
+  })
+  it('is null for an empty queue', () => {
+    expect(skipPassNote(chan({ vote }))).toBeNull()
+  })
+})
+
+describe('whenText', () => {
+  const now = Date.parse('2026-12-12T12:00:00Z')
+  const ago = (ms: number) => new Date(now - ms).toISOString()
+  it('says just now under a minute', () => { expect(whenText(ago(20_000), now)).toBe('Just now') })
+  it('counts minutes', () => { expect(whenText(ago(4 * 60_000), now)).toBe('4 min ago') })
+  it('counts hours', () => { expect(whenText(ago(3 * 3_600_000), now)).toBe('3 h ago') })
+  it('says Yesterday for the day before', () => { expect(whenText(ago(30 * 3_600_000), now)).toBe('Yesterday') })
+  it('counts days after that', () => { expect(whenText(ago(5 * 86_400_000), now)).toBe('5 days ago') })
+  it('is empty for a bad date', () => { expect(whenText('nope', now)).toBe('') })
+})
+
+describe('historyRow', () => {
+  const now = Date.parse('2026-12-12T12:00:00Z')
+  const at = new Date(now - 9 * 60_000).toISOString()
+  const lib: HistoryEntry = { kind: 'library', ref: 'r', title: 'Nights', artist: 'Frank Ocean', durationSec: 300, addedBy: 'n', playedAt: at }
+  it('shows title, artist, adder and when', () => {
+    expect(historyRow(lib, people, now)).toEqual({ title: 'Nights', artist: 'Frank Ocean', by: 'Nima', when: '9 min ago' })
+  })
+  it('calls a link "a link" and leaves the artist out', () => {
+    const link: HistoryEntry = { kind: 'link', ref: null, title: null, artist: null, durationSec: null, addedBy: 's', playedAt: at }
+    expect(historyRow(link, people, now)).toEqual({ title: 'a link', artist: null, by: 'Sam', when: '9 min ago' })
+  })
+  it('omits an adder who is not in the call', () => {
+    expect(historyRow({ ...lib, addedBy: 'gone' }, people, now).by).toBeNull()
   })
 })

@@ -62,3 +62,55 @@ export const playNextIndex = (queue: readonly { id: string; pinned: boolean }[],
   while (run < queue.length && queue[run].pinned) run++
   return at < run ? null : run
 }
+
+/** Whether to offer "Skip too": a vote is open, I may act, and I have not voted. */
+export const showVoteBanner = (c: MusicChannelView, me: string, canControl: boolean): boolean =>
+  !!c.vote && canControl && !c.vote.voters.includes(me)
+
+/** The skip button's count while a vote is open: "1/3". Null otherwise. */
+export const skipCount = (c: MusicChannelView): { votes: number; needed: number; text: string } | null =>
+  c.vote ? { votes: c.vote.voters.length, needed: c.vote.needed, text: `${c.vote.voters.length}/${c.vote.needed}` } : null
+
+/**
+ * "Plays when the skip passes": the first song in Up next is held in place and
+ * was added by someone who has voted, so it is the one that comes on when the
+ * vote carries. Null in every other case.
+ */
+export const skipPassNote = (c: MusicChannelView): string | null => {
+  const first = c.queue[0]
+  if (!c.vote || !first || !first.pinned || !c.vote.voters.includes(first.addedBy)) return null
+  return 'Plays when the skip passes'
+}
+
+/** One played song, as the History endpoint sends it. A link has no tags and no URL. */
+export interface HistoryEntry {
+  kind: 'library' | 'link'
+  ref: string | null
+  title: string | null
+  artist: string | null
+  durationSec: number | null
+  addedBy: string
+  playedAt: string
+}
+
+/** "4 min ago", "Yesterday": how long ago a song played. Empty for a bad date. */
+export const whenText = (iso: string, nowMs: number): string => {
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return ''
+  const sec = Math.max(0, Math.floor((nowMs - t) / 1000))
+  if (sec < 60) return 'Just now'
+  if (sec < 3600) return `${Math.floor(sec / 60)} min ago`
+  if (sec < 86400) return `${Math.floor(sec / 3600)} h ago`
+  if (sec < 172800) return 'Yesterday'
+  return `${Math.floor(sec / 86400)} days ago`
+}
+
+/** What a History row says. The adder is left out when they are not in the call. */
+export const historyRow = (
+  e: HistoryEntry, people: readonly CallPerson[], nowMs: number,
+): { title: string; artist: string | null; by: string | null; when: string } => ({
+  title: e.title ?? 'a link',
+  artist: e.artist ?? null,
+  by: people.find(p => p.id === e.addedBy)?.name ?? null,
+  when: whenText(e.playedAt, nowMs),
+})
