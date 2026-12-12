@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { canControlMusic, voteText, turnsText, nextLoop } from '../musicControl'
+import { canControlMusic, voteText, turnsText, nextLoop, playNextIndex } from '../musicControl'
 import type { MusicChannelView, MusicEntryView } from '../useMusic'
 
 const entry = (id: string, addedBy: string): MusicEntryView => ({
@@ -74,5 +74,31 @@ describe('nextLoop', () => {
     expect(nextLoop('off')).toBe('song')
     expect(nextLoop('song')).toBe('queue')
     expect(nextLoop('queue')).toBe('off')
+  })
+})
+
+describe('playNextIndex', () => {
+  const q = (...flags: string[]): MusicEntryView[] =>
+    flags.map((f, i) => ({ ...entry(`e${i}`, 'n'), pinned: f === 'p' }))
+
+  it('puts a loose entry just after the leading pinned run', () => {
+    expect(playNextIndex(q('p', 'p', '-', '-', '-'), 'e4')).toBe(2)
+  })
+  it('puts it first when nothing is pinned', () => {
+    expect(playNextIndex(q('-', '-', '-'), 'e2')).toBe(0)
+  })
+  it('does nothing for an entry already inside the run', () => {
+    expect(playNextIndex(q('p', 'p', '-'), 'e0')).toBeNull()
+    expect(playNextIndex(q('p', 'p', '-'), 'e1')).toBeNull()
+  })
+  it('does nothing for the loose entry already right after the run', () => {
+    expect(playNextIndex(q('p', '-', '-'), 'e1')).toBeNull()
+    expect(playNextIndex(q('-', '-'), 'e0')).toBeNull()
+  })
+  it('counts only the leading run, not pins further down', () => {
+    expect(playNextIndex(q('p', '-', 'p', '-'), 'e3')).toBe(1)
+  })
+  it('is null for an entry that is not queued', () => {
+    expect(playNextIndex(q('-'), 'zz')).toBeNull()
   })
 })

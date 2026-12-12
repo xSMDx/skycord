@@ -47,3 +47,17 @@ export const turnsText = (c: MusicChannelView, people: readonly CallPerson[]): s
 /** The loop button's cycle: off, then the song, then the queue, then off. */
 export const nextLoop = (mode: LoopMode): LoopMode =>
   mode === 'off' ? 'song' : mode === 'song' ? 'queue' : 'off'
+
+/**
+ * Where "Play next" moves a queued entry: just after the leading run of
+ * pinned entries, so several play-nexts stack in the order they were made.
+ * Null when the entry is already in that run (or right after it), or is not
+ * queued: there is nothing to move.
+ */
+export const playNextIndex = (queue: readonly { id: string; pinned: boolean }[], entryId: string): number | null => {
+  const at = queue.findIndex(e => e.id === entryId)
+  if (at < 0) return null
+  let run = 0
+  while (run < queue.length && queue[run].pinned) run++
+  return at <= run ? null : run
+}
