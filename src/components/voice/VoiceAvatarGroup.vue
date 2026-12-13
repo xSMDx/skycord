@@ -10,6 +10,17 @@
  * The rows this replaced showed mute and deafen per person. Here that is a
  * small corner glyph plus the tooltip's words (my pick, for the owner to rule
  * on at the Wave 1 gate).
+ *
+ * The same group shows who is watching a stream, on the tile itself (spec,
+ * "Who is watching"), which asks three things of it the sidebar does not:
+ * - the name label UNDER the faces (`tipPlacement: 'below'`), growing out of
+ *   the face the first time it shows;
+ * - the label drawn inside the tile (`tipTo`), so it still shows when that
+ *   tile is fullscreen and only the tile is on screen;
+ * - the count handed to the host (`moreMode: 'emit'`), which opens its own
+ *   list of the rest instead of unfolding every face in place.
+ * A surface sets the ring colour and face size with `--vag-ring` and
+ * `--vag-size`; the sidebar's are the defaults.
  */
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { MicOff, HeadphoneOff } from 'lucide-vue-next'
@@ -17,18 +28,26 @@ import type { AvatarCrop } from '@/types'
 import { PALETTE } from '@/motion/springs'
 import { createSpring, type SpringHandle } from '@/motion/spring'
 import { springAnimate, tweenAnimate } from '@/motion/dom'
-import { faceLabel, visibleFaces, AVATAR_GROUP_MAX } from './avatarGroup'
+import { faceLabel, visibleFaces, tipPoint, AVATAR_GROUP_MAX } from './avatarGroup'
 
 export type GroupOccupant = {
   id: string; name: string; avatar: string; avatarCrop?: AvatarCrop | null
   speaking: boolean; muted: boolean; deafened: boolean; sharing?: boolean
 }
 
-const props = withDefaults(defineProps<{ occupants: GroupOccupant[]; max?: number; tabbable?: boolean }>(),
-  { max: AVATAR_GROUP_MAX, tabbable: true })
+const props = withDefaults(defineProps<{
+  occupants: GroupOccupant[]; max?: number; tabbable?: boolean
+  tipPlacement?: 'above' | 'below'
+  tipTo?: string | HTMLElement | null
+  moreMode?: 'expand' | 'emit'
+}>(), { max: AVATAR_GROUP_MAX, tabbable: true, tipPlacement: 'above', tipTo: 'body', moreMode: 'expand' })
 const emit = defineEmits<{
   'open-profile': [e: MouseEvent, o: GroupOccupant]
   context: [e: MouseEvent, o: GroupOccupant]
+  /** moreMode 'emit': the count was hovered (mouse) or pressed; these are the people it stands for. */
+  more: [anchor: HTMLElement, hidden: GroupOccupant[], via: 'hover' | 'click']
+  /** moreMode 'emit': the mouse left the count. */
+  'more-leave': []
 }>()
 
 // "+N" opens every face, so everyone's profile and menu stay reachable from
@@ -37,33 +56,43 @@ const emit = defineEmits<{
 const expanded = ref(false)
 watch(() => props.occupants.length <= props.max, small => { if (small) expanded.value = false })
 const faces = computed(() => (expanded.value ? { shown: props.occupants, more: 0 } : visibleFaces(props.occupants, props.max)))
+const hiddenFaces = computed(() => props.occupants.slice(faces.value.shown.length))
 const groupEl = ref<HTMLElement | null>(null)
 
 /* ── One tooltip that glides between faces ─────────────────────────────── */
-/** The approved distance above the face (plus the 6px the preview measured from). */
-const TIP_GAP = 25
 const tipEl = ref<HTMLElement | null>(null)
 const tipText = ref('')
 const tipShown = ref(false)
+/** Drawn inside an element (a tile) rather than on the page. */
+const tipHost = computed(() => (props.tipTo instanceof HTMLElement ? props.tipTo : null))
 let tipSpring: SpringHandle | null = null
 const placeTip = (v: number | number[]) => {
   const [x, y] = v as number[]
   if (tipEl.value) tipEl.value.style.transform = `translate(${x}px, ${y}px) translateX(-50%)`
 }
 const tipTarget = (face: HTMLElement): number[] => {
-  // Height from the group, not the face: the face may be mid-lift.
-  const f = face.getBoundingClientRect()
-  const g = (groupEl.value ?? face).getBoundingClientRect()
-  return [f.left + f.width / 2, g.top - TIP_GAP - 6]
+  const host = tipHost.value?.getBoundingClientRect()
+  return tipPoint(
+    face.getBoundingClientRect(), (groupEl.value ?? face).getBoundingClientRect(),
+    props.tipPlacement, tipEl.value?.offsetHeight ?? 0,
+    host ? { left: host.left, top: host.top } : undefined,
+  )
 }
 const showTip = async (face: HTMLElement, o: GroupOccupant) => {
   tipText.value = faceLabel(o)
-  const at = tipTarget(face)
-  if (tipSpring) { tipSpring.to(at); return }
+  if (tipSpring) { tipSpring.to(tipTarget(face)); return }
   tipShown.value = true
+  // Placed once it is drawn: below the faces, where it goes depends on its height.
   await nextTick()
+  const at = tipTarget(face)
   tipSpring = createSpring(PALETTE.tooltip, placeTip, at)
   placeTip(at)
+  // Under the faces it grows out of the face the first time (spec motion
+  // table); after that it glides. The sidebar's label above is unchanged.
+  const inner = tipEl.value?.firstElementChild
+  if (props.tipPlacement === 'below' && inner) {
+    springAnimate(inner, [{ scale: '.7', opacity: 0 }, { scale: '1', opacity: 1 }], PALETTE.tooltip)
+  }
 }
 const hideTip = () => {
   tipSpring?.stop()
@@ -108,6 +137,19 @@ const onLeave = (el: Element, done: () => void) => {
     .finished.then(done, done)
 }
 
+/* ── The count ─────────────────────────────────────────────────────────── */
+// Unfolds in place by default; with moreMode 'emit' the host opens its own list.
+const onMoreClick = (e: MouseEvent) => {
+  if (props.moreMode === 'emit') emit('more', e.currentTarget as HTMLElement, hiddenFaces.value, 'click')
+  else expanded.value = true
+}
+const onMoreEnter = (e: PointerEvent) => {
+  if (props.moreMode === 'emit' && e.pointerType === 'mouse') emit('more', e.currentTarget as HTMLElement, hiddenFaces.value, 'hover')
+}
+const onMoreLeave = (e: PointerEvent) => {
+  if (props.moreMode === 'emit' && e.pointerType === 'mouse') emit('more-leave')
+}
+
 onBeforeUnmount(hideTip)
 </script>
 
@@ -133,11 +175,15 @@ onBeforeUnmount(hideTip)
         </span>
       </button>
     </TransitionGroup>
-    <button v-if="faces.more" type="button" class="vag-more" :tabindex="props.tabbable ? 0 : -1" :aria-label="`Show ${faces.more} more`" @click.stop="expanded = true">+{{ faces.more }}</button>
+    <button
+      v-if="faces.more" type="button" class="vag-more" :tabindex="props.tabbable ? 0 : -1"
+      :aria-label="`Show ${faces.more} more`" :aria-haspopup="props.moreMode === 'emit' ? 'true' : undefined"
+      @click.stop="onMoreClick" @pointerenter="onMoreEnter" @pointerleave="onMoreLeave"
+    >+{{ faces.more }}</button>
     <button v-else-if="expanded" type="button" class="vag-more" :tabindex="props.tabbable ? 0 : -1" aria-label="Show fewer" @click.stop="expanded = false">−</button>
   </span>
-  <Teleport to="body">
-    <div v-if="tipShown" ref="tipEl" class="vag-tip" role="tooltip">{{ tipText }}</div>
+  <Teleport :to="tipTo || 'body'">
+    <div v-if="tipShown" ref="tipEl" class="vag-tip" :class="[tipPlacement, { 'in-host': tipHost }]" role="tooltip"><span class="vag-tip-in">{{ tipText }}</span></div>
   </Teleport>
 </template>
 
@@ -146,14 +192,15 @@ onBeforeUnmount(hideTip)
 .vag-faces { display: inline-flex; align-items: center; }
 .vag-face {
   position: relative; display: flex; flex-shrink: 0;
-  width: 22px; height: 22px; padding: 0; margin: 0 0 0 -8px; border: 0;
+  width: var(--vag-size, 22px); height: var(--vag-size, 22px); padding: 0; margin: 0 0 0 -8px; border: 0;
   border-radius: 50%; background: none; cursor: pointer;
-  /* A ring in the sidebar's own colour, so the stack reads as separate faces. */
-  box-shadow: 0 0 0 2px var(--bg-raised);
+  /* A ring in the colour of the surface under it (the sidebar's by default),
+     so the stack reads as separate faces. */
+  box-shadow: 0 0 0 2px var(--vag-ring, var(--bg-raised));
 }
 .vag-face:first-child { margin-left: 0; }
 /* The press veil would replace the ring; v-press already answers the press. */
-.vag-face:active { box-shadow: 0 0 0 2px var(--bg-raised); }
+.vag-face:active { box-shadow: 0 0 0 2px var(--vag-ring, var(--bg-raised)); }
 .vag-face:hover, .vag-face:focus-visible, .vag-face.speaking { z-index: 1; }
 .vag-face:focus { outline: none; }
 .vag-face:focus-visible { outline: 2px solid var(--active-ring); outline-offset: 2px; }
@@ -164,7 +211,7 @@ onBeforeUnmount(hideTip)
   width: 12px; height: 12px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   background: var(--bg-floor); color: var(--text-2);
-  box-shadow: 0 0 0 1.5px var(--bg-raised);
+  box-shadow: 0 0 0 1.5px var(--vag-ring, var(--bg-raised));
 }
 .vag-more {
   font-size: 10px; font-weight: 700; color: var(--text-3);
@@ -173,10 +220,17 @@ onBeforeUnmount(hideTip)
 .vag-more:hover { color: var(--text-1); background: var(--hover); }
 .vag-more:focus { outline: none; }
 .vag-more:focus-visible { outline: 2px solid var(--active-ring); outline-offset: 1px; }
-.vag-tip {
-  position: fixed; left: 0; top: 0; z-index: 10000; pointer-events: none;
+/* The outer box only places the label (its transform is the glide); the inner
+   one is the label, so it can grow on its own without the glide moving it. */
+.vag-tip { position: fixed; left: 0; top: 0; z-index: 10000; pointer-events: none; }
+/* Inside a tile: placed against the tile, which may be the fullscreen element. */
+.vag-tip.in-host { position: absolute; z-index: 5; }
+.vag-tip-in {
+  display: block;
   padding: 3px 8px; border-radius: var(--edge-md);
   background: var(--bg-floor); border: 1px solid var(--border); box-shadow: var(--shadow-sm);
   color: var(--text-strong); font-size: 11.5px; font-weight: 600; white-space: nowrap;
 }
+/* Grows out of the face, which is above it. */
+.vag-tip.below .vag-tip-in { transform-origin: 50% 0; }
 </style>
