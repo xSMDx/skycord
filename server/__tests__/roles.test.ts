@@ -633,7 +633,7 @@ describe('reordering roles', () => {
     await joinAsMember(server.id, mod.id)
     await listRoles(owner, server.id)
     const x = await Role.create({ server: server.id, name: 'X', position: 1 })
-    const y = await Role.create({ server: server.id, name: 'Y', position: 2 })
+    await Role.create({ server: server.id, name: 'Y', position: 2 })
     const modsRole = await grant(server.id, mod.id, PERMISSIONS.ManageRoles, 3)
     await Role.updateOne({ _id: modsRole._id }, { name: 'Mods' })
     const boss = await Role.create({ server: server.id, name: 'Boss', position: 4 })
@@ -644,7 +644,6 @@ describe('reordering roles', () => {
     expect((await order(mod, server.id, [B, M, X, Y])).status).toBe(200)
     expect(await stored(server.id)).toEqual({ X: 2, Y: 1, Mods: 3, Boss: 4, '@everyone': 0 })
     await Role.updateOne({ _id: x._id }, { position: 1 })
-    await Role.updateOne({ _id: y._id }, { position: 2 })
 
     // Lifting one above their own role, or touching the ones above, is not.
     expect((await order(mod, server.id, [B, Y, M, X])).status).toBe(403)
@@ -666,6 +665,26 @@ describe('reordering roles', () => {
     const positions = (await Role.find({ server: server.id }).lean()).map(r => r.position).sort()
     expect(positions).toEqual([0, 1, 2, 3])
     expect((await Role.findById(c._id))!.position).toBe(3)
+  })
+
+  it('agrees with the list on tied ranks, below and at the moderator', async () => {
+    const owner = await register()
+    const mod = await register()
+    const server = await mkServer(owner)
+    await joinAsMember(server.id, mod.id)
+    await listRoles(owner, server.id)
+    const modsRole = await grant(server.id, mod.id, PERMISSIONS.ManageRoles, 3)
+    await Role.create({ server: server.id, name: 'Peer', position: 3 })
+    await Role.create({ server: server.id, name: 'X', position: 2 })
+    await Role.create({ server: server.id, name: 'Y', position: 2 })
+
+    const ids: string[] = (await listRoles(mod, server.id)).body.roles
+      .filter((r: any) => !r.isEveryone).map((r: any) => r.id)
+    expect(ids).toHaveLength(4)
+    // Swap the two tied roles below the band, the band exactly as listed.
+    const res = await order(mod, server.id, [ids[0], ids[1], ids[3], ids[2]])
+    expect(res.status).toBe(200)
+    expect(res.body.roles.map((r: any) => r.id).slice(0, 2)).toEqual([ids[0], ids[1]])
   })
 
   it('tells every member', async () => {

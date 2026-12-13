@@ -104,7 +104,7 @@ export const listRoles = async (req: Request, res: Response, next: NextFunction)
   try {
     const server = await loadServer(req, res); if (!server) return
     await ensureEveryone(server._id)
-    const roles = await Role.find({ server: server._id }).sort({ position: -1 })
+    const roles = await Role.find({ server: server._id }).sort({ position: -1, _id: 1 })
     res.json({ roles: roles.map(shapeRole) })
   } catch (e) { next(e) }
 }
@@ -239,7 +239,7 @@ export const reorderRoles = async (req: Request, res: Response, next: NextFuncti
       const server = await Server.findById(loaded._id)
       if (!server) return refuse(404, 'Server not found')
       const actor = await actorContext(server, req.user!.sub)
-      const current = await Role.find({ server: server._id, isEveryone: { $ne: true } }).sort({ position: -1 })
+      const current = await Role.find({ server: server._id, isEveryone: { $ne: true } }).sort({ position: -1, _id: 1 })
 
       const known = new Set(current.map(r => r._id.toString()))
       if (ids.length !== current.length || ids.some(id => !known.has(id))) {
@@ -273,7 +273,7 @@ export const reorderRoles = async (req: Request, res: Response, next: NextFuncti
       try { await announcePositions(result.server, result.moved) }
       catch (e) { console.error('[reorderRoles] announcing positions', e) }
     }
-    const roles = await Role.find({ server: result.server._id }).sort({ position: -1 })
+    const roles = await Role.find({ server: result.server._id }).sort({ position: -1, _id: 1 })
     res.json({ roles: roles.map(shapeRole) })
   } catch (e) { next(e) }
 }
