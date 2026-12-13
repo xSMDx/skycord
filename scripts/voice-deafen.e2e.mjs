@@ -28,6 +28,11 @@
  *   D3  A deafened; A's socket drops and comes back
  *   D4  A muted (not deafened); LiveKit drops the room and the app rejoins
  *   D5  A deafened, B turned down to 40 %; A reloads the page and joins again
+ *   D6  A deafened; C, a third person, joins the call and talks
+ *   D7  A deafened; B leaves the call and joins it again
+ *   D8  B muted, A deafened; B unmutes and talks
+ * D6 to D8 are voices that arrive, or come back, after A deafened, rather than
+ * ones A had when deafening (reported 2026-12-13).
  * Each deafened scenario ends by checking the same ear can hear B once A
  * undeafens, so "heard nobody" is never a check that could not fail.
  *
@@ -237,9 +242,14 @@ const join = (page, convId, kind, name) => page.evaluate(async ([convId, kind, n
   await v.useVoice().connect(convId, kind, name)
 }, [convId, kind, name])
 const leave = page => page.evaluate(async () => (await import('/src/composables/useVoice.ts')).useVoice().leave())
-/** Through the same controls the user panel uses. */
+/**
+ * Through the same controls the user panel uses. A build from before
+ * useSelfAudio (E2E_ROOT at v0.23.1) has them on useVoice, in a call.
+ */
 const press = (page, what) => page.evaluate(async what => {
-  const sa = (await import('/src/composables/useSelfAudio.ts')).useSelfAudio()
+  let sa
+  try { sa = (await import('/src/composables/useSelfAudio.ts')).useSelfAudio() }
+  catch { sa = (await import('/src/composables/useVoice.ts')).useVoice() }
   what === 'mute' ? sa.toggleMute() : sa.toggleDeafen()
 }, what)
 const selfState = page => page.evaluate(async () => {
@@ -317,11 +327,12 @@ const main = async () => {
     }
     const A = await mk('a', 'Ada E2E')
     const B = await mk('b', 'Bo E2E')
+    const C = await mk('c', 'Cy E2E')
     const made = await api('/servers', { token: A.token, body: { name: `Deafen ${tag}` } })
     const voiceId = made.channels.find(c => c.type === 'voice').id
     const room = `voice:${voiceId}`
     await mongoose.connection.db.collection('servers').updateOne({ _id: new mongoose.Types.ObjectId(made.server.id) },
-      { $push: { members: new mongoose.Types.ObjectId(B.id) } })
+      { $push: { members: { $each: [new mongoose.Types.ObjectId(B.id), new mongoose.Types.ObjectId(C.id)] } } })
 
     browser = await chromium.launch({
       headless: true,
@@ -348,10 +359,11 @@ const main = async () => {
     await join(pageB, voiceId, 'channel', 'General')
     await join(pageA, voiceId, 'channel', 'General')
     await waitFor(async () => (await earOf(pageA)).inCall, 30_000)
-    const hearsB = async label => {
-      const e = await waitFor(async () => { const x = await earOf(pageA); return x.heard.includes(B.id) ? x : null }, 20_000)
-      check(`${label}: A hears B`, !!e, e ? '' : JSON.stringify(await earOf(pageA)))
+    const hears = async (who, label) => {
+      const e = await waitFor(async () => { const x = await earOf(pageA); return x.heard.includes(who.id) ? x : null }, 20_000)
+      check(`${label}: A hears ${who.letter.toUpperCase()}`, !!e, e ? '' : JSON.stringify(await earOf(pageA)))
     }
+    const hearsB = label => hears(B, label)
     await hearsB('baseline')
 
     /**
@@ -450,6 +462,57 @@ const main = async () => {
       await hearsB('D5, undeafened')
       const vol = (await earOf(pageA)).volumes.find(v => v.owner === B.id)?.volume
       check('D5: B is heard at 40 %', typeof vol === 'number' && Math.abs(vol - 0.4) < 0.01, `element volume ${vol}`)
+    }
+
+    /**
+     * A deafened, then `arrive()` brings a voice A did not have when it
+     * deafened. A must hear nobody from before it until `tailMs` after that
+     * voice's element is on A's page, and must hear it once undeafened.
+     */
+    const deafWhileArriving = async (label, who, arrive) => {
+      if (!(await earOf(pageA)).deafened) await press(pageA, 'deafen')
+      const quiet = await waitFor(async () => (await earOf(pageA)).heard.length === 0, 5_000)
+      check(`${label}: deafened, A hears nobody`, !!quiet)
+      const arriving = arrive()
+      const w = await watchEars(pageA, async e => e.volumes.some(v => v.owner === who.id), 6_000)
+      await arriving
+      check(`${label}: ${who.letter.toUpperCase()}'s voice reached A's page`, w.back)
+      check(`${label}: A heard nobody, at any of ${w.samples} samples`, w.everHeard.length === 0,
+        w.everHeard.length ? `heard: [${w.everHeard}]` : '')
+      check(`${label}: A is still deafened`, (await earOf(pageA)).deafened === true)
+      await press(pageA, 'deafen')
+      await hears(who, `${label}, undeafened`)
+    }
+
+    if (wanted('D6')) {
+      log('D6: A deafened; C joins the call and talks')
+      const ctxC = await contextFor(C)
+      const pageC = await ctxC.newPage()
+      await signIn(pageC, C)
+      await deafWhileArriving('D6', C, () => join(pageC, voiceId, 'channel', 'General'))
+      await leave(pageC).catch(() => {})
+    }
+    if (wanted('D7')) {
+      log('D7: A deafened; B leaves the call and joins it again')
+      if (!(await earOf(pageA)).deafened) await press(pageA, 'deafen')
+      await leave(pageB)
+      await waitFor(async () => !(await earOf(pageA)).volumes.some(v => v.owner === B.id), 15_000)
+      await deafWhileArriving('D7', B, () => join(pageB, voiceId, 'channel', 'General'))
+    }
+    if (wanted('D8')) {
+      log('D8: B muted, A deafened; B unmutes and talks')
+      await press(pageB, 'mute')
+      await waitFor(async () => !(await micSent(room, B.id)), 10_000)
+      if (!(await earOf(pageA)).deafened) await press(pageA, 'deafen')
+      const quiet = await waitFor(async () => (await earOf(pageA)).heard.length === 0, 5_000)
+      check('D8: deafened, A hears nobody', !!quiet)
+      await press(pageB, 'mute')
+      const w = await watchEars(pageA, () => micSent(room, B.id), 6_000)
+      check("D8: B's microphone is open again", w.back)
+      check(`D8: A heard nobody, at any of ${w.samples} samples`, w.everHeard.length === 0,
+        w.everHeard.length ? `heard: [${w.everHeard}]` : '')
+      await press(pageA, 'deafen')
+      await hearsB('D8, undeafened')
     }
 
     await leave(pageA).catch(() => {})

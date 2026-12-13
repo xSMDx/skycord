@@ -672,6 +672,42 @@ describe('your Mute and Deafen are yours, not the call\'s', () => {
   })
 })
 
+// ── Voices that arrive after you deafened (reported 2026-12-13) ───────────
+
+describe('a deafened person stays deaf to voices that arrive later', () => {
+  /** Someone new comes into the room, the way LiveKit announces them. */
+  const arrive = (room: FakeRoomShape, identity: string, pubs: FakePub[]) => {
+    const p = h.person(identity, pubs)
+    room.remoteParticipants.set(identity, p)
+    room.emit(RoomEvent.ParticipantConnected, p)
+    return p
+  }
+
+  it('someone who joins, and anything that runs startAudio after, stays silent', async () => {
+    h.seed = () => ({ u1: [mic()] })
+    const room = await join()
+    V.useVoice().toggleDeafen()
+    await nextTick()
+
+    const m3 = mic(), a3 = screenAudio(), v3 = screen()
+    arrive(room, 'u3', [m3, v3, a3])
+    V.joinStream('u3')
+    await nextTick()
+    const voiceEl = room.subscribe('u3', m3)
+    const streamEl = room.subscribe('u3', a3)
+    expect([audible(voiceEl), audible(streamEl)]).toEqual([false, false])
+
+    // A capture, a share with sound, or iOS showing the page again.
+    room.startAudio()
+    expect([audible(voiceEl), audible(streamEl)]).toEqual([false, false])
+
+    // The same ear hears them once undeafened, so the checks above could fail.
+    V.useVoice().toggleDeafen()
+    await nextTick()
+    expect(audible(voiceEl)).toBe(true)
+  })
+})
+
 // ── Who is talking, while deafened (reported 2026-12-13) ──────────────────
 
 describe('a deafened person is not shown who is talking', () => {
