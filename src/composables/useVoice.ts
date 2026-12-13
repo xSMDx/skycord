@@ -849,19 +849,30 @@ watch([() => music.listeningTo, () => [...joinedStreams]], () => {
   if (room) sweepRoom(room)
 })
 
+/*
+ * Whether to show someone as talking. Deafened, nobody is: the rings and
+ * highlights say "you can hear this person now", and a deafened person hears
+ * nobody. Everything that draws a speaking state reads voice.participants, so
+ * this is the one place it is decided; deafening and undeafening both re-sync,
+ * so a ring goes the moment you deafen and comes back if they are still
+ * talking when you undeafen. Your own deafen only: a moderator's server deafen
+ * is known to this client at join and not when it lands mid-call.
+ */
+const shownSpeaking = (isSpeaking: boolean) => isSpeaking && !voice.localDeafened
+
 const syncParticipants = () => {
   const room = getRoom()
   if (!room) { voice.participants = []; return }
   const list: VoiceParticipant[] = []
   const lp = room.localParticipant
-  list.push({ id: lp.identity, name: lp.name || 'You', speaking: lp.isSpeaking, muted: !lp.isMicrophoneEnabled, local: true })
+  list.push({ id: lp.identity, name: lp.name || 'You', speaking: shownSpeaking(lp.isSpeaking), muted: !lp.isMicrophoneEnabled, local: true })
   room.remoteParticipants.forEach((p: RemoteParticipant) => {
     // The music service publishes into this room as a participant. It is not
     // a person, and the sidebar, the stage and the member count all read this
     // list — so without this it appears as an extra occupant in every call
     // that has music on.
     if (p.identity === MUSIC_IDENTITY) return
-    list.push({ id: p.identity, name: p.name || p.identity, speaking: p.isSpeaking, muted: !p.isMicrophoneEnabled, local: false })
+    list.push({ id: p.identity, name: p.name || p.identity, speaking: shownSpeaking(p.isSpeaking), muted: !p.isMicrophoneEnabled, local: false })
   })
   voice.participants = list
 }
@@ -1040,7 +1051,7 @@ const wireRoom = (r: Room, seq: number) => {
   r.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
     const ids = new Set(speakers.map(s => s.identity))
     // Local ring is analyser-driven (instant); server list only updates remotes.
-    voice.participants = voice.participants.map(p => (p.local ? p : { ...p, speaking: ids.has(p.id) }))
+    voice.participants = voice.participants.map(p => (p.local ? p : { ...p, speaking: shownSpeaking(ids.has(p.id)) }))
   })
   r.on(RoomEvent.ConnectionQualityChanged, (q: any, p: Participant) => {
     if (p?.isLocal) voice.quality = (q as VoiceQuality) || 'unknown'

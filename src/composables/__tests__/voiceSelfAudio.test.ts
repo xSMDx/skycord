@@ -671,3 +671,62 @@ describe('your Mute and Deafen are yours, not the call\'s', () => {
     })
   })
 })
+
+// ── Who is talking, while deafened (reported 2026-12-13) ──────────────────
+
+describe('a deafened person is not shown who is talking', () => {
+  const shown = (id: string) => V.voice.participants.find(p => p.id === id)?.speaking
+  /** LiveKit's speaker list: who it says is talking now. */
+  const talking = (room: FakeRoomShape, ids: string[]) => {
+    room.remoteParticipants.forEach(p => { p.isSpeaking = ids.includes(p.identity) })
+    room.emit(RoomEvent.ActiveSpeakersChanged, ids.map(id => room.remoteParticipants.get(id)!))
+  }
+  const inCallWithU1 = async () => {
+    h.seed = () => ({ u1: [mic('M1')] })
+    const room = await join()
+    room.subscribe('u1', [...room.remoteParticipants.get('u1')!.trackPublications.values()][0])
+    return room
+  }
+
+  it('someone who starts talking while you are deafened', async () => {
+    const room = await inCallWithU1()
+    V.useVoice().toggleDeafen()
+    talking(room, ['u1'])
+    expect(shown('u1')).toBe(false)
+  })
+
+  it('someone talking when you deafen stops showing at once', async () => {
+    const room = await inCallWithU1()
+    talking(room, ['u1'])
+    expect(shown('u1')).toBe(true)
+    V.useVoice().toggleDeafen()
+    expect(shown('u1')).toBe(false)
+  })
+
+  it('someone who joins already talking', async () => {
+    const room = await inCallWithU1()
+    V.useVoice().toggleDeafen()
+    const p = h.person('u2', [mic()])
+    p.isSpeaking = true
+    room.remoteParticipants.set('u2', p)
+    room.emit(RoomEvent.ParticipantConnected, p)
+    expect(shown('u2')).toBe(false)
+  })
+
+  it('undeafening while they still talk shows them again', async () => {
+    const room = await inCallWithU1()
+    talking(room, ['u1'])
+    V.useVoice().toggleDeafen()
+    V.useVoice().toggleDeafen()
+    expect(shown('u1')).toBe(true)
+  })
+
+  it('unmuting, which lifts the deafen, shows them again', async () => {
+    const room = await inCallWithU1()
+    talking(room, ['u1'])
+    V.useVoice().toggleDeafen()
+    V.useVoice().toggleMute()
+    expect(V.voice.localDeafened).toBe(false)
+    expect(shown('u1')).toBe(true)
+  })
+})
