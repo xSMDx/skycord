@@ -14,9 +14,8 @@ import { APP_USER_MODEL_ID } from './appUserModelId'
  * dev run's executable is electron.exe, which would end up in the user's
  * startup list.
  *
- * The entry stores the path of the executable, so an install that moves
- * leaves it pointing at nothing. repointLoginItem runs at start to follow the
- * running executable, and leaves the on/off state exactly as the user set it.
+ * A moved install is re-pointed by the installer (installer.nsh), because
+ * Electron only lists entries for the running executable.
  */
 export const LOGIN_ITEM_NAME = APP_USER_MODEL_ID
 
@@ -39,11 +38,4 @@ export const setOpensAtLogin = (app: LoginApp, platform: string, execPath: strin
       ? { openAtLogin: true, enabled: true, name: LOGIN_ITEM_NAME, path: execPath }
       : { openAtLogin: false, name: LOGIN_ITEM_NAME, path: execPath },
   )
-}
-
-export const repointLoginItem = (app: LoginApp, platform: string, execPath: string): void => {
-  if (!offered(app, platform)) return
-  const item = ourItem(app)
-  if (!item || item.path.toLowerCase() === execPath.toLowerCase()) return
-  app.setLoginItemSettings({ openAtLogin: true, enabled: item.enabled, name: LOGIN_ITEM_NAME, path: execPath })
 }

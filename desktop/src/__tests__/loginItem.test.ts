@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { opensAtLogin, setOpensAtLogin, repointLoginItem, type LoginApp } from '../loginItem'
+import { opensAtLogin, setOpensAtLogin, type LoginApp } from '../loginItem'
 
 type Item = { name: string; path: string; args: string[]; scope: 'user' | 'machine'; enabled: boolean }
 
@@ -24,7 +24,6 @@ describe('login item', () => {
       const { app, calls } = fake([item()], packaged)
       expect(opensAtLogin(app, platform)).toBeNull()
       setOpensAtLogin(app, platform, 'D:\\New\\Skycord.exe', true)
-      repointLoginItem(app, platform, 'D:\\New\\Skycord.exe')
       expect(calls).toEqual([])
     }
   })
@@ -46,25 +45,5 @@ describe('login item', () => {
     const { app, calls } = fake([item()])
     setOpensAtLogin(app, 'win32', EXE, false)
     expect(calls).toEqual([{ openAtLogin: false, name: NAME, path: EXE }])
-  })
-
-  it('a moved install is pointed at the running executable, keeping its state', () => {
-    const on = fake([item({ path: 'C:\\Old\\Skycord.exe' })])
-    repointLoginItem(on.app, 'win32', 'D:\\New\\Skycord.exe')
-    expect(on.calls).toEqual([{ openAtLogin: true, enabled: true, name: NAME, path: 'D:\\New\\Skycord.exe' }])
-
-    const off = fake([item({ path: 'C:\\Old\\Skycord.exe', enabled: false })])
-    repointLoginItem(off.app, 'win32', 'D:\\New\\Skycord.exe')
-    expect(off.calls).toEqual([{ openAtLogin: true, enabled: false, name: NAME, path: 'D:\\New\\Skycord.exe' }])
-  })
-
-  it('no rewrite when nothing moved', () => {
-    const same = fake([item({ path: 'c:\\s\\skycord.exe' })])
-    repointLoginItem(same.app, 'win32', EXE)
-    expect(same.calls).toEqual([])
-
-    const none = fake([])
-    repointLoginItem(none.app, 'win32', EXE)
-    expect(none.calls).toEqual([])
   })
 })
