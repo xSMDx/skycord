@@ -21,6 +21,7 @@ import { useViewport } from '@/composables/useViewport'
 import { useSharedHighlight, pageOut, pageIn, travelDirection } from '@/motion'
 import ServerProfilePage from '../settings/server/ServerProfilePage.vue'
 import RolesPage from '../settings/server/RolesPage.vue'
+import MembersPage from '../settings/server/MembersPage.vue'
 import '@/styles/settingsShared.css'
 
 const props = defineProps<{ serverId: string }>()
@@ -54,7 +55,7 @@ const NAV: { label?: string; items: { id: string; label: string; ready: boolean 
     { id: 'soundboard', label: 'Soundboard', ready: false },
   ] },
   { label: 'People', items: [
-    { id: 'members', label: 'Members', ready: false },
+    { id: 'members', label: 'Members', ready: true },
     { id: 'roles',   label: 'Roles',   ready: true },
     { id: 'invites', label: 'Invites', ready: false },
   ] },
@@ -209,6 +210,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               <RolesPage
                 v-else-if="page === 'roles'"
                 key="roles"
+                :server-id="serverId"
+                :is-owner="isOwner"
+                @toast="m => emit('toast', m)"
+              />
+              <MembersPage
+                v-else-if="page === 'members'"
+                key="members"
                 :server-id="serverId"
                 :is-owner="isOwner"
                 @toast="m => emit('toast', m)"
