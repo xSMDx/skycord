@@ -15,6 +15,7 @@ import type {
   WireMyAccess, WireVoiceRestriction,
 } from './useApi'
 import { useApi } from './useApi'
+import { useServerRoles } from './serverRoles'
 import { colorForUsername } from './useAvatar'
 import { livePresence } from './usePresence'
 import { PERMISSION_BIT, parseWireBits, type PermissionName } from './permissionMeta'
@@ -343,6 +344,7 @@ export const useServers = () => {
     delete channelsByServer.value[sid]
     delete categoriesByServer.value[sid]
     delete membersByServer.value[sid]
+    useServerRoles().forgetServerRoles(sid)
     delete lastChannelIn.value[sid]
     cats.forEach(c => { delete collapsedCategories.value[collapseKey(sid, c.id)] })
     if (cats.length) writeCollapsedCategories(collapsedCategories.value)

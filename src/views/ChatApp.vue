@@ -3953,6 +3953,12 @@ const openServer = async (srv: Server) => {
     try { await loadServerMembers(srv.id) }
     catch (e) { console.error('[openServer members]', e) }
   }
+  // Roles ride along with members: the role submenu, profile chips and
+  // @role mentions all read them from the shared store. Same quiet failure.
+  if (!serverRoles.rolesByServer.value[srv.id]) {
+    try { await serverRoles.loadServerRoles(srv.id) }
+    catch (e) { console.error('[openServer roles]', e) }
+  }
   if (activeChannelId.value) await loadChannelHistory(activeChannelId.value)
 }
 
@@ -3969,6 +3975,10 @@ const onServerCreated = async (serverId: string) => {
   if (!membersByServer.value[serverId]) {
     try { await loadServerMembers(serverId) }
     catch (e) { console.error('[onServerCreated members]', e) }
+  }
+  if (!serverRoles.rolesByServer.value[serverId]) {
+    try { await serverRoles.loadServerRoles(serverId) }
+    catch (e) { console.error('[onServerCreated roles]', e) }
   }
   if (activeChannelId.value) await loadChannelHistory(activeChannelId.value)
 }

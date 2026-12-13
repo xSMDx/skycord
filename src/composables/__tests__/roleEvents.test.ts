@@ -55,6 +55,17 @@ describe('role events', () => {
   })
 })
 
+describe('roles follow the open server', () => {
+  it('opening a server loads its roles', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../../views/ChatApp.vue', import.meta.url), 'utf8')
+    expect(src).toMatch(/loadServerMembers\(srv\.id\)[\s\S]{0,400}loadServerRoles\(srv\.id\)/)
+    expect(src).toMatch(/!serverRoles\.rolesByServer\.value\[srv\.id\]/)
+    expect(src).toMatch(/loadServerRoles\(serverId\)/)
+    expect(src).toMatch(/!serverRoles\.rolesByServer\.value\[serverId\]/)
+  })
+})
+
 describe('a deleted role’s former holders', () => {
   it('get their new rank from role:deleted itself', async () => {
     // The server sends each holder's remaining roles and rank inside the

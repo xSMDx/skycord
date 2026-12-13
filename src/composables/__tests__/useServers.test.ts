@@ -1114,6 +1114,14 @@ describe('useServers', () => {
     expect(s.membersByServer.value['s1']).toBeUndefined()
   })
 
+  it('removeServer forgets that server’s roles', async () => {
+    const { useServerRoles } = await import('../serverRoles')
+    const { rolesByServer } = useServerRoles()
+    rolesByServer.value.s1 = [{ id: 'everyone', name: '@everyone' } as any]
+    s.removeServer('s1')
+    expect(rolesByServer.value.s1).toBeUndefined()
+  })
+
   it('resetServers clears membersByServer', async () => {
     api.getServerMembers.mockResolvedValueOnce({ members: [wireMember('u1')] })
     await s.loadServerMembers('s1')
