@@ -139,6 +139,20 @@ describe('the push', () => {
   })
 })
 
+describe('focus under reduced motion', () => {
+  it('moves focus into the card before the snap branch, so both paths reach it', () => {
+    const open = push.slice(push.indexOf('const open = async'), push.indexOf('const finishBack'))
+    expect(open.indexOf('focusCard()')).toBeGreaterThan(-1)
+    expect(open.indexOf('focusCard()')).toBeLessThan(open.indexOf('motionMode().snap'))
+    expect(open.match(/focusCard\(\)/g)).toHaveLength(1)
+  })
+  it('returns focus to the opener when a back ends, in the snap branch too', () => {
+    const back = push.slice(push.indexOf('const back = '), push.indexOf('/** Back to the list with nothing'))
+    expect(back.match(/\], finishBack\)/g)).toHaveLength(2)
+    expect(push).toMatch(/const finishBack[\s\S]{0,300}focusOpener/)
+  })
+})
+
 describe('one source of who may control', () => {
   it('works out the call server and Manage music once', () => {
     expect(rights).toMatch(/canInServer\(serverId\.value,\s*'ManageMusic'\)/)

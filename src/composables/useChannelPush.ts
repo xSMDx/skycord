@@ -73,6 +73,8 @@ export const useChannelPush = () => {
     const list = listEl.value
     const card = cardEl.value
     if (!list || !card) return
+    // Before either branch: the opener is inert now, and reduced motion is who needs focus to land.
+    focusCard()
     if (motionMode().snap) {
       // Reduced motion: the card fades over the list, which stays where it is.
       const fade = { duration: PAGE_IN.duration, easing: PAGE_IN.easing, fill: 'both' as const }
@@ -88,7 +90,6 @@ export const useChannelPush = () => {
       springAnimate(list, [{ transform: fromList }, { transform: OFF }], PALETTE.page, { fill: 'none' }),
       springAnimate(card, [{ transform: fromCard }, { transform: 'none' }], PALETTE.page, { fill: 'none' }),
     ], () => { running = [] })
-    focusCard()
   }
 
   const finishBack = (): void => {
