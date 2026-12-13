@@ -24,6 +24,7 @@ import {
 import { Track as LibraryTrack } from '../models/Track'
 import type { Source as MusicSource } from './musicState'
 import { listRoomIdentities } from '../utils/callRoster'
+import { StreamWatchers } from './streamWatchers'
 
 // Presence (who holds a socket, who is away) lives in server/state/presence.ts
 // so the User model can derive a wire-safe status without importing this file,
@@ -408,6 +409,14 @@ const broadcastMusic = (room: string): void => {
 export interface VoiceMemberState { muted: boolean; deafened: boolean; sharing: boolean }
 const voiceStates = new Map<string, Map<string, VoiceMemberState>>()
 
+/**
+ * Who is watching each screen share in each call room (see streamWatchers.ts).
+ * Lives and dies with the room, like voiceStates: somebody's last seat going
+ * takes them off every stream and ends their own, and an emptied room
+ * forgets it all.
+ */
+const streamWatchers = new StreamWatchers()
+
 /** The states for a room, shaped for the wire. Omitted entirely when empty so
  *  the common case adds nothing to every call:state payload. */
 const statesFor = (room: string): Record<string, VoiceMemberState> | undefined => {
@@ -539,6 +548,7 @@ export const cancelAllCallEnds = (): void => {
 const forgetEmptyRoom = (room: string): void => {
   activeCalls.delete(room)
   voiceStates.delete(room)
+  streamWatchers.forgetRoom(room)
   callSeats.delete(room)
   unanswered.delete(room)
 }
@@ -616,7 +626,11 @@ const personLeft = (room: string, userId: string, conclusive: boolean, author: C
   if (musicRooms.forget(userId).includes(room)) broadcastMusic(room)
   const st = voiceStates.get(room)
   if (st) { st.delete(userId); if (st.size === 0) voiceStates.delete(room) }
-  if ((activeCalls.get(room)?.size ?? 0) > 0) return
+  const watchChanged = streamWatchers.dropPerson(room, userId)
+  if ((activeCalls.get(room)?.size ?? 0) > 0) {
+    if (watchChanged) broadcastStreamWatchers(room)
+    return
+  }
   forgetEmptyRoom(room)
   if (conclusive) {
     releaseCallRoom(room)
@@ -979,6 +993,25 @@ export const broadcastCallState = (room: string): void => {
 }
 
 /**
+ * Who is watching each stream in this room, as `stream:watchers`.
+ *
+ * To the connections seated in the call and nobody else: unlike occupancy,
+ * which a whole server sees in its sidebar, this is the call's own business,
+ * and a voice channel's `chan:` room reaches everyone who can see the channel.
+ * A person LiveKit alone vouches for (their socket is gone) has no connection
+ * to tell; their page hears the current picture when it rejoins.
+ */
+const broadcastStreamWatchers = (room: string): void => {
+  const io = _io
+  if (!io) return
+  const ids: string[] = []
+  for (const holders of callSeats.get(room)?.values() ?? []) {
+    for (const h of holders) if (h !== LIVEKIT) ids.push(h)
+  }
+  if (ids.length) io.to(ids).emit('stream:watchers', { room, streams: streamWatchers.view(room) })
+}
+
+/**
  * The name a call's system lines ("X started a call", "Call ended") go under:
  * the person's display name, else their username — the rule an ordinary message
  * follows for its author. The username on its own is what these lines used to
@@ -1109,6 +1142,7 @@ export const dropFromCall = (room: string, userId: string): boolean => {
   set.delete(userId)
   const st = voiceStates.get(room)
   if (st) { st.delete(userId); if (st.size === 0) voiceStates.delete(room) }
+  if (streamWatchers.dropPerson(room, userId) && set.size > 0) broadcastStreamWatchers(room)
   if (set.size === 0) {
     forgetEmptyRoom(room)
     /*
@@ -1991,6 +2025,25 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
           && prev.sharing === next.sharing) return
       m.set(userId, next)
       broadcastCall(room)
+      // A share that ended takes its watchers with it: whoever starts the
+      // next one starts with nobody watching (and a fresh "watching you" cue).
+      if (prev?.sharing && !next.sharing && streamWatchers.dropSharer(room, userId)) broadcastStreamWatchers(room)
+    }))
+
+    /**
+     * Which streams this person is watching: their whole list, every time.
+     *
+     * Like voice:state it names no room and no user. The room is the one call
+     * this connection holds a seat in, of any kind (a DM or group call has
+     * shares too), and the watcher is the socket's own user.
+     */
+    socket.on('stream:watching', (raw: unknown) => inOrder(() => {
+      const room = [...joinedCallRooms].find(r => holdsSeat(r, userId, socket.id))
+      if (!room) return
+      const sharers = raw && typeof raw === 'object' ? (raw as { sharers?: unknown }).sharers : undefined
+      if (streamWatchers.report(room, userId, sharers, activeCalls.get(room) ?? new Set(), Date.now())) {
+        broadcastStreamWatchers(room)
+      }
     }))
     socket.on('call:join', (data: { conversationId: string; kind: 'dm' | 'group' | 'channel' }) => inOrder(async () => {
       // A background connection must not put the person in a call: it would
@@ -2037,6 +2090,8 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       // until the song ended. Sent even when nothing plays: an empty list is
       // an answer, and it clears anything stale from a previous call.
       socket.emit('music:state', musicRooms.view(room))
+      // Who is watching what, for the same reason: it is only sent on change.
+      socket.emit('stream:watchers', { room, streams: streamWatchers.view(room) })
     }))
 
     /**
@@ -2083,6 +2138,7 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       // The same for music: a new socket missed every change made while the
       // old one was gone.
       socket.emit('music:state', musicRooms.view(room))
+      socket.emit('stream:watchers', { room, streams: streamWatchers.view(room) })
       // Already listed — the old connection not yet given up on, a second
       // tab, LiveKit's stand-in, a duplicate rejoin. Nothing changed for
       // anyone else, so nothing is fanned out to them.
