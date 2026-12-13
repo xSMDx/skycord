@@ -2439,6 +2439,8 @@ const history = createHistoryLoad({
   touch: touchConversation,
   evict,
   scrollToBottom: () => { msgListRef.value?.scrollToBottom() },
+  // Read when a load lands, by which time activeConv (declared below) exists.
+  onScreen: () => activeConv.value,
 })
 const loadingMsgs = history.loading
 const loadDMHistory = (partnerId: string) => history.load({ kind: 'dm', id: partnerId })
