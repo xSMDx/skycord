@@ -68,3 +68,10 @@ describe('useServerRoles', () => {
     expect(store.rolesByServer.value.s2).toBeUndefined()
   })
 })
+
+describe('byRank ties', () => {
+  it('breaks a position tie by id, the way the server sorts', () => {
+    const list = [role('b', 2), role('a', 2), role('c', 2), everyone].sort(byRank)
+    expect(list.map(r => r.id)).toEqual(['a', 'b', 'c', 'everyone'])
+  })
+})

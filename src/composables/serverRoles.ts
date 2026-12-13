@@ -18,6 +18,8 @@ const rolesByServer = ref<Record<string, WireRole[]>>({})
 /** Highest first, @everyone last — the order the hierarchy is drawn in. */
 export const byRank = (a: WireRole, b: WireRole): number =>
   (a.isEveryone ? 1 : 0) - (b.isEveryone ? 1 : 0) || b.position - a.position
+  // Ties by id, as the server sorts ({ position: -1, _id: 1 }): ObjectId hex order is _id order.
+  || a.id.localeCompare(b.id)
 
 /** Insert or replace one role by id, keeping the list in rank order. */
 export const upsertRole = (list: WireRole[], role: WireRole): WireRole[] =>
@@ -55,8 +57,14 @@ export const useServerRoles = () => {
       .sort(byRank)
   }
 
+  /** Replace a server's whole list with the server's answer to a reorder. */
+  const setOrder = (sid: string, roles: WireRole[]) => {
+    if (!rolesByServer.value[sid]) return
+    rolesByServer.value[sid] = [...roles].sort(byRank)
+  }
+
   /** Forget a server — left, removed or deleted. */
   const forgetServerRoles = (sid: string) => { delete rolesByServer.value[sid] }
 
-  return { rolesByServer, loadServerRoles, applyRole, removeRole, applyPositions, forgetServerRoles }
+  return { rolesByServer, loadServerRoles, applyRole, removeRole, applyPositions, setOrder, forgetServerRoles }
 }

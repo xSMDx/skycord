@@ -16,8 +16,8 @@ import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
  * That is enforced in resolve()/canActOnMember() on the server; here it is
  * said in the copy and shown in the hierarchy, so nobody has to discover it.
  */
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
-import { Plus, Search, Trash2, ShieldAlert, Crown, X, UserPlus } from 'lucide-vue-next'
+import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { Plus, Search, Trash2, ShieldAlert, Crown, X, UserPlus, GripVertical } from 'lucide-vue-next'
 import {
   PERMISSION_META, PERMISSION_UI_GROUPS, ROLE_COLORS, PERMISSION_BIT,
   namesToBits, parseWireBits, canActOnMemberUI, canManageRoleUI,
@@ -25,6 +25,8 @@ import {
 } from '@/composables/permissionMeta'
 import { useApi } from '@/composables/useApi'
 import { useServerRoles } from '@/composables/serverRoles'
+import { movableIds, moveBefore, moveBy, keepsTop } from '@/composables/roleOrder'
+import { PALETTE, flipDeltas, springAnimate } from '@/motion'
 import { createRoleSaver, type RoleBody, type RoleField } from '@/composables/roleSaver'
 import {
   mergeRemoteRoles, revertFields, canEditRole, canTogglePermission, canCreateRole,
@@ -37,14 +39,14 @@ import '@/styles/settingsShared.css'
 
 const props = defineProps<{ serverId: string; isOwner: boolean }>()
 const emit = defineEmits<{ toast: [msg: string] }>()
-const { createRoleApi, updateRoleApi, deleteRoleApi, setMemberRolesApi } = useApi()
+const { createRoleApi, updateRoleApi, deleteRoleApi, reorderRolesApi, setMemberRolesApi } = useApi()
 /*
  * The roles come from the shared store, kept live by the role:* socket events,
  * so another moderator's rename, recolour or delete lands here as it happens.
  * The page edits a COPY (`roles` below); the store is what the server last
  * confirmed, which is what a refused edit is put back to.
  */
-const { rolesByServer, loadServerRoles, applyRole, removeRole } = useServerRoles()
+const { rolesByServer, loadServerRoles, applyRole, removeRole, setOrder } = useServerRoles()
 /*
  * Members come from the shared store rather than a fetch of this page's own.
  * One copy means the `member:roles` socket event keeps this tab live for free,
@@ -112,12 +114,15 @@ const save = (r: Role, body: RoleBody) => {
  */
 watch(() => rolesByServer.value[props.serverId], remote => {
   if (!remote) return
+  // Someone else moved a role: the rows glide to their new places.
+  const rects = rowRects()
   // Deleted elsewhere: an edit still queued for it has nowhere to go.
   const still = new Set(remote.map(r => r.id))
   for (const r of roles.value) if (!still.has(r.id)) saver.forget(r.id)
   roles.value = mergeRemoteRoles(roles.value, remote, saver.unsettled)
   if (!roles.value.some(r => r.id === selectedId.value)) selectedId.value = roles.value[0]?.id ?? ''
-}, { immediate: true })
+  void glide(rects)
+}, { immediate: true, flush: 'pre' })
 
 onMounted(async () => {
   try {
@@ -168,11 +173,117 @@ const setFlag = (r: Role, key: 'hoist' | 'mentionable', v: boolean) => {
 
 // ── Reordering ────────────────────────────────────────────────────────────
 /*
- * NOT wired up. Position is authority — it decides who may edit
- * whom — so a drag that appears to work and silently does not persist is worse
- * than no drag at all: it would show a hierarchy the server does not enforce.
- * The endpoint needs to renumber siblings atomically, which is its own slice.
+ * Position is authority, so a reorder is sent to the server and the screen is
+ * only trusted once it answers: the rows move at once (optimistic), the PUT
+ * confirms with the full list, and a refusal puts the previous order back.
+ *
+ * Drag uses the browser's own drag and drop, as the channel sidebar does; Alt+↑
+ * and Alt+↓ on a focused row are the keyboard way. The rows glide to their new
+ * places (FLIP on transform only, never height or top), for your own move, a
+ * refused one put back, and one made by another moderator.
  */
+const movable = computed(() => movableIds(me.value, roles.value))
+/** Every role but @everyone, highest first: the list the endpoint takes. */
+const orderIds = computed(() => roles.value.filter(r => !r.base).map(r => r.id))
+const listEl = ref<HTMLElement | null>(null)
+
+/** Where each role row is on screen right now, by role id. */
+const rowRects = (): Map<string, DOMRect> => {
+  const rects = new Map<string, DOMRect>()
+  listEl.value?.querySelectorAll<HTMLElement>('.rl-role[data-id]').forEach(el => {
+    rects.set(el.dataset.id!, el.getBoundingClientRect())
+  })
+  return rects
+}
+
+/** After the DOM updated, slide every row that moved from where it was (`before`). */
+const glide = async (before: Map<string, DOMRect>) => {
+  await nextTick()
+  listEl.value?.querySelectorAll<HTMLElement>('.rl-role[data-id]').forEach(el => {
+    const was = before.get(el.dataset.id!)
+    if (!was) return
+    const [{ dy }] = flipDeltas([was], [el.getBoundingClientRect()])
+    if (Math.abs(dy) < 0.5) return
+    const a = springAnimate(el, [{ transform: `translate(0, ${dy}px)` }, { transform: 'none' }], PALETTE.tile)
+    a.finished.then(() => a.cancel(), () => {})
+  })
+}
+
+/** Show a new order, with the rows gliding there. */
+const reflow = (next: Role[]) => {
+  const before = rowRects()
+  roles.value = next
+  return glide(before)
+}
+
+const ordering = ref(false)
+const commitOrder = async (ids: string[]) => {
+  const cur = orderIds.value
+  // One write at a time: the server refuses an order built on a stale list.
+  if (ordering.value || ids.join() === cur.join() || !keepsTop(cur, ids, movable.value)) return
+  ordering.value = true
+  const previous = roles.value
+  const byId = new Map(previous.map(r => [r.id, r]))
+  void reflow([...ids.map(id => byId.get(id)!), ...previous.filter(r => r.base)])
+  try {
+    const { roles: confirmed } = await reorderRolesApi(props.serverId, ids)
+    setOrder(props.serverId, confirmed)
+  } catch (e: any) {
+    // Restoring the previous order, then saying why.
+    void reflow(previous)
+    if (e?.status === 409) void loadServerRoles(props.serverId).catch(() => {})
+    emit('toast', e?.message || 'Could not reorder the roles')
+  } finally {
+    ordering.value = false
+  }
+}
+
+/** Alt+↑ / Alt+↓ on a focused row. Focus stays on the row it moved. */
+const nudge = async (r: Role, delta: -1 | 1) => {
+  const ids = moveBy(orderIds.value, r.id, delta, movable.value)
+  if (!ids) return
+  void commitOrder(ids)
+  await nextTick()
+  listEl.value?.querySelector<HTMLElement>(`.rl-role[data-id="${r.id}"] .rl-role-btn`)?.focus()
+}
+
+const dragId = ref('')
+/** The role the insertion line sits above; null = last; undefined = nowhere. */
+const dropBefore = ref<string | null | undefined>(undefined)
+/** The row that carries the line: @everyone's row stands for "last". */
+const dropLineId = computed(() => {
+  if (dropBefore.value === undefined) return ''
+  return dropBefore.value ?? roles.value.find(r => r.base)?.id ?? ''
+})
+
+const onDragStart = (e: DragEvent, r: Role) => {
+  if (!movable.value.has(r.id)) { e.preventDefault(); return }
+  dragId.value = r.id
+  if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', r.id) }
+}
+const onDragOver = (e: DragEvent, r: Role) => {
+  if (!dragId.value) return
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  let target: string | null | undefined
+  if (r.base) target = null
+  else if (!movable.value.has(r.id)) target = undefined
+  else {
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const ids = orderIds.value
+    target = (e.clientY - box.top) < box.height / 2 ? r.id : ids[ids.indexOf(r.id) + 1] ?? null
+  }
+  // A drop that changes nothing gets no line, so the line never promises a move.
+  const same = target !== undefined && moveBefore(orderIds.value, dragId.value, target).join() === orderIds.value.join()
+  dropBefore.value = same ? undefined : target
+}
+const onDrop = () => {
+  const id = dragId.value
+  const target = dropBefore.value
+  endDrag()
+  if (id && target !== undefined) void commitOrder(moveBefore(orderIds.value, id, target))
+}
+const endDrag = () => { dragId.value = ''; dropBefore.value = undefined }
+
 // ── Editor ────────────────────────────────────────────────────────────────
 const tab = ref<'display' | 'perms' | 'members'>('display')
 const search = ref('')
@@ -357,14 +468,26 @@ const removeFromRole = (m: ServerMember) => {
           <Plus :size="15" :stroke-width="2.25" /> Create role
         </button>
 
-        <ul class="rl-roles">
+        <ul ref="listEl" class="rl-roles">
           <li
             v-for="r in ordered" :key="r.id"
             class="rl-role"
-            :class="{ on: r.id === selectedId, base: r.base }"
+            :class="{ on: r.id === selectedId, base: r.base, dragging: dragId === r.id }"
+            :data-id="r.id"
+            :draggable="movable.has(r.id)"
+            @dragstart="onDragStart($event, r)"
+            @dragover.prevent="onDragOver($event, r)"
+            @drop.prevent="onDrop"
+            @dragend="endDrag"
           >
-            <button class="rl-role-btn" @click="selectedId = r.id">
-              <span class="rl-grip rl-grip-fixed" aria-hidden="true" />
+            <div v-if="dropLineId === r.id" class="rl-drop-line" aria-hidden="true" />
+            <button
+              class="rl-role-btn" @click="selectedId = r.id"
+              @keydown.alt.up.prevent="nudge(r, -1)"
+              @keydown.alt.down.prevent="nudge(r, 1)"
+            >
+              <GripVertical v-if="movable.has(r.id)" :size="14" :stroke-width="2" class="rl-grip" aria-hidden="true" />
+              <span v-else class="rl-grip rl-grip-fixed" aria-hidden="true" />
               <span class="rl-dot" :style="{ background: r.color || 'var(--text-faint)' }" />
               <span class="rl-role-name" :style="{ color: r.color || undefined }">{{ r.name }}</span>
               <!-- A dash until the member list arrives: a 0 shown before then
@@ -375,7 +498,7 @@ const removeFromRole = (m: ServerMember) => {
         </ul>
 
         <p class="rl-listnote">
-          Highest role first. @everyone stays at the bottom, under every other role.
+          Highest role first. Drag a role, or press Alt+Up or Alt+Down on it, to change its rank. @everyone stays at the bottom, under every other role.
         </p>
       </aside>
 
@@ -663,7 +786,16 @@ const removeFromRole = (m: ServerMember) => {
 .rl-list { width: 260px; flex: none; position: sticky; top: 0; }
 .rl-new { width: 100%; margin-bottom: 12px; }
 .rl-roles { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.rl-role { border-radius: var(--edge-md); }
+.rl-role { border-radius: var(--edge-md); position: relative; }
+.rl-role.dragging { opacity: .4; }
+.rl-role[draggable="true"] .rl-role-btn { cursor: grab; }
+.rl-grip { flex: none; color: var(--text-faint); }
+/* The insertion point, like the channel list's: a line that marks the gap
+   without adding one, and never sits between the pointer and the row. */
+.rl-drop-line {
+  position: absolute; left: 4px; right: 4px; top: -2px; height: 0;
+  border-top: 2px solid var(--accent); border-radius: 2px; pointer-events: none;
+}
 .rl-role-btn {
   display: flex; align-items: center; gap: 9px;
   width: 100%; padding: 9px 10px; border-radius: var(--edge-md);

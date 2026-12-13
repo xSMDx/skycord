@@ -84,3 +84,37 @@ describe('a role deleted by someone else', () => {
     expect(watchBody).toMatch(/saver\.forget\(/)
   })
 })
+
+describe('RolesPage reordering', () => {
+  it('makes movable role rows draggable with dragstart, dragover and drop', () => {
+    const row = tagWith('class="rl-role"')
+    expect(row).toMatch(/:draggable="movable\.has\(r\.id\)"/)
+    expect(row).toMatch(/@dragstart=/)
+    expect(row).toMatch(/@dragover\.prevent=/)
+    expect(row).toMatch(/@drop(\.prevent)?=/)
+    expect(row).toMatch(/:data-id="r\.id"/)
+  })
+  it('draws a drop line', () => {
+    expect(template).toMatch(/class="rl-drop-line"/)
+  })
+  it('nudges with Alt+arrow', () => {
+    expect(template).toMatch(/@keydown\.alt\.up[^"]*="nudge\(/)
+    expect(template).toMatch(/@keydown\.alt\.down[^"]*="nudge\(/)
+  })
+  it('saves through the order endpoint and stores the answer', () => {
+    expect(script).toMatch(/reorderRolesApi\(/)
+    expect(script).toMatch(/setOrder\(/)
+  })
+  it('puts the previous order back and toasts on failure', () => {
+    const at = script.indexOf('reorderRolesApi(')
+    const after = script.slice(at, at + 900)
+    expect(after).toMatch(/catch/)
+    expect(after).toMatch(/emit\('toast'/)
+    expect(script).toMatch(/restoring|previous/i)
+  })
+  it('glides the other rows on the tile spring, transform only', () => {
+    expect(script).toMatch(/flipDeltas\(/)
+    expect(script).toMatch(/springAnimate\([\s\S]{0,200}PALETTE\.tile/)
+    expect(script).not.toMatch(/glideHeight|glideWidth/)
+  })
+})
