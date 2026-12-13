@@ -5,7 +5,7 @@ import type { Directive } from 'vue'
 // layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
 import { glideHeight, glideWidth, springAnimate, tweenAnimate, EASE_CONTENT, PALETTE } from '@/motion'
 import {
-  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload, Shield,
+  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
 } from 'lucide-vue-next'
 
 import { useAuth }                          from '@/composables/useAuth'
@@ -4517,10 +4517,7 @@ const openCtx = (e: MouseEvent, msg: Message) => {
   }
   const isOwn = msg.authorId === (authUser.value?.id || "me")
   ctxMsg.value = msg
-  // Roles ▸ only in a server channel, and only for someone the viewer may edit.
-  const sid = view.value === 'server' ? activeServerId.value : null
-  const rolesRows = sid && msg.authorId ? memberRolesFor(sid, msg.authorId) : null
-  openMenu(e, () => [
+  openMenu(e, [
     { label: "Add Reaction", icon: Smile, onSelect: () => openReactionPicker(msg) },
     { label: "Reply", icon: CornerUpLeft, onSelect: () => handleReply(msg) },
     ...(msg.replyTo
@@ -4529,7 +4526,6 @@ const openCtx = (e: MouseEvent, msg: Message) => {
     ...(isOwn
       ? [{ label: "Edit Message", icon: Pencil, onSelect: () => handleCtxEdit(msg) }]
       : []),
-    ...(rolesRows ? [{ label: 'Roles', icon: Shield, submenu: rolesRows() }] : []),
     { sep: true },
     { label: "Copy Text", icon: Copy, onSelect: () => handleCopy(msg) },
     { label: msg.pinned ? "Unpin Message" : "Pin Message", icon: Pin, onSelect: () => handlePin(msg) },
