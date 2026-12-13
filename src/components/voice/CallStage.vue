@@ -2,11 +2,15 @@
 import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { MicOff, Monitor, MonitorPlay, MonitorOff, Minimize2, Maximize2 } from 'lucide-vue-next'
 import VideoTile from './VideoTile.vue'
+import StreamWatchers from './StreamWatchers.vue'
+import type { GroupOccupant } from './VoiceAvatarGroup.vue'
 import { colorForUsername } from '@/composables/useAvatar'
 import { voiceSettings } from '@/composables/useVoiceSettings'
 import { keyFor, media, type VideoTrackInfo } from '@/composables/useVoiceMedia'
 import { getRoom, participantName } from '@/composables/voiceRoom'
-import { userPref, joinedStreams, chosenStream, joinStream, leaveStream } from '@/composables/useVoice'
+import { userPref, joinedStreams, chosenStream, joinStream, leaveStream, currentCallRoom } from '@/composables/useVoice'
+import { streamWatchers } from '@/composables/useSocket'
+import { watchersFor } from '@/composables/streamWatchers'
 import { springAnimate, tweenAnimate, PALETTE } from '@/motion'
 import { visibleTiles, type TileCandidate } from '@/composables/callLimits'
 import { perf } from '@/composables/usePerformance'
@@ -32,7 +36,20 @@ const props = defineProps<{
 // the menu can lead with Stream Volume and Join stream / Leave stream.
 const emit = defineEmits<{
   tileCtx: [e: MouseEvent, t: { id: string; name: string; avatar: string; local: boolean; stream?: boolean }]
+  /** A watcher's face on a stream was clicked: their profile, as the tile menu opens it. */
+  profile: [u: { id: string; displayName: string; avatar: string }]
 }>()
+
+/**
+ * Who is watching this sharer's stream, as faces: the server's list for this
+ * call (earliest first), named from the call's own tiles. Someone with no tile
+ * here yet is left out until they have one rather than drawn nameless.
+ */
+const watcherFaces = (sharer: string): GroupOccupant[] =>
+  watchersFor(streamWatchers.value, currentCallRoom.value, sharer).flatMap(id => {
+    const t = props.tiles.find(x => x.id === id)
+    return t ? [{ id: t.id, name: t.name, avatar: t.avatar, speaking: false, muted: false, deafened: false }] : []
+  })
 
 /**
  * Shares drawn as the sharer's tile rather than as a picture.
@@ -334,6 +351,7 @@ onBeforeUnmount(() => {
           <MonitorOff :size="14" :stroke-width="2.25" aria-hidden="true" />
           Leave stream
         </button>
+        <StreamWatchers v-if="c.source === 'screen'" :watchers="watcherFaces(c.video.participantId)" @profile="emit('profile', $event)" />
       </template>
       <!-- A share not loaded yet: the sharer's tile and the way in. No video
            element — there is nothing to draw until Join stream. -->
@@ -351,6 +369,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <span class="g-live">LIVE</span>
+        <StreamWatchers :watchers="watcherFaces(c.owner)" @profile="emit('profile', $event)" />
       </template>
       <template v-else>
         <div class="g-avwrap" :class="{ ringing: !!c.ring }" :style="{ background: colorForUsername(c.name) }">
@@ -606,12 +625,13 @@ button { border: none; }
   gap: 8px; padding: 9px 18px; font-size: 14px;
   transition: background var(--dur-1) var(--ease-out);
 }
-/* Top-left on the picture: the corner LIVE and fullscreen leave free, and
-   the name pill at the bottom never reaches. Revealed the way fullscreen is —
-   on hover, on keyboard focus, and always in a fullscreened cell — by
-   opacity alone, so nothing moves under the pointer. */
+/* Bottom right on the picture: the top left holds who is watching (spec,
+   "Who is watching"), the top right LIVE and fullscreen, the bottom left the
+   name pill, which stops short of it. Revealed the way fullscreen is — on
+   hover, on keyboard focus, and always in a fullscreened cell — by opacity
+   alone, so nothing moves under the pointer. */
 .g-leave {
-  position: absolute; left: 8px; top: 8px;
+  position: absolute; right: 8px; bottom: 8px;
   gap: 6px; height: 28px; padding: 0 10px; font-size: 12px;
   opacity: 0;
   transition: opacity var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
@@ -630,4 +650,8 @@ button { border: none; }
    Leave stream waits for the front, where a thumb's click brings it. */
 .is-thumb .g-stream-av { display: none; }
 .is-thumb .g-leave { display: none; }
+/* Nor for the faces of who is watching: the tile is a thumbnail of the stream. */
+.is-thumb .g-watchers { display: none; }
+/* The name pill stops short of Leave stream, which shares its bottom edge. */
+.g-cell:has(.g-leave) .g-name { max-width: calc(100% - 16px - 136px); }
 </style>

@@ -655,7 +655,7 @@ onBeforeUnmount(() => {
       <!-- stage wrapper is the positioning context for the ⛶ overlay, so the
            button sits over the video area (not down at the control-bar row) -->
       <div class="cb-stagewrap">
-        <CallStage class="cb-callstage" :tiles="stageTiles" :videos="videoList" :show-filmstrip="showFilmstrip" @tile-ctx="onTileCtx" />
+        <CallStage class="cb-callstage" :tiles="stageTiles" :videos="videoList" :show-filmstrip="showFilmstrip" @profile="emit('profile', $event)" @tile-ctx="onTileCtx" />
       </div>
 
       <!-- Discord-style grouped pill controls -->
