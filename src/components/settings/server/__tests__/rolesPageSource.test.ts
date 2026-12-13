@@ -105,12 +105,22 @@ describe('RolesPage reordering', () => {
     expect(script).toMatch(/reorderRolesApi\(/)
     expect(script).toMatch(/setOrder\(/)
   })
-  it('puts the previous order back and toasts on failure', () => {
-    const at = script.indexOf('reorderRolesApi(')
-    const after = script.slice(at, at + 900)
-    expect(after).toMatch(/catch/)
-    expect(after).toMatch(/emit\('toast'/)
-    expect(script).toMatch(/restoring|previous/i)
+  const commit = () => script.slice(script.indexOf('const commitOrder'), script.indexOf('/** Alt+'))
+  it('rolls back from the store, not from a snapshot taken before the move', () => {
+    const c = commit()
+    const catchBody = c.slice(c.indexOf('catch'))
+    expect(catchBody).toContain('rolesByServer.value[props.serverId]')
+    expect(catchBody).toContain('mergeRemoteRoles(')
+    expect(c).not.toMatch(/const previous\b/)
+  })
+  it('says the fixed text on a 409 and refetches', () => {
+    const c = commit()
+    expect(c).toMatch(/status === 409[\s\S]*loadServerRoles\([\s\S]*'Someone changed the roles — refreshed'/)
+    expect(c).toContain("e?.message || 'Could not reorder the roles'")
+  })
+  it('keeps the on-screen order while a reorder is in flight', () => {
+    const w = script.slice(script.indexOf('watch(() => rolesByServer'), script.indexOf('onMounted('))
+    expect(w).toContain('ordering.value ? keepOrder(merged, roles.value) : merged')
   })
   it('glides the other rows on the tile spring, transform only', () => {
     expect(script).toMatch(/flipDeltas\(/)

@@ -119,7 +119,10 @@ watch(() => rolesByServer.value[props.serverId], remote => {
   // Deleted elsewhere: an edit still queued for it has nowhere to go.
   const still = new Set(remote.map(r => r.id))
   for (const r of roles.value) if (!still.has(r.id)) saver.forget(r.id)
-  roles.value = mergeRemoteRoles(roles.value, remote, saver.unsettled)
+  const merged = mergeRemoteRoles(roles.value, remote, saver.unsettled)
+  // A reorder is in flight: fields follow the server but the order stays the
+  // one on screen, or the rows would snap back and jump again at the answer.
+  roles.value = ordering.value ? keepOrder(merged, roles.value) : merged
   if (!roles.value.some(r => r.id === selectedId.value)) selectedId.value = roles.value[0]?.id ?? ''
   void glide(rects)
 }, { immediate: true, flush: 'pre' })
@@ -217,22 +220,34 @@ const reflow = (next: Role[]) => {
 }
 
 const ordering = ref(false)
+/** `list` in the order `like` has it; roles `like` lacks go before @everyone. */
+const keepOrder = (list: Role[], like: Role[]): Role[] => {
+  const at = new Map(like.map((r, i) => [r.id, i]))
+  const rank = (r: Role) => (r.base ? Infinity : at.get(r.id) ?? like.length)
+  return [...list].sort((a, b) => rank(a) - rank(b))
+}
 const commitOrder = async (ids: string[]) => {
   const cur = orderIds.value
   // One write at a time: the server refuses an order built on a stale list.
   if (ordering.value || ids.join() === cur.join() || !keepsTop(cur, ids, movable.value)) return
   ordering.value = true
-  const previous = roles.value
-  const byId = new Map(previous.map(r => [r.id, r]))
-  void reflow([...ids.map(id => byId.get(id)!), ...previous.filter(r => r.base)])
+  const byId = new Map(roles.value.map(r => [r.id, r]))
+  void reflow([...ids.map(id => byId.get(id)!), ...roles.value.filter(r => r.base)])
   try {
     const { roles: confirmed } = await reorderRolesApi(props.serverId, ids)
     setOrder(props.serverId, confirmed)
   } catch (e: any) {
-    // Restoring the previous order, then saying why.
-    void reflow(previous)
-    if (e?.status === 409) void loadServerRoles(props.serverId).catch(() => {})
-    emit('toast', e?.message || 'Could not reorder the roles')
+    // Back to what the store holds NOW, not to a snapshot from before the move:
+    // a remote reorder may have landed while this one was in flight.
+    ordering.value = false
+    const confirmed = rolesByServer.value[props.serverId]
+    if (confirmed) void reflow(mergeRemoteRoles(roles.value, confirmed, saver.unsettled))
+    if (e?.status === 409) {
+      void loadServerRoles(props.serverId).catch(() => {})
+      emit('toast', 'Someone changed the roles — refreshed')
+    } else {
+      emit('toast', e?.message || 'Could not reorder the roles')
+    }
   } finally {
     ordering.value = false
   }
