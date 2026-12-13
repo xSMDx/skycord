@@ -1,6 +1,6 @@
 # Server roles — finishing the role system
 
-Date: 2026-12-12 · Branch: `server-roles` (on v0.23.1, 47aba7d) · Status: **draft, awaiting the owner's approval**
+Date: 2026-12-12 · Branch: `server-roles` (on v0.23.1, 47aba7d) · Status: **approved by the owner 2026-12-13** (approach A for @role mentions; reorder glides)
 
 ## Intent
 
@@ -59,7 +59,7 @@ These would make the work a failure even if it ran:
 
 ### @role mentions (the one real choice)
 
-**A — The message carries the people pinged. Recommended; pending the owner's pick.**
+**A — The message carries the people pinged. Picked by the owner.**
 - The server checks each role named in the message: the role must allow anyone to mention it, or the author must hold Mention @everyone.
 - The server stores the role ids on the message and adds the current holders' user ids to `Message.mentions`, the list that `@person` mentions already fill.
 - The live payload carries `mentionIds`. An app knows "this mentions me" by finding its own id there.
@@ -115,7 +115,7 @@ The only sensible way is to copy `reorderController`: send the whole order, refu
 - Without a `serverId` (DMs, friends) there is no row.
 - The popout re-places itself after the row adds height.
 
-### 4. @role mentions (as approach A)
+### 4. @role mentions (approach A)
 
 **Token: `<@&Name>`.** It is name-based like user mentions (`<@Name>`), so the composer text stays readable, and a role shared by two names pings both, the same known limit as people.
 
@@ -169,7 +169,7 @@ Focus starts on Cancel, which is ConfirmModal's danger default.
 | Element | Trigger | Motion (from → to) | Spring or tween (palette) | Blur | Reduced motion |
 |---|---|---|---|---|---|
 | Role row while dragging | drag | native drag ghost; drop line at the target | keep current (channel sidebar recipe) | — | unchanged (no motion) |
-| Role rows after a drop or a remote reorder | reorder | rows take their new place | keep current: instant, like the channel list | — | — |
+| Role rows after a drop, Alt+arrow or a remote reorder | reorder | the other rows slide to make room and settle (FLIP on transform) | 260/28 (`tile`, neighbour slide), owner's pick 2026-12-13 | — | instant |
 | Roles ▸ submenu | open | context-menu recipe (scale .9→1 from the row, rows in) | approved menu recipe, shared highlight 500/40 | 4px in/out | fade only |
 | Tick in the submenu | click | check mark appears | keep current (menu `check`) | — | — |
 | Member chip added (Members page) | role given | scale .9→1 + fade; neighbours slide | 260/28 (`tile`) | 4px in | fade only |
@@ -196,7 +196,7 @@ Focus starts on Cancel, which is ConfirmModal's danger default.
 4. Alt+↑/↓ is the keyboard reorder, and there is no touch reorder.
 5. Members page order: owner, then rank, then name.
 6. The Transfer ownership Soon button is visible to the owner only.
-7. Reordered rows jump into place, like channels, with no slide.
+7. ~~Reordered rows jump into place~~. Overridden by the owner (2026-12-13): the rows **glide**, the others slide to make room on the 260/28 neighbour spring, and reduced motion makes it instant.
 
 ## Builder check (2026-12-12): answers, all my calls
 
