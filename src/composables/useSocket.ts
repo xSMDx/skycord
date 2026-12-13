@@ -2,6 +2,7 @@ import { ref } from 'vue'
 import { onMusicState, onMusicError, type MusicChannelView } from './useMusic'
 import { io, Socket } from 'socket.io-client'
 import { useAuth, silentRefresh } from './useAuth'
+import { applyStreamWatchers, type StreamWatcherState } from './streamWatchers'
 
 /** The DM's real conversation id, matching the server's dmConvId: both user ids
  *  sorted and joined, so each side derives the same string. Used for "Copy
@@ -90,6 +91,14 @@ export interface VoiceMemberState { muted: boolean; deafened: boolean; sharing: 
 export const voiceStates = ref<Record<string, Record<string, VoiceMemberState>>>({})
 
 /**
+ * Who is watching each screen share in the call this page is in: room →
+ * sharer → watcher ids, oldest first. Only ever the page's own call — the
+ * server tells the people seated in a call and nobody else (see
+ * streamWatchers.ts for the shape and why a room is replaced, not merged).
+ */
+export const streamWatchers = ref<StreamWatcherState>({})
+
+/**
  * Forget a voice room outright — occupancy and attribution together.
  *
  * Deleting an occupied voice channel is the one case the `call:state` stream
@@ -131,6 +140,7 @@ export const resetCalls = (): void => {
   activeCalls.value      = {}
   voiceRoomServers.value = {}
   voiceStates.value      = {}
+  streamWatchers.value   = {}
 }
 
 /** One room's occupancy and state, as `call:state` and `call:snapshot` carry it. */
@@ -471,6 +481,8 @@ export const useSocket = () => {
     // Every live call this connection may see, right after the catch-up on
     // connect: see applyCallSnapshot.
     _socket.on('call:snapshot', (p: unknown) => applyCallSnapshot(p))
+
+    _socket.on('stream:watchers', (p: unknown) => { streamWatchers.value = applyStreamWatchers(streamWatchers.value, p) })
 
     _socket.on('call:state', (p: CallStatePayload) => {
       const next = { ...activeCalls.value }

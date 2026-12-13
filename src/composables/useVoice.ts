@@ -4,7 +4,7 @@
  * reactive participant/mute/deafen state, and keep the server presence in sync
  * (call:join / call:leave) so others see the call.
  */
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
   Room, RoomEvent, Track, VideoQuality, DisconnectReason,
   type RemoteTrack, type RemoteTrackPublication, type RemoteParticipant, type Participant,
@@ -367,6 +367,7 @@ export const reannounceCall = (): boolean => {
   if (!voice.connected || !voice.activeConvId || !voice.activeKind) return false
   emitCallRejoin(voice.activeConvId, voice.activeKind)
   reportVoiceState()
+  reportStreamWatching()
   return true
 }
 
@@ -374,6 +375,12 @@ export const voiceRoomName = (kind: 'dm' | 'group' | 'channel', convId: string, 
   kind === 'channel' ? `voice:${convId}`
   : kind === 'group' ? `group:${convId}`
   : `dm:${[myId, convId].sort().join('_')}`
+
+/** The server's name for the call this page is in, while it is in one. */
+export const currentCallRoom = computed<string | null>(() =>
+  voice.connected && voice.activeConvId && voice.activeKind
+    ? voiceRoomName(voice.activeKind, voice.activeConvId, useAuth().user.value?.id ?? '')
+    : null)
 
 /**
  * Is `channelId` the ONE voice channel you're actually connected to right now?
@@ -790,6 +797,26 @@ export const leaveStream = (identity: string): void => {
   joinedStreams.delete(identity)
   if (chosenStream.value === identity) chosenStream.value = null
 }
+
+/**
+ * Tell the call which streams this page is watching, so everyone in it sees
+ * the faces of who is watching each share (spec, "Who is watching").
+ *
+ * The whole list every time, never a change: the server replaces what it had,
+ * so a lost event heals at the next one. Sent while connected whenever the
+ * list changes, including the empty list on arriving, and again with the
+ * rejoin after a socket blip (reannounceCall), which took the old socket's
+ * report with it. Leaving needs nothing: the server drops a person's report
+ * with their seat. Through getSocket, as reportVoiceState is, so the tests
+ * that stand in a fake socket for useSocket see it.
+ */
+const reportStreamWatching = () => {
+  getSocket()?.emit('stream:watching', { sharers: [...joinedStreams] })
+}
+watch(
+  () => [voice.connected, [...joinedStreams].join('\n')] as const,
+  ([connected]) => { if (connected) reportStreamWatching() },
+)
 
 /**
  * Forget every joined stream whose share has ended.
