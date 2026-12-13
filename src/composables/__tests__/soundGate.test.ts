@@ -10,8 +10,12 @@ vi.hoisted(() => {
   }
 })
 
-import { soundMessage, soundMute, soundRingStart, soundRingStop, soundRingOnce } from '../useSounds'
-import { setNotificationPref } from '../notificationPrefs'
+import {
+  soundMessage, soundMute, soundRingStart, soundRingStop, soundRingOnce,
+  soundDeafen, soundCallJoin, soundDisconnect, soundUserJoin, soundUserLeave, soundMusicOpen,
+  soundShareStart, soundStreamWatcher, soundShareStartOnce, soundStreamWatcherOnce, setOthersSilenced,
+} from '../useSounds'
+import { setNotificationPref, notificationPrefs } from '../notificationPrefs'
 
 /** An AudioContext that counts the voices started on it. */
 let voices = 0
@@ -33,8 +37,14 @@ beforeEach(() => {
   ;(globalThis as any).__skCtx = fakeCtx
   setNotificationPref('allSoundsOff', false)
   setNotificationPref('ringSound', true)
+  setNotificationPref('shareSound', true)
+  setNotificationPref('watchSound', true)
+  setOthersSilenced(() => false)
 })
-afterEach(() => soundRingStop())
+afterEach(() => { soundRingStop(); setOthersSilenced(() => false) })
+
+/** Voices one cue starts. */
+const count = (cue: () => void): number => { voices = 0; cue(); return voices }
 
 describe('Disable all notification sounds', () => {
   it('silences every cue, not only notifications', () => {
@@ -61,5 +71,67 @@ describe('Incoming call sound', () => {
     setNotificationPref('ringSound', false)
     soundRingOnce()
     expect(voices).toBeGreaterThan(0)
+  })
+})
+
+describe('Deafened: the sounds about others go quiet', () => {
+  const aboutOthers = { soundUserJoin, soundUserLeave, soundShareStart, soundStreamWatcher, soundMusicOpen }
+  const aboutYou = { soundMute, soundDeafen, soundCallJoin, soundDisconnect, soundMessage, soundRingOnce }
+
+  it('silences someone joining, leaving, sharing, watching you, and music opening', () => {
+    setOthersSilenced(() => true)
+    for (const [name, cue] of Object.entries(aboutOthers)) expect(count(cue), name).toBe(0)
+  })
+  it('keeps what you did, and messages and the ring', () => {
+    setOthersSilenced(() => true)
+    for (const [name, cue] of Object.entries(aboutYou)) expect(count(cue), name).toBeGreaterThan(0)
+  })
+  it('lets them play again once you can hear', () => {
+    for (const [name, cue] of Object.entries(aboutOthers)) expect(count(cue), name).toBeGreaterThan(0)
+  })
+})
+
+describe('Someone started sharing / is watching your stream', () => {
+  it('off: their switch silences them', () => {
+    setNotificationPref('shareSound', false)
+    setNotificationPref('watchSound', false)
+    expect(count(soundShareStart)).toBe(0)
+    expect(count(soundStreamWatcher)).toBe(0)
+  })
+  it('Preview plays them whatever the switch says', () => {
+    setNotificationPref('shareSound', false)
+    setNotificationPref('watchSound', false)
+    expect(count(soundShareStartOnce)).toBeGreaterThan(0)
+    expect(count(soundStreamWatcherOnce)).toBeGreaterThan(0)
+  })
+  it('Disable all notification sounds silences them, previews too', () => {
+    setNotificationPref('allSoundsOff', true)
+    for (const cue of [soundShareStart, soundStreamWatcher, soundShareStartOnce, soundStreamWatcherOnce]) expect(count(cue)).toBe(0)
+  })
+})
+
+describe('the new switches', () => {
+  it('start on', async () => {
+    localStorage.removeItem('skycord_notifications')
+    vi.resetModules()
+    const fresh = (await import('../notificationPrefs')).notificationPrefs
+    expect([fresh.shareSound, fresh.watchSound, fresh.callChatSound]).toEqual([true, true, true])
+  })
+  it('keep what you set across a reload', async () => {
+    setNotificationPref('shareSound', false)
+    setNotificationPref('watchSound', false)
+    setNotificationPref('callChatSound', false)
+    vi.resetModules()
+    const fresh = (await import('../notificationPrefs')).notificationPrefs
+    expect([fresh.shareSound, fresh.watchSound, fresh.callChatSound]).toEqual([false, false, false])
+    setNotificationPref('callChatSound', true)
+    expect(notificationPrefs.callChatSound).toBe(true)
+  })
+})
+
+describe('the call tells the palette when you are deafened', () => {
+  it('useVoice registers your own deafen, in a call, as the source', async () => {
+    const src = (await import('../useVoice.ts?raw')).default
+    expect(src).toMatch(/setOthersSilenced\(\(\) => voice\.connected && voice\.localDeafened\)/)
   })
 })

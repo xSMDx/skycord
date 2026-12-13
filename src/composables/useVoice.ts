@@ -26,6 +26,9 @@ import {
 import { selfAudio, setSelfAudio, holdsMicShut } from './selfAudio'
 import { qualityFor } from './callLimits'
 import { perf } from './usePerformance'
+// Straight from the palette, not through useSocket's re-exports: tests that
+// stand in for useSocket do not carry it, and this runs as the module loads.
+import { setOthersSilenced } from './useSounds'
 import {
   emitCallJoin, emitCallLeave, emitCallRejoin, getSocket, callServerMoved,
   connected as socketConnected,
@@ -115,6 +118,12 @@ export const voice = reactive<VoiceState>({
   ping: null, quality: 'unknown', mic: 'muted', voiceServer: null,
   serverMuted: false, serverDeafened: false,
 })
+
+// Deafened in a call, the sounds about other people go quiet with the room
+// (useSounds' 'others'): someone arriving, leaving, sharing, watching your
+// stream, music opening. Your own deafen only, as everywhere a deafen decides
+// what you hear: a moderator's lands mid-call without this client knowing.
+setOthersSilenced(() => voice.connected && voice.localDeafened)
 
 const audioEls = new Map<string, HTMLAudioElement>()   // trackSid -> <audio>
 /** Whether the microphone goes back on the air when a server mute is lifted:

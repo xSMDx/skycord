@@ -238,6 +238,7 @@ export {
   soundCallJoin, soundCallLeave, soundUserJoin, soundUserLeave,
   soundDisconnect, soundRingStart, soundRingStop,
   soundDialStart, soundDialStop,
+  soundShareStart, soundStreamWatcher,
 } from './useSounds'
 import { applySelfPresence } from './usePresence'
 
