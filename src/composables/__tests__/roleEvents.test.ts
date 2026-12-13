@@ -63,6 +63,12 @@ describe('roles follow the open server', () => {
     expect(src).toMatch(/!serverRoles\.rolesByServer\.value\[srv\.id\]/)
     expect(src).toMatch(/loadServerRoles\(serverId\)/)
     expect(src).toMatch(/!serverRoles\.rolesByServer\.value\[serverId\]/)
+    // One store handle at script-setup level: openServer and onServerCreated
+    // live outside setupSocket, so a handle declared inside it is out of scope.
+    const start = src.indexOf('const setupSocket = () => {')
+    const inner = src.slice(start, src.indexOf('\n}\n', start))
+    expect(inner).not.toContain('useServerRoles(')
+    expect(src.indexOf('const serverRoles = useServerRoles()')).toBeLessThan(start)
   })
 })
 

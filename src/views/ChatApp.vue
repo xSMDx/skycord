@@ -189,6 +189,8 @@ watch(() => mobileNav.screen.value, () => {
 
 // ── API ────────────────────────────────────────────────────────────────────
 const api = useApi()
+// The shared role store: opened servers load into it, socket events patch it.
+const serverRoles = useServerRoles()
 const {
   getFriends, getPending, acceptFriendRequest, declineFriendRequest,
   getDMMessages: fetchDMMessages, sendDMRest,
@@ -3041,7 +3043,6 @@ const setupSocket = () => {
 
   // A role was made, edited or deleted — into the shared role store, which
   // the Roles page draws from. Emitted since roles shipped; nothing listened.
-  const serverRoles = useServerRoles()
   socketOn('onRoleCreated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
   socketOn('onRoleUpdated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
   // A deleted role moves the rank of everyone who held it; their remaining
