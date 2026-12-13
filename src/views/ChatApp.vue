@@ -5,7 +5,7 @@ import type { Directive } from 'vue'
 // layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
 import { glideHeight, glideWidth, springAnimate, tweenAnimate, EASE_CONTENT, PALETTE } from '@/motion'
 import {
-  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
+  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload, Shield,
 } from 'lucide-vue-next'
 
 import { useAuth }                          from '@/composables/useAuth'
@@ -103,6 +103,8 @@ import ConnectionBanner      from '@/components/ui/ConnectionBanner.vue'
 import { openMenu, closeMenu, menu } from '@/composables/useContextMenu'
 import { useShortcuts } from '@/composables/useShortcuts'
 import { userMenu, type MenuUser } from '@/composables/contextMenus/userMenu'
+import { memberRolesItems, canEditMemberRoles, nextRoleSet } from '@/composables/contextMenus/memberRolesMenu'
+import { setMemberRolesOptimistic } from '@/composables/memberRoleWrites'
 import { dmMenu, groupMenu }    from '@/composables/contextMenus/conversationMenu'
 import { buildServerMenu, buildSidebarMenu, buildRailMenu } from '@/composables/contextMenus/serverMenu'
 import { voiceOccupantMenu, voiceSelfMenu } from '@/composables/contextMenus/voiceOccupantMenu'
@@ -3215,6 +3217,39 @@ const openUserMenu = (e: MouseEvent, u: MenuUser, ctx: { isSelf?: boolean; isCur
   openMenu(e, userMenu(u, userMenuHandlers, ctx))
 
 /**
+ * The Roles ▸ rows for one member of the active server, or null when the
+ * viewer may not edit them. A builder, read live: the ticks, the viewer's own
+ * rank and the member's roles are all current each time the menu re-runs.
+ *
+ * Each tick builds its next set from the member's roles AT CLICK TIME, never
+ * from what the menu was drawn with, so two quick ticks keep both roles.
+ */
+const memberRolesFor = (sid: string, uid: string) => {
+  const live = () => membersByServer.value[sid]?.find(x => x.id === uid)
+  const member = live()
+  if (!member || !canEditMemberRoles(myAccessIn(sid), member)) return null
+  return () => memberRolesItems({
+    roles:  serverRoles.rolesByServer.value[sid] ?? [],
+    held:   live()?.roles ?? [],
+    viewer: myAccessIn(sid),
+    onToggle: (roleId, on) => {
+      const cur = live()
+      if (!cur) return
+      setMemberRolesOptimistic(sid, uid, nextRoleSet(cur.roles, roleId, on))
+        .catch((err: any) => showToast(err?.message || 'That change did not save'))
+    },
+  })
+}
+
+/** A server's member list row: the person menu plus Roles ▸ where allowed. */
+const openMemberMenu = (e: MouseEvent, u: MenuUser) => {
+  const sid = activeServerId.value
+  const roles = sid ? memberRolesFor(sid, u.id) : null
+  if (!roles) { openUserMenu(e, u); return }
+  openMenu(e, () => userMenu(u, { ...userMenuHandlers, roles }, { roles: true }))
+}
+
+/**
  * Right-clicking a voice-channel occupant in the sidebar.
  *
  * Builders, not arrays: these carry live state — the mute checkmark, the
@@ -4482,7 +4517,10 @@ const openCtx = (e: MouseEvent, msg: Message) => {
   }
   const isOwn = msg.authorId === (authUser.value?.id || "me")
   ctxMsg.value = msg
-  openMenu(e, [
+  // Roles ▸ only in a server channel, and only for someone the viewer may edit.
+  const sid = view.value === 'server' ? activeServerId.value : null
+  const rolesRows = sid && msg.authorId ? memberRolesFor(sid, msg.authorId) : null
+  openMenu(e, () => [
     { label: "Add Reaction", icon: Smile, onSelect: () => openReactionPicker(msg) },
     { label: "Reply", icon: CornerUpLeft, onSelect: () => handleReply(msg) },
     ...(msg.replyTo
@@ -4491,6 +4529,7 @@ const openCtx = (e: MouseEvent, msg: Message) => {
     ...(isOwn
       ? [{ label: "Edit Message", icon: Pencil, onSelect: () => handleCtxEdit(msg) }]
       : []),
+    ...(rolesRows ? [{ label: 'Roles', icon: Shield, submenu: rolesRows() }] : []),
     { sep: true },
     { label: "Copy Text", icon: Copy, onSelect: () => handleCopy(msg) },
     { label: msg.pinned ? "Unpin Message" : "Pin Message", icon: Pin, onSelect: () => handlePin(msg) },
@@ -6386,7 +6425,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <template v-if="shownMembers.online.length">
             <div class="mp-section-label">Online — {{ shownMembers.online.length }}</div>
             <div v-for="m in shownMembers.online" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left')"
-                 @contextmenu="openUserMenu($event, m)">
+                 @contextmenu="openMemberMenu($event, m)">
               <div class="mp-av">
                 <Avatar :src="m.avatar || avatarFor(m.username)" :alt="m.displayName || m.username" :crop="m.avatarCrop" />
                 <StatusDot class="mp-dot" :status="livePresence(m.id, m.status)" />
@@ -6402,7 +6441,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <template v-if="shownMembers.offline.length">
               <div class="mp-section-label">Offline — {{ shownMembers.offline.length }}</div>
               <div v-for="m in shownMembers.offline" :key="m.id" class="mp-member mp-offline" @click.stop="openProfilePopout($event, m.id, m, 'left')"
-                   @contextmenu="openUserMenu($event, m)">
+                   @contextmenu="openMemberMenu($event, m)">
                 <div class="mp-av">
                   <Avatar :src="m.avatar || avatarFor(m.username)" :alt="m.displayName || m.username" :crop="m.avatarCrop" />
                 </div>

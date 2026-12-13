@@ -7,7 +7,7 @@
  * than by forking the menu.
  */
 import {
-  User, MessageCircle, Phone, Copy,
+  User, MessageCircle, Phone, Copy, Shield,
 } from 'lucide-vue-next'
 import type { MenuItem } from '../useContextMenu'
 
@@ -26,6 +26,8 @@ export interface UserMenuHandlers {
   openDM:      (u: MenuUser) => void | Promise<void>
   startCall:   (u: MenuUser) => void | Promise<void>
   copyId:      (id: string) => void
+  /** The Roles ▸ submenu rows. Only used when `ctx.roles` is set. */
+  roles?:      () => MenuItem[]
 }
 
 export interface UserMenuCtx {
@@ -33,6 +35,8 @@ export interface UserMenuCtx {
   isCurrentDM?: boolean
   /** Yourself — no point offering to DM or call yourself. */
   isSelf?:      boolean
+  /** Show Roles ▸ — a server member the viewer may edit. Needs `h.roles` too. */
+  roles?:       boolean
 }
 
 export const userMenu = (
@@ -51,6 +55,10 @@ export const userMenu = (
       { label: 'Call', icon: Phone,
         onSelect: () => void h.startCall(u) },
     )
+  }
+
+  if (ctx.roles && h.roles) {
+    items.push({ label: 'Roles', icon: Shield, submenu: h.roles() })
   }
 
   items.push(

@@ -20,7 +20,7 @@ import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { Plus, Search, Trash2, ShieldAlert, Crown, X, UserPlus, GripVertical } from 'lucide-vue-next'
 import {
   PERMISSION_META, PERMISSION_UI_GROUPS, ROLE_COLORS, PERMISSION_BIT,
-  namesToBits, parseWireBits, canActOnMemberUI, canManageRoleUI,
+  namesToBits, parseWireBits, canManageRoleUI,
   type PermissionName,
 } from '@/composables/permissionMeta'
 import { useApi } from '@/composables/useApi'
@@ -33,6 +33,7 @@ import {
   type EditableRole as Role,
 } from '@/composables/roleEditing'
 import { useServers, type ServerMember } from '@/composables/useServers'
+import { canEditMemberRoles } from '@/composables/contextMenus/memberRolesMenu'
 import Avatar from '@/components/ui/Avatar.vue'
 import ConfirmModal from '@/components/modals/ConfirmModal.vue'
 import { avatarFor } from '@/composables/useAvatar'
@@ -384,18 +385,6 @@ watch(selectedId, () => { picking.value = false; pickQuery.value = ''; memberQue
 const canManageSelected = computed(() =>
   !!selected.value && !selected.value.base && canManageRoleUI(me.value, selected.value.position))
 
-/**
- * May the viewer change THAT member's roles? Mirrors setMemberRoles.
- *
- * The owner may edit anyone, themselves included. Anyone else needs Manage
- * Roles, must outrank the member, and never reaches the owner — which is
- * exactly canActOnMemberUI, already parity-tested against the server. The owner
- * editing their own roles is the one case it refuses and the server allows,
- * hence the `isOwner ||`.
- */
-const canEditMember = (m: ServerMember) =>
-  !!me.value && (me.value.isOwner || canActOnMemberUI(me.value, m, 'ManageRoles'))
-
 const holders = computed(() => {
   const r = selected.value
   if (!r || r.base) return []
@@ -408,7 +397,7 @@ const PICK_LIMIT = 50
 const eligible = computed(() => {
   const r = selected.value
   if (!r || r.base || !canManageSelected.value) return []
-  return members.value.filter(m => !m.roles.includes(r.id) && canEditMember(m))
+  return members.value.filter(m => !m.roles.includes(r.id) && canEditMemberRoles(me.value, m))
 })
 const pickMatches = computed(() => {
   const q = pickQuery.value.trim().toLowerCase()
@@ -777,7 +766,7 @@ const removeFromRole = (m: ServerMember) => {
                   <span class="rl-member-user">{{ m.username }}</span>
                 </div>
                 <button
-                  v-if="canManageSelected && canEditMember(m)"
+                  v-if="canManageSelected && canEditMemberRoles(me, m)"
                   class="rl-member-x" type="button"
                   :disabled="busy.has(m.id)"
                   :title="`Remove from ${selected.name}`"
