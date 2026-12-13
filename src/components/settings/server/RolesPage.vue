@@ -34,6 +34,7 @@ import {
 } from '@/composables/roleEditing'
 import { useServers, type ServerMember } from '@/composables/useServers'
 import Avatar from '@/components/ui/Avatar.vue'
+import ConfirmModal from '@/components/modals/ConfirmModal.vue'
 import { avatarFor } from '@/composables/useAvatar'
 import '@/styles/settingsShared.css'
 
@@ -157,14 +158,22 @@ const createRole = async () => {
   }
 }
 
+/** The role the Delete button asked about; the dialog is open while it is set. */
+const confirmDelete = ref<Role | null>(null)
+const deleting = ref(false)
+
 const deleteRole = async (r: Role) => {
-  if (r.base) return
+  if (r.base || deleting.value) return
+  deleting.value = true
   try {
     await deleteRoleApi(props.serverId, r.id)
     saver.forget(r.id)
     removeRole(props.serverId, r.id)
   } catch (e: any) {
     emit('toast', e?.message || 'Could not delete that role')
+  } finally {
+    deleting.value = false
+    confirmDelete.value = null
   }
 }
 
@@ -350,6 +359,15 @@ const holderCounts = computed(() => {
 /** @everyone is held by every member by definition, so its count is the roster. */
 const countFor = (r: Role) => (r.base ? members.value.length : holderCounts.value.get(r.id) ?? 0)
 
+/** The delete dialog's body. The count is left out until the roster is loaded, so it is never a wrong 0. */
+const deleteMessage = computed(() => {
+  const tail = "They lose what it grants, and this can't be undone."
+  const r = confirmDelete.value
+  if (!r || !membersLoaded.value) return tail
+  const n = countFor(r)
+  return `${n === 1 ? '1 person has this role.' : `${n} people have this role.`} ${tail}`
+})
+
 const nameOf = (m: ServerMember) => m.displayName || m.username
 const matches = (m: ServerMember, q: string) =>
   !q || nameOf(m).toLowerCase().includes(q) || m.username.toLowerCase().includes(q)
@@ -525,7 +543,7 @@ const removeFromRole = (m: ServerMember) => {
           <button
             v-if="!selected.base && canEditSelected"
             class="st-btn st-btn--danger st-btn--sm rl-del"
-            @click="deleteRole(selected)"
+            @click="confirmDelete = selected"
           >
             <Trash2 :size="14" :stroke-width="2" /> Delete
           </button>
@@ -579,8 +597,7 @@ const removeFromRole = (m: ServerMember) => {
 
             <span class="st-label">Role colour</span>
             <p class="st-hint">
-              Members show the colour of their highest role that has one. Leave
-              it unset and they inherit the colour of the next role down.
+              Shown on this role's chips and @mentions. Coloured names in the member list are coming soon.
             </p>
             <div class="rl-swatches" role="radiogroup" aria-label="Role colour">
               <button
@@ -604,13 +621,13 @@ const removeFromRole = (m: ServerMember) => {
             <div class="st-card">
               <div class="st-field">
                 <div class="st-field-left">
-                  <span class="st-field-label">Show members separately</span>
+                  <span class="st-field-label">Show members separately <span class="rl-soon">Soon</span></span>
                   <span class="st-field-value muted">
                     Members with this role get their own heading in the member
                     list, above everyone without it.
                   </span>
                 </div>
-                <ToggleSwitch :model-value="selected.hoist" label="Show members separately" :disabled="!canEditSelected" @update:model-value="setFlag(selected, 'hoist', !selected.hoist)" />
+                <ToggleSwitch :model-value="selected.hoist" label="Show members separately" disabled />
               </div>
               <div class="st-field">
                 <div class="st-field-left">
@@ -781,6 +798,15 @@ const removeFromRole = (m: ServerMember) => {
         </div>
       </section>
     </div>
+
+    <ConfirmModal v-if="confirmDelete" danger
+      :title="`Delete “${confirmDelete.name}”?`"
+      :message="deleteMessage"
+      confirm-label="Delete role"
+      :busy="deleting"
+      @confirm="deleteRole(confirmDelete)"
+      @close="confirmDelete = null"
+    />
   </div>
 </template>
 

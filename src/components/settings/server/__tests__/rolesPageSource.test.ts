@@ -30,7 +30,7 @@ describe('RolesPage gating', () => {
   })
 
   it('shows Delete only on a role the viewer may edit', () => {
-    expect(tagWith('@click="deleteRole(selected)"')).toMatch(/v-if="!selected\.base && canEditSelected"/)
+    expect(tagWith('@click="confirmDelete = selected"')).toMatch(/v-if="!selected\.base && canEditSelected"/)
   })
 
   it('locks the name field and colour swatches on a role the viewer may not edit', () => {
@@ -39,8 +39,7 @@ describe('RolesPage gating', () => {
     expect(tagWith('@click="recolor(selected, c)"')).toMatch(/:disabled="!canEditSelected"/)
   })
 
-  it('locks the hoist and mention switches on a role the viewer may not edit', () => {
-    expect(tagWith(`setFlag(selected, 'hoist'`)).toMatch(/:disabled="!canEditSelected"/)
+  it('locks the mention switch on a role the viewer may not edit', () => {
     expect(tagWith(`setFlag(selected, 'mentionable'`)).toMatch(/:disabled="!canEditSelected"/)
   })
 
@@ -82,6 +81,53 @@ describe('a role deleted by someone else', () => {
     const watchBody = src.slice(src.indexOf('watch(() => rolesByServer.value[props.serverId]'))
       .split('}, { immediate: true })')[0]
     expect(watchBody).toMatch(/saver\.forget\(/)
+  })
+})
+
+describe('RolesPage delete confirmation', () => {
+  it('opens a danger ConfirmModal instead of deleting straight away', () => {
+    expect(template).not.toMatch(/@click="deleteRole\(/)
+    expect(script).toMatch(/import ConfirmModal from '@\/components\/modals\/ConfirmModal\.vue'/)
+    expect(script).toMatch(/const confirmDelete = ref<Role \| null>\(null\)/)
+    const tag = tagWith('<ConfirmModal v-if="confirmDelete"')
+    expect(tag).toMatch(/<ConfirmModal v-if="confirmDelete" danger/)
+    expect(tag).toContain('`Delete “${confirmDelete.name}”?`')
+    expect(tag).toContain('confirm-label="Delete role"')
+    expect(tag).toMatch(/:busy="deleting"/)
+    expect(tag).toMatch(/@confirm="deleteRole\(confirmDelete\)"/)
+    expect(tag).toMatch(/@close="confirmDelete = null"/)
+  })
+  it('closes the modal when the request finishes, success or failure', () => {
+    const body = script.slice(script.indexOf('const deleteRole'), script.indexOf('const rename'))
+    expect(body).toMatch(/deleting\.value = true/)
+    expect(body).toMatch(/finally\s*\{[\s\S]*deleting\.value = false[\s\S]*confirmDelete\.value = null/)
+    expect(body).toContain("e?.message || 'Could not delete that role'")
+  })
+  it('says what happens, with the holder count only when members are loaded', () => {
+    expect(script).toContain("They lose what it grants, and this can't be undone.")
+    expect(script).toContain('`${n} people have this role.`')
+    expect(script).toContain("'1 person has this role.'")
+    expect(script).toMatch(/membersLoaded\.value/)
+    const fn = script.slice(script.indexOf('const deleteMessage'))
+    expect(fn.slice(0, 500)).toMatch(/membersLoaded\.value[\s\S]*countFor\(/)
+  })
+})
+
+describe('RolesPage Soon labels', () => {
+  it('shows member-list grouping as Soon and disabled, keeping the stored value', () => {
+    const tag = tagWith('label="Show members separately"')
+    expect(tag).toMatch(/\bdisabled\b/)
+    expect(tag).not.toMatch(/setFlag/)
+    expect(tag).toMatch(/:model-value="selected\.hoist"/)
+    const field = template.slice(template.lastIndexOf('<div class="st-field">', template.indexOf('label="Show members separately"')))
+    expect(field.slice(0, field.indexOf('</ToggleSwitch>') > -1 ? undefined : 900)).toContain('<span class="rl-soon">Soon</span>')
+  })
+  it('keeps the mention switch live', () => {
+    expect(template).toMatch(/setFlag\(selected, 'mentionable'/)
+  })
+  it('states what the colour does today', () => {
+    expect(template).toContain("Shown on this role's chips and @mentions. Coloured names in the member list are coming soon.")
+    expect(template).not.toContain('Members show the colour of their highest role')
   })
 })
 
