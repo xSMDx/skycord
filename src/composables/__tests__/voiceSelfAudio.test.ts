@@ -25,6 +25,9 @@ vi.mock('../micChain', () => ({ createMicChainProcessor: () => ({}) }))
 vi.mock('../usePresence', () => ({ applySelfPresence: () => {}, holdPresence: () => {} }))
 vi.mock('../materialScheme', () => ({ SCHEME_TOKEN_KEYS: [], buildSchemeTokens: () => ({}) }))
 
+/** The chimes for someone else arriving and leaving, to count. */
+const chimes = vi.hoisted(() => ({ userJoin: vi.fn(), userLeave: vi.fn() }))
+
 vi.mock('../useSocket', async () => {
   const { ref } = await import('vue')
   return {
@@ -33,7 +36,7 @@ vi.mock('../useSocket', async () => {
     emitCallJoin: () => {}, emitCallLeave: () => {}, emitCallRejoin: () => {},
     callServerMoved: ref(null),
     soundCallJoin: () => {}, soundCallLeave: () => {},
-    soundUserJoin: () => {}, soundUserLeave: () => {},
+    soundUserJoin: chimes.userJoin, soundUserLeave: chimes.userLeave,
     soundMute: () => {}, soundUnmute: () => {},
     soundDeafen: () => {}, soundUndeafen: () => {},
   }
@@ -764,5 +767,55 @@ describe('a deafened person is not shown who is talking', () => {
     V.useVoice().toggleMute()
     expect(V.voice.localDeafened).toBe(false)
     expect(shown('u1')).toBe(true)
+  })
+})
+
+// ── The join and leave chimes, while deafened (reported 2026-12-13) ───────
+
+describe('a deafened person hears no chime when someone joins or leaves', () => {
+  const inCallWithU1 = async () => {
+    h.seed = () => ({ u1: [mic('M1')] })
+    const room = await join()
+    chimes.userJoin.mockClear()
+    chimes.userLeave.mockClear()
+    return room
+  }
+  const comes = (room: FakeRoomShape, identity: string) => {
+    const p = h.person(identity, [mic()])
+    room.remoteParticipants.set(identity, p)
+    room.emit(RoomEvent.ParticipantConnected, p)
+    return p
+  }
+  const goes = (room: FakeRoomShape, identity: string) => {
+    const p = room.remoteParticipants.get(identity)!
+    room.remoteParticipants.delete(identity)
+    room.emit(RoomEvent.ParticipantDisconnected, p)
+  }
+
+  it('someone joining or leaving while you are deafened', async () => {
+    const room = await inCallWithU1()
+    V.useVoice().toggleDeafen()
+    comes(room, 'u2')
+    goes(room, 'u1')
+    expect([chimes.userJoin.mock.calls.length, chimes.userLeave.mock.calls.length]).toEqual([0, 0])
+  })
+
+  it('chimes as before when you are not deafened', async () => {
+    const room = await inCallWithU1()
+    comes(room, 'u2')
+    goes(room, 'u1')
+    expect([chimes.userJoin.mock.calls.length, chimes.userLeave.mock.calls.length]).toEqual([1, 1])
+  })
+
+  it('chimes again once you undeafen, and when unmuting lifts the deafen', async () => {
+    const room = await inCallWithU1()
+    V.useVoice().toggleDeafen()
+    V.useVoice().toggleDeafen()
+    comes(room, 'u2')
+    V.useVoice().toggleDeafen()
+    V.useVoice().toggleMute()
+    expect(V.voice.localDeafened).toBe(false)
+    goes(room, 'u1')
+    expect([chimes.userJoin.mock.calls.length, chimes.userLeave.mock.calls.length]).toEqual([1, 1])
   })
 })

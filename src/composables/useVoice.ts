@@ -850,15 +850,23 @@ watch([() => music.listeningTo, () => [...joinedStreams]], () => {
 })
 
 /*
- * Whether to show someone as talking. Deafened, nobody is: the rings and
- * highlights say "you can hear this person now", and a deafened person hears
- * nobody. Everything that draws a speaking state reads voice.participants, so
- * this is the one place it is decided; deafening and undeafening both re-sync,
- * so a ring goes the moment you deafen and comes back if they are still
- * talking when you undeafen. Your own deafen only: a moderator's server deafen
- * is known to this client at join and not when it lands mid-call.
+ * Deafened, the room is silent to you, and nothing from it says otherwise:
+ * nobody shows as talking, and nobody's arrival or departure chimes (reported
+ * 2026-12-13: someone joined, and a deafened person heard them and saw their
+ * ring). Your own sounds stay — joining, leaving, mute and deafen are about
+ * what you did. Your own deafen only: a moderator's server deafen is known to
+ * this client at join and not when it lands mid-call.
  */
-const shownSpeaking = (isSpeaking: boolean) => isSpeaking && !voice.localDeafened
+const hearsRoom = () => !voice.localDeafened
+
+/*
+ * Whether to show someone as talking: the rings and highlights say "you can
+ * hear this person now". Everything that draws a speaking state reads
+ * voice.participants, so this is the one place it is decided; deafening and
+ * undeafening both re-sync, so a ring goes the moment you deafen and comes
+ * back if they are still talking when you undeafen.
+ */
+const shownSpeaking = (isSpeaking: boolean) => isSpeaking && hearsRoom()
 
 const syncParticipants = () => {
   const room = getRoom()
@@ -1035,12 +1043,12 @@ const wireRoom = (r: Room, seq: number) => {
   r.on(RoomEvent.LocalTrackPublished, (pub) => {
     if (pub.source === Track.Source.Microphone) void applyMicChain()
   })
-  r.on(RoomEvent.ParticipantConnected, () => { soundUserJoin(); syncParticipants() })
+  r.on(RoomEvent.ParticipantConnected, () => { if (hearsRoom()) soundUserJoin(); syncParticipants() })
   r.on(RoomEvent.ParticipantDisconnected, (p) => {
     purgeParticipantVideos(p.identity)
     purgeParticipantAudio(p.identity)
     sweep()
-    soundUserLeave()
+    if (hearsRoom()) soundUserLeave()
     syncParticipants()
   })
   // Camera-off MUTES the publication (no unpublish → no TrackUnsubscribed on the
