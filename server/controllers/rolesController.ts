@@ -212,6 +212,72 @@ export const createRole = async (req: Request, res: Response, next: NextFunction
   } catch (e) { next(e) }
 }
 
+/**
+ * Put every role except @everyone in the order given, highest first.
+ *
+ * The body is the whole list, not one move: the client drags in its own copy,
+ * and a list that no longer matches the roles stored (one made or deleted
+ * meanwhile) is refused rather than guessed at. Positions are then renumbered
+ * n…1 above @everyone, which also mends two roles sharing a rank.
+ *
+ * Someone who is not the owner may only reorder what is below their own
+ * highest role: the roles at or above it must stay exactly where they are, at
+ * the head of the list. That is the same rule as editing a role, applied to a
+ * move — otherwise lifting a role over your own is escalation.
+ */
+export const reorderRoles = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const loaded = await loadServer(req, res); if (!loaded) return
+    const wanted: unknown = req.body?.order
+    if (!Array.isArray(wanted) || !wanted.every(id => typeof id === 'string')) {
+      res.status(400).json({ message: 'Send the roles as a list of ids' }); return
+    }
+    const ids = wanted as string[]
+    if (new Set(ids).size !== ids.length) { res.status(400).json({ message: 'A role appears twice' }); return }
+
+    const result = await withServerLock(loaded._id.toString(), async () => {
+      const server = await Server.findById(loaded._id)
+      if (!server) return refuse(404, 'Server not found')
+      const actor = await actorContext(server, req.user!.sub)
+      const current = await Role.find({ server: server._id, isEveryone: { $ne: true } }).sort({ position: -1 })
+
+      const known = new Set(current.map(r => r._id.toString()))
+      if (ids.length !== current.length || ids.some(id => !known.has(id))) {
+        return refuse(409, 'That list is out of date — reopen the server and try again')
+      }
+
+      if (!actor.isOwner) {
+        if (!has(actor.bits, 'ManageRoles')) return refuse(403, 'You need Manage Roles to do that')
+        const k = current.filter(r => r.position >= actor.highestPosition).length
+        if (ids.slice(0, k).some((id, i) => id !== current[i]._id.toString())) {
+          return refuse(403, 'You can only move roles below your own')
+        }
+      }
+
+      const n = ids.length
+      const byId = new Map(current.map(r => [r._id.toString(), r]))
+      const changes = ids.flatMap((id, i) => {
+        const role = byId.get(id)!
+        return role.position === n - i ? [] : [{ role, position: n - i }]
+      })
+      if (changes.length) {
+        await Role.bulkWrite(changes.map(c => ({
+          updateOne: { filter: { _id: c.role._id, server: server._id }, update: { $set: { position: c.position } } },
+        })))
+      }
+      return { server, moved: changes.map(c => c.role._id.toString()) }
+    })
+    if ('refuse' in result) { res.status(result.refuse[0]).json({ message: result.refuse[1] }); return }
+
+    if (result.moved.length) {
+      try { await announcePositions(result.server, result.moved) }
+      catch (e) { console.error('[reorderRoles] announcing positions', e) }
+    }
+    const roles = await Role.find({ server: result.server._id }).sort({ position: -1 })
+    res.json({ roles: roles.map(shapeRole) })
+  } catch (e) { next(e) }
+}
+
 export const updateRole = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const server = await loadServer(req, res); if (!server) return

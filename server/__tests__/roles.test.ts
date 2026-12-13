@@ -1,6 +1,7 @@
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   app, connectDb, disconnectDb, resetDb, register, auth, type TestUser,
+  withSocketServer, connectSocket, nextEvent,
 } from './helpers'
 import http from 'http'
 import { Types } from 'mongoose'
@@ -568,5 +569,123 @@ describe('a role deleted while it is being given', () => {
     const entry = (await Server.findById(server.id).lean())!.memberRoles
       .find((e: any) => e.user.toString() === member.id)
     expect((entry?.roles ?? []).map(String)).not.toContain(doomed.id)
+  })
+})
+
+describe('reordering roles', () => {
+  const order = (u: TestUser, sid: string, ids: unknown) =>
+    app().put(`/servers/${sid}/roles/order`).set(auth(u)).send({ order: ids })
+
+  /** Roles A, B, C created by the owner, so A=1, B=2, C=3. */
+  const three = async (owner: TestUser, sid: string) => {
+    const ids: string[] = []
+    for (const name of ['A', 'B', 'C']) ids.push((await mkRole(owner, sid, { name })).body.role.id)
+    return ids
+  }
+  const stored = async (sid: string) =>
+    Object.fromEntries((await Role.find({ server: sid }).lean()).map(r => [r.name, r.position]))
+
+  it('lets the owner put roles in any order, renumbered n…1 above @everyone', async () => {
+    const owner = await register()
+    const server = await mkServer(owner)
+    const [a, b, c] = await three(owner, server.id)
+
+    const res = await order(owner, server.id, [a, b, c])
+    expect(res.status).toBe(200)
+    expect(res.body.roles.map((r: any) => [r.name, r.position])).toEqual([
+      ['A', 3], ['B', 2], ['C', 1], ['@everyone', 0],
+    ])
+    expect(await stored(server.id)).toEqual({ A: 3, B: 2, C: 1, '@everyone': 0 })
+  })
+
+  it('refuses a list that is out of date', async () => {
+    const owner = await register()
+    const server = await mkServer(owner)
+    const [, b, c] = await three(owner, server.id)
+
+    expect((await order(owner, server.id, [c, b])).status).toBe(409)
+    expect((await order(owner, server.id, [c, b, new Types.ObjectId().toString()])).status).toBe(409)
+    expect(await stored(server.id)).toEqual({ A: 1, B: 2, C: 3, '@everyone': 0 })
+  })
+
+  it('refuses a duplicate', async () => {
+    const owner = await register()
+    const server = await mkServer(owner)
+    const [a, b, c] = await three(owner, server.id)
+    expect((await order(owner, server.id, [c, c, b, a])).status).toBe(400)
+    expect((await order(owner, server.id, 'nope')).status).toBe(400)
+  })
+
+  it('needs Manage Roles', async () => {
+    const owner = await register()
+    const member = await register()
+    const server = await mkServer(owner)
+    await joinAsMember(server.id, member.id)
+    const [a, b, c] = await three(owner, server.id)
+    expect((await order(member, server.id, [a, b, c])).status).toBe(403)
+    expect(await stored(server.id)).toEqual({ A: 1, B: 2, C: 3, '@everyone': 0 })
+  })
+
+  it('lets a moderator reorder only below their own role', async () => {
+    const owner = await register()
+    const mod = await register()
+    const server = await mkServer(owner)
+    await joinAsMember(server.id, mod.id)
+    await listRoles(owner, server.id)
+    const x = await Role.create({ server: server.id, name: 'X', position: 1 })
+    const y = await Role.create({ server: server.id, name: 'Y', position: 2 })
+    const modsRole = await grant(server.id, mod.id, PERMISSIONS.ManageRoles, 3)
+    await Role.updateOne({ _id: modsRole._id }, { name: 'Mods' })
+    const boss = await Role.create({ server: server.id, name: 'Boss', position: 4 })
+    const [X, Y, M, B] = [x, y, modsRole, boss].map(r => r._id.toString())
+    const before = { X: 1, Y: 2, Mods: 3, Boss: 4, '@everyone': 0 }
+
+    // Swapping two roles below Mods is theirs to do.
+    expect((await order(mod, server.id, [B, M, X, Y])).status).toBe(200)
+    expect(await stored(server.id)).toEqual({ X: 2, Y: 1, Mods: 3, Boss: 4, '@everyone': 0 })
+    await Role.updateOne({ _id: x._id }, { position: 1 })
+    await Role.updateOne({ _id: y._id }, { position: 2 })
+
+    // Lifting one above their own role, or touching the ones above, is not.
+    expect((await order(mod, server.id, [B, Y, M, X])).status).toBe(403)
+    expect(await stored(server.id)).toEqual(before)
+    expect((await order(mod, server.id, [M, B, Y, X])).status).toBe(403)
+    expect(await stored(server.id)).toEqual(before)
+  })
+
+  it('mends duplicate ranks', async () => {
+    const owner = await register()
+    const server = await mkServer(owner)
+    await listRoles(owner, server.id)
+    const a = await Role.create({ server: server.id, name: 'A', position: 1 })
+    const b = await Role.create({ server: server.id, name: 'B', position: 2 })
+    const c = await Role.create({ server: server.id, name: 'C', position: 2 })
+
+    const res = await order(owner, server.id, [c._id.toString(), b._id.toString(), a._id.toString()])
+    expect(res.status).toBe(200)
+    const positions = (await Role.find({ server: server.id }).lean()).map(r => r.position).sort()
+    expect(positions).toEqual([0, 1, 2, 3])
+    expect((await Role.findById(c._id))!.position).toBe(3)
+  })
+
+  it('tells every member', async () => {
+    const sockets = await withSocketServer()
+    const owner = await register()
+    const member = await register()
+    const server = await mkServer(owner)
+    await joinAsMember(server.id, member.id)
+    const [a, b, c] = await three(owner, server.id)
+    const sock = await connectSocket(sockets.url, member.token)
+    try {
+      const heard = nextEvent<any>(sock, 'roles:reordered')
+      const res = await order(owner, server.id, [a, b, c])
+      expect(res.status).toBe(200)
+      const evt = await heard
+      expect(evt.serverId).toBe(server.id)
+      expect(evt.positions).toEqual(Object.fromEntries(res.body.roles.map((r: any) => [r.id, r.position])))
+    } finally {
+      sock.disconnect()
+      await sockets.close()
+    }
   })
 })
