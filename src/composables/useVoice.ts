@@ -819,6 +819,19 @@ watch(
 )
 
 /**
+ * Say again what this page watches, when its call's list changes (voiceSeat).
+ *
+ * The server only records watching someone who is in the call, so a report
+ * that landed before the sharer was seated — every page rejoining at once
+ * after an API restart, a sharer whose seat dropped and came back — recorded
+ * nothing for them, and the list here has not changed to send it again.
+ * Nothing to say while watching nothing: the server already has that.
+ */
+export const resendStreamWatching = (): void => {
+  if (voice.connected && joinedStreams.size) reportStreamWatching()
+}
+
+/**
  * Forget every joined stream whose share has ended.
  *
  * Compared against what the room holds, not driven by the event that ended

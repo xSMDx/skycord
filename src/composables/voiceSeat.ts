@@ -28,7 +28,7 @@
  */
 import { watch } from 'vue'
 import { activeCalls, connected, connState, retryConnection } from './useSocket'
-import { voice, voiceRoomName, reannounceCall } from './useVoice'
+import { voice, voiceRoomName, reannounceCall, resendStreamWatching } from './useVoice'
 import { useAuth } from './useAuth'
 
 /** The least time between two asks, so the answer to one can arrive first. */
@@ -77,6 +77,9 @@ export const installVoiceSeatWatch = (): (() => void) => {
       if (room) { lastAsk = Date.now(); return }
     }
     check()
+    // Somebody came or went: a share this page watches may only now be
+    // recordable (see resendStreamWatching).
+    if (room) resendStreamWatching()
   })
   const timer = setInterval(tick, SEAT_CHECK_MS)
 

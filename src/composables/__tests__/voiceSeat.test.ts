@@ -33,14 +33,16 @@ vi.mock('../useSocket', async () => {
   }
 })
 
-const v = vi.hoisted(() => ({ voice: null as any, reannounce: null as any }))
+const v = vi.hoisted(() => ({ voice: null as any, reannounce: null as any, resend: null as any }))
 vi.mock('../useVoice', async () => {
   const { reactive } = await import('vue')
   v.voice = reactive({ connected: false, activeConvId: null, activeKind: null })
   v.reannounce = vi.fn(() => true)
+  v.resend = vi.fn()
   return {
     voice: v.voice,
     reannounceCall: v.reannounce,
+    resendStreamWatching: v.resend,
     voiceRoomName: (kind: string, convId: string, myId: string) =>
       kind === 'channel' ? `voice:${convId}`
       : kind === 'group' ? `group:${convId}`
@@ -88,6 +90,7 @@ beforeEach(() => {
   sock.connState.value = 'connected'
   sock.retry.mockClear()
   v.reannounce.mockClear()
+  v.resend.mockClear()
   stop = installVoiceSeatWatch()
 })
 afterEach(() => {
@@ -229,5 +232,32 @@ describe('a connection that gave up during a call', () => {
     sock.connState.value = 'offline'
     vi.advanceTimersByTime(SEAT_CHECK_MS * 3)
     expect(sock.retry).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * Who this page is watching, sent again when its call's list changes.
+ *
+ * The server only records watching someone who is in the call. After an API
+ * restart every page rejoins at once, and a watcher's report can land before
+ * the sharer is back: the server records it watching nobody. The sharer's
+ * return is a change to this same list, so that is when the page says again
+ * what it is watching (the server ignores a list that changed nothing).
+ */
+describe('the streams this page watches', () => {
+  it('are sent again when somebody comes into the call', async () => {
+    await joinedCall()
+    await serverSays('voice:c1', ['me'])
+    v.resend.mockClear()
+    await serverSays('voice:c1', ['me', 'sharer'])
+    expect(v.resend).toHaveBeenCalledTimes(1)
+  })
+
+  it('are not sent for a list of some other room', async () => {
+    await joinedCall()
+    await serverSays('voice:c1', ['me'])
+    v.resend.mockClear()
+    await serverSays('voice:other', ['x'])
+    expect(v.resend).not.toHaveBeenCalled()
   })
 })

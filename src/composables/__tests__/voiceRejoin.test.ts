@@ -52,6 +52,7 @@ let joinStream: typeof import('../useVoice').joinStream
 let leaveStream: typeof import('../useVoice').leaveStream
 let joinedStreams: typeof import('../useVoice').joinedStreams
 let currentCallRoom: typeof import('../useVoice').currentCallRoom
+let resendStreamWatching: typeof import('../useVoice').resendStreamWatching
 let connected: import('vue').Ref<boolean>
 let nextTick: typeof import('vue').nextTick
 
@@ -69,7 +70,7 @@ beforeAll(async () => {
 
   ;({ nextTick } = await import('vue'))
   ;({ connected } = await import('../useSocket') as unknown as { connected: import('vue').Ref<boolean> })
-  ;({ voice, reannounceCall, joinStream, leaveStream, joinedStreams, currentCallRoom } = await import('../useVoice'))
+  ;({ voice, reannounceCall, joinStream, leaveStream, joinedStreams, currentCallRoom, resendStreamWatching } = await import('../useVoice'))
 })
 
 /** Module-level state, shared app-wide by design — reset, not reconstructed. */
@@ -221,5 +222,28 @@ describe('reporting the streams this page watches', () => {
     joinStream('s1')
     await nextTick()
     expect(emitted.filter(e => e.event === 'stream:watching')).toEqual([])
+  })
+})
+
+/** voiceSeat.ts asks for this when the call's list changes (see voiceSeat.test.ts). */
+describe('resendStreamWatching', () => {
+  it('sends the list again while watching something', () => {
+    inCall(true)
+    joinStream('s1')
+    emitted.length = 0
+    resendStreamWatching()
+    expect(emitted).toEqual([{ event: 'stream:watching', payload: { sharers: ['s1'] } }])
+  })
+
+  it('says nothing while watching nothing, or outside a call', () => {
+    inCall(true)
+    emitted.length = 0
+    resendStreamWatching()
+    expect(emitted).toEqual([])
+    inCall(false)
+    joinStream('s1')
+    emitted.length = 0
+    resendStreamWatching()
+    expect(emitted).toEqual([])
   })
 })
