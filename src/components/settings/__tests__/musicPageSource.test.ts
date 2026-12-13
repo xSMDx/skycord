@@ -1,9 +1,9 @@
 /// <reference types="node" />
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import {
-  PER_PERSON_MIN, PER_PERSON_MAX, clampPerPerson, stepPerPerson, musicPatchBody,
+  PER_PERSON_MIN, PER_PERSON_MAX, clampPerPerson, stepPerPerson, musicPatchBody, createDeferredSave,
 } from '../server/musicSettingsForm'
 
 const read = (p: string) => readFileSync(resolve(__dirname, p), 'utf8')
@@ -26,6 +26,30 @@ describe('songs per person', () => {
     expect(stepPerPerson(50, 1)).toBe(50)
     expect(stepPerPerson(10, 1)).toBe(11)
     expect(stepPerPerson(10, -1)).toBe(9)
+  })
+})
+
+describe('deferred save', () => {
+  it('sends after the delay, once, with the newest schedule', () => {
+    vi.useFakeTimers()
+    const run = vi.fn(); const d = createDeferredSave(run)
+    d.schedule(400); d.schedule(400)
+    vi.advanceTimersByTime(399); expect(run).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1); expect(run).toHaveBeenCalledTimes(1)
+    expect(d.pending).toBe(false)
+    vi.useRealTimers()
+  })
+  it('flush sends a pending change at once and the timer does not send it again', () => {
+    vi.useFakeTimers()
+    const run = vi.fn(); const d = createDeferredSave(run)
+    d.schedule(400); d.flush()
+    expect(run).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1000); expect(run).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+  it('flush with nothing pending sends nothing', () => {
+    const run = vi.fn(); createDeferredSave(run).flush()
+    expect(run).not.toHaveBeenCalled()
   })
 })
 
@@ -59,6 +83,16 @@ describe('Music page source', () => {
     expect(page).toMatch(/e\?\.message/)
     expect(page).toMatch(/upsertServer\(/)
     expect(page).toMatch(/role="alert"/)
+  })
+  it('flushes a pending save on unmount', () => {
+    expect(page).toContain('onBeforeUnmount(() => deferred.flush())')
+    expect(page).not.toMatch(/clearTimeout/)
+  })
+  it('uses the shared highlight and the press directive, not hand-rolled hover and press', () => {
+    expect(page).toContain("useSharedHighlight(radiosEl, '.mp-radio')")
+    expect(page.split('v-press="0.94"').length - 1).toBe(2)
+    expect(page).not.toContain('.mp-radio:hover')
+    expect(page).not.toContain(':active')
   })
   it('steps by buttons and by keyboard', () => {
     expect(page).toMatch(/stepPerPerson/)

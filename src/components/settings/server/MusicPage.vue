@@ -15,8 +15,9 @@ import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import RollingNumber from '@/components/ui/RollingNumber.vue'
 import { useApi, type WireServer, type WireMusicSettings } from '@/composables/useApi'
 import { useServers } from '@/composables/useServers'
+import { useSharedHighlight } from '@/motion'
 import {
-  PER_PERSON_MIN, PER_PERSON_MAX, stepPerPerson, musicPatchBody,
+  PER_PERSON_MIN, PER_PERSON_MAX, stepPerPerson, musicPatchBody, createDeferredSave,
 } from './musicSettingsForm'
 import '@/styles/settingsShared.css'
 
@@ -30,8 +31,6 @@ const form = reactive<WireMusicSettings>({ ...props.server.music })
 const error = ref('')
 
 let ticket = 0
-let timer: ReturnType<typeof setTimeout> | undefined
-onBeforeUnmount(() => clearTimeout(timer))
 
 /** Sends the whole object. The newest request decides what is shown. */
 const send = async () => {
@@ -49,11 +48,18 @@ const send = async () => {
   }
 }
 
+const deferred = createDeferredSave(send)
+// Closing the page sends what is still waiting; the screen already showed it.
+onBeforeUnmount(() => deferred.flush())
+
 const change = (patch: Partial<WireMusicSettings>, delay = 0) => {
   Object.assign(form, patch)
-  clearTimeout(timer)
-  timer = setTimeout(send, delay)
+  deferred.schedule(delay)
 }
+
+// One surface glides to the radio under the pointer (mouse only).
+const radiosEl = ref<HTMLElement | null>(null)
+useSharedHighlight(radiosEl, '.mp-radio')
 
 const stepper = (dir: 1 | -1) => change({ perPerson: stepPerPerson(form.perPerson, dir) }, 400)
 const onKey = (e: KeyboardEvent) => {
@@ -97,12 +103,12 @@ const CONTROL: { id: WireMusicSettings['control']; label: string }[] = [
         :aria-valuenow="form.perPerson" :aria-valuemin="PER_PERSON_MIN" :aria-valuemax="PER_PERSON_MAX"
         @keydown="onKey"
       >
-        <button type="button" class="mp-step-btn" tabindex="-1" aria-label="One fewer"
+        <button v-press="0.94" type="button" class="mp-step-btn" tabindex="-1" aria-label="One fewer"
           :disabled="form.perPerson <= PER_PERSON_MIN" @click="stepper(-1)">
           <Minus :size="14" :stroke-width="2.25" />
         </button>
         <span class="mp-step-val"><RollingNumber :value="form.perPerson" /></span>
-        <button type="button" class="mp-step-btn" tabindex="-1" aria-label="One more"
+        <button v-press="0.94" type="button" class="mp-step-btn" tabindex="-1" aria-label="One more"
           :disabled="form.perPerson >= PER_PERSON_MAX" @click="stepper(1)">
           <Plus :size="14" :stroke-width="2.25" />
         </button>
@@ -114,7 +120,7 @@ const CONTROL: { id: WireMusicSettings['control']; label: string }[] = [
       <div class="st-row-text">
         <span id="mp-ctl" class="st-row-title">Who can change a channel</span>
         <span class="st-row-sub">Skip, add, reorder, shuffle and close. People with Manage music always can.</span>
-        <div class="mp-radios" role="radiogroup" aria-labelledby="mp-ctl">
+        <div ref="radiosEl" class="mp-radios" role="radiogroup" aria-labelledby="mp-ctl">
           <button
             v-for="c in CONTROL" :key="c.id" type="button"
             class="mp-radio" :class="{ on: form.control === c.id }"
@@ -155,7 +161,6 @@ const CONTROL: { id: WireMusicSettings['control']; label: string }[] = [
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .mp-step-btn:hover:not(:disabled) { background: var(--hover); color: var(--text-strong); }
-.mp-step-btn:active:not(:disabled) { transform: scale(.94); transition: none; }
 .mp-step-btn:disabled { opacity: .4; cursor: default; }
 .mp-step-val {
   min-width: 32px; text-align: center; font-size: 15px; font-weight: 700;
@@ -164,15 +169,15 @@ const CONTROL: { id: WireMusicSettings['control']; label: string }[] = [
 .mp-radios {
   display: flex; flex-direction: column; gap: 2px; margin-top: 12px;
   background: var(--bg-panel); border-radius: var(--edge-lg); padding: 6px;
+  --hl-bg: var(--hover); --hl-radius: var(--edge-md);
 }
 .mp-radio {
+  position: relative; z-index: 1;
   display: flex; align-items: center; gap: 10px; width: 100%;
   padding: 10px 12px; border: none; background: none; cursor: pointer;
   border-radius: var(--edge-md); font: inherit; font-size: 14px; font-weight: 500;
   color: var(--text-1); text-align: left;
-  transition: background var(--dur-1) var(--ease-out);
 }
-.mp-radio:hover { background: var(--hover); }
 .mp-dot {
   width: 16px; height: 16px; flex: none; border-radius: 50%;
   border: 2px solid var(--text-3);

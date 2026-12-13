@@ -16,3 +16,24 @@ export const musicPatchBody = (
   const music = { ...current, ...change }
   return { music: { ...music, perPerson: clampPerPerson(music.perPerson) } }
 }
+
+/**
+ * One delayed save that can be cut short. `schedule` replaces any pending
+ * save; `flush` runs a pending one now (closing the page must not drop a
+ * change the screen already showed); `cancel` forgets it.
+ */
+export const createDeferredSave = (run: () => void) => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let pending = false
+  const clear = () => { clearTimeout(timer); timer = undefined; pending = false }
+  return {
+    schedule(delay: number) {
+      clearTimeout(timer)
+      pending = true
+      timer = setTimeout(() => { pending = false; timer = undefined; run() }, delay)
+    },
+    flush() { if (!pending) return; clear(); run() },
+    cancel: clear,
+    get pending() { return pending },
+  }
+}
