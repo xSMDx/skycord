@@ -111,6 +111,9 @@ export interface DesktopBridge {
     onWindowFocus(cb: (inFront: boolean) => void): () => void
     keepInTray(): Promise<boolean>
     setKeepInTray(on: boolean): void
+    /** Absent in desktop builds from before this switch. `null` means not offered here. */
+    opensAtLogin?(): Promise<boolean | null>
+    setOpensAtLogin?(on: boolean): void
   }
   /**
    * Android only: the back button, offered to the page first. A handler

@@ -30,6 +30,8 @@ const droid = appBridge()?.androidNotifications ?? null
 const permission = ref<NotificationPermission | 'unsupported'>(
   typeof Notification === 'undefined' ? 'unsupported' : Notification.permission)
 const keepInTray = ref<boolean | null>(null)
+// null = not offered here (not Windows, not an installed build, or an older shell).
+const opensAtLogin = ref<boolean | null>(null)
 const droidState = ref<AndroidNotifyState | null>(null)
 
 const readDroid = async () => {
@@ -49,6 +51,10 @@ onMounted(async () => {
     void readDroid()
   }
   keepInTray.value = notifications ? await notifications.keepInTray() : null
+  // Guarded on the method itself: shells from before this switch do not have it.
+  if (notifications?.opensAtLogin) {
+    try { opensAtLogin.value = await notifications.opensAtLogin() } catch { /* not offered */ }
+  }
 })
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onBack)
@@ -70,6 +76,11 @@ const toggleTray = () => {
   if (keepInTray.value === null || !notifications) return
   keepInTray.value = !keepInTray.value
   notifications.setKeepInTray(keepInTray.value)
+}
+const toggleLogin = () => {
+  if (opensAtLogin.value === null || !notifications?.setOpensAtLogin) return
+  opensAtLogin.value = !opensAtLogin.value
+  notifications.setOpensAtLogin(opensAtLogin.value)
 }
 const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificationPrefs[key])
 </script>
@@ -154,6 +165,14 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
         <span class="st-field-value prose">Flash Skycord's taskbar button when a message or mention arrives.</span>
       </div>
       <ToggleSwitch :model-value="notificationPrefs.flash" label="Enable taskbar flashing" @update:model-value="flip('flash')" />
+    </div>
+
+    <div v-if="opensAtLogin !== null" class="st-field">
+      <div class="st-field-left">
+        <span class="st-field-label">Open Skycord when you sign in to Windows</span>
+        <span class="st-field-value prose">Skycord opens by itself after you sign in, so calls and messages reach you without opening it.</span>
+      </div>
+      <ToggleSwitch :model-value="opensAtLogin" label="Open Skycord when you sign in to Windows" @update:model-value="toggleLogin" />
     </div>
 
     <div v-if="keepInTray !== null" class="st-field">
