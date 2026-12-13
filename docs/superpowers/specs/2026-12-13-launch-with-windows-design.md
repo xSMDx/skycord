@@ -72,7 +72,7 @@ The owner asked for a "startup menu" and confirmed what that means: Skycord laun
 - Names of the bridge methods and IPC channels. The existing pattern: `notifications.keepInTray()` / `setKeepInTray()`, with `desktop:keepInTray` / `desktop:setKeepInTray`. New methods are optional (`?`) in the bridge type.
 - The registry value name constant. Electron's default is the AppUserModelId, `xyz.skycord.desktop` when packaged.
 - Tests:
-  - A small pure module with Electron's `app` injected, unit tested: hidden off Windows and in dev, read, write, re-point at start.
+  - A small pure module with Electron's `app` injected, unit tested: hidden off Windows and in dev, read, write. The installer's re-point is pinned by a source-read test of `installer.nsh`.
   - The settings page hides the switch when the bridge returns null or lacks the method.
 - Run `applying-motion-taste` before touching the settings UI; the switch reuses `ToggleSwitch`.
 - Whether to add a line to the changelog for the next desktop release.
