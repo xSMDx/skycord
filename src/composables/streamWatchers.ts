@@ -31,5 +31,19 @@ export const applyStreamWatchers = (state: StreamWatcherState, payload: unknown)
 }
 
 /** Who is watching `sharerId` in `room`; empty when nobody, or no call. */
-export const watchersFor = (state: StreamWatcherState, room: string | null, sharerId: string): string[] =>
-  (room && state[room]?.[sharerId]) || []
+export const watchersFor = (state: StreamWatcherState, room: string | null, sharerId: string | null): string[] =>
+  (room && sharerId && state[room]?.[sharerId]) || []
+
+/** A watcher as a face: the shape VoiceAvatarGroup draws, with no audio state (that is not what it shows here). */
+export type WatcherFace = { id: string; name: string; avatar: string; speaking: boolean; muted: boolean; deafened: boolean }
+
+/**
+ * Watcher ids as faces, named from the call's own tiles, in the order given.
+ * Someone with no tile here yet is left out until they have one, rather than
+ * drawn nameless.
+ */
+export const facesOf = (ids: string[], tiles: readonly { id: string; name: string; avatar: string }[]): WatcherFace[] =>
+  ids.flatMap(id => {
+    const t = tiles.find(x => x.id === id)
+    return t ? [{ id: t.id, name: t.name, avatar: t.avatar, speaking: false, muted: false, deafened: false }] : []
+  })

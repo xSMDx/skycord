@@ -10,7 +10,7 @@ import { keyFor, media, type VideoTrackInfo } from '@/composables/useVoiceMedia'
 import { getRoom, participantName } from '@/composables/voiceRoom'
 import { userPref, joinedStreams, chosenStream, joinStream, leaveStream, currentCallRoom } from '@/composables/useVoice'
 import { streamWatchers } from '@/composables/useSocket'
-import { watchersFor } from '@/composables/streamWatchers'
+import { watchersFor, facesOf } from '@/composables/streamWatchers'
 import { springAnimate, tweenAnimate, PALETTE } from '@/motion'
 import { visibleTiles, type TileCandidate } from '@/composables/callLimits'
 import { perf } from '@/composables/usePerformance'
@@ -40,16 +40,9 @@ const emit = defineEmits<{
   profile: [u: { id: string; displayName: string; avatar: string }]
 }>()
 
-/**
- * Who is watching this sharer's stream, as faces: the server's list for this
- * call (earliest first), named from the call's own tiles. Someone with no tile
- * here yet is left out until they have one rather than drawn nameless.
- */
+/** Who is watching this sharer's stream, as faces: the server's list for this call, earliest first. */
 const watcherFaces = (sharer: string): GroupOccupant[] =>
-  watchersFor(streamWatchers.value, currentCallRoom.value, sharer).flatMap(id => {
-    const t = props.tiles.find(x => x.id === id)
-    return t ? [{ id: t.id, name: t.name, avatar: t.avatar, speaking: false, muted: false, deafened: false }] : []
-  })
+  facesOf(watchersFor(streamWatchers.value, currentCallRoom.value, sharer), props.tiles)
 
 /**
  * Shares drawn as the sharer's tile rather than as a picture.

@@ -7,7 +7,7 @@
  * shape is ignored rather than allowed to wipe what is there.
  */
 import { describe, expect, it } from 'vitest'
-import { applyStreamWatchers, watchersFor } from '../streamWatchers'
+import { applyStreamWatchers, watchersFor, facesOf } from '../streamWatchers'
 
 describe('applyStreamWatchers', () => {
   it('ignores anything that is not a room and its streams', () => {
@@ -46,5 +46,21 @@ describe('watchersFor', () => {
     expect(watchersFor(state, 'voice:c2', 'a')).toEqual([])
     expect(watchersFor(state, null, 'a')).toEqual([])
     expect(watchersFor(state, 'voice:c1', 'z')).toEqual([])
+  })
+})
+
+describe('facesOf', () => {
+  const tiles = [
+    { id: 'a', name: 'Ann', avatar: 'a.png' },
+    { id: 'b', name: 'Bo', avatar: '' },
+  ]
+  it('names watchers from the call tiles, in the order given', () => {
+    expect(facesOf(['b', 'a'], tiles)).toEqual([
+      { id: 'b', name: 'Bo', avatar: '', speaking: false, muted: false, deafened: false },
+      { id: 'a', name: 'Ann', avatar: 'a.png', speaking: false, muted: false, deafened: false },
+    ])
+  })
+  it('leaves out someone with no tile yet rather than drawing them nameless', () => {
+    expect(facesOf(['ghost', 'a'], tiles).map(f => f.id)).toEqual(['a'])
   })
 })
