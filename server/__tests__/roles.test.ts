@@ -633,7 +633,7 @@ describe('reordering roles', () => {
     await joinAsMember(server.id, mod.id)
     await listRoles(owner, server.id)
     const x = await Role.create({ server: server.id, name: 'X', position: 1 })
-    await Role.create({ server: server.id, name: 'Y', position: 2 })
+    const y = await Role.create({ server: server.id, name: 'Y', position: 2 })
     const modsRole = await grant(server.id, mod.id, PERMISSIONS.ManageRoles, 3)
     await Role.updateOne({ _id: modsRole._id }, { name: 'Mods' })
     const boss = await Role.create({ server: server.id, name: 'Boss', position: 4 })
@@ -644,6 +644,7 @@ describe('reordering roles', () => {
     expect((await order(mod, server.id, [B, M, X, Y])).status).toBe(200)
     expect(await stored(server.id)).toEqual({ X: 2, Y: 1, Mods: 3, Boss: 4, '@everyone': 0 })
     await Role.updateOne({ _id: x._id }, { position: 1 })
+    await Role.updateOne({ _id: y._id }, { position: 2 })
 
     // Lifting one above their own role, or touching the ones above, is not.
     expect((await order(mod, server.id, [B, Y, M, X])).status).toBe(403)
