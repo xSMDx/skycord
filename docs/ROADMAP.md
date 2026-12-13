@@ -86,6 +86,10 @@ switch and one slider everywhere, and a Blur effects switch. Changelog: `docs/ch
 client only: people in a voice channel are rows again and each channel folds to faces, and
 Settings is a card over the app again. Changelog: `docs/changelog/v0.23.1.md`.
 
+**v0.23.2 (drafted 2026-12-13):** a fix for user reports (PR #38), web client only: deafen and
+mute hold through a dropped connection and the app's rejoin, and per-person volume, stream volume
+and mute are remembered on the device. Changelog: `docs/changelog/v0.23.2.md`.
+
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
 (server `v0.20.99` and Windows `desktop-v0.20.99`): the phone call screen in the browser, hold
 to talk on phones, the new logo, the music and screen-share batch, and the phone UI fixes.
