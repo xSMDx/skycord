@@ -17,6 +17,7 @@ import { pathToFileURL } from 'url'
 import { lookupInstance, normaliseAddress, type InstanceProfile } from './instanceAddress'
 import { appUserModelId } from './appUserModelId'
 import { readStore, writeStore } from './store'
+import { opensAtLogin, setOpensAtLogin } from './loginItem'
 import { externalSafe, needsSecureOriginSwitch, permissionAllowed, sameOrigin } from './rules'
 import { handleDisplayMedia } from './displayMedia'
 import { startUpdates, currentUpdateState, checkForUpdatesNow, installUpdateNow, onBeforeInstall } from './updates'
@@ -290,6 +291,7 @@ ipcMain.on('desktop:callState', (event, value: unknown) => {
   updateTray({ inCall: v.inCall === true, muted: v.muted === true, deafened: v.deafened === true })
 })
 ipcMain.handle('desktop:keepInTray', event => (fromInstance(event) ? keepInTray() : null))
+ipcMain.handle('desktop:opensAtLogin', event => (fromInstance(event) ? opensAtLogin(app, process.platform) : null))
 ipcMain.on('desktop:ring', (event, value: unknown) => {
   if (!fromInstance(event)) return
   const info = value === null ? null : parseRing(value)
@@ -308,6 +310,9 @@ ipcMain.on('call:answer', (event, value: unknown) => {
 })
 ipcMain.on('desktop:setKeepInTray', (event, value: unknown) => {
   if (fromInstance(event) && typeof value === 'boolean') writeStore({ ...readStore(), keepInTray: value })
+})
+ipcMain.on('desktop:setOpensAtLogin', (event, value: unknown) => {
+  if (fromInstance(event) && typeof value === 'boolean') setOpensAtLogin(app, process.platform, process.execPath, value)
 })
 ipcMain.handle('desktop:about', event => {
   if (!fromInstance(event)) return null
