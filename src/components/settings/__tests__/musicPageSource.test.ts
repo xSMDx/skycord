@@ -1,0 +1,78 @@
+/// <reference types="node" />
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'fs'
+import { resolve } from 'path'
+import {
+  PER_PERSON_MIN, PER_PERSON_MAX, clampPerPerson, stepPerPerson, musicPatchBody,
+} from '../server/musicSettingsForm'
+
+const read = (p: string) => readFileSync(resolve(__dirname, p), 'utf8')
+const page = read('../server/MusicPage.vue')
+const modal = read('../../modals/ServerSettingsModal.vue')
+
+const base = { autoplay: true, takeTurns: true, perPerson: 10, control: 'listeners' as const, voteSkip: true }
+
+describe('songs per person', () => {
+  it('clamps to 1 to 50 and rounds', () => {
+    expect([PER_PERSON_MIN, PER_PERSON_MAX]).toEqual([1, 50])
+    expect(clampPerPerson(0)).toBe(1)
+    expect(clampPerPerson(-4)).toBe(1)
+    expect(clampPerPerson(51)).toBe(50)
+    expect(clampPerPerson(7.6)).toBe(8)
+    expect(clampPerPerson(Number.NaN)).toBe(1)
+  })
+  it('never steps past either end', () => {
+    expect(stepPerPerson(1, -1)).toBe(1)
+    expect(stepPerPerson(50, 1)).toBe(50)
+    expect(stepPerPerson(10, 1)).toBe(11)
+    expect(stepPerPerson(10, -1)).toBe(9)
+  })
+})
+
+describe('save body', () => {
+  it('is the full music object under a music key and nothing else', () => {
+    const body = musicPatchBody(base, { control: 'call' })
+    expect(body).toEqual({ music: { ...base, control: 'call' } })
+    expect(Object.keys(body)).toEqual(['music'])
+  })
+  it('clamps the stepper value on the way out', () => {
+    expect(musicPatchBody(base, { perPerson: 99 }).music.perPerson).toBe(50)
+  })
+})
+
+describe('Music page source', () => {
+  it('has the rows, radios and the sources note, verbatim', () => {
+    for (const t of ['Autoplay', 'Take turns', 'Songs per person', 'Who can change a channel',
+      'People listening to it', 'Everyone in the call', 'Vote to skip']) {
+      expect(page).toContain(t)
+    }
+    expect(page).toContain("Songs come from what people upload and from links they paste. The person who runs this Skycord chooses the sources; they can't be changed here.")
+  })
+  it('uses the existing switch, radio roles and rolling number', () => {
+    expect(page).toMatch(/<ToggleSwitch/)
+    expect(page).toMatch(/role="radiogroup"/)
+    expect(page).toMatch(/role="radio"/)
+    expect(page).toMatch(/<RollingNumber/)
+  })
+  it('saves through updateServerApi with the music body and keeps the server message on 400', () => {
+    expect(page).toMatch(/updateServerApi\(props\.serverId, musicPatchBody\(/)
+    expect(page).toMatch(/e\?\.message/)
+    expect(page).toMatch(/upsertServer\(/)
+    expect(page).toMatch(/role="alert"/)
+  })
+  it('steps by buttons and by keyboard', () => {
+    expect(page).toMatch(/stepPerPerson/)
+    expect(page).toMatch(/ArrowUp/)
+    expect(page).toMatch(/ArrowDown/)
+  })
+})
+
+describe('Music page in the modal', () => {
+  it('is listed after Soundboard, ready', () => {
+    expect(modal).toMatch(/\{ id: 'soundboard'[^\n]*\n\s*\{ id: 'music',\s+label: 'Music',\s+ready: true \}/)
+  })
+  it('shows only with Manage Server and mounts the page', () => {
+    expect(modal).toMatch(/canInServer\(props\.serverId, 'ManageServer'\)/)
+    expect(modal).toMatch(/<MusicPage[^>]*v-else-if="page === 'music'/)
+  })
+})

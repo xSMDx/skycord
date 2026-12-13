@@ -369,7 +369,7 @@ export const useApi = () => {
    */
   const updateServerApi = (
     sid: string,
-    body: Partial<Pick<WireServer, 'name' | 'icon' | 'iconCrop' | 'bannerColor' | 'description' | 'isPublic'>>,
+    body: Partial<Pick<WireServer, 'name' | 'icon' | 'iconCrop' | 'bannerColor' | 'description' | 'isPublic' | 'music'>>,
   ) => patch<{ server: WireServer }>(`/servers/${sid}`, body)
 
   /** Remove someone from a server. Owner-only, enforced server-side. */

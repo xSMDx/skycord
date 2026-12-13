@@ -18,9 +18,11 @@ import { X, Trash2, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import { useApi, type WireServer } from '@/composables/useApi'
 import { useAuth } from '@/composables/useAuth'
 import { useViewport } from '@/composables/useViewport'
+import { useServers } from '@/composables/useServers'
 import { useSharedHighlight, pageOut, pageIn, travelDirection } from '@/motion'
 import ServerProfilePage from '../settings/server/ServerProfilePage.vue'
 import RolesPage from '../settings/server/RolesPage.vue'
+import MusicPage from '../settings/server/MusicPage.vue'
 import '@/styles/settingsShared.css'
 
 const props = defineProps<{ serverId: string }>()
@@ -29,6 +31,7 @@ const emit = defineEmits<{ close: []; toast: [msg: string] }>()
 const { getServerDetail } = useApi()
 const { user } = useAuth()
 const { isMobile } = useViewport()
+const { canInServer } = useServers()
 
 const server = ref<WireServer | null>(null)
 const isOwner = computed(() => !!server.value && !!user.value && server.value.owner === user.value.id)
@@ -52,6 +55,7 @@ const NAV: { label?: string; items: { id: string; label: string; ready: boolean 
     { id: 'emoji',      label: 'Emoji',      ready: false },
     { id: 'stickers',   label: 'Stickers',   ready: false },
     { id: 'soundboard', label: 'Soundboard', ready: false },
+    { id: 'music',      label: 'Music',      ready: true },
   ] },
   { label: 'People', items: [
     { id: 'members', label: 'Members', ready: false },
@@ -72,8 +76,10 @@ const NAV: { label?: string; items: { id: string; label: string; ready: boolean 
  * whose entries are all unbuilt disappears with them rather than leaving its
  * heading over nothing.
  */
+/** Pages that need more than being a member. Music is Manage Server. */
+const allowed = (id: string) => id !== 'music' || canInServer(props.serverId, 'ManageServer')
 const visibleNav = computed(() =>
-  NAV.map(g => ({ ...g, items: g.items.filter(i => i.ready) })).filter(g => g.items.length))
+  NAV.map(g => ({ ...g, items: g.items.filter(i => i.ready && allowed(i.id)) })).filter(g => g.items.length))
 
 /**
  * Deleting a server has no page here yet — it lives in the server's own menu,
@@ -211,6 +217,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                 key="roles"
                 :server-id="serverId"
                 :is-owner="isOwner"
+                @toast="m => emit('toast', m)"
+              />
+              <MusicPage
+                v-else-if="page === 'music' && server && allowed('music')"
+                key="music"
+                :server-id="serverId"
+                :server="server"
                 @toast="m => emit('toast', m)"
               />
               <!-- The profile page describes a server that getServerDetail has not
