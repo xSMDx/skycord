@@ -28,7 +28,7 @@
 1. **New settings page, older desktop shell** (no `opensAtLogin` in the bridge). The switch is hidden; it must not throw or show "off". Owned by Task 3.
 2. **Skycord turned off in Task Manager** (StartupApproved disabled). The switch shows off. Turning it on sets `enabled: true`, which re-enables it there. Owned by Task 1.
 3. **An update.** electron-builder runs the old uninstaller, and that must not delete the entry. The delete sits inside `${ifNot} ${isUpdated}`. Owned by Task 2.
-4. **A reinstall to another folder.** At start the entry is pointed at the running executable, keeping its enabled/disabled state. A path that differs only by letter case is not rewritten. Owned by Task 1.
+4. **A reinstall to another folder.** The installer's `customInstall` rewrites an existing Run value to the new `"$INSTDIR\${APP_EXECUTABLE_FILENAME}"`. It leaves StartupApproved alone, so an enabled or disabled state survives, and it never creates a missing value. Owned by Task 2. (Ruling 2026-12-13: Electron's `launchItems` lists only entries for the running executable, so an app-side re-point could never see the old entry.)
 5. **A dev run (`electron .`).** It never writes a login item and never offers the switch. Owned by Task 1.
 
 ---
@@ -47,14 +47,13 @@
   - `setOpensAtLogin(app: LoginApp, platform: string, execPath: string, on: boolean): void`. Does nothing when not offered.
     - On: `setLoginItemSettings({ openAtLogin: true, enabled: true, name: LOGIN_ITEM_NAME, path: execPath })`.
     - Off: `setLoginItemSettings({ openAtLogin: false, name: LOGIN_ITEM_NAME, path: execPath })`.
-  - `repointLoginItem(app: LoginApp, platform: string, execPath: string): void`. Acts only when offered and our user item exists, and its `path` differs from `execPath` ignoring case. It then writes `{ openAtLogin: true, enabled: <the item's enabled>, name, path: execPath }`.
   - "Offered" means `platform === 'win32' && app.isPackaged`.
 
 - [ ] **Step 1: Write the failing tests.**
   - Use a fake `LoginApp` whose `getLoginItemSettings` returns `{ launchItems }` from a variable, and whose `setLoginItemSettings` records its argument. Tests:
     - `not offered on Linux or in a dev run`:
       - `opensAtLogin` is `null` for `('linux', packaged)` and for `('win32', not packaged)`;
-      - `setOpensAtLogin(…, true)` and `repointLoginItem` record no calls in both cases.
+      - `setOpensAtLogin(…, true)` records no calls in both cases.
     - `off with no item, on with our enabled item, off when Task Manager disabled it`:
       - `false` for `[]`;
       - `true` for `[{ name: 'xyz.skycord.desktop', path: 'C:\\S\\Skycord.exe', args: [], scope: 'user', enabled: true }]`;
@@ -62,27 +61,23 @@
       - `false` for an item with another `name`.
     - `turning it on writes an enabled entry for this executable`: the recorded call equals `{ openAtLogin: true, enabled: true, name: 'xyz.skycord.desktop', path: 'C:\\S\\Skycord.exe' }`.
     - `turning it off removes the entry`: the recorded call equals `{ openAtLogin: false, name: 'xyz.skycord.desktop', path: 'C:\\S\\Skycord.exe' }`.
-    - `a moved install is pointed at the running executable, keeping its state`:
-      - item at `C:\\Old\\Skycord.exe`, enabled → one call `{ openAtLogin: true, enabled: true, name, path: 'D:\\New\\Skycord.exe' }`;
-      - the same item disabled → `enabled: false`.
-    - `no rewrite when nothing moved`: no call when the item path is `c:\\s\\skycord.exe` and `execPath` is `C:\\S\\Skycord.exe`. No call with no item.
 - [ ] **Step 2: Run the tests; they fail.** `npx vitest run desktop/src/__tests__/loginItem.test.ts`. Expected: FAIL, cannot find module `../loginItem`.
-- [ ] **Step 3: Implement `desktop/src/loginItem.ts`** to the Interfaces above. Its header comment says why the state is read from Windows, why only packaged Windows builds offer it, and why it re-points at start.
+- [ ] **Step 3: Implement `desktop/src/loginItem.ts`** to the Interfaces above. Its header comment says why the state is read from Windows, and why only packaged Windows builds offer it.
 - [ ] **Step 4: Run the tests; they pass.** Same command; expected PASS. Also `cd desktop && npx tsc --noEmit -p tsconfig.json`: no errors.
 - [ ] **Step 5: Commit** `feat(desktop): the rules for opening Skycord at Windows sign-in`.
 
 ### Task 2: Wiring in the shell, and the uninstaller
 
 **Files:**
-- Modify: `desktop/src/main.ts`:
-  - two IPC handlers beside `desktop:keepInTray` / `desktop:setKeepInTray`;
-  - one `repointLoginItem` call in `app.whenReady`, after `setAppUserModelId`.
+- Modify: `desktop/src/main.ts`: two IPC handlers beside `desktop:keepInTray` / `desktop:setKeepInTray`.
 - Modify: `desktop/src/preload.ts`: two methods beside `keepInTray` / `setKeepInTray`.
-- Modify: `desktop/build/installer.nsh`: a `customUnInstall` macro.
+- Modify: `desktop/build/installer.nsh`:
+  - a `customUnInstall` macro;
+  - the re-point added to the end of the existing `customInstall` macro.
 - Test: `desktop/src/__tests__/loginItemWiring.test.ts`. These are source-read tests, in the style of `installerIconRefresh.test.ts`.
 
 **Interfaces:**
-- Consumes: `opensAtLogin`, `setOpensAtLogin`, `repointLoginItem`, `LOGIN_ITEM_NAME` (Task 1).
+- Consumes: `opensAtLogin`, `setOpensAtLogin`, `LOGIN_ITEM_NAME` (Task 1).
 - Produces, used by Task 3:
   - IPC `desktop:opensAtLogin` (invoke, returns `boolean | null`; `null` for a sender that isn't the instance);
   - IPC `desktop:setOpensAtLogin` (send, a boolean);
@@ -91,14 +86,14 @@
 - [ ] **Step 1: Write the failing tests:**
   - `main answers only the instance page`: `main.ts` matches `/ipcMain\.handle\('desktop:opensAtLogin', event => \(fromInstance\(event\) \? opensAtLogin\(app, process\.platform\) : null\)\)/`.
   - `main changes it only for the instance page, with a boolean, for this executable`: `main.ts` matches `/ipcMain\.on\('desktop:setOpensAtLogin'[\s\S]{0,200}fromInstance\(event\) && typeof value === 'boolean'[\s\S]{0,120}setOpensAtLogin\(app, process\.platform, process\.execPath, value\)/`.
-  - `main re-points a moved install at start`: `main.ts` contains `repointLoginItem(app, process.platform, process.execPath)` after `setAppUserModelId`, compared by index.
+  - `an install re-points an existing entry, and creates none`: in `installer.nsh`, the `customInstall` macro matches `/!macro customInstall[\s\S]*ReadRegStr \$0 HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "xyz\.skycord\.desktop"[\s\S]*\$\{if\} \$0 != ""[\s\S]*WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "xyz\.skycord\.desktop" '"\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}"'[\s\S]*\$\{endIf\}[\s\S]*?!macroend/`. That macro's text, up to its own `!macroend`, contains no `StartupApproved`.
   - `preload hands both to the page`: `preload.ts` contains `opensAtLogin: () => ipcRenderer.invoke('desktop:opensAtLogin')` and `setOpensAtLogin: (on: boolean) => ipcRenderer.send('desktop:setOpensAtLogin', on)`.
   - `uninstalling removes the entry, updating does not`: `installer.nsh` matches `/!macro customUnInstall[\s\S]*\$\{ifNot\} \$\{isUpdated\}[\s\S]*DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "xyz\.skycord\.desktop"[\s\S]*DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run" "xyz\.skycord\.desktop"[\s\S]*\$\{endIf\}[\s\S]*!macroend/`. Also assert `LOGIN_ITEM_NAME === 'xyz.skycord.desktop'`, so the script and the code cannot drift apart.
 - [ ] **Step 2: Run them; they fail.** `npx vitest run desktop/src/__tests__/loginItemWiring.test.ts`. Expected: FAIL on every test.
 - [ ] **Step 3: Make the edits.**
-  - The handlers, preload methods and start call go exactly as the tests pin them.
-  - The macro gets a comment saying why an update must skip it.
-  - Keep the existing `customInstall` macro as it is: `installerIconRefresh.test.ts` pins it.
+  - The handlers and preload methods go exactly as the tests pin them.
+  - `customUnInstall` gets a comment saying why an update must skip it.
+  - The re-point goes at the end of `customInstall`, after the icon-refresh lines, which stay as they are (`installerIconRefresh.test.ts` pins them). Its comment says why the installer does this rather than the app: Electron lists only entries for the running executable, and the old uninstaller runs with `--updated` even on a manual reinstall, so the entry is still there, at the old path. The value written is the same quoted-path form Electron writes, so Electron recognises it.
 - [ ] **Step 4: Run the tests and the desktop typecheck; they pass.**
   - `npx vitest run desktop/src`: all pass, including `installerIconRefresh.test.ts`.
   - `cd desktop && npx tsc --noEmit -p tsconfig.json`: no errors.

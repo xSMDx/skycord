@@ -59,7 +59,10 @@ The owner asked for a "startup menu" and confirmed what that means: Skycord laun
 
   Otherwise the page hides it.
 - **Turning it on** sets it enabled in StartupApproved too (`enabled: true`), so it also undoes a Task Manager "disable".
-- **Moved installs:** at each start, if it is on, the app points the entry at the running executable again. A reinstall to another folder then keeps working.
+- **Moved installs:** the installer re-points the entry, not the app.
+  - On every install and update, `customInstall` rewrites an existing Run value to `"$INSTDIR\<exe>"` and leaves StartupApproved alone, so an enabled or disabled state survives. A missing value is not created.
+  - Why not the app: Electron's `getLoginItemSettings().launchItems` lists only Run values whose program is the running executable, so the app can never see an entry left at an old path. (`browser_win.cc`, `GetLoginItemSettingsHelper`, read 2026-12-13.)
+  - electron-builder runs the old uninstaller with `--updated` on every install, a manual reinstall included, so that entry is still there for the installer to fix.
 - **Uninstall:** `desktop/build/installer.nsh` gets a `customUnInstall` that deletes the Run and StartupApproved values.
   - It must skip this when the uninstaller runs as part of an update (`${isUpdated}`). electron-builder runs the old uninstaller on every update, and an update must not turn the option off.
   - The registry value name is one constant shared by the code (`name:` in `setLoginItemSettings`) and the installer script.
