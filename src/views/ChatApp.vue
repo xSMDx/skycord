@@ -1367,16 +1367,18 @@ const settingsPage      = ref<'account' | 'profile' | 'appearance' | 'voice'>('a
 const profilePopout = ref<{
   id: string; anchor: HTMLElement; seed: Record<string, any> | null
   placement: 'above' | 'left'
+  serverId?: string | null
 } | null>(null)
 
 const openProfilePopout = (
   e: MouseEvent, id: string,
   seed: Record<string, any> | null = null,
   placement: 'above' | 'left' = 'above',
+  serverId: string | null = null,
 ) => {
   // Clicking the same row again closes it rather than re-opening in place.
   if (profilePopout.value?.id === id) { profilePopout.value = null; return }
-  profilePopout.value = { id, anchor: e.currentTarget as HTMLElement, seed, placement }
+  profilePopout.value = { id, anchor: e.currentTarget as HTMLElement, seed, placement, serverId }
 }
 const toggleSelfPopout = (e: MouseEvent) =>
   openProfilePopout(e, authUser.value?.id || '', authUser.value as any, 'above')
@@ -5121,6 +5123,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       :anchor="profilePopout.anchor"
       :seed="profilePopout.seed"
       :placement="profilePopout.placement"
+      :server-id="profilePopout.serverId"
       @close="profilePopout = null"
       @edit-profile="profilePopout = null; openSettings('profile')"
       @set-status="profilePopout = null; openSettings('profile')"
@@ -5781,7 +5784,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                     <VoiceAvatarGroup
                       :occupants="voiceOccupants(ch.id)"
                       :tabbable="!rowFolded(group, ch)"
-                      @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
+                      @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar }, 'above', activeServerId)"
                       @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
                     />
                   </span>
@@ -5816,7 +5819,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                 <VoiceOccupantList
                   :occupants="voiceOccupants(ch.id)"
                   :tabbable="!rowFolded(group, ch) && !voiceFolded(ch.id)"
-                  @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
+                  @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar }, 'above', activeServerId)"
                   @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
                 />
               </div>
@@ -6420,7 +6423,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                  happens to be offline should not announce "Online — 0". -->
             <template v-if="shownMembers.online.length">
             <div class="mp-section-label">Online — {{ shownMembers.online.length }}</div>
-            <div v-for="m in shownMembers.online" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left')"
+            <div v-for="m in shownMembers.online" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left', activeServerId)"
                  @contextmenu="openMemberMenu($event, m)">
               <div class="mp-av">
                 <Avatar :src="m.avatar || avatarFor(m.username)" :alt="m.displayName || m.username" :crop="m.avatarCrop" />
@@ -6436,7 +6439,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
 
             <template v-if="shownMembers.offline.length">
               <div class="mp-section-label">Offline — {{ shownMembers.offline.length }}</div>
-              <div v-for="m in shownMembers.offline" :key="m.id" class="mp-member mp-offline" @click.stop="openProfilePopout($event, m.id, m, 'left')"
+              <div v-for="m in shownMembers.offline" :key="m.id" class="mp-member mp-offline" @click.stop="openProfilePopout($event, m.id, m, 'left', activeServerId)"
                    @contextmenu="openMemberMenu($event, m)">
                 <div class="mp-av">
                   <Avatar :src="m.avatar || avatarFor(m.username)" :alt="m.displayName || m.username" :crop="m.avatarCrop" />
