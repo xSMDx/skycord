@@ -453,7 +453,7 @@ describe('music', () => {
     // on its own clock, so either can land first.
     h.seed = () => ({ [MUSIC_IDENTITY]: [] })
     const room = await join()
-    const channel = (id: string) => ({ id, name: id, now: null, queue: [], queued: 0, listeners: [], previous: false })
+    const channel = (id: string) => ({ id, name: id, now: null, queue: [], queued: 0, listeners: [], previous: false, createdBy: 'u1', shuffle: false, loop: 'off' as const, fairOrder: true, control: 'listeners' as const, vote: null, lastChange: null })
 
     // State first, track second.
     createMusicChannel('Mix', { trackId: 't1' })

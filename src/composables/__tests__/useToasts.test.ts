@@ -6,6 +6,12 @@ describe('useToasts', () => {
   beforeEach(() => { vi.useFakeTimers(); toasts.value.slice().forEach(t => dismissToast(t.id)) })
   afterEach(() => { vi.useRealTimers() })
 
+  it('carries an optional image, null by default', () => {
+    pushToast('plain')
+    pushToast('cover', { image: '/c.jpg' })
+    expect(toasts.value.map(t => t.image)).toEqual(['/c.jpg', null])
+  })
+
   it('keeps at most three, newest first', () => {
     ;['a', 'b', 'c', 'd'].forEach(t => pushToast(t))
     expect(TOAST_MAX).toBe(3)

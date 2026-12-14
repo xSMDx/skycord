@@ -9,7 +9,7 @@ import { ref } from 'vue'
 
 export type ToastTone = 'info' | 'success' | 'warn'
 export type ToastAction = { label: string; run: () => void; primary?: boolean }
-export type Toast = { id: string; text: string; tone: ToastTone; sticky: boolean; actions: ToastAction[] }
+export type Toast = { id: string; text: string; tone: ToastTone; sticky: boolean; actions: ToastAction[]; image: string | null }
 
 export const TOAST_MAX = 3
 export const TOAST_MS = 3500
@@ -32,9 +32,9 @@ const arm = (id: string) => {
 
 export function pushToast(
   text: string,
-  opts: { tone?: ToastTone; sticky?: boolean; actions?: ToastAction[] } = {},
+  opts: { tone?: ToastTone; sticky?: boolean; actions?: ToastAction[]; image?: string | null } = {},
 ): string {
-  const t: Toast = { id: `toast-${++seq}`, text, tone: opts.tone ?? 'info', sticky: !!opts.sticky, actions: opts.actions ?? [] }
+  const t: Toast = { id: `toast-${++seq}`, text, tone: opts.tone ?? 'info', sticky: !!opts.sticky, actions: opts.actions ?? [], image: opts.image ?? null }
   const next = [t, ...toasts.value]
   while (next.length > TOAST_MAX) {
     let drop = -1

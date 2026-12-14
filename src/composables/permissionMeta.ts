@@ -53,7 +53,7 @@ export type PermissionName =
   | 'MentionEveryone' | 'ManageMessages' | 'ReadMessageHistory' | 'SendTTSMessages'
   | 'UseSlashCommands'
   | 'Connect' | 'Speak' | 'Video' | 'UseVoiceActivity' | 'PrioritySpeaker'
-  | 'MuteMembers' | 'DeafenMembers' | 'MoveMembers'
+  | 'MuteMembers' | 'DeafenMembers' | 'MoveMembers' | 'ManageMusic'
   | 'Administrator'
 
 export interface PermissionMeta {
@@ -211,6 +211,11 @@ export const PERMISSION_META: Record<PermissionName, PermissionMeta> = {
     desc: 'Disconnect another member from voice. They stay in the server and can rejoin straight away, so it ends a situation without ending a membership. Moving somebody into a different channel is not built yet.',
   },
 
+  ManageMusic: {
+    label: 'Manage music',
+    desc: 'Close any music channel, change or clear any queue, and skip without a vote, even when not listening.',
+  },
+
   // ── Advanced ──
   Administrator: {
     label: 'Administrator',
@@ -228,7 +233,7 @@ export const PERMISSION_UI_GROUPS: { label: string; perms: PermissionName[] }[] 
   { label: 'Text channel permissions',
     perms: ['SendMessages', 'EmbedLinks', 'AttachFiles', 'AddReactions', 'UseExternalEmojis', 'MentionEveryone', 'ManageMessages', 'ReadMessageHistory', 'SendTTSMessages', 'UseSlashCommands'] },
   { label: 'Voice channel permissions',
-    perms: ['Connect', 'Speak', 'Video', 'UseVoiceActivity', 'PrioritySpeaker', 'MuteMembers', 'DeafenMembers', 'MoveMembers'] },
+    perms: ['Connect', 'Speak', 'Video', 'UseVoiceActivity', 'PrioritySpeaker', 'MuteMembers', 'DeafenMembers', 'MoveMembers', 'ManageMusic'] },
   { label: 'Advanced',
     perms: ['Administrator'] },
 ]
@@ -357,6 +362,7 @@ export const PERMISSION_BIT: Record<PermissionName, bigint> = {
   DeafenMembers:        1n << 28n,
   MoveMembers:          1n << 29n,
   Administrator:        1n << 30n,
+  ManageMusic:          1n << 31n,
 }
 
 /** Names -> the decimal string the API stores. */

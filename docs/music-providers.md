@@ -1,5 +1,7 @@
 # Where a music channel's audio comes from
 
+> Superseded in part by 2026-12-07-music-bot-design.md — see its Supersedes table.
+
 Today there is one answer: our own service fetches bytes and decodes them
 into the call. This is the note for when there is more than one, written
 before the second one exists because the shape of the second one is not

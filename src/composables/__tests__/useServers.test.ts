@@ -43,6 +43,7 @@ vi.mock('../useSocket', async () => {
 const wireServer = (id: string, name = id): WireServer => ({
   id, name, icon: null, iconCrop: null, bannerColor: null,
   description: null, owner: 'u1', memberCount: 1, isPublic: false,
+  music: { autoplay: true, takeTurns: true, perPerson: 10, control: 'listeners', voteSkip: true },
   createdAt: '2026-08-19T00:00:00.000Z',
 })
 

@@ -6,6 +6,7 @@ import {
   listPlaylists, getPlaylist, createPlaylist, renamePlaylist, deletePlaylist,
   addToPlaylist, removeFromPlaylist,
 } from '../controllers/musicLibraryController'
+import { getHistory } from '../controllers/musicHistoryController'
 
 const router = Router()
 
@@ -39,5 +40,7 @@ router.patch('/playlists/:playlistId', renamePlaylist)
 router.delete('/playlists/:playlistId', deletePlaylist)
 router.post('/playlists/:playlistId/tracks', addToPlaylist)
 router.delete('/playlists/:playlistId/tracks/:index', removeFromPlaylist)
+// ── history ─────────────────────────────────────────────────────────────────
+router.get('/history/:voiceChannelId', getHistory)
 
 export default router

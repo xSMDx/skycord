@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express'
 import { Types } from 'mongoose'
+import { MusicHistory } from '../models/MusicHistory'
 import { Channel, MAX_SLOWMODE, MAX_USER_LIMIT, MIN_BITRATE, MAX_BITRATE } from '../models/Channel'
 import { VoiceServer } from '../models/VoiceServer'
 import { findInstanceVoiceServer, isInstanceVoiceId } from '../config/instanceVoice'
@@ -366,6 +367,10 @@ export const deleteChannel = async (req: Request, res: Response, next: NextFunct
       // collection by every message of every channel anyone ever deleted.
       // deleteServer already cascades this way; only deleteChannel did not.
       await Message.deleteMany({ conversationId: channelId, kind: 'channel' })
+      // What played in a deleted voice channel is listening data nobody can
+      // reach again (the history route 404s a missing channel), so it goes
+      // with the channel. Harmless for a text channel: nothing matches.
+      await MusicHistory.deleteOne({ voiceChannelId: found.channel._id })
       emitToServer(found.server, 'channel:deleted', {
         serverId: found.server._id.toString(), channelId,
       })

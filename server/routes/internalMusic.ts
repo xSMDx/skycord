@@ -57,13 +57,14 @@ export const internalMusicRouter = (opts: { secret?: string } = {}): Router => {
       return
     }
 
-    const { room, channelId } = (req.body ?? {}) as { room?: unknown; channelId?: unknown }
+    const { room, channelId, failed } = (req.body ?? {}) as { room?: unknown; channelId?: unknown; failed?: unknown }
     if (typeof room !== 'string' || typeof channelId !== 'string' || !room || !channelId) {
       res.status(400).json({ message: 'room and channelId are required' })
       return
     }
 
-    musicTrackEnded(room, channelId)
+    // Only the boolean true is a failure: anything else, or nothing, is a song that played out.
+    musicTrackEnded(room, channelId, failed === true)
     res.json({ ok: true })
   })
 
