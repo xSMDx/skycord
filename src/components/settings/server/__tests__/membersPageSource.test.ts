@@ -168,4 +168,13 @@ describe('ServerSettingsModal → Members', () => {
     expect(tag).toMatch(/:is-owner="isOwner"/)
     expect(tag).toMatch(/@toast="m => emit\('toast', m\)"/)
   })
+
+  it('leaves Escape to an open context menu, rather than closing Server Settings under it', () => {
+    // The Members page opens the Roles tick list inside this modal. Both listen
+    // on window; the menu registered first, so it closes itself and marks the
+    // event handled before the modal sees it. Either order must keep the modal.
+    expect(modal).toMatch(/import \{ menu \} from '@\/composables\/useContextMenu'/)
+    const onKey = modal.slice(modal.indexOf('const onKey ='), modal.indexOf("onMounted(() => window.addEventListener('keydown', onKey))"))
+    expect(onKey).toMatch(/if \(e\.key !== 'Escape'\) return\s*\n[\s\S]*?if \(e\.defaultPrevented \|\| menu\.open\) return[\s\S]*emit\('close'\)/)
+  })
 })
