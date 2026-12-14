@@ -10,6 +10,13 @@ import { resolve, join, relative, sep } from 'path'
 // picked in pass 3). Those go through glideHeight / glideWidth, and this
 // test keeps the list from growing quietly: a new caller has to be added here,
 // next to its reason, and has to say why in a `layout glide:` comment.
+//
+// One more size follows the pointer instead of a tween: the slider thumb, a
+// circle at rest that opens into a pill holding the value while it is held
+// (owner's pick, 2026-12-13). The pointer can reverse it at any moment, so it
+// runs on a spring that keeps its velocity (createSpring), not on
+// glideWidth. It is out of flow, so nothing around it moves, and it is named
+// here so the exception stays one.
 const SRC = resolve(__dirname, '../..')
 const ALLOWED = ['views/ChatApp.vue', 'components/ui/AnimatedTabs.vue', 'components/ui/SwapText.vue']
 
@@ -31,6 +38,11 @@ describe('layout glides', () => {
 
   it('happen only in the approved places', () => {
     for (const f of callers()) expect(ALLOWED, f.rel).toContain(f.rel)
+  })
+
+  it('name the slider thumb, the one size that follows a spring', () => {
+    const slider = readFileSync(resolve(SRC, 'components/ui/SpringSlider.vue'), 'utf8')
+    expect(slider).toMatch(/\/\/ layout glide: slider thumb \(owner's pick, 2026-12-13\)/)
   })
 
   it('say why next to every use', () => {
