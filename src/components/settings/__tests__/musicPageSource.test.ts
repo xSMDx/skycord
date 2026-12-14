@@ -94,6 +94,12 @@ describe('Music page source', () => {
     expect(page).not.toContain('.mp-radio:hover')
     expect(page).not.toContain(':active')
   })
+  it('names its radio dot apart from the member panel StatusDot class', () => {
+    // statusShape.test.ts reads every `.mp-dot` rule in the repo as a status
+    // dot, so a radio dot that reused the name was flagged as a broken one.
+    expect(page).toContain('mp-radio-dot')
+    expect(page).not.toMatch(/\.mp-dot\b|class="mp-dot"/)
+  })
   it('steps by buttons and by keyboard', () => {
     expect(page).toMatch(/stepPerPerson/)
     expect(page).toMatch(/ArrowUp/)

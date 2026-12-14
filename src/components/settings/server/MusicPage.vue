@@ -127,7 +127,7 @@ const CONTROL: { id: WireMusicSettings['control']; label: string }[] = [
             role="radio" :aria-checked="form.control === c.id"
             @click="change({ control: c.id })"
           >
-            <span class="mp-dot" aria-hidden="true" />{{ c.label }}
+            <span class="mp-radio-dot" aria-hidden="true" />{{ c.label }}
           </button>
         </div>
       </div>
@@ -178,13 +178,13 @@ const CONTROL: { id: WireMusicSettings['control']; label: string }[] = [
   border-radius: var(--edge-md); font: inherit; font-size: 14px; font-weight: 500;
   color: var(--text-1); text-align: left;
 }
-.mp-dot {
+.mp-radio-dot {
   width: 16px; height: 16px; flex: none; border-radius: 50%;
   border: 2px solid var(--text-3);
   transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
 }
 /* The dot is an inset ring, so the fill is not an accent background. */
-.mp-radio.on .mp-dot {
+.mp-radio.on .mp-radio-dot {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 2px var(--bg-panel), inset 0 0 0 8px var(--accent);
 }
@@ -196,6 +196,6 @@ const CONTROL: { id: WireMusicSettings['control']; label: string }[] = [
 }
 .mp-note-ic { flex: none; margin-top: 3px; color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
-  .mp-step-btn, .mp-radio, .mp-dot { transition: none; }
+  .mp-step-btn, .mp-radio, .mp-radio-dot { transition: none; }
 }
 </style>
