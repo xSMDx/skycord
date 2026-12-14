@@ -700,6 +700,22 @@ const seatHolders = (room: string, userId: string): number =>
   callSeats.get(room)?.get(userId)?.size ?? 0
 
 /**
+ * The music half of somebody's last seat going: they stop listening (leaving
+ * the call leaves its music; the channel keeps its own grace period, which
+ * starts if they were its last listener), their vote goes with them, and what
+ * is left may now be enough to skip. Run AFTER they are out of `activeCalls`:
+ * settling a vote asks whether its voter is still in the call, and one who is
+ * still listed would keep it. Shared by every way a seat goes, so a moderator's
+ * removal cannot leave a ghost listener who inflates the votes needed and
+ * keeps a channel from ever arming its empty-close timer.
+ */
+const musicPersonLeft = (room: string, userId: string): void => {
+  const stopped = musicRooms.forget(userId).includes(room)
+  const settled = settleMusicVotes(room)
+  if (stopped || settled) broadcastMusic(room)
+}
+
+/**
  * The things that follow somebody's last seat in a room going, apart from the
  * broadcast. Their state goes with them — state outliving its occupant renders
  * a ghost row — and their music, since leaving the call leaves its music (not
@@ -708,10 +724,7 @@ const seatHolders = (room: string, userId: string): number =>
  * hang-up says so, anything else waits out the grace period (scheduleCallEnd).
  */
 const personLeft = (room: string, userId: string, conclusive: boolean, author: CallAuthor): void => {
-  const stopped = musicRooms.forget(userId).includes(room)
-  // Their vote goes with them, and what is left may now be enough to skip.
-  const settled = settleMusicVotes(room)
-  if (stopped || settled) broadcastMusic(room)
+  musicPersonLeft(room, userId)
   const st = voiceStates.get(room)
   if (st) { st.delete(userId); if (st.size === 0) voiceStates.delete(room) }
   if ((activeCalls.get(room)?.size ?? 0) > 0) return
@@ -1205,6 +1218,9 @@ export const dropFromCall = (room: string, userId: string): boolean => {
   if (callSeats.get(room)?.size === 0) callSeats.delete(room)
   noteLeft(room, userId)
   set.delete(userId)
+  // Their music goes with them, as on every other way out; before the room is
+  // released below, and after the seat is gone (see musicPersonLeft).
+  musicPersonLeft(room, userId)
   const st = voiceStates.get(room)
   if (st) { st.delete(userId); if (st.size === 0) voiceStates.delete(room) }
   if (set.size === 0) {
@@ -2315,6 +2331,17 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
     const stillHere = (room: string): boolean => activeCalls.get(room)?.has(userId) === true
 
     /**
+     * Whether the song a press was about is still the one playing, and the
+     * person still here. Asked after anything that waited (needsVote reads the
+     * database for Manage music): a song can end or be voted out meanwhile,
+     * and a press about the old one must not land on its replacement as a vote
+     * against it, a skip, or a play-now that cuts it. Read fresh from the room:
+     * the channel object held across the wait may be stale.
+     */
+    const stillPlaying = (room: string, channelId: string, songId: string): boolean =>
+      stillHere(room) && musicRooms.get(room, channelId)?.now?.entryId === songId
+
+    /**
      * Cast a skip vote for the playing song. `toggle` is for the Skip button,
      * where pressing again withdraws it; Play now and Previous only ever add
      * one, because asking twice must not take the first ask back. A vote that
@@ -2377,12 +2404,18 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
           // Pinned at the front already. Cutting the playing song follows the
           // vote rule: now, or the entry waits and this counts as a skip vote.
           const playing = musicRooms.get(gate.room, channelId)!
+          const songId = playing.now?.entryId
           const vote = await needsVote(playing, rights, userId)
-          if (!vote) {
-            const p = musicRooms.playNow(gate.room, channelId, r.entryId!)
-            if (p.ok && p.now) startSource(gate.room, channelId, p.now)
-          } else if (playing.now) {
-            castVote(gate.room, channelId, playing.now.entryId, false)
+          // The song changed while that was looked up: the entry stays queued
+          // (and is broadcast below), but cutting or voting is about a song
+          // nobody pressed on.
+          if (songId !== undefined && stillPlaying(gate.room, channelId, songId)) {
+            if (!vote) {
+              const p = musicRooms.playNow(gate.room, channelId, r.entryId!)
+              if (p.ok && p.now) startSource(gate.room, channelId, p.now)
+            } else {
+              castVote(gate.room, channelId, songId, false)
+            }
           }
         }
         broadcastMusic(gate.room)
@@ -2405,8 +2438,13 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
           // A press made about a song that has since changed is a stale or
           // doubled one, and must not skip whatever is playing now.
           if (data?.entryId !== undefined && data.entryId !== channel.now.entryId) return
-          if (await needsVote(channel, rights, userId)) {
-            castVote(gate.room, channelId, channel.now.entryId, true)
+          // Taken before the wait, checked after it: vote or skip only the song
+          // this press was about.
+          const songId = channel.now.entryId
+          const vote = await needsVote(channel, rights, userId)
+          if (!stillPlaying(gate.room, channelId, songId)) return
+          if (vote) {
+            castVote(gate.room, channelId, songId, true)
             broadcastMusic(gate.room)
             return
           }
@@ -2485,13 +2523,21 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         // A restart ends nothing, and stepping back with nothing playing has
         // nothing to cut: both are free, like a seek.
         const cuts = channel.now && !musicRooms.previousRestarts(gate.room, channelId)
-        if (cuts && await needsVote(channel, rights, userId)) {
-          // The song before waits as Play next, and this counts as a skip vote.
-          const pinned = musicRooms.pinPrevious(gate.room, channelId)
-          if (!pinned.ok) return musicRefuse(pinned.reason, channelId)
-          castVote(gate.room, channelId, channel.now!.entryId, false)
-          broadcastMusic(gate.room)
-          return
+        if (channel.now && cuts) {
+          const songId = channel.now.entryId
+          const vote = await needsVote(channel, rights, userId)
+          if (!stillPlaying(gate.room, channelId, songId)) return
+          if (vote) {
+            // Asking again must not pin another song: each press would pop one
+            // more off the history to the front, in other people's names.
+            if (channel.votes.has(userId)) return
+            // The song before waits as Play next, and this counts as a skip vote.
+            const pinned = musicRooms.pinPrevious(gate.room, channelId)
+            if (!pinned.ok) return musicRefuse(pinned.reason, channelId)
+            castVote(gate.room, channelId, songId, false)
+            broadcastMusic(gate.room)
+            return
+          }
         }
         const r = musicRooms.previous(gate.room, channelId)
         if (!r.ok) return musicRefuse(r.reason, channelId)
@@ -2513,13 +2559,18 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         const channel = musicRooms.get(gate.room, channelId)
         if (!channel) return musicRefuse('That music channel is gone.', channelId)
 
-        if (channel.now && await needsVote(channel, rights, userId)) {
-          // The chosen song waits as Play next, and this counts as a skip vote.
-          const pinned = musicRooms.pinNext(gate.room, channelId, entryId)
-          if (!pinned.ok) return musicRefuse(pinned.reason, channelId)
-          castVote(gate.room, channelId, channel.now!.entryId, false)
-          broadcastMusic(gate.room)
-          return
+        if (channel.now) {
+          const songId = channel.now.entryId
+          const vote = await needsVote(channel, rights, userId)
+          if (!stillPlaying(gate.room, channelId, songId)) return
+          if (vote) {
+            // The chosen song waits as Play next, and this counts as a skip vote.
+            const pinned = musicRooms.pinNext(gate.room, channelId, entryId)
+            if (!pinned.ok) return musicRefuse(pinned.reason, channelId)
+            castVote(gate.room, channelId, songId, false)
+            broadcastMusic(gate.room)
+            return
+          }
         }
         const r = musicRooms.playNow(gate.room, channelId, entryId)
         if (!r.ok) return musicRefuse(r.reason, channelId)

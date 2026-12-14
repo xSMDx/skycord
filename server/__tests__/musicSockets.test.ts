@@ -27,7 +27,7 @@ import { Track } from '../models/Track'
 import { trackStore } from '../utils/trackStore'
 import { config } from '../config/env'
 import { forgetMusicCapabilities } from '../utils/musicService'
-import { cancelAllCallEnds, musicRooms, musicTrackEnded } from '../sockets/chatSocket'
+import { cancelAllCallEnds, dropFromCall, musicRooms, musicTrackEnded } from '../sockets/chatSocket'
 
 let sockets: { url: string; close: () => Promise<void> }
 const open: ClientSocket[] = []
@@ -1371,6 +1371,260 @@ describe('who may change a channel, and skipping by vote', () => {
     await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
     c.sp[2].emit('call:leave', { conversationId: c.voice.id, kind: 'channel' })
     await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+  })
+
+  /**
+   * Hold one person's Manage-music lookup open. Every skip, play-now and
+   * previous asks for it (needsVote) and waits on the database; this parks the
+   * handler of the one person at that await, so the song can change under
+   * their press, and lets everyone else's lookups through to the real one.
+   * Always `restore()` in a finally: a parked handler left behind would run
+   * into the next test's reset.
+   */
+  const holdManage = (who: TestUser) => {
+    const real = musicAccess.hasManageMusic
+    let release: (v: boolean) => void = () => {}
+    const gate = new Promise<boolean>(r => { release = r })
+    let held = false
+    const spy = vi.spyOn(musicAccess, 'hasManageMusic').mockImplementation((room, uid) => {
+      if (uid !== who.id) return real(room, uid)
+      held = true
+      return gate
+    })
+    return {
+      /** Resolves once the press has reached the lookup and is waiting on it. */
+      parked: async () => { for (let i = 0; i < 100 && !held; i++) await sleep(20); expect(held, 'the press reached the lookup').toBe(true) },
+      release: (v: boolean) => release(v),
+      restore: () => { release(false); spy.mockRestore() },
+    }
+  }
+  const viewOf = (c: Crew) => chans(musicRooms.view(c.room) as unknown as MusicView)[0]
+
+  describe('a press about a song that changes while its rights are looked up', () => {
+    // The lookup for Manage music is a few database reads. A song can end, or
+    // be voted out, in that time. The press was about the song its person
+    // saw, so it must not land on the one that replaced it: not as a vote
+    // against it, and not as a skip or a play-now that cuts it.
+    const LX = 'https://cdn.example.com/x.mp3'
+
+    it('a skip vote is not cast against the song that replaced it', async () => {
+      const c = await crew(3)
+      const ch = await start(c)
+      await queueLink(c, ch, L2); await queueLink(c, ch, L3)
+      await listen(c, ch, ...c.sp)
+      const h = holdManage(c.people[0])
+      try {
+        c.sp[0].emit('music:skip', at(c, ch))
+        await h.parked()
+        c.sp[1].emit('music:skip', at(c, ch))                  // the other two vote L1 out meanwhile
+        c.sp[2].emit('music:skip', at(c, ch))
+        await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+        h.release(false)                                      // and now the first press finds it needs a vote
+        await sleep(300)
+        expect(viewOf(c).now?.url).toBe(L2)
+        expect(viewOf(c).vote).toBeNull()
+      } finally { h.restore() }
+    })
+
+    it('an instant skip does not cut the song that replaced it', async () => {
+      const c = await crew(3)
+      const ch = await start(c)
+      await queueLink(c, ch, L2); await queueLink(c, ch, L3)
+      await listen(c, ch, ...c.sp)
+      const h = holdManage(c.people[0])
+      try {
+        c.sp[0].emit('music:skip', at(c, ch))
+        await h.parked()
+        c.sp[1].emit('music:skip', at(c, ch))
+        c.sp[2].emit('music:skip', at(c, ch))
+        await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+        h.release(true)                                       // Manage music: no vote needed, so it would skip at once
+        await sleep(300)
+        expect(viewOf(c).now?.url).toBe(L2)
+      } finally { h.restore() }
+    })
+
+    it('a skip does not throw when the song ended and nothing took its place', async () => {
+      const c = await crew(3)
+      const ch = await start(c)
+      await listen(c, ch, ...c.sp)
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const h = holdManage(c.people[0])
+      try {
+        c.sp[0].emit('music:skip', at(c, ch))
+        await h.parked()
+        musicTrackEnded(c.room, ch)                           // L1 plays out; the queue is empty
+        expect(viewOf(c).now).toBeNull()
+        h.release(false)
+        await sleep(300)
+        expect(err).not.toHaveBeenCalled()
+        expect(viewOf(c).vote).toBeNull()
+      } finally { h.restore(); err.mockRestore() }
+    })
+
+    it('queueing at "now" counts no vote against the song that replaced it, and still queues the entry', async () => {
+      const c = await crew(3)
+      await Server.updateOne({ _id: c.server.id }, { $set: { music: { control: 'call' } } })
+      const ch = await start(c)
+      await queueLink(c, ch, L2)
+      await queueLink(c, ch, LX, c.so, { at: 'next' })        // pinned at the front: what plays after L1
+      await listen(c, ch, ...c.sp)
+      const h = holdManage(c.people[1])
+      try {
+        c.sp[1].emit('music:queue', { ...at(c, ch), url: L3, at: 'now' })
+        await h.parked()
+        musicTrackEnded(c.room, ch)                           // LX starts while the press waits
+        expect(viewOf(c).now?.url).toBe(LX)
+        h.release(false)
+        await musicStateWhere(c.so, x => chans(x)[0]?.queue.some(e => e.pinned && e.addedBy === c.people[1].id) === true)
+        await sleep(300)
+        expect(viewOf(c).now?.url).toBe(LX)
+        expect(viewOf(c).vote).toBeNull()
+      } finally { h.restore() }
+    })
+
+    it('queueing at "now" does not cut the song that replaced it when no vote is needed', async () => {
+      const c = await crew(3)
+      await Server.updateOne({ _id: c.server.id }, { $set: { music: { control: 'call' } } })
+      const ch = await start(c)
+      await queueLink(c, ch, L2)
+      await queueLink(c, ch, LX, c.so, { at: 'next' })
+      await listen(c, ch, ...c.sp)
+      const h = holdManage(c.people[1])
+      try {
+        c.sp[1].emit('music:queue', { ...at(c, ch), url: L3, at: 'now' })
+        await h.parked()
+        musicTrackEnded(c.room, ch)
+        h.release(true)
+        await musicStateWhere(c.so, x => chans(x)[0]?.queue.some(e => e.pinned && e.addedBy === c.people[1].id) === true)
+        await sleep(300)
+        expect(viewOf(c).now?.url).toBe(LX)
+      } finally { h.restore() }
+    })
+
+    it('previous pins nothing and votes against nothing when the song has changed', async () => {
+      const c = await crew(3)
+      const ch = await start(c)
+      await queueLink(c, ch, L2); await queueLink(c, ch, L3)
+      c.so.emit('music:skip', at(c, ch))                      // the owner skips alone: now L2, L1 behind
+      await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+      await listen(c, ch, ...c.sp)
+      const h = holdManage(c.people[0])
+      try {
+        c.sp[0].emit('music:previous', at(c, ch))
+        await h.parked()
+        musicTrackEnded(c.room, ch)                           // L3 starts while the press waits
+        expect(viewOf(c).now?.url).toBe(L3)
+        const history = musicRooms.get(c.room, ch)!.history.length
+        h.release(false)
+        await sleep(300)
+        expect(viewOf(c).now?.url).toBe(L3)
+        expect(viewOf(c).vote).toBeNull()
+        expect(viewOf(c).queue.some(e => e.pinned)).toBe(false)
+        expect(musicRooms.get(c.room, ch)!.history.length).toBe(history)   // nothing popped
+      } finally { h.restore() }
+    })
+
+    it('play now pins nothing and votes against nothing when the song has changed', async () => {
+      const c = await crew(3)
+      const ch = await start(c)
+      await queueLink(c, ch, L2); await queueLink(c, ch, L3)
+      await listen(c, ch, ...c.sp)
+      const third = viewOf(c).queue[1].id
+      const h = holdManage(c.people[0])
+      try {
+        c.sp[0].emit('music:play-now', { ...at(c, ch), entryId: third })
+        await h.parked()
+        musicTrackEnded(c.room, ch)                           // L2 starts while the press waits
+        expect(viewOf(c).now?.url).toBe(L2)
+        h.release(false)
+        await sleep(300)
+        expect(viewOf(c).now?.url).toBe(L2)
+        expect(viewOf(c).vote).toBeNull()
+        expect(viewOf(c).queue.some(e => e.pinned)).toBe(false)
+      } finally { h.restore() }
+    })
+  })
+
+  describe('Previous pressed again under a vote', () => {
+    it('leaves one pinned copy and one vote, and pops the history once', async () => {
+      const c = await crew(3)
+      const ch = await start(c)
+      await queueLink(c, ch, L2); await queueLink(c, ch, L3)
+      c.so.emit('music:skip', at(c, ch))
+      await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+      c.so.emit('music:skip', at(c, ch))
+      await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L3)   // L1 and L2 behind
+      await listen(c, ch, ...c.sp)
+      const history = musicRooms.get(c.room, ch)!.history.length
+
+      c.sp[0].emit('music:previous', at(c, ch))
+      await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
+      c.sp[0].emit('music:previous', at(c, ch))               // the same listener again
+      await sleep(300)
+
+      expect(viewOf(c).queue.filter(e => e.pinned)).toHaveLength(1)
+      expect(viewOf(c).vote!.voters).toEqual([c.people[0].id])
+      expect(musicRooms.get(c.room, ch)!.history.length).toBe(history - 1)
+    })
+  })
+
+  describe('a moderator removing somebody from the call', () => {
+    it('takes them out of the channel they were listening to, and tells the room', async () => {
+      const c = await crew(3)
+      const ch = await start(c)
+      await listen(c, ch, ...c.sp)
+      expect(dropFromCall(c.room, c.people[2].id)).toBe(true)
+      const after = await musicStateWhere(c.so, x => chans(x)[0]?.listeners.length === 2)
+      expect(chans(after)[0].listeners).not.toContain(c.people[2].id)
+    })
+
+    it('counts the votes again for those who are left, and can pass them', async () => {
+      const c = await crew(3)
+      const ch = await start(c)
+      await queueLink(c, ch, L2)
+      await listen(c, ch, ...c.sp)
+      c.sp[0].emit('music:skip', at(c, ch))                   // one of the two it takes
+      await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
+      dropFromCall(c.room, c.people[2].id)                    // two are left: one vote is enough
+      const after = await musicStateWhere(c.so, x => chans(x)[0]?.now?.url === L2)
+      expect(chans(after)[0].lastChange?.why).toBe('vote')
+    })
+
+    it('does not let their own vote skip the song for the people left', async () => {
+      const c = await crew(3)
+      // Under "call" being in it is all the control a vote needs, so the only
+      // thing that can drop a removed person's vote is their being out of the
+      // call: the music is settled after the seat is gone, not before.
+      await Server.updateOne({ _id: c.server.id }, { $set: { music: { control: 'call' } } })
+      const ch = await start(c)
+      await queueLink(c, ch, L2)
+      await listen(c, ch, ...c.sp)
+      c.sp[2].emit('music:skip', at(c, ch))
+      await musicStateWhere(c.so, x => chans(x)[0]?.vote !== null)
+      dropFromCall(c.room, c.people[2].id)                    // with two left, any one vote would pass
+      const after = await musicStateWhere(c.so, x => chans(x)[0]?.listeners.length === 2)
+      expect(chans(after)[0].vote).toBeNull()
+      expect(chans(after)[0].now?.url).toBe(L1)
+    })
+
+    it('starts the empty-channel clock when the last listener is the one removed', async () => {
+      const c = await crew(2)
+      const ch = await start(c)
+      await listen(c, ch, c.sp[0])
+      expect(musicRooms.closePending(c.room, ch)).toBe(false)
+      dropFromCall(c.room, c.people[0].id)                    // the owner and one more are still in the call
+      expect(musicRooms.closePending(c.room, ch)).toBe(true)
+    })
+
+    it('starts it when removing the last person in the call too', async () => {
+      const c = await crew(1)
+      const ch = await start(c)
+      await listen(c, ch, c.sp[0])
+      dropFromCall(c.room, c.owner.id)
+      dropFromCall(c.room, c.people[0].id)
+      expect(musicRooms.closePending(c.room, ch)).toBe(true)
+    })
   })
 
   it('changing music settings re-broadcasts that server\'s rooms', async () => {
