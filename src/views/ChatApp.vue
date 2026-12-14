@@ -3,7 +3,7 @@ import {
   ref, computed, nextTick, onMounted, onBeforeUnmount, watch, watchEffect } from 'vue'
 import type { Directive } from 'vue'
 // layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
-import { glideHeight, glideWidth, tweenAnimate, EASE_CONTENT, PALETTE } from '@/motion'
+import { glideHeight, glideWidth, springAnimate, tweenAnimate, EASE_CONTENT, PALETTE } from '@/motion'
 import {
   Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
 } from 'lucide-vue-next'
@@ -132,6 +132,7 @@ import SlashIcon from '@/components/ui/SlashIcon.vue'
 import ToastStack from '@/components/ui/ToastStack.vue'
 import { pushToast, dismissToast } from '@/composables/useToasts'
 import VoiceAvatarGroup from '@/components/voice/VoiceAvatarGroup.vue'
+import VoiceOccupantList from '@/components/voice/VoiceOccupantList.vue'
 import { useDesktopTitleBar } from '@/composables/desktopTitleBar'
 
 // A /join/<code> link opened while logged out is captured by App.vue before
@@ -224,11 +225,11 @@ const {
 // categories, not as render groups.
 const {
   servers, activeServerId, activeChannelId, unreadChannels, channelsByServer, membersByServer,
-  activeServer, activeChannel, activeCategories, groupedChannels, collapsedCategories, activeMembers,
+  activeServer, activeChannel, activeCategories, groupedChannels, collapsedCategories, collapsedVoice, activeMembers,
   voiceActivityByServer,
   selectLanding, openChannel, upsertServer, removeServer, upsertChannel, removeChannel, markUnread, serverUnread,
   viewedVoiceId, viewVoiceChannel,
-  upsertCategory, removeCategory, toggleCategory,
+  upsertCategory, removeCategory, toggleCategory, toggleVoiceCollapsed,
   clearUnread,
   loadingServerDetail,
   upsertMember, removeMember,
@@ -1952,6 +1953,29 @@ const vFold: Directive<HTMLElement, boolean> = {
       : [{ opacity: 0, filter: 'blur(2px)' }, { opacity: 1, filter: 'blur(0px)' }],
     { duration: 350, easing: EASE_CONTENT, fill: b.value ? 'forwards' : 'none' })
   },
+}
+
+/**
+ * A voice channel folded down to faces. The people in a channel are rows by
+ * default (the owner, 2026-12-07: "like the old times"); the chevron on the
+ * row folds them into the avatar group, remembered per channel on this device.
+ */
+const voiceFolded = (cid: string): boolean => !!collapsedVoice.value[cid]
+
+/**
+ * The faces (and the room's LIVE) arriving on a voice row as its list folds
+ * away: the slide spring a newcomer joins the group on (N-08), so the people
+ * read as moving up into the row. Opening fades them in 140ms while the list
+ * unfolds below.
+ */
+const facesIn = (el: Element, done: () => void) => {
+  // Let go once it lands, as VoiceOccupantList's rows do.
+  const a = springAnimate(el, [{ transform: 'translateX(-14px)', opacity: 0 }, { transform: 'none', opacity: 1 }], PALETTE.slide)
+  a.finished.then(() => { a.cancel(); done() }, done)
+}
+const facesOut = (el: Element, done: () => void) => {
+  tweenAnimate(el, [{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
+    .finished.then(done, done)
 }
 
 /**
@@ -5680,17 +5704,34 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                   <Volume2 class="ch-icon" :class="{ occupied: voiceOccupants(ch.id).length > 0 }" :size="16" :stroke-width="1.5"/>
                   <span class="ch-name">{{ ch.name }}</span>
                 </button>
-                <!-- Who is in the room, as faces on the row itself (owner-approved
-                     N-08). Siblings of the label, not inside it: each face is its
-                     own button. LIVE stays a word, once per room; who is sharing
-                     is in that face's tooltip. -->
-                <span v-if="voiceOccupants(ch.id).some(o => o.sharing)" class="vc-live" v-tip="'Someone is sharing their screen'">LIVE</span>
-                <VoiceAvatarGroup
-                  :occupants="voiceOccupants(ch.id)"
-                  :tabbable="!rowFolded(group, ch)"
-                  @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
-                  @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
-                />
+                <!-- A folded channel shows who is in it as faces on the row itself
+                     (owner-approved N-08). Siblings of the label, not inside it:
+                     each face is its own button. LIVE stays a word, once per room;
+                     who is sharing is in that face's tooltip. An open channel
+                     lists everyone below instead, each row with its own LIVE. -->
+                <Transition :css="false" @enter="facesIn" @leave="facesOut">
+                  <span v-if="voiceFolded(ch.id) && voiceOccupants(ch.id).length" class="vc-faces">
+                    <span v-if="voiceOccupants(ch.id).some(o => o.sharing)" class="vc-live" v-tip="'Someone is sharing their screen'">LIVE</span>
+                    <VoiceAvatarGroup
+                      :occupants="voiceOccupants(ch.id)"
+                      :tabbable="!rowFolded(group, ch)"
+                      @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
+                      @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
+                    />
+                  </span>
+                </Transition>
+                <!-- Folds this channel's people into the faces, or opens them
+                     back into a list (owner's pick, 2026-12-07). Only when
+                     someone is in; shown with the row like "…", always on a
+                     phone. Points down while the list is open, like a category. -->
+                <button v-if="voiceOccupants(ch.id).length" v-press="0.94" class="vc-fold-btn" type="button"
+                  :tabindex="rowFolded(group, ch) ? -1 : 0"
+                  :aria-expanded="!voiceFolded(ch.id)"
+                  :aria-label="voiceFolded(ch.id) ? `Show everyone in ${ch.name}` : `Fold ${ch.name} to faces`"
+                  v-tip="voiceFolded(ch.id) ? 'Show as list' : 'Fold to faces'"
+                  @click.stop="toggleVoiceCollapsed(ch.id)">
+                  <ChevronRight class="vc-fold-chev" :class="{ open: !voiceFolded(ch.id) }" :size="14" :stroke-width="2"/>
+                </button>
                 <button class="ch-more" type="button" :tabindex="rowFolded(group, ch) ? -1 : 0"
                   @click.stop="openChannelMenu($event, ch)" v-tip="'More'"
                   :aria-label="`More options for ${ch.name}`">
@@ -5701,6 +5742,19 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               </div>
               <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
               <div class="ch-fold-in">
+              <!-- The people in the room, one row each (the owner, 2026-12-07).
+                   Their own fold, inside the category's, so folding the channel
+                   to faces glides the list shut the way a category does. -->
+              <div class="ch-fold vc-fold" :class="{ folded: voiceFolded(ch.id) }" v-fold="voiceFolded(ch.id)">
+              <div class="ch-fold-in">
+                <VoiceOccupantList
+                  :occupants="voiceOccupants(ch.id)"
+                  :tabbable="!rowFolded(group, ch) && !voiceFolded(ch.id)"
+                  @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
+                  @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
+                />
+              </div>
+              </div>
               <!-- Only for the channel you are actually in: an invite to a
                    room you are not sitting in is a link to an empty room,
                    and Discord scopes it the same way. Inside the occupant
@@ -6824,6 +6878,16 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .ch-more{opacity:0;color:var(--text-faint);width:18px;height:18px;display:flex;align-items:center;justify-content:center;border-radius: var(--edge-sm);transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);flex-shrink:0}
 .ch-item:hover .ch-more,.ch-item:focus-within .ch-more{opacity:1}
 .ch-more:hover{color:var(--text-strong)}
+/* The voice row's fold control: a sibling of "…", revealed the same way. */
+.vc-fold-btn{opacity:0;color:var(--text-faint);width:18px;height:18px;display:flex;align-items:center;justify-content:center;border-radius: var(--edge-sm);flex-shrink:0;position:relative;transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
+.ch-item:hover .vc-fold-btn,.ch-item:focus-within .vc-fold-btn{opacity:1}
+.vc-fold-btn:hover{color:var(--text-strong)}
+.vc-fold-btn:focus{outline:none}
+.vc-fold-btn:focus-visible{opacity:1;outline:2px solid var(--active-ring);outline-offset:1px}
+.vc-fold-chev{flex-shrink:0;transition: transform var(--dur-2) var(--ease-out)}
+.vc-fold-chev.open{transform:rotate(90deg)}
+/* LIVE and the faces travel together on a folded row. */
+.vc-faces{display:inline-flex;align-items:center;gap: 6px;flex-shrink:0}
 .ch-icon{flex-shrink:0;color:var(--icon)}
 /* At rest a channel icon takes --icon, a step darker than its label on the
    light themes; once the row is hovered, active or unread it follows the
@@ -6985,6 +7049,13 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    advertises long-press. They are permanent on touch instead. */
 .shell.mobile .ch-add-btn{opacity:1}
 .shell.mobile .ch-more{opacity:1}
+/* The fold chevron stays when "…" goes (long-press reaches the menu, but
+   nothing else folds a channel). The glyph keeps its size so an occupied row
+   is no taller than an empty one; the hit area grows to the 40px every phone
+   target gets. 11px above and below; sideways it leans left (14px + 18px + 8px),
+   because the row's fold clips anything past its 8px right padding. */
+.shell.mobile .vc-fold-btn{opacity:1}
+.shell.mobile .vc-fold-btn::before{content:'';position:absolute;inset:-11px -8px -11px -14px;border-radius: var(--edge-md)}
 
 .shell.mobile .sb-header{padding-top: env(safe-area-inset-top)}
 .shell.mobile .user-panel{padding-bottom: env(safe-area-inset-bottom)}

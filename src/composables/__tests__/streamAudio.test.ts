@@ -723,10 +723,14 @@ describe('User Volume above 100 %', () => {
     let lateEl!: FakeEl
     expect(() => { lateEl = room.subscribe('u1', m2) }).not.toThrow()
     expect(lateEl.inDom).toBe(true)
-    // So turning them down and muting them reaches it again.
-    V.setUserPref('u1', { volume: 50, muted: true })
+    // So turning them down and muting them reaches it again. Muted, it is
+    // held at volume 0 as well, which LiveKit's startAudio cannot undo
+    // (voiceSelfAudio.test.ts).
+    V.setUserPref('u1', { volume: 50 })
     expect(lateEl.volume).toBeCloseTo(0.5)
+    V.setUserPref('u1', { muted: true })
     expect(lateEl.muted).toBe(true)
+    expect(lateEl.volume).toBe(0)
   })
 
   it('with no Web Audio there is nothing to amplify with: the slider stops at 100', () => {

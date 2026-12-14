@@ -121,6 +121,19 @@
 ];
 
   var RELEASES = [{
+    v: 'v0.23.2', date: 'Dec 13, 2026', time: '07:00 UTC+1', title: 'Deafen stays deafened',
+    items: [
+      ['fix', 'Deafen holds when your connection drops. If your connection dropped while you were deafened, Skycord rejoined the call with your microphone on, and you could hear everyone again while the button still said deafened. Now a rejoin keeps you deafened and your microphone off. Mute holds the same way.'],
+      ['fix', 'Your sound settings are remembered. The volume you set for each person, their stream volume and muting someone just for you now stay after you leave the call or reload the app, on that device. Your own Mute and Deafen stay as you left them too, and the next call you join starts that way.'],
+    ]
+  }, {
+    v: 'v0.23.1', date: 'Dec 7, 2026', time: '23:00 UTC+1', title: 'Names in voice, Settings as a card',
+    items: [
+      ['add', 'Fold a voice channel to faces. A chevron on a voice channel folds its list down to a row of faces on the channel, and opens it again. Skycord remembers which channels you folded, on that device. On a phone the chevron is always there.'],
+      ['imp', 'Names are back in voice channels. Everyone in a voice channel has their own row again, with their avatar, their name, a muted or deafened icon, and LIVE while they share their screen. Click a row for their profile. Someone who joins slides in; someone who leaves fades out.'],
+      ['imp', 'Settings is a card again. On a computer, Settings opens as a large card over the dimmed app instead of filling the screen, and still grows out of the gear. Click outside it or press Esc to close it. On a phone it still fills the screen.'],
+    ]
+  }, {
     v: 'v0.23.0', date: 'Dec 7, 2026', time: '18:00 UTC+1', title: 'A smoother Skycord',
     items: [
       ['add', 'The app moves. Things used to jump into place. Now buttons press and spring back, panels and menus come into focus out of a soft blur, and menus and Settings grow out of whatever you clicked. All of it follows the Motion setting (Full, Less or None) and your system’s reduce-motion setting, which always wins.'],

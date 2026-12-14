@@ -109,7 +109,7 @@ const onStream = () => {
             <SpringSlider
               class="pps-range"
               :min="s.min" :max="s.max" :value="s.value"
-              :aria-label="s.label" :aria-valuetext="s.format?.(s.value)"
+              :format="s.format" :aria-label="s.label" :aria-valuetext="s.format?.(s.value)"
               :aria-describedby="s.hint ? hintId(s) : undefined"
               @input="s.onInput(+($event.target as HTMLInputElement).value)"
               @pointermove.stop

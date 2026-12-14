@@ -780,7 +780,7 @@ const handleSelfRevoked = () => handleLogout()
          mean @after-leave never fires and Settings stays mounted forever.
          Stuck open is a worse failure than an unanimated close. -->
     <Transition name="sm" appear :duration="{ enter: 240, leave: 140 }" v-bind="growHooks" @after-leave="emit('close')">
-    <div v-if="shown" class="sm-overlay" data-overlay @click.self="requestClose">
+    <div v-if="shown" class="sm-overlay" data-overlay @mousedown.self="requestClose">
       <div class="sm-modal" :class="{ mobile: isMobile, 'm-detail': mobileDetail }">
 
         <!-- Nav sidebar -->
@@ -908,6 +908,7 @@ const handleSelfRevoked = () => handleLogout()
                 <div class="acc-idlerow">
                   <SpringSlider
                     class="pf-idle" :min="IDLE_MIN" :max="IDLE_MAX" step="1"
+                    :format="v => `${v} min`" :speak="v => `${v} minute${v === 1 ? '' : 's'}`"
                     :value="idleMinutes"
                     aria-label="Minutes of inactivity before your status turns to Idle"
                     @input="setIdleMinutes(+($event.target as HTMLInputElement).value)" />
@@ -1228,14 +1229,14 @@ const handleSelfRevoked = () => handleLogout()
             </div>
             <template v-if="appearance.scheme !== 'off'">
               <h3 class="ap-sub">Contrast — {{ CONTRAST_LABELS[contrastIdx] }}</h3>
-              <SpringSlider class="ap-slider" aria-label="Contrast" min="0" max="3" step="1" :value="contrastIdx" :style="{ '--fill': fillPct(contrastIdx, 0, 3) }" @input="setAppearance({ contrast: CONTRAST_STEPS[+($event.target as HTMLInputElement).value] })" />
+              <SpringSlider class="ap-slider" aria-label="Contrast" min="0" max="3" step="1" :format="i => CONTRAST_LABELS[i]" :value="contrastIdx" :style="{ '--fill': fillPct(contrastIdx, 0, 3) }" @input="setAppearance({ contrast: CONTRAST_STEPS[+($event.target as HTMLInputElement).value] })" />
               <p class="ap-hint">Scheme generates the whole palette from your accent color. Set the scheme to <strong>Off</strong> to use the theme presets above.</p>
             </template>
 
             <!-- ── Text Readability ── -->
             <h2 id="ap-readability" class="st-section">Text Readability</h2>
             <h3 class="ap-sub">Text size in chat — {{ appearance.msgSize }}px</h3>
-            <SpringSlider class="ap-slider" aria-label="Message font size" min="13" max="20" step="1" :value="appearance.msgSize" :style="{ '--fill': fillPct(appearance.msgSize, 13, 20) }" @input="setAppearance({ msgSize: +($event.target as HTMLInputElement).value })" />
+            <SpringSlider class="ap-slider" aria-label="Message font size" min="13" max="20" step="1" :format="v => `${v}px`" :speak="v => `${v} pixels`" :value="appearance.msgSize" :style="{ '--fill': fillPct(appearance.msgSize, 13, 20) }" @input="setAppearance({ msgSize: +($event.target as HTMLInputElement).value })" />
 
             <div class="st-card">
               <!-- Only where this server runs music: off, there is no music to colour. -->
@@ -1288,8 +1289,8 @@ const handleSelfRevoked = () => handleLogout()
 
             <h3 class="ap-sub">Space Between Message Groups — {{ appearance.groupSpacing }}px</h3>
             <div class="ap-stepwrap">
-              <SpringSlider class="ap-slider" aria-label="Space between message groups" min="0" :max="GAP_STEPS.length - 1" step="1" :value="gapIdx" :style="{ '--fill': fillPct(gapIdx, 0, GAP_STEPS.length - 1) }" @input="setAppearance({ groupSpacing: GAP_STEPS[+($event.target as HTMLInputElement).value] })" />
-              <div class="ap-ticks"><span v-for="g in GAP_STEPS" :key="g" :class="{ on: GAP_STEPS[gapIdx] === g }">{{ g }}px</span></div>
+              <SpringSlider class="ap-slider" aria-label="Space between message groups" min="0" :max="GAP_STEPS.length - 1" step="1" steady :format="i => `${GAP_STEPS[i]}px`" :speak="i => `${GAP_STEPS[i]} pixels`" :value="gapIdx" :style="{ '--fill': fillPct(gapIdx, 0, GAP_STEPS.length - 1) }" @input="setAppearance({ groupSpacing: GAP_STEPS[+($event.target as HTMLInputElement).value] })" />
+              <div class="ap-ticks" :style="{ '--n': GAP_STEPS.length - 1 }"><span v-for="(g, i) in GAP_STEPS" :key="g" :style="{ '--i': i }" :class="{ on: GAP_STEPS[gapIdx] === g }">{{ g }}px</span></div>
             </div>
 
             <!-- Not on a phone: the screen is already the size it is, and a zoom
@@ -1298,8 +1299,8 @@ const handleSelfRevoked = () => handleLogout()
               <h3 class="ap-sub">Zoom level — {{ appearance.zoom }}%</h3>
               <p class="ap-hint ap-hint-top">Adjust the size of the interface.</p>
               <div class="ap-stepwrap">
-                <SpringSlider class="ap-slider" aria-label="Interface zoom" min="0" :max="ZOOM_STEPS.length - 1" step="1" :value="zoomIdx" :style="{ '--fill': fillPct(zoomIdx, 0, ZOOM_STEPS.length - 1) }" @input="setAppearance({ zoom: ZOOM_STEPS[+($event.target as HTMLInputElement).value] })" />
-                <div class="ap-ticks ap-ticks-zoom"><span v-for="z in ZOOM_STEPS" :key="z" :class="{ on: ZOOM_STEPS[zoomIdx] === z }">{{ z }}</span></div>
+                <SpringSlider class="ap-slider" aria-label="Interface zoom" min="0" :max="ZOOM_STEPS.length - 1" step="1" steady :format="i => `${ZOOM_STEPS[i]}%`" :value="zoomIdx" :style="{ '--fill': fillPct(zoomIdx, 0, ZOOM_STEPS.length - 1) }" @input="setAppearance({ zoom: ZOOM_STEPS[+($event.target as HTMLInputElement).value] })" />
+                <div class="ap-ticks ap-ticks-zoom" :style="{ '--n': ZOOM_STEPS.length - 1 }"><span v-for="(z, i) in ZOOM_STEPS" :key="z" :style="{ '--i': i }" :class="{ on: ZOOM_STEPS[zoomIdx] === z }">{{ z }}</span></div>
               </div>
             </template>
 
@@ -1716,22 +1717,30 @@ img    { display: block; object-fit: cover; }
 .pf-count { font-size: 11px; color: var(--text-3); text-align: right; margin-top: 6px; font-variant-numeric: tabular-nums; }
 
 
-/* Full-bleed rather than a dimmed card. Settings is not a dialog you glance
-   at over the app — it is a place you go, and it was already 96vw x 92vh, so
-   the 4% ring of blurred chat was decoration that only made the edges busier.
-   Server Settings is built this way and these two are the same kind of
-   surface; two settings screens with different chrome read as two products. */
+/* A card over the dimmed app again (owner, 2026-12-07: "make setting a modal
+   again so it suits this ui better"). It filled the screen from 2026-09-02.
+   The room behind dims and softens exactly as it does behind every dialog
+   (ModalBase, owner-approved O-01), and the Blur switch removes the blur.
+   The card is as large as the September rebuild needs: at 1240px wide the page
+   area is 972px, so Profile and Appearance keep their side-by-side preview on
+   a 1080p screen. Server Settings stays full screen by the owner's choice.
+   Pressing on the dim closes, on mousedown like ModalBase: a click would also
+   fire for a drag that starts in a field inside the card and ends out here. */
 .sm-overlay {
   position: fixed; inset: 0;
-  background: var(--bg-raised);
-  display: flex;
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(var(--blur-pop));
+  backdrop-filter: blur(var(--blur-pop));
+  display: flex; align-items: center; justify-content: center;
   z-index: 1000;
 }
 
 .sm-modal {
-  width: 100%; height: 100%;
+  width: min(1240px, 92vw); height: min(860px, 92vh);
   display: flex; overflow: hidden;
   background: var(--bg-raised);
+  border-radius: var(--edge-xl);
+  box-shadow: var(--shadow-lg);
   position: relative;
 }
 
@@ -1750,12 +1759,12 @@ img    { display: block; object-fit: cover; }
 .sm-enter-from, .sm-leave-to { opacity: 0; }
 
 /* Nav */
-/* Same geometry as Server Settings: a 268px rail whose inner column is
-   right-aligned, so the nav hugs the content instead of floating in a wide
-   gutter. The two surfaces now line up when you switch between them. */
+/* The same 268px rail as Server Settings. Inside the card it needs no wide
+   gutter: the card's edge is the gutter, so the padding is the card's own
+   (36px down to the first row, level with the page title). */
 .sm-nav {
   width: 268px; flex-shrink: 0; background: var(--bg-floor);
-  padding: 60px 12px 40px 38px;
+  padding: 36px 12px 24px 16px;
   display: flex; flex-direction: column; gap: 2px; overflow: hidden auto;
 }
 .sm-nav-section { margin-bottom: 10px; }
@@ -1835,15 +1844,16 @@ img    { display: block; object-fit: cover; }
 
 /* Content */
 /* The right padding is a gutter for the close button, which floats over this
-   area — without it the X lands on whatever sits top-right of a page. */
+   area — without it the X lands on whatever sits top-right of a page.
+   84px = 24px from the card's edge + the 36px circle + 24px clear of it. */
 .sm-content {
-  flex: 1; padding: 60px 104px 80px 40px; overflow: hidden auto; position: relative;
+  flex: 1; padding: 36px 84px 48px 40px; overflow: hidden auto; position: relative;
 }
 /* A circled X with ESC beneath it — the key that already closes this, said out
    loud. It was a bare 20px glyph in the corner, which is the one control on the
    screen people hunt for. */
 .sm-close {
-  position: absolute; top: 60px; right: 40px;
+  position: absolute; top: 32px; right: 24px;
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   color: var(--text-3); background: none; border: none; cursor: pointer;
   transition: color var(--dur-1) var(--ease-out);
@@ -2062,8 +2072,14 @@ img    { display: block; object-fit: cover; }
 }
 .ap-stepwrap { max-width: 560px; margin-bottom: 16px; }
 .ap-stepwrap .ap-slider { margin-bottom: 0; }
-.ap-ticks { display: flex; justify-content: space-between; margin-top: 6px; }
-.ap-ticks span { font-size: 10px; color: var(--text-faint); transition: color var(--dur-1) var(--ease-out); }
+/* Each label sits where its stop rests on the slider (the circle's travel, which
+   starts half a circle in), so the pill opens over its own label. */
+.ap-ticks { position: relative; height: 12px; margin-top: 6px; }
+.ap-ticks span {
+  position: absolute; top: 0; translate: -50% 0; white-space: nowrap;
+  left: calc(var(--slider-circle) / 2 + var(--i) * (100% - var(--slider-circle)) / var(--n));
+  font-size: 10px; color: var(--text-faint); transition: color var(--dur-1) var(--ease-out);
+}
 .ap-ticks span.on { color: var(--accent); font-weight: 700; }
 .ap-ticks-zoom span { font-size: 9px; }
 
@@ -2098,12 +2114,17 @@ img    { display: block; object-fit: cover; }
    two-screen model the app shell uses. Nav is the root; picking a category
    pushes the page over it. */
 .sm-modal.mobile {
-  width: 100%; height: 100%;
-  max-width: none; border-radius: 0;
-  position: relative; box-shadow: none;
+  width: 100%; height: 100%; border-radius: 0; box-shadow: none;
+  max-width: none;
+  position: relative;
 }
-/* Full-bleed, so it reads as a screen rather than a card floating on a phone. */
-.sm-overlay:has(.sm-modal.mobile) { background: var(--bg-raised); }
+/* Full-bleed, so it reads as a screen rather than a card floating on a phone.
+   No backdrop blur either: nothing behind it shows, and phones are where the
+   blur costs most (ModalBase drops it on phones too). */
+.sm-overlay:has(.sm-modal.mobile) {
+  background: var(--bg-raised);
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
 /* The connection strip (ConnectionBanner, z-index 10000) is pinned over the top
    edge and publishes its height as --conn-h while it is up. This overlay is
    position:fixed against the viewport, so it has to start below the strip
@@ -2235,8 +2256,12 @@ img    { display: block; object-fit: cover; }
  * Below this the pane is too narrow for a column plus a 380px preview without
  * squeezing the controls back to where they started. Preview goes on top
  * rather than to the bottom — it is the thing being watched.
+ *
+ * The columns need 768px of page content. Full screen that arrived at a
+ * 1180px window; in the card (min(1240px, 92vw), less the 268px nav and the
+ * page's 40 + 84px padding) it arrives at 1261px.
  */
-@media (max-width: 1180px) {
+@media (max-width: 1260px) {
   .pf-stage, .ap-stage { flex-direction: column-reverse; gap: 24px; }
   .pf-stagecard, .ap-previewcol { width: 100%; position: static; }
   .pf-stagecard { max-width: 420px; }

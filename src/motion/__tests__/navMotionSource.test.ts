@@ -153,10 +153,9 @@ describe('N-07 member list drawer', () => {
 describe('N-08 voice occupants as an avatar group', () => {
   const group = () => read('components/voice/VoiceAvatarGroup.vue')
 
-  it('replaces the occupant rows under each voice channel, keeping profile and menu', () => {
+  it('shows the faces on the row of a folded voice channel, keeping profile and menu', () => {
     const c = chat()
     expect(c).toMatch(/import VoiceAvatarGroup from '@\/components\/voice\/VoiceAvatarGroup\.vue'/)
-    expect(c).not.toMatch(/class="vc-occ"/)
     const loop = c.slice(c.indexOf('<template v-for="ch in group.voice"'))
     const use = /<VoiceAvatarGroup\b[\s\S]*?\/>/.exec(loop)?.[0] ?? ''
     expect(use).toMatch(/:occupants="voiceOccupants\(ch\.id\)"/)
@@ -175,6 +174,119 @@ describe('N-08 voice occupants as an avatar group', () => {
     expect(g).toMatch(/duration: 140/)
     expect(g).toMatch(/pointerType [!=]== 'mouse'/)
     expect(g).toMatch(/margin: 0 0 0 -8px/)
+  })
+})
+
+describe('voice list is back, and each channel folds to faces (owner, 2026-12-07)', () => {
+  // "the people in vc like the old times but each voice can be collapsed to
+  // this version": rows by default, a chevron on the row (owner's pick), the
+  // fold remembered per channel (useServers.test.ts).
+  const list = () => read('components/voice/VoiceOccupantList.vue')
+  const loop = () => {
+    const c = chat()
+    const from = c.indexOf('<template v-for="ch in group.voice"')
+    return c.slice(from, c.indexOf('<!-- A dragged category held below the last one', from))
+  }
+
+  it('shows each person as a row again: face with the speaking ring, name, the stronger audio icon, LIVE', () => {
+    const l = list()
+    expect(l).toMatch(/class="vc-occ"/)
+    expect(l).toMatch(/:ring="o\.speaking \? 'var\(--green-text\)' : null"/)
+    expect(l).toMatch(/<span class="vc-occ-name">\{\{ o\.name \}\}<\/span>/)
+    expect(l).toMatch(/<span v-if="o\.deafened"[^>]*><HeadphoneOff/)
+    expect(l).toMatch(/<span v-else-if="o\.muted"[^>]*><MicOff/)
+    expect(l).toMatch(/<span v-if="o\.sharing" class="vc-live"/)
+  })
+
+  it('keeps the profile on click and the moderation menu on right-click, out of the tab order while hidden', () => {
+    const l = list()
+    expect(l).toMatch(/@click\.stop="emit\('open-profile', \$event, o\)"/)
+    expect(l).toMatch(/@contextmenu\.prevent\.stop="emit\('context', \$event, o\)"/)
+    expect(l).toMatch(/:tabindex="props\.tabbable \? 0 : -1"/)
+    expect(chat()).toMatch(/import VoiceOccupantList from '@\/components\/voice\/VoiceOccupantList\.vue'/)
+    const use = /<VoiceOccupantList\b[\s\S]*?\/>/.exec(loop())?.[0] ?? ''
+    expect(use).toMatch(/:occupants="voiceOccupants\(ch\.id\)"/)
+    expect(use).toMatch(/:tabbable="!rowFolded\(group, ch\) && !voiceFolded\(ch\.id\)"/)
+    expect(use).toMatch(/@open-profile="[^"]*openProfilePopout\(/)
+    expect(use).toMatch(/@context="[^"]*openVoiceOccupantMenu\([^"]*ch\.id/)
+  })
+
+  it('slides a person in on the slide spring and fades one out in 140ms, as a face does', () => {
+    const l = list()
+    expect(l).toMatch(/<TransitionGroup[^>]*:css="false"[^>]*@enter="onEnter"[^>]*@leave="onLeave"/)
+    expect(l).toMatch(/PALETTE\.slide/)
+    expect(l).toMatch(/translateX\(-14px\)/)
+    expect(l).toMatch(/duration: 140/)
+  })
+
+  it('folds the list on the category fold, and shows faces and LIVE on the row only while folded', () => {
+    const l = loop()
+    expect(l).toMatch(/<div class="ch-fold vc-fold" :class="\{ folded: voiceFolded\(ch\.id\) \}" v-fold="voiceFolded\(ch\.id\)">/)
+    expect(l).toMatch(/<Transition :css="false" @enter="facesIn" @leave="facesOut">\s*<span v-if="voiceFolded\(ch\.id\) && voiceOccupants\(ch\.id\)\.length" class="vc-faces">/)
+    const at = l.indexOf('class="vc-faces"')
+    const faces = l.slice(at, l.indexOf('</Transition>', at))
+    expect(faces).toMatch(/class="vc-live"/)
+    expect(faces).toMatch(/<VoiceAvatarGroup\b/)
+    // LIVE is not on an open channel's row: each person carries it there.
+    expect(l.slice(0, at)).not.toMatch(/class="vc-live"/)
+    const c = chat()
+    const fin = c.slice(c.indexOf('const facesIn'), c.indexOf('const facesIn') + 400)
+    expect(fin).toMatch(/PALETTE\.slide/)
+    expect(fin).toMatch(/translateX\(-14px\)/)
+    const fout = c.slice(c.indexOf('const facesOut'), c.indexOf('const facesOut') + 400)
+    expect(fout).toMatch(/duration: 140/)
+    expect(c).toMatch(/const voiceFolded = \(cid: string\)/)
+  })
+
+  it('lets go of a finished arrival, as the attachment tray does, instead of holding its last frame', () => {
+    // springAnimate fills 'both', so a settled row or face group would keep a
+    // finished animation attached for as long as it is on screen.
+    const l = list()
+    const enter = l.slice(l.indexOf('const onEnter'), l.indexOf('const onLeave'))
+    expect(enter).toMatch(/\.finished\.then\(\(\) => \{ a\.cancel\(\); done\(\) \}, done\)/)
+    const c = chat()
+    const fin = c.slice(c.indexOf('const facesIn'), c.indexOf('const facesOut'))
+    expect(fin).toMatch(/\.finished\.then\(\(\) => \{ a\.cancel\(\); done\(\) \}, done\)/)
+  })
+
+  it('puts a chevron on the row only when someone is in, before "…", saying which way it goes', () => {
+    const l = loop()
+    const btn = /<button v-if="voiceOccupants\(ch\.id\)\.length"[^>]*class="vc-fold-btn"[\s\S]*?<\/button>/.exec(l)?.[0] ?? ''
+    expect(btn).toMatch(/:aria-expanded="!voiceFolded\(ch\.id\)"/)
+    expect(btn).toMatch(/:aria-label=/)
+    expect(btn).toMatch(/@click\.stop="toggleVoiceCollapsed\(ch\.id\)"/)
+    expect(btn).toMatch(/v-press="0\.94"/)
+    expect(btn).toMatch(/<ChevronRight class="vc-fold-chev" :class="\{ open: !voiceFolded\(ch\.id\) \}"/)
+    const at = l.indexOf('class="vc-fold-btn"')
+    expect(l.indexOf('class="ch-more"', at)).toBeGreaterThan(at)
+  })
+
+  it('shows the chevron with the row like "…", always on a phone, and turns it like the category chevron', () => {
+    const c = chat()
+    expect(rule(c, '.vc-fold-btn')).toMatch(/opacity:\s*0/)
+    expect(c).toMatch(/\n\.ch-item:hover \.vc-fold-btn,\s*\.ch-item:focus-within \.vc-fold-btn\{opacity:1\}/)
+    expect(c).toMatch(/\n\.shell\.mobile \.vc-fold-btn\{[^}]*opacity:1/)
+    // DESIGN.md: anything tappable is at least 40px on a phone. The glyph keeps
+    // its size and the hit area grows instead, so an occupied row is no taller
+    // than an empty one (an 18px button + 11px each side = 40px).
+    expect(c).not.toMatch(/\n\.shell\.mobile \.vc-fold-btn\{[^}]*width:40px/)
+    expect(c).toMatch(/\n\.shell\.mobile \.vc-fold-btn::before\{content:'';position:absolute;inset:-11px/)
+    expect(rule(c, '.vc-fold-chev')).toMatch(/transition:\s*transform var\(--dur-2\) var\(--ease-out\)/)
+    expect(rule(c, '.vc-fold-chev.open')).toMatch(/rotate\(90deg\)/)
+  })
+
+  it('draws the people already in a channel without sliding them in, on load or a server switch', () => {
+    // As VoiceAvatarGroup does: the group mounts with whoever is there, so
+    // only later arrivals slide.
+    expect(list()).toMatch(/<TransitionGroup v-if="props\.occupants\.length"/)
+  })
+
+  it('gives each row a finger-sized height on a phone', () => {
+    // `:global(.a) .b` in a scoped block compiles to `.a` alone: the rule
+    // landed on the app shell and the rows stayed 32px.
+    const l = list()
+    expect(l).not.toMatch(/:global\(\.shell\.mobile\) \.vc-occ/)
+    expect(l).toMatch(/:global\(\.shell\.mobile \.vc-occ\) \{ min-height: 44px; \}/)
   })
 })
 
