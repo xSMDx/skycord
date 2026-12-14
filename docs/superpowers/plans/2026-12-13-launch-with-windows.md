@@ -93,7 +93,7 @@
 - [ ] **Step 3: Make the edits.**
   - The handlers and preload methods go exactly as the tests pin them.
   - `customUnInstall` gets a comment saying why an update must skip it.
-  - The re-point goes at the end of `customInstall`, after the icon-refresh lines, which stay as they are (`installerIconRefresh.test.ts` pins them). Its comment says why the installer does this rather than the app: Electron lists only entries for the running executable, and the old uninstaller runs with `--updated` even on a manual reinstall, so the entry is still there, at the old path. The value written is the same quoted-path form Electron writes, so Electron recognises it.
+  - The re-point goes at the end of `customInstall`, after the icon-refresh lines, which stay as they are (`installerIconRefresh.test.ts` pins them). Its comment says why the installer does this rather than the app: Electron lists only entries for the running executable, and the old uninstaller runs with `--updated` on a normal install, a manual reinstall included, so the entry is still there, at the old path. The value written is the same quoted-path form Electron writes, so Electron recognises it.
 - [ ] **Step 4: Run the tests and the desktop typecheck; they pass.**
   - `npx vitest run desktop/src`: all pass, including `installerIconRefresh.test.ts`.
   - `cd desktop && npx tsc --noEmit -p tsconfig.json`: no errors.

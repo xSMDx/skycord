@@ -14,7 +14,8 @@
   ; "Open Skycord when you sign in to Windows" is a Run entry holding the path of the installed exe.
   ; If Skycord was reinstalled somewhere else, that entry still points at the old folder, and the app
   ; cannot fix it: Electron only lists entries for the executable that is running. The old uninstaller
-  ; also runs with --updated on every install, a manual reinstall included, so the entry survives it.
+  ; runs with --updated on a normal install, a manual reinstall included, so the entry survives it. A
+  ; clean reinstall with --delete-app-data removes the entry instead, and then this creates nothing.
   ; Re-point an entry that exists, never create one, so the user's choice is kept either way. The value
   ; is the quoted path with no arguments, the same form Electron writes, so Electron recognises it.
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "xyz.skycord.desktop"

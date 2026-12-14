@@ -33,6 +33,7 @@ The owner asked for a "startup menu" and confirmed what that means: Skycord laun
 
 - **Installer:** the Windows installer is NSIS, per user (`perMachine: false`), with a changeable install folder.
   - Updates are the installer run again in place, so the executable path survives updates. A reinstall to a different folder changes it.
+  - The installer lets the person choose "anyone who uses this computer", which writes to the installing user's HKCU and not to every user's. The switch is therefore per user, and a per-machine install is a known limitation: an uninstall cleans only the uninstalling user's entry.
 - **Bridge:** the settings page is served by each server, so it can be newer or older than the desktop app. A shell without the new bridge methods must hide the switch, as `keepInTray` already does (`v-if="keepInTray !== null"`).
 - **Senders:** only the instance page may read or change the setting (`fromInstance(event)`), like every other `desktop:` IPC.
 
@@ -62,7 +63,7 @@ The owner asked for a "startup menu" and confirmed what that means: Skycord laun
 - **Moved installs:** the installer re-points the entry, not the app.
   - On every install and update, `customInstall` rewrites an existing Run value to `"$INSTDIR\<exe>"` and leaves StartupApproved alone, so an enabled or disabled state survives. A missing value is not created.
   - Why not the app: Electron's `getLoginItemSettings().launchItems` lists only Run values whose program is the running executable, so the app can never see an entry left at an old path. (`browser_win.cc`, `GetLoginItemSettingsHelper`, read 2026-12-13.)
-  - electron-builder runs the old uninstaller with `--updated` on every install, a manual reinstall included, so that entry is still there for the installer to fix.
+  - electron-builder runs the old uninstaller with `--updated` on a normal install, a manual reinstall included, so that entry is still there for the installer to fix. Run with `--delete-app-data` it passes that flag instead, so a clean reinstall removes the entry and the re-point then creates nothing.
 - **Uninstall:** `desktop/build/installer.nsh` gets a `customUnInstall` that deletes the Run and StartupApproved values.
   - It must skip this when the uninstaller runs as part of an update (`${isUpdated}`). electron-builder runs the old uninstaller on every update, and an update must not turn the option off.
   - The registry value name is one constant shared by the code (`name:` in `setLoginItemSettings`) and the installer script.
