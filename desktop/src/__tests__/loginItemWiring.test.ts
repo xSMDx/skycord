@@ -17,15 +17,25 @@ describe('the sign-in switch is wired through the shell', () => {
   })
 
   it('main changes it only for the instance page, with a boolean, for this executable', () => {
+    const main = read('src/main.ts')
+    expect(main).not.toContain("ipcMain.on('desktop:setOpensAtLogin'")
+    expect(main).toMatch(
+      /ipcMain\.handle\('desktop:setOpensAtLogin', \(event, value: unknown\) => \{\s*if \(!fromInstance\(event\) \|\| typeof value !== 'boolean'\) return null\s*setOpensAtLogin\(app, process\.platform, process\.execPath, value\)/,
+    )
+  })
+
+  it('main answers with what Windows reports after the change, not with what was asked', () => {
+    // The write returns nothing and can be refused (security software, policy), so the
+    // page is told the state read back from Windows and the switch cannot claim more.
     expect(read('src/main.ts')).toMatch(
-      /ipcMain\.on\('desktop:setOpensAtLogin'[\s\S]{0,200}fromInstance\(event\) && typeof value === 'boolean'[\s\S]{0,120}setOpensAtLogin\(app, process\.platform, process\.execPath, value\)/,
+      /setOpensAtLogin\(app, process\.platform, process\.execPath, value\)\s*return opensAtLogin\(app, process\.platform\)\s*\}\)/,
     )
   })
 
   it('preload hands both to the page', () => {
     const preload = read('src/preload.ts')
     expect(preload).toContain("opensAtLogin: () => ipcRenderer.invoke('desktop:opensAtLogin')")
-    expect(preload).toContain("setOpensAtLogin: (on: boolean) => ipcRenderer.send('desktop:setOpensAtLogin', on)")
+    expect(preload).toContain("setOpensAtLogin: (on: boolean) => ipcRenderer.invoke('desktop:setOpensAtLogin', on)")
   })
 })
 

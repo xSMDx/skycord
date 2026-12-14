@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import source from '../NotificationsPage.vue?raw'
+import bridge from '@/composables/desktopBridge.ts?raw'
 
 /**
  * The "open at sign-in" switch in the desktop notification card.
@@ -19,6 +20,23 @@ describe('the open-at-sign-in switch', () => {
     expect(source).toMatch(/v-if="opensAtLogin !== null"/)
     expect(source).toMatch(/notifications\?\.opensAtLogin/)
     expect(source).toMatch(/try \{ opensAtLogin\.value = await notifications\.opensAtLogin\(\) \} catch/)
+  })
+
+  it('asks the shell for an answer: a promise of what Windows now says', () => {
+    expect(bridge).toContain('setOpensAtLogin?(on: boolean): Promise<boolean | null>')
+    expect(source).toMatch(/const toggleLogin = async \(\) => \{/)
+  })
+
+  it('adopts the state Windows reports, so a refused change snaps the switch back', () => {
+    expect(source).toMatch(
+      /const answer = await notifications\.setOpensAtLogin\(opensAtLogin\.value\)\s*if \(typeof answer === 'boolean'\) opensAtLogin\.value = answer/,
+    )
+  })
+
+  it('keeps what the switch shows when the shell does not answer', () => {
+    expect(source).toMatch(
+      /try \{\s*const answer = await notifications\.setOpensAtLogin[\s\S]{0,120}\} catch \{/,
+    )
   })
 
   it('sits above the tray switch, in the same card', () => {

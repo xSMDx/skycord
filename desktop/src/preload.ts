@@ -130,7 +130,7 @@ if (local && page === 'share.html') {
       keepInTray: () => ipcRenderer.invoke('desktop:keepInTray'),
       setKeepInTray: (on: boolean) => ipcRenderer.send('desktop:setKeepInTray', on),
       opensAtLogin: () => ipcRenderer.invoke('desktop:opensAtLogin'),
-      setOpensAtLogin: (on: boolean) => ipcRenderer.send('desktop:setOpensAtLogin', on),
+      setOpensAtLogin: (on: boolean) => ipcRenderer.invoke('desktop:setOpensAtLogin', on),
     },
   })
 

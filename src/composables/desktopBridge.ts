@@ -113,7 +113,8 @@ export interface DesktopBridge {
     setKeepInTray(on: boolean): void
     /** Absent in desktop builds from before this switch. `null` means not offered here. */
     opensAtLogin?(): Promise<boolean | null>
-    setOpensAtLogin?(on: boolean): void
+    /** Answers with the state read back from Windows, which is not always what was asked: a refused change comes back as it was. */
+    setOpensAtLogin?(on: boolean): Promise<boolean | null>
   }
   /**
    * Android only: the back button, offered to the page first. A handler

@@ -77,10 +77,15 @@ const toggleTray = () => {
   keepInTray.value = !keepInTray.value
   notifications.setKeepInTray(keepInTray.value)
 }
-const toggleLogin = () => {
+const toggleLogin = async () => {
   if (opensAtLogin.value === null || !notifications?.setOpensAtLogin) return
   opensAtLogin.value = !opensAtLogin.value
-  notifications.setOpensAtLogin(opensAtLogin.value)
+  // Windows can refuse the change without saying so, so the switch takes the state read back from
+  // it: a refused change snaps back instead of claiming something Windows will not do.
+  try {
+    const answer = await notifications.setOpensAtLogin(opensAtLogin.value)
+    if (typeof answer === 'boolean') opensAtLogin.value = answer
+  } catch { /* keep what the switch shows */ }
 }
 const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificationPrefs[key])
 </script>

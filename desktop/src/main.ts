@@ -311,8 +311,12 @@ ipcMain.on('call:answer', (event, value: unknown) => {
 ipcMain.on('desktop:setKeepInTray', (event, value: unknown) => {
   if (fromInstance(event) && typeof value === 'boolean') writeStore({ ...readStore(), keepInTray: value })
 })
-ipcMain.on('desktop:setOpensAtLogin', (event, value: unknown) => {
-  if (fromInstance(event) && typeof value === 'boolean') setOpensAtLogin(app, process.platform, process.execPath, value)
+// The write returns nothing and can be refused (security software, a policy), so the answer is the
+// state read back from Windows. The page shows that, never what it asked for.
+ipcMain.handle('desktop:setOpensAtLogin', (event, value: unknown) => {
+  if (!fromInstance(event) || typeof value !== 'boolean') return null
+  setOpensAtLogin(app, process.platform, process.execPath, value)
+  return opensAtLogin(app, process.platform)
 })
 ipcMain.handle('desktop:about', event => {
   if (!fromInstance(event)) return null
