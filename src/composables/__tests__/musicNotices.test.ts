@@ -57,7 +57,7 @@ describe('musicNotices', () => {
     expect(musicNotices(prev, next, 'c1', people)).toEqual([])
   })
 
-  it('says "Skipped by vote" with the count, before the new song', () => {
+  it('says "Skipped by vote" with the count, after the new song so it is the toast in front', () => {
     const prev = [chan({ now: song('e1'), vote: { voters: ['me'], needed: 2 } })]
     const next = [chan({
       now: song('e2'),
@@ -65,8 +65,8 @@ describe('musicNotices', () => {
     })]
     const out = musicNotices(prev, next, 'c1', people)
     expect(out.map(n => n.text)).toEqual([
-      'Skipped by vote · 2 of 4',
       'Now playing in Chill · Chera Rafti · Homayoun Shajarian · added by Bea',
+      'Skipped by vote · 2 of 4',
     ])
   })
 
@@ -91,15 +91,15 @@ describe('musicNotices', () => {
     expect(musicNotices(prev, next, 'c1', people)).toHaveLength(1)
   })
 
-  it('shows the failure text first, with no image, then the song that replaced it', () => {
+  it('shows the song that replaced it first, then the failure text last, with no image', () => {
     const prev = [chan({ now: song('e1') })]
     const next = [chan({
       now: song('e2'),
       lastChange: { why: 'failed', votes: 0, listeners: 1, failed: 'Could not play Old.' },
     })]
     const out = musicNotices(prev, next, 'c1', people)
-    expect(out[0]).toEqual({ text: 'Could not play Old.', image: null })
-    expect(out[1].text).toMatch(/^Now playing in Chill/)
+    expect(out[0].text).toMatch(/^Now playing in Chill/)
+    expect(out[1]).toEqual({ text: 'Could not play Old.', image: null })
   })
 
   it('does not repeat a failure toast for an unchanged state', () => {

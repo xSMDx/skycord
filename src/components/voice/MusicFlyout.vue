@@ -103,7 +103,11 @@ const { openId, inertList, listEl, cardEl, open, back } = useChannelPush()
           >
             <SkipForward :size="14" :stroke-width="2.25" />
           </button>
-          <button class="mf-icon" :aria-label="`Add a track to ${c.name}`" @click="toggleQueue(c.id)">
+          <button
+            class="mf-icon" :aria-label="`Add a track to ${c.name}`"
+            :disabled="!canControlMusic(c, me, manageMusic)"
+            @click="toggleQueue(c.id)"
+          >
             <Plus :size="14" :stroke-width="2.25" />
           </button>
           <button
@@ -115,7 +119,7 @@ const { openId, inertList, listEl, cardEl, open, back } = useChannelPush()
           </button>
         </div>
 
-        <form v-if="queueFor === c.id" class="mf-inline" @submit.prevent="submitQueue(c.id)">
+        <form v-if="queueFor === c.id && canControlMusic(c, me, manageMusic)" class="mf-inline" @submit.prevent="submitQueue(c.id)">
           <input v-model="queueUrl" class="mf-input" placeholder="https://…/next.mp3"
                  :aria-label="`Link to add to ${c.name}`" autofocus />
           <button type="submit" class="mf-go" :disabled="!queueUrl.trim()">Add</button>

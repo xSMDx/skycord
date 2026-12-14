@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import flyout from '../MusicFlyout.vue?raw'
+import callFlyout from '../CallFlyout.vue?raw'
 import push from '@/composables/useChannelPush.ts?raw'
 import rights from '@/composables/useMusicRights.ts?raw'
 
@@ -50,7 +51,7 @@ describe('flyout: the card for an opened channel', () => {
   it('keeps the row buttons the card does not have: add a link, and close', () => {
     expect(tpl).toContain('@click="toggleQueue(c.id)"')
     expect(tpl).toContain('@click="closeMusicChannel(c.id)"')
-    expect(tpl).toContain('v-if="queueFor === c.id"')
+    expect(tpl).toContain('v-if="queueFor === c.id && canControlMusic(c, me, manageMusic)"')
   })
 
   it('leaves tuning in to its own pill on the row', () => {
@@ -158,5 +159,37 @@ describe('one source of who may control', () => {
     expect(rights).toMatch(/canInServer\(serverId\.value,\s*'ManageMusic'\)/)
     expect(rights).toMatch(/voice\.activeKind\s*!==\s*'channel'/)
     expect(rights).toMatch(/channelsByServer/)
+  })
+})
+
+describe('the flyout stays open under the overlays it spawns', () => {
+  // The row menu (role="menu", mounted once at the app root) and the Clear
+  // confirm (a ModalBase, teleported to <body>) are both outside the panel, so
+  // a pointerdown on one of their items used to count as a click-away and
+  // started closing the flyout under the click.
+  const handler = callFlyout.slice(callFlyout.indexOf('const onDocPointerDown'), callFlyout.indexOf('onMounted('))
+
+  it('returns early for a pointerdown inside a menu or a dialog, before it can close', () => {
+    expect(handler.length, 'onDocPointerDown is found').toBeGreaterThan(40)
+    expect(handler).toMatch(/closest\(\s*'\[role="menu"\], \[role="dialog"\]'\s*\)\)\s*return/)
+    expect(handler.indexOf('closest(')).toBeLessThan(handler.indexOf('requestClose()'))
+  })
+
+  it('still closes for a click outside the panel, the anchor and those overlays', () => {
+    expect(handler).toMatch(/panel\.value\?\.contains\(t\)\)\s*return/)
+    expect(handler).toMatch(/parentElement\?\.contains\(t\)\)\s*return/)
+    expect(handler).toMatch(/requestClose\(\)\s*\}\s*$/)
+  })
+})
+
+describe('Add follows the control rule on the flyout', () => {
+  it('disables the add button without control, like Pause beside it', () => {
+    const add = tagWith(tpl, '@click="toggleQueue(c.id)"')
+    expect(add).toContain('`Add a track to ${c.name}`')
+    expect(add).toContain(':disabled="!canControlMusic(c, me, manageMusic)"')
+  })
+
+  it('cannot open the add row for a channel you may not control', () => {
+    expect(tpl).toMatch(/v-if="queueFor === c\.id && canControlMusic\(c, me, manageMusic\)"/)
   })
 })

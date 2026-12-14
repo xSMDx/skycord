@@ -110,7 +110,7 @@ describe('the phone music sheet', () => {
     expect(tpl).toContain('@click="skipTrack(c.id)"')
     expect(tpl).toContain('@click="toggleQueue(c.id)"')
     expect(tpl).toContain('@click="closeChannel(c.id)"')
-    expect(openingTag(elementWith(tpl, '@submit.prevent="submitQueue(c.id)"'))).toContain('v-if="queueFor === c.id"')
+    expect(openingTag(elementWith(tpl, '@submit.prevent="submitQueue(c.id)"'))).toContain('v-if="queueFor === c.id && canControlMusic(c, me, manageMusic)"')
     expect(tpl).toContain('@submit.prevent="submitNew"')
   })
 
@@ -304,6 +304,21 @@ describe('the desktop flyout', () => {
     expect(flyout).toContain('useCallMusic(')
     expect(flyout).not.toMatch(/const (listeners|nameOf|submitNew|submitQueue|canAdd|toggle) =/)
     expect(flyout).not.toMatch(/\b(createMusicChannel|queueMusic|listenToMusic)\b/)
+  })
+})
+
+describe('the phone sheet: Add follows the control rule', () => {
+  const tpl = templateOf(sheet)
+
+  it('disables the add button without control, like Pause beside it', () => {
+    const add = tagWith(tpl, '@click="toggleQueue(c.id)"')
+    expect(add).toContain('`Add a track to ${c.name}`')
+    expect(add).toContain(':disabled="!canControlMusic(c, me, manageMusic)"')
+  })
+
+  it('cannot show the add row for a channel you may not control', () => {
+    const form = openingTag(elementWith(tpl, '@submit.prevent="submitQueue(c.id)"'))
+    expect(form).toContain('v-if="queueFor === c.id && canControlMusic(c, me, manageMusic)"')
   })
 })
 

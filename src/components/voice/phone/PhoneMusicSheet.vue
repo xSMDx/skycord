@@ -146,6 +146,7 @@ watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value =
             </button>
             <button
               type="button" class="pms-act" :aria-label="`Add a track to ${c.name}`"
+              :disabled="!canControlMusic(c, me, manageMusic)"
               :aria-expanded="queueFor === c.id" @click="toggleQueue(c.id)"
             >
               <Plus :size="16" :stroke-width="2.25" />
@@ -169,7 +170,7 @@ watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value =
                every card where a long list would leave it off-screen. -->
           <p v-if="music.error && refusedAt === c.id" v-reveal class="pms-err" role="alert">{{ music.error }}</p>
 
-          <form v-if="queueFor === c.id" class="pms-inline" @submit.prevent="submitQueue(c.id)">
+          <form v-if="queueFor === c.id && canControlMusic(c, me, manageMusic)" class="pms-inline" @submit.prevent="submitQueue(c.id)">
             <input
               v-model="queueUrl" v-focus class="pms-input" placeholder="https://…/next.mp3"
               inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false"
