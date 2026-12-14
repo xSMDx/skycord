@@ -1,6 +1,7 @@
 # Open Skycord When You Sign In To Windows: Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Amended after the final review (2026-12-14):** `desktop:setOpensAtLogin` is an `ipcMain.handle` / `ipcRenderer.invoke` pair, not a one-way send. It returns the state read back from Windows, and the page adopts it, so a blocked write cannot leave the switch lying. The Task 2 and Task 3 text below keeps the original one-way shapes as written; the code and tests (commit 0039fca) are the record.
 
 **Goal:** A switch in Settings › Notifications that makes Windows open Skycord at sign-in. It reads its state back from Windows and is removed again on uninstall.
 
