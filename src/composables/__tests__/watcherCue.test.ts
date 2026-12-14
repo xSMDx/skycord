@@ -29,8 +29,11 @@ vi.mock('../useSounds', () => ({ soundStreamWatcher: () => h.play() }))
 
 import { installWatcherCue } from '../watcherCue'
 import { streamWatchers } from '../useSocket'
-import { voice, currentCallRoom } from '../useVoice'
+import { voice, currentCallRoom as callRoom } from '../useVoice'
 import { media } from '../useVoiceMedia'
+
+/** A computed in the app; the stand-in above is a ref, which the tests set. */
+const currentCallRoom = callRoom as unknown as { value: string | null }
 
 
 let stop: () => void
