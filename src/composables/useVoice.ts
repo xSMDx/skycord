@@ -28,7 +28,8 @@ import { qualityFor } from './callLimits'
 import { perf } from './usePerformance'
 // Straight from the palette, not through useSocket's re-exports: tests that
 // stand in for useSocket do not carry it, and this runs as the module loads.
-import { setOthersSilenced } from './useSounds'
+import { setOthersSilenced, soundShareStart } from './useSounds'
+import { createShareStartCue } from './shareCues'
 import {
   emitCallJoin, emitCallLeave, emitCallRejoin, getSocket, callServerMoved,
   connected as socketConnected,
@@ -777,6 +778,9 @@ const screenSidOf = (p: RemoteParticipant | undefined): string | undefined => {
   return undefined
 }
 
+/** "Someone started sharing" (shareCues.ts), fed by wireRoom; forgotten with the call. */
+const shareStartCue = createShareStartCue(() => soundShareStart())
+
 /**
  * The stream this member joined last: an explicit choice of what to watch,
  * from whichever surface it was made. The phone stage gives it the slot at
@@ -1044,6 +1048,24 @@ const wireRoom = (r: Room, seq: number) => {
   r.on(RoomEvent.TrackPublished, sweep)
   r.on(RoomEvent.TrackUnpublished, sweep)
 
+  /*
+   * "Someone started sharing" (shareCues.ts). The room's shares when it
+   * connects, or comes back from a reconnect, are what you arrive into, and
+   * stay quiet; one published after that, by someone else, plays. The same
+   * `seq` guard as the sweep: a superseded attempt's events are not news.
+   */
+  let arrived = false
+  const shareBaseline = () => {
+    if (seq !== connectSeq) return
+    shareStartCue.baseline([...r.remoteParticipants.values()].flatMap(p => { const sid = screenSidOf(p); return sid ? [sid] : [] }))
+  }
+  r.on(RoomEvent.Connected, () => { shareBaseline(); if (seq === connectSeq) arrived = true })
+  r.on(RoomEvent.Reconnected, shareBaseline)
+  r.on(RoomEvent.TrackPublished, (pub: RemoteTrackPublication, p: RemoteParticipant) => {
+    if (seq !== connectSeq || pub.source !== Track.Source.ScreenShare) return
+    shareStartCue.published(pub.trackSid, p.identity, { selfId: r.localParticipant.identity, ready: arrived })
+  })
+
   r.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant: RemoteParticipant) => {
     // Music has its own gain, so that music volume is not voice volume and
     // muting a PERSON does not silence the music.
@@ -1131,6 +1153,7 @@ const cleanup = () => {
   audioEls.forEach(dropAudioEl)
   audioEls.clear()
   streamSids.clear()
+  shareStartCue.reset()
   // Nothing plays through the gain stage between calls; joining wakes it.
   sleepGain()
   unbindPtt()

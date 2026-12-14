@@ -33,6 +33,7 @@ import { statusLabel, setChosenStatus, chosenStatus, startIdleWatch, stopIdleWat
 import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundSocket'
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
+import { installWatcherCue } from '@/composables/watcherCue'
 import { useServers, resetServers, fallBackToInitials } from '@/composables/useServers'
 import { filterMembers } from '@/composables/memberFilter'
 import { canActOnMemberUI } from '@/composables/permissionMeta'
@@ -265,6 +266,8 @@ const { voice, connect: vConnect, leave: vLeave, voiceRoomName } = useVoice()
 const { media, toggleCamera } = useVoiceMedia()
 // While this page is in a call, the voice list must have it: see voiceSeat.ts.
 onBeforeUnmount(installVoiceSeatWatch())
+// Someone starting to watch your stream chimes for you: see watcherCue.ts.
+onBeforeUnmount(installWatcherCue())
 
 // ── Incoming DM call ─────────────────────────────────────────────────────────
 // Derived from call presence: a DM room (stable per friend-pair id) where the

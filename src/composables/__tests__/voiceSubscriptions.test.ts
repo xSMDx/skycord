@@ -81,6 +81,14 @@ const h = vi.hoisted(() => ({
   /** Runs inside connect, right after Connected, before connect resolves. */
   onConnected: null as null | (() => void),
   person: null as unknown as (identity: string, pubs: FakePub[]) => FakePerson,
+  /** "Someone started sharing", as useVoice plays it. */
+  shareStart: vi.fn(),
+}))
+
+// The palette, real but for the share-started cue, which is counted.
+vi.mock('../useSounds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../useSounds')>()),
+  soundShareStart: () => h.shareStart(),
 }))
 
 vi.mock('../useApi', () => ({
@@ -548,5 +556,47 @@ describe('screen share', () => {
     expect(v.setVideoQuality).not.toHaveBeenCalled()
     perf.incomingVideo = before
     await nextTick()
+  })
+})
+
+/*
+ * "Someone started sharing" (spec, "Sounds"): a share that starts while you
+ * are in the call, by someone else. Shares already running when you join, or
+ * found again by a reconnect, are not news.
+ */
+describe('the share-started sound', () => {
+  beforeEach(() => { h.shareStart.mockReset() })
+
+  it('is not played for a share that was already running when you joined', async () => {
+    h.seed = () => ({ u1: [mic(), screen()] })
+    await join()
+    expect(h.shareStart).not.toHaveBeenCalled()
+  })
+
+  it('plays once for a share that starts after you joined', async () => {
+    h.seed = () => ({ u1: [mic()] })
+    const room = await join()
+    const s = screen()
+    room.publish('u1', s)
+    room.emit(RoomEvent.TrackPublished, s, room.remoteParticipants.get('u1'))
+    expect(h.shareStart).toHaveBeenCalledTimes(1)
+  })
+
+  it('is not played for a camera or a mic', async () => {
+    h.seed = () => ({ u1: [mic()] })
+    const room = await join()
+    room.publish('u1', camera())
+    room.publish('u1', screenAudio())
+    expect(h.shareStart).not.toHaveBeenCalled()
+  })
+
+  it('is not played for a share a reconnect finds already running', async () => {
+    h.seed = () => ({ u1: [mic()] })
+    const room = await join()
+    const s = screen()
+    room.remoteParticipants.get('u1')!.trackPublications.set(s.trackSid, s)
+    room.emit(RoomEvent.Reconnected)
+    room.emit(RoomEvent.TrackPublished, s, room.remoteParticipants.get('u1'))
+    expect(h.shareStart).not.toHaveBeenCalled()
   })
 })
