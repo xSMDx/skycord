@@ -121,6 +121,17 @@
 ];
 
   var RELEASES = [{
+    v: 'v0.24.0', date: 'Dec 18, 2026', time: '14:00 UTC+1', title: 'Music the whole call controls',
+    items: [
+      ['add', 'A queue the whole call shares. Songs take turns between the people who added them, so one person cannot fill the queue. Play next and Move up or Move down still go ahead of the turn order, and Clear empties what is waiting and leaves the song that is playing.'],
+      ['add', 'Vote to skip. With three or more people listening, a skip needs half of them, and whoever added the song can always skip it. A banner shows the vote, with a Skip too button.'],
+      ['add', 'Shuffle and loop. Off, one song or the whole queue, shown on the channel card.'],
+      ['add', 'Who can change the music. By default the people listening to it, or everyone in the call if the server chooses. A new Manage music permission can always change it.'],
+      ['add', 'A card for the channel music, and its history. In the call flyout and on a phone: what is playing, who is listening, the vote, Up next, and History, the last 50 songs played in that voice channel. Notices tell you when a song starts, when one is skipped by vote and when one could not be played.'],
+      ['add', 'Server Settings › Music. Take turns, Songs per person, Who can change a channel and Vote to skip, for each server.'],
+      ['fix', 'A song that cannot be played no longer loops forever. With Loop song on, a link that could not be played was tried again without end. Now it counts as a failed song and is skipped.'],
+    ]
+  }, {
     v: 'v0.23.3', date: 'Dec 14, 2026', time: '16:00 UTC+1', title: 'Sliders show their number, Skycord opens with Windows',
     items: [
       ['add', 'Open Skycord when you sign in to Windows. A new switch in Settings › Notifications, in the Windows app, opens Skycord by itself after you sign in, so calls and messages reach you without opening it. It starts off. It follows Windows: if you turn Skycord off in Task Manager, under Startup apps, the switch shows off. Uninstalling Skycord removes it.'],

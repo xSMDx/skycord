@@ -94,6 +94,12 @@ and mute are remembered on the device. Changelog: `docs/changelog/v0.23.2.md`.
 `desktop-v0.23.3`): the Windows app can open itself when you sign in to Windows (PR #42), and
 sliders show their number inside the handle while you hold it. Changelog: `docs/changelog/v0.23.3.md`.
 
+**v0.24.0 (drafted 2026-12-18):** shared controls for music in a call (PR #44, phase 2 of the music
+design), one tag (`v0.24.0`: server, web client and music service): a queue that takes turns, vote
+to skip, shuffle and loop, who can change a channel with a new Manage music permission, a card and
+a 50-song history per voice channel, and a Music page in Server Settings. Search, playlists from
+other services and autoplay behaviour are later phases. Changelog: `docs/changelog/v0.24.0.md`.
+
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
 (server `v0.20.99` and Windows `desktop-v0.20.99`): the phone call screen in the browser, hold
 to talk on phones, the new logo, the music and screen-share batch, and the phone UI fixes.
