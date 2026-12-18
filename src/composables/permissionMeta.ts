@@ -154,7 +154,7 @@ export const PERMISSION_META: Record<PermissionName, PermissionMeta> = {
   },
   MentionEveryone: {
     label: 'Mention @everyone',
-    desc: 'Use @everyone and @here to notify a whole channel at once. Without it the words still appear in their message — nobody edits what somebody typed — but the message does not light the channel up.',
+    desc: 'Use @everyone and @here to notify a whole channel at once, and any role, even one that does not allow mentions. Without it the words still appear in their message — nobody edits what somebody typed — but the message does not light the channel up.',
   },
   ManageMessages: {
     label: 'Manage messages',

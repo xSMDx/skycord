@@ -35,6 +35,7 @@ import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCall
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { useServers, resetServers, fallBackToInitials } from '@/composables/useServers'
 import { useServerRoles } from '@/composables/serverRoles'
+import { pingableRoles } from '@/composables/roleMentions'
 import { filterMembers } from '@/composables/memberFilter'
 import { canActOnMemberUI } from '@/composables/permissionMeta'
 import { hideTip, OPEN_DELAY as TIP_OPEN_DELAY } from '@/composables/useTooltip'
@@ -2343,6 +2344,17 @@ const chatMembers = computed<{ id: string; name: string; username?: string; avat
   return []
 })
 
+// The roles the composer's @ list may offer: a server channel only (a DM or a
+// group has no roles), those that allow mentions, or all of them for someone
+// holding Mention @everyone. Presentation only: the server decides who is pinged.
+const composerRoles = computed(() => {
+  if (view.value !== 'server' || !activeServerId.value) return undefined
+  return pingableRoles(
+    serverRoles.rolesByServer.value[activeServerId.value],
+    canInServer(activeServerId.value, 'MentionEveryone'),
+  ).map(r => ({ name: r.name, color: r.color }))
+})
+
 // Who's typing in the current DM (not self)
 const currentTypers = computed(() => {
   if (view.value !== 'dm' || !activeDM.value) return []
@@ -2958,6 +2970,7 @@ const setupSocket = () => {
         serverName: home?.srv.name ?? servers.value.find(s => s.id === serverId)?.name ?? 'a server',
         authorId: payload.authorId, authorName: payload.authorName ?? 'Someone', content: previewText(payload),
         mentionsEveryone: !!payload.mentionsEveryone,
+        mentionIds: Array.isArray(payload.mentionIds) ? payload.mentionIds : undefined,
       }
     }
     let home = channelHome(channelId)
@@ -6350,6 +6363,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :dmPartner="activeDM ? { name: activeDM.name, avatar: activeDM.avatar } : undefined"
             :group="view==='group' && activeGroup ? { name: groupDisplayName(activeGroup), avatar: activeGroup.avatar } : undefined"
             :loadingMsgs="loadingMsgs"
+            :serverId="view==='server' ? activeServerId : null"
             :hasOlder="activeWindow?.hasOlder ?? false"
             :live="activeWindow?.live ?? true"
             :awayCount="activeWindow?.awayCount ?? 0"
@@ -6382,6 +6396,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :sending="sendingMsg"
             :replyTargets="replyTargetMeta"
             :members="chatMembers"
+            :roles="composerRoles"
             :slowmode="slowmodeSeconds"
             :slowmode-exempt="slowmodeExempt"
             :cooldown-until="activeCooldownUntil"

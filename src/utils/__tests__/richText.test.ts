@@ -35,3 +35,70 @@ describe('renderMessage: line breaks around blocks', () => {
     expect(renderMessage('```\ncode\n```\n\nafter')).toMatch(/<\/pre><br>after/)
   })
 })
+
+describe('renderMessage: role mentions', () => {
+  const green = () => ({ color: '#2ecc71' as string | null })
+
+  it('a known role is a coloured pill', () => {
+    const html = renderMessage('hey <@&Mods> look', { role: green })
+    expect(html).toContain('<span class="mention mention-role" style="color:#2ecc71">@Mods</span>')
+    expect(html).not.toContain('&lt;@&amp;')
+  })
+
+  it('a role without a colour is a pill with no style', () => {
+    const html = renderMessage('<@&Mods>', { role: () => ({ color: null }) })
+    expect(html).toBe('<span class="mention mention-role">@Mods</span>')
+  })
+
+  it('an unknown or deleted role is plain text, no span', () => {
+    const html = renderMessage('<@&Mods>', { role: () => null })
+    expect(html).toBe('@Mods')
+    expect(renderMessage('<@&Mods>')).toBe('@Mods')
+  })
+
+  it('a colour that is not #rrggbb never reaches the style', () => {
+    for (const color of ['url(x)', 'red', '#fff', '#12345g', '#2ecc71;background:url(x)', '#2ecc71" onmouseover="x']) {
+      const html = renderMessage('<@&Mods>', { role: () => ({ color }) })
+      expect(html).toBe('<span class="mention mention-role">@Mods</span>')
+    }
+  })
+
+  it('a hostile role name is escaped and cannot open an attribute or tag', () => {
+    const html = renderMessage('<@&"><img src=x onerror=alert(1)>>', { role: green })
+    expect(html).not.toMatch(/<img/i)
+    expect(html).not.toContain('"><')
+    const plain = renderMessage('<@&a"b>', { role: () => null })
+    expect(plain).toBe('@a&quot;b')
+    const pill = renderMessage('<@&a"b onmouseover=x>', { role: green })
+    expect(pill).toContain('@a&quot;b onmouseover=x</span>')
+    expect(pill).not.toMatch(/<span[^>]*onmouseover/)
+  })
+
+  it('a role name is not read as markdown', () => {
+    expect(renderMessage('<@&*bold*>', { role: () => null })).toBe('@*bold*')
+  })
+
+  it('asks the resolver with the name as written', () => {
+    const seen: string[] = []
+    renderMessage('<@&Mods> <@&Dev Team>', { role: n => { seen.push(n); return null } })
+    expect(seen).toEqual(['Mods', 'Dev Team'])
+  })
+
+  it('a person mention is unchanged, and never asks for a role', () => {
+    let asked = false
+    const html = renderMessage('<@Bea> hi', { role: () => { asked = true; return { color: '#2ecc71' } } })
+    expect(html).toBe('<span class="mention">@Bea</span> hi')
+    expect(asked).toBe(false)
+  })
+
+  it('a role and a person side by side stay separate', () => {
+    const html = renderMessage('<@&Mods> <@Bea>', { role: green })
+    expect(html).toContain('mention-role')
+    expect(html).toContain('<span class="mention">@Bea</span>')
+  })
+
+  it('stripMarkers gives @Name for a role and for a person', async () => {
+    const { stripMarkers } = await import('../richText')
+    expect(stripMarkers('hey <@&Mods> and <@Bea>')).toBe('hey @Mods and @Bea')
+  })
+})

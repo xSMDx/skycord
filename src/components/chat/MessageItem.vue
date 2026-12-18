@@ -9,6 +9,8 @@ import AttachmentList from './AttachmentList.vue'
 import GifImage from './GifImage.vue'
 import { isGifOnly, klipyGifLinks, previewText } from '@/utils/attachments'
 import { renderMessage, stripMarkers } from '@/utils/richText'
+import { useServerRoles } from '@/composables/serverRoles'
+import { roleByName } from '@/composables/roleMentions'
 import { appearance, THEME_CODE_RE } from '@/composables/useAppearance'
 import RollingNumber from '@/components/ui/RollingNumber.vue'
 import { vTypeOut } from '@/directives/vTypeOut'
@@ -18,7 +20,7 @@ import { PALETTE } from '@/motion/springs'
 
 const compact = computed(() => appearance.msgLayout === 'compact')
 
-const props = defineProps<{ msg: Message; idx: number; consecutive: boolean; isOwn: boolean; isEditing: boolean; editText: string; myId: string; typeIn?: boolean }>()
+const props = defineProps<{ msg: Message; idx: number; consecutive: boolean; isOwn: boolean; isEditing: boolean; editText: string; myId: string; typeIn?: boolean; serverId?: string | null }>()
 const emit  = defineEmits<{
   react:         [msgId: number, emoji: string]
   openEmoji:     [msgId: number]
@@ -37,6 +39,15 @@ const emit  = defineEmits<{
 
 // Both call logs share systemType 'call', so the start/end distinction comes
 // from the content the server writes ("… started a call" vs "Call ended").
+// A <@&Role> in a channel message is drawn in the colour the role has on this
+// server right now. Anywhere else, or for a role that is gone, it is plain text.
+const { rolesByServer } = useServerRoles()
+const roleResolver = (name: string) => {
+  if (props.msg.kind !== 'channel' || !props.serverId) return null
+  const r = roleByName(rolesByServer.value[props.serverId], name)
+  return r ? { color: r.color } : null
+}
+
 const callEnded = computed(() =>
   props.msg.systemType === 'call' && /\bended\b/i.test(props.msg.content || ''))
 
@@ -227,7 +238,7 @@ const onReplyPillLeave = () => {
       <template v-if="!isEditing">
         <span v-if="compact" class="msg-author msg-author-inline" @click.stop="emit('clickAuthor', msg.authorId)">{{ msg.author }}</span>
         <GifImage v-if="isGifOnly(msg.content)" :src="msg.content.trim()" class="msg-gif" />
-        <p v-else-if="displayContent" class="msg-text" v-type-out="typeIn" :class="{ jumbo: isJumboEmoji(displayContent) }" v-html="renderMessage(displayContent)" />
+        <p v-else-if="displayContent" class="msg-text" v-type-out="typeIn" :class="{ jumbo: isJumboEmoji(displayContent) }" v-html="renderMessage(displayContent, { role: roleResolver })" />
         <span v-if="compact && msg.edited" class="msg-edited">(edited)</span>
         <div v-if="gifLinks.length" class="msg-gifs">
           <GifImage v-for="u in gifLinks" :key="u" :src="u" />
@@ -351,6 +362,8 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .msg-gifs{display:flex;flex-wrap:wrap;gap: 6px;margin-top: 6px}
 .msg-text.jumbo{font-size:42px;line-height:1.25}
 .msg-text :deep(.mention){color:var(--mention-fg);background:var(--mention-bg);padding: 0 4px;border-radius: var(--edge-sm);cursor:pointer;font-weight:500}
+/* A role pill is tinted from its own colour (inline style); with none it falls back to the mention colours. */
+.msg-text :deep(.mention-role){background:color-mix(in srgb, currentColor 16%, transparent)}
 .msg-text :deep(.emoji){width:1.35em;height:1.35em;vertical-align:-.28em;margin: 0 .02em;object-fit:contain;display:inline-block}
 .msg-text :deep(.msg-link){color:var(--text-link);text-decoration:var(--link-decoration, none);word-break:break-all}
 .msg-text :deep(.msg-link):hover{text-decoration:underline}

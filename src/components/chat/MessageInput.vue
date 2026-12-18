@@ -15,7 +15,7 @@ import { useApi } from '@/composables/useApi'
 import type { LibTrack } from '@/composables/useMusicLibrary'
 import { appearance } from '@/composables/useAppearance'
 
-interface AcItem { key: string; title: string; subtitle?: string; glyph?: string; avatar?: string }
+interface AcItem { key: string; title: string; subtitle?: string; glyph?: string; avatar?: string; dot?: string | null }
 
 const props = defineProps<{
   modelValue:    string
@@ -23,6 +23,9 @@ const props = defineProps<{
   sending:       boolean
   replyTargets?: { id: string; author: string }[]
   members?:      { id: string; name: string; username?: string; avatar?: string }[]
+  /** Roles the author may ping, in rank order. Absent outside a server channel,
+   *  so a DM never offers one. */
+  roles?:        { name: string; color: string | null }[]
   /** The active channel's slowmode in seconds. 0 (or absent) means off — DMs
    *  and groups never have one. */
   slowmode?:      number
@@ -274,7 +277,16 @@ const acItems = computed<AcItem[]>(() => {
       items.push({ key: `member:${m.name}`, title: m.name, subtitle: m.username ? `@${m.username}` : undefined, avatar: m.avatar })
     }
   }
-  return items.slice(0, 8)
+  // Roles come after the people. Up to three seats are kept for them, or a
+  // server with many members would never show one until you typed its name.
+  const roles: AcItem[] = []
+  for (const r of (props.roles || [])) {
+    if (r.name.toLowerCase().includes(q)) {
+      roles.push({ key: `role:${r.name}`, title: `@${r.name}`, subtitle: 'Notify everyone with this role', dot: r.color })
+    }
+  }
+  const shown = roles.slice(0, 3)
+  return [...items.slice(0, 8 - shown.length), ...shown]
 })
 const acHeader = computed(() => {
   if (ac.value?.kind === 'song') return 'Your music'
@@ -336,6 +348,7 @@ const chooseAc = (key: string) => {
   }
   if (key === 'everyone') { replaceToken('@everyone '); return }
   if (key === 'time') { mentionStart = ac.value.start; ac.value = null; showTimePicker.value = true; return }
+  if (key.startsWith('role:')) { replaceToken(`<@&${key.slice('role:'.length)}> `); return }
   replaceToken(`<@${key.slice('member:'.length)}> `)
 }
 
