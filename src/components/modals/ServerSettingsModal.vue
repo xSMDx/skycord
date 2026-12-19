@@ -130,18 +130,33 @@ onMounted(async () => {
 // actually looking at.
 //
 // An open context menu (the Members page's Roles tick list) keeps its own
-// Escape: that press closes the menu, not Server Settings under it. Both
-// listen on window and the menu registered first, so it has usually closed
-// itself and marked the press handled by the time this runs; `menu.open`
-// covers the other order.
+// Escape: that press closes the menu, not Server Settings under it.
+//
+// The guard cannot rely on seeing the menu open or the press marked handled:
+// ChatApp's Escape handler listens on `document`, which runs before any window
+// listener, and it used to close the menu without marking the press — so by
+// the time this ran the menu was already gone and Settings closed under it
+// (found in a real browser). A capture listener on window runs before all of
+// them, so it records whether a menu was open when the press STARTED, which
+// holds whatever order the others run in.
+let menuWasOpen = false
+const onKeyCapture = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') menuWasOpen = menu.open
+}
 const onKey = (e: KeyboardEvent) => {
   if (e.key !== 'Escape') return
-  if (e.defaultPrevented || menu.open) return
+  if (e.defaultPrevented || menuWasOpen || menu.open) return
   if (isMobile.value && mobileDetail.value) { mobileDetail.value = false; return }
   emit('close')
 }
-onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+onMounted(() => {
+  window.addEventListener('keydown', onKeyCapture, true)
+  window.addEventListener('keydown', onKey)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyCapture, true)
+  window.removeEventListener('keydown', onKey)
+})
 </script>
 
 <template>

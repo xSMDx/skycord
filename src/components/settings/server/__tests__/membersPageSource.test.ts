@@ -169,12 +169,11 @@ describe('ServerSettingsModal → Members', () => {
     expect(tag).toMatch(/@toast="m => emit\('toast', m\)"/)
   })
 
-  it('leaves Escape to an open context menu, rather than closing Server Settings under it', () => {
-    // The Members page opens the Roles tick list inside this modal. Both listen
-    // on window; the menu registered first, so it closes itself and marks the
-    // event handled before the modal sees it. Either order must keep the modal.
+  it('imports the menu state so Escape can leave an open context menu alone', () => {
+    // The mechanism (a capture-phase record, plus ChatApp's document handler
+    // marking the press) is pinned in modals/__tests__/escapeLayersSource.test.ts;
+    // a guard line alone passed in source and still failed in a browser.
     expect(modal).toMatch(/import \{ menu \} from '@\/composables\/useContextMenu'/)
-    const onKey = modal.slice(modal.indexOf('const onKey ='), modal.indexOf("onMounted(() => window.addEventListener('keydown', onKey))"))
-    expect(onKey).toMatch(/if \(e\.key !== 'Escape'\) return\s*\n[\s\S]*?if \(e\.defaultPrevented \|\| menu\.open\) return[\s\S]*emit\('close'\)/)
+    expect(modal).toMatch(/menuWasOpen = menu\.open/)
   })
 })

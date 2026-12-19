@@ -4565,6 +4565,12 @@ watch(() => menu.open, (open) => {
 // ── Global key / click handlers ────────────────────────────────────────────
 const onKey = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
+    // An open context menu owns this press: ContextMenu's own handler closes
+    // the flyout first, then the menu, and marks the press handled. This
+    // listener is on `document`, so it runs before every window listener; if
+    // it closed the menu itself the press would reach the layer under it
+    // (Server Settings) looking unhandled, and that would close too.
+    if (menu.open) return
     showSettings.value = showAddFriend.value = showQuickSwitcher.value =
     showEmojiPicker.value = showPinned.value = showReactionPicker.value =
     showNewDM.value = showEditGroup.value = showInviteGroup.value =
