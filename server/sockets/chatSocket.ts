@@ -25,6 +25,7 @@ import { Track as LibraryTrack } from '../models/Track'
 import type { Source as MusicSource } from './musicState'
 import { listRoomIdentities } from '../utils/callRoster'
 import { StreamWatchers } from './streamWatchers'
+import { streamPreviews } from '../utils/streamPreviews'
 
 // Presence (who holds a socket, who is away) lives in server/state/presence.ts
 // so the User model can derive a wire-safe status without importing this file,
@@ -417,6 +418,14 @@ const voiceStates = new Map<string, Map<string, VoiceMemberState>>()
  */
 const streamWatchers = new StreamWatchers()
 
+/**
+ * Whether this person has reported that they are sharing their screen in this
+ * room. The preview picture is taken only from someone for whom this is true,
+ * and dropped wherever it stops being so (see streamPreviews.ts).
+ */
+export const isSharingIn = (room: string, userId: string): boolean =>
+  voiceStates.get(room)?.get(userId)?.sharing === true
+
 /** The states for a room, shaped for the wire. Omitted entirely when empty so
  *  the common case adds nothing to every call:state payload. */
 const statesFor = (room: string): Record<string, VoiceMemberState> | undefined => {
@@ -549,6 +558,7 @@ const forgetEmptyRoom = (room: string): void => {
   activeCalls.delete(room)
   voiceStates.delete(room)
   streamWatchers.forgetRoom(room)
+  streamPreviews.forgetRoom(room)
   callSeats.delete(room)
   unanswered.delete(room)
 }
@@ -626,6 +636,7 @@ const personLeft = (room: string, userId: string, conclusive: boolean, author: C
   if (musicRooms.forget(userId).includes(room)) broadcastMusic(room)
   const st = voiceStates.get(room)
   if (st) { st.delete(userId); if (st.size === 0) voiceStates.delete(room) }
+  streamPreviews.drop(room, userId)
   const watchChanged = streamWatchers.dropPerson(room, userId)
   if ((activeCalls.get(room)?.size ?? 0) > 0) {
     if (watchChanged) broadcastStreamWatchers(room)
@@ -1142,6 +1153,7 @@ export const dropFromCall = (room: string, userId: string): boolean => {
   set.delete(userId)
   const st = voiceStates.get(room)
   if (st) { st.delete(userId); if (st.size === 0) voiceStates.delete(room) }
+  streamPreviews.drop(room, userId)
   if (streamWatchers.dropPerson(room, userId) && set.size > 0) broadcastStreamWatchers(room)
   if (set.size === 0) {
     forgetEmptyRoom(room)
@@ -2028,6 +2040,8 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       // A share that ended takes its watchers with it: whoever starts the
       // next one starts with nobody watching (and a fresh "watching you" cue).
       if (prev?.sharing && !next.sharing && streamWatchers.dropSharer(room, userId)) broadcastStreamWatchers(room)
+      // ...and so does its picture, and the gap before the next one.
+      if (prev?.sharing && !next.sharing) streamPreviews.drop(room, userId)
     }))
 
     /**
