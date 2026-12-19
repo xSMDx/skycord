@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 // richText reads appearance, which pulls in a colour library whose published
 // ESM does not load under the test runner — the same stub richText's own test uses.
 vi.mock('@/composables/useAppearance', () => ({ appearance: { emojiPack: 'native' } }))
-import { decide, chime, classify, mentionsMe, plainBody, unreadCount, BODY_MAX, type RuleState, type Incoming } from '../notifyRules'
+import { decide, chime, classify, mentionsMe, plainBody, unreadCount, BODY_MAX, callChats, createRateGate, inCallChat, type RuleState, type Incoming } from '../notifyRules'
 
 const me = { id: 'me', displayName: 'Sam Doe', username: 'samd' }
 const state = (over: Partial<RuleState> = {}): RuleState => ({
@@ -194,5 +194,96 @@ describe('everyoneMuteKey', () => {
     expect(everyoneMuteKey('aaa_me', 'me')).toBe('aaa')
     expect(everyoneMuteKey('me_zzz', 'me')).toBe('zzz')
     expect(everyoneMuteKey('64b7f0c2a1b2c3d4e5f60718', 'me')).toBe('64b7f0c2a1b2c3d4e5f60718')
+  })
+})
+
+/*
+ * The call's chat (spec, "A message in the call's chat"): a message from
+ * someone else there chimes even on screen, focused, with "In the chat you're
+ * reading" off. Not under Do Not Disturb, in a muted conversation, while
+ * deafened, or with "Messages in your call's chat" off. Anywhere else, the
+ * old rules.
+ */
+describe("the call's chat", () => {
+  const inCall = (over: Partial<NonNullable<RuleState['call']>> = {}, s: Partial<RuleState> = {}) => state({
+    focused: true, open: { kind: 'dm', id: 'ana' },
+    call: { chats: [{ kind: 'dm', id: 'ana' }, { kind: 'channel', id: 'c1' }], deafened: false, sound: true, ...over },
+    ...s,
+  })
+
+  it('chimes for a message there, on screen and focused, with reading off', () => {
+    expect(chime(dm(), inCall())).toBe('message')
+  })
+  it('is quiet while deafened, under Do Not Disturb, when muted, or with its switch off', () => {
+    expect(chime(dm(), inCall({ deafened: true }))).toBeNull()
+    expect(chime(dm(), inCall({}, { status: 'dnd' }))).toBeNull()
+    expect(chime(dm(), inCall({}, { isMuted: k => k === 'ana' }))).toBeNull()
+    expect(chime(dm(), inCall({ sound: false }))).toBeNull()
+  })
+  it('chimes brighter for a mention', () => {
+    expect(chime(channel({ content: 'ping <@Sam Doe>' }), inCall())).toBe('notification')
+  })
+  it('chimes for a plain message in the call channel, below its notification level', () => {
+    expect(chime(channel(), inCall())).toBe('message')
+  })
+  it('never for your own message', () => {
+    expect(chime(dm({ authorId: 'me' }), inCall())).toBeNull()
+  })
+  it('leaves every other conversation to the old rules', () => {
+    const elsewhere = group()
+    expect(chime(elsewhere, inCall())).toBe(chime(elsewhere, state({ focused: true, open: { kind: 'dm', id: 'ana' } })))
+    expect(chime(dm({ partnerId: 'bo', authorId: 'bo' }), inCall({}, { open: { kind: 'dm', id: 'bo' } }))).toBeNull()
+  })
+})
+
+describe('callChats', () => {
+  const base = { viewServerId: null, voiceServerId: null, activeChannelId: null }
+  it('a DM call: that DM, by the partner', () => {
+    expect(callChats({ ...base, kind: 'dm', convId: 'me_ana', partnerFor: () => 'ana' })).toEqual([{ kind: 'dm', id: 'ana' }])
+  })
+  it('a group call: that group', () => {
+    expect(callChats({ ...base, kind: 'group', convId: 'g1' })).toEqual([{ kind: 'group', id: 'g1' }])
+  })
+  it('a voice channel: itself, and the text channel open in its server', () => {
+    expect(callChats({ kind: 'channel', convId: 'v1', viewServerId: 's1', voiceServerId: 's1', activeChannelId: 'c1' }))
+      .toEqual([{ kind: 'channel', id: 'v1' }, { kind: 'channel', id: 'c1' }])
+  })
+  it('only itself while another server is on screen', () => {
+    expect(callChats({ kind: 'channel', convId: 'v1', viewServerId: 's2', voiceServerId: 's1', activeChannelId: 'c9' }))
+      .toEqual([{ kind: 'channel', id: 'v1' }])
+  })
+  it('nothing outside a call', () => {
+    expect(callChats({ ...base, kind: null, convId: null })).toEqual([])
+  })
+})
+
+describe('createRateGate', () => {
+  it('lets one through, holds the rest for the gap, then lets one through again', () => {
+    let t = 0
+    const gate = createRateGate(1000, () => t)
+    expect(gate()).toBe(true)
+    t = 500; expect(gate()).toBe(false)
+    t = 999; expect(gate()).toBe(false)
+    t = 1000; expect(gate()).toBe(true)
+  })
+})
+
+describe('inCallChat', () => {
+  const s = state({ call: { chats: [{ kind: 'dm', id: 'ana' }], deafened: false, sound: true } })
+  it('is true for a message in one of the call chats, and only those', () => {
+    expect(inCallChat(dm(), s)).toBe(true)
+    expect(inCallChat(group(), s)).toBe(false)
+    expect(inCallChat(dm(), state())).toBe(false)
+  })
+})
+
+describe('the app', () => {
+  it("tells the rules about the call you are in, and holds the call's chat to one chime a second", async () => {
+    const app = (await import('@/views/ChatApp.vue?raw')).default
+    expect(app).toMatch(/call: voice\.connected \? \{/)
+    expect(app).toMatch(/deafened: voice\.localDeafened/)
+    expect(app).toMatch(/sound: notificationPrefs\.callChatSound/)
+    expect(app).toMatch(/const callChatGate = createRateGate\(1000\)/)
+    expect(app).toMatch(/inCallChat\(e, s\) && !callChatGate\(\)/)
   })
 })

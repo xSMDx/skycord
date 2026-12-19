@@ -115,7 +115,7 @@ import { formatChannelName } from '@/utils/channelName'
 // aborted ChatApp's update entirely, taking the sidebar and the incoming-call
 // modal down with it.
 import { convPref, isPinned, isMuted as isConvMuted, levelOf, hidesMuted, setAllConvPrefs, setConvPrefLocal, type ConvPref } from '@/composables/useConvPrefs'
-import { decide, chime, classify, unreadCount, everyoneMuteKey, type ConvRef, type Incoming, type RuleState } from '@/composables/notifyRules'
+import { decide, chime, classify, unreadCount, everyoneMuteKey, callChats, createRateGate, inCallChat, type ConvRef, type Incoming, type RuleState } from '@/composables/notifyRules'
 import { placeMuted, type LevelChoice } from '@/composables/notifyLevels'
 import {
   notify, ringFor, setUnread, setCallTray, onNoticeActivated, onCallAction, onTrayCommand,
@@ -4657,13 +4657,31 @@ const ruleState = (): RuleState => ({
   levelOf,
   open: onScreen(),
   sounds: { messages: notificationPrefs.messageSound, reading: notificationPrefs.readingSound },
+  // The call's chat chimes wherever you are looking. In a DM call the call's id
+  // is the partner's id, which is how onScreen() names that DM too.
+  call: voice.connected ? {
+    chats: callChats({
+      kind: voice.activeKind,
+      convId: voice.activeConvId,
+      viewServerId: view.value === 'server' ? activeServerId.value : null,
+      voiceServerId: liveVoiceChannel.value?.serverId ?? null,
+      activeChannelId: activeChannelId.value,
+    }),
+    deafened: voice.localDeafened,
+    sound: notificationPrefs.callChatSound,
+  } : null,
 })
+/** The call's chat chimes at most once a second: a burst of messages is one ding. */
+const callChatGate = createRateGate(1000)
 /** Everything that might notify comes through here: its sound, then its notice. */
 function consider(e: Incoming, iconSrc: string | null): void {
   // In the Android app's background its service has the sound and the notice.
   if (!pageAlerts.value) return
   const s = ruleState()
-  const sound = chime(e, s)
+  // The gate is asked only when a chime would play, so a silent message (your
+  // own, DND) never uses up the second.
+  const chimed = chime(e, s)
+  const sound = chimed && inCallChat(e, s) && !callChatGate() ? null : chimed
   if (sound === 'message') soundMessage()
   else if (sound === 'notification') soundNotification()
   void notify(decide(e, s), iconSrc)
