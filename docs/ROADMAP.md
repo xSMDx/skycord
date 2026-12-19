@@ -269,6 +269,15 @@ state, voice occupant menus).
 - ✅ **Roles and permissions** — shipped v0.17.0 (2026-09-05). 31-bit model, roles with
   position-based hierarchy, channel and category overwrites, live category inheritance,
   enforcement at five points.
+- ✅ **Roles, finished (branch `server-roles`, 2026-12; not released yet).** Drag a role (or
+  Alt+↑/↓) to reorder it, with the other rows gliding aside; deleting a role asks first; a
+  **Roles ▸** submenu on a member and role chips on the profile card; Server Settings →
+  **Members** page (search, role filter, add and remove roles); `@Role` mentions
+  (`<@&Name>`, pings the holders; a role is pingable if it allows mentions or the author has
+  Mention @everyone; edits never widen who was pinged). Still **Soon**: member-list colours
+  and groups ("Show members separately"), transfer ownership. Open follow-ups: Android does
+  not highlight role pings yet (its own `NotifyRules` matches on text), and the missed-mentions
+  endpoint's events carry no per-person flag for role pings.
 - ✅ **Moderation in voice — mute, deafen, disconnect** (2026-09-06). `Server.memberVoice`
   side-car, `PATCH /servers/:sid/members/:uid/voice`, `POST …/voice/disconnect`. Enforced in
   TWO places and both are needed: the LiveKit token grant (`canPublish`/`canSubscribe`,
