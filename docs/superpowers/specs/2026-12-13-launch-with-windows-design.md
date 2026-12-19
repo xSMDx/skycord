@@ -34,6 +34,7 @@ The owner asked for a "startup menu" and confirmed what that means: Skycord laun
 - **Installer:** the Windows installer is NSIS, per user (`perMachine: false`), with a changeable install folder.
   - Updates are the installer run again in place, so the executable path survives updates. A reinstall to a different folder changes it.
   - The installer lets the person choose "anyone who uses this computer", which writes to the installing user's HKCU and not to every user's. The switch is therefore per user, and a per-machine install is a known limitation: an uninstall cleans only the uninstalling user's entry.
+- **Network:** Windows can start Skycord before the network is up. The saved server then does not answer on the first load and the picker takes over; it keeps trying on its own (`2026-12-19-signin-retry-design.md`).
 - **Bridge:** the settings page is served by each server, so it can be newer or older than the desktop app. A shell without the new bridge methods must hide the switch, as `keepInTray` already does (`v-if="keepInTray !== null"`).
 - **Senders:** only the instance page may read or change the setting (`fromInstance(event)`), like every other `desktop:` IPC.
 
