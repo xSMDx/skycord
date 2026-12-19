@@ -152,3 +152,17 @@ describe('icons at crawlable URLs', () => {
     expect(html).not.toMatch(/rel="icon"[^>]*href="data:/)
   })
 })
+
+describe('the home page says what Skycord is', () => {
+  const html = read('index.html')
+  it('puts the category in the title and the social titles', () => {
+    expect(html).toContain('<title>Skycord — voice-first chat you can self-host</title>')
+    expect(html).toContain('<meta property="og:title"        content="Skycord — voice-first chat you can self-host" />')
+    expect(html).toContain('<meta name="twitter:title"       content="Skycord — voice-first chat you can self-host" />')
+  })
+  it('has one H1 that names it, and a plain first sentence', () => {
+    expect(html.match(/<h1[ >]/g)).toHaveLength(1)
+    expect(html).toMatch(/<h1[^>]*>Voice-first chat you can host yourself\.<\/h1>/)
+    expect(html).toContain('Skycord is a voice-first chat app for people who already know each other')
+  })
+})
