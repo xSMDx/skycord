@@ -57,7 +57,7 @@ describe('ChatApp Escape handler (document level, runs before every window liste
 })
 
 describe('ServerSettingsModal Escape handler', () => {
-  const onKey = modal.slice(modal.indexOf('let menuWasOpen'), modal.indexOf('onBeforeUnmount(() => window.removeEventListener'))
+  const onKey = modal.slice(modal.indexOf('let menuWasOpen'), modal.indexOf('onBeforeUnmount(() => {'))
 
   it('records, in the capture phase, whether a menu was open when the press started', () => {
     // Capture on window runs before every document or window bubble listener,
