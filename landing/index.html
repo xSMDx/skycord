@@ -6,7 +6,9 @@
 <title>Skycord — your crew's place to talk</title>
 <meta name="description" content="Text and voice channels, DMs, video calls and screen share, for people who already know each other. On our server, or on one you run yourself." />
 <meta name="theme-color" content="#0a1a45" />
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20256%20256'%3E%3Cpath%20fill='%2338b6f1'%20fill-rule='evenodd'%20d='M60,150A68,68%200%200%201%20196,150V170A46,46%200%200%201%20150,216H106A46,46%200%200%201%2060,170ZM84,156a19,19%200%201%200%2038,0a19,19%200%201%200%20-38,0ZM134,156a19,19%200%201%200%2038,0a19,19%200%201%200%20-38,0ZM9,172V128A18,18%200%200%201%2023.24,110.4A112,112%200%200%201%20232.76,110.4A18,18%200%200%201%20247,128V172A18,18%200%200%201%20211,172V128A18,18%200%200%201%20212.86,120.03A90,90%200%200%200%2043.14,120.03A18,18%200%200%201%2045,128V172A18,18%200%200%201%209,172Z'/%3E%3C/svg%3E" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="icon" sizes="any" href="/favicon.ico" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <link rel="canonical" href="https://skycord.xyz/" />
 
 <!-- Most people meet this page as a link someone pasted into a chat window,
@@ -46,6 +48,65 @@
     var l = d.createElement('link'); l.rel = 'modulepreload'; l.href = u; d.head.appendChild(l);
   });
 })();
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://skycord.xyz/#organization",
+      "name": "Skycord",
+      "url": "https://skycord.xyz/",
+      "logo": "https://skycord.xyz/apple-touch-icon.png",
+      "sameAs": [
+        "https://github.com/xSMDx/skycord",
+        "https://github.com/xSMDx/skycord-desktop-releases/releases",
+        "https://github.com/xSMDx/skycord-android-releases/releases"
+      ]
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://skycord.xyz/#website",
+      "url": "https://skycord.xyz/",
+      "name": "Skycord",
+      "description": "Voice, video, screen share and text chat for people who already know each other. Free, open source (AGPL-3.0) and self-hostable.",
+      "inLanguage": "en",
+      "publisher": {
+        "@id": "https://skycord.xyz/#organization"
+      }
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://skycord.xyz/#app",
+      "name": "Skycord",
+      "url": "https://skycord.xyz/",
+      "description": "Voice, video, screen share and text chat for people who already know each other. Free, open source (AGPL-3.0) and self-hostable.",
+      "applicationCategory": "CommunicationApplication",
+      "operatingSystem": "Windows, Linux, Android, Web",
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+      "downloadUrl": "https://github.com/xSMDx/skycord-desktop-releases/releases",
+      "image": "https://skycord.xyz/og.jpg",
+      "author": {
+        "@id": "https://skycord.xyz/#organization"
+      },
+      "publisher": {
+        "@id": "https://skycord.xyz/#organization"
+      },
+      "sameAs": [
+        "https://github.com/xSMDx/skycord",
+        "https://github.com/xSMDx/skycord-desktop-releases/releases",
+        "https://github.com/xSMDx/skycord-android-releases/releases"
+      ]
+    }
+  ]
+}
 </script>
 </head>
 <body>
