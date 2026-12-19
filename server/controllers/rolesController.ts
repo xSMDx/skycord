@@ -280,56 +280,68 @@ export const reorderRoles = async (req: Request, res: Response, next: NextFuncti
 
 export const updateRole = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const server = await loadServer(req, res); if (!server) return
+    const loaded = await loadServer(req, res); if (!loaded) return
     const { rid } = req.params
     if (!Types.ObjectId.isValid(rid)) { res.status(404).json({ message: 'Role not found' }); return }
-    const role = await Role.findOne({ _id: rid, server: server._id })
-    if (!role) { res.status(404).json({ message: 'Role not found' }); return }
 
-    const actor = await actorContext(server, req.user!.sub)
-    if (!canManageRole(
-      { isOwner: actor.isOwner, highestPosition: actor.highestPosition, bits: actor.bits },
-      role.position,
-    )) {
-      res.status(403).json({ message: 'That role is above yours' }); return
-    }
+    // Read, authorised, saved and announced inside the lock, like deleteRole:
+    // a debounced PATCH that raced a reorder used to emit role:updated with the
+    // position it read before the reorder, and every client re-sorted the role
+    // back to where it was.
+    const result = await withServerLock(loaded._id.toString(), async () => {
+      const server = await Server.findById(loaded._id)
+      if (!server) return refuse(404, 'Server not found')
+      const role = await Role.findOne({ _id: rid, server: server._id })
+      if (!role) return refuse(404, 'Role not found')
 
-    if (req.body.name !== undefined) {
-      // @everyone is the floor everything else sits on; renaming it would make
-      // every mention and every permission table read as something it is not.
-      if (role.isEveryone) { res.status(400).json({ message: '@everyone cannot be renamed' }); return }
-      const name = wellFormed(String(req.body.name).trim())
-      if (!name || name.length > MAX_ROLE_NAME) { res.status(400).json({ message: 'Give the role a name' }); return }
-      role.name = name
-    }
-    if (req.body.color !== undefined) {
-      if (role.isEveryone) { res.status(400).json({ message: '@everyone cannot have a colour' }); return }
-      const color = readColour(req.body.color)
-      if (color === false) { res.status(400).json({ message: BAD_COLOUR }); return }
-      role.color = color ?? null
-    }
-    if (req.body.permissions !== undefined) {
-      const wanted = parseBits(req.body.permissions)
-      if (!grantable(actor, wanted)) {
-        res.status(403).json({ message: 'You cannot grant a permission you do not have' }); return
+      const actor = await actorContext(server, req.user!.sub)
+      if (!canManageRole(
+        { isOwner: actor.isOwner, highestPosition: actor.highestPosition, bits: actor.bits },
+        role.position,
+      )) {
+        return refuse(403, 'That role is above yours')
       }
-      // Nor take away what you could not give: without this, a moderator could
-      // strip a permission from a role, leaving it unrecoverable by them.
-      const removed = parseBits(role.permissions) & ~wanted
-      if (!grantable(actor, removed)) {
-        res.status(403).json({ message: 'You cannot remove a permission you do not have' }); return
-      }
-      role.permissions = serializeBits(wanted & ALL_PERMISSIONS)
-    }
-    if (req.body.hoist !== undefined)       role.hoist = !!req.body.hoist
-    if (req.body.mentionable !== undefined) role.mentionable = !!req.body.mentionable
 
-    await role.save()
-    emitToServer(server, 'role:updated', { serverId: server._id.toString(), role: shapeRole(role) })
+      if (req.body.name !== undefined) {
+        // @everyone is the floor everything else sits on; renaming it would make
+        // every mention and every permission table read as something it is not.
+        if (role.isEveryone) return refuse(400, '@everyone cannot be renamed')
+        const name = wellFormed(String(req.body.name).trim())
+        if (!name || name.length > MAX_ROLE_NAME) return refuse(400, 'Give the role a name')
+        role.name = name
+      }
+      if (req.body.color !== undefined) {
+        if (role.isEveryone) return refuse(400, '@everyone cannot have a colour')
+        const color = readColour(req.body.color)
+        if (color === false) return refuse(400, BAD_COLOUR)
+        role.color = color ?? null
+      }
+      if (req.body.permissions !== undefined) {
+        const wanted = parseBits(req.body.permissions)
+        if (!grantable(actor, wanted)) {
+          return refuse(403, 'You cannot grant a permission you do not have')
+        }
+        // Nor take away what you could not give: without this, a moderator could
+        // strip a permission from a role, leaving it unrecoverable by them.
+        const removed = parseBits(role.permissions) & ~wanted
+        if (!grantable(actor, removed)) {
+          return refuse(403, 'You cannot remove a permission you do not have')
+        }
+        role.permissions = serializeBits(wanted & ALL_PERMISSIONS)
+      }
+      if (req.body.hoist !== undefined)       role.hoist = !!req.body.hoist
+      if (req.body.mentionable !== undefined) role.mentionable = !!req.body.mentionable
+
+      await role.save()
+      emitToServer(server, 'role:updated', { serverId: server._id.toString(), role: shapeRole(role) })
+      return { server, role }
+    })
+    if ('refuse' in result) { res.status(result.refuse[0]).json({ message: result.refuse[1] }); return }
+
     // A role's bits reach every channel through resolution — View Channels
     // most of all — so who sees what may just have changed.
-    if (req.body.permissions !== undefined) await refreshChannelAccess(server._id)
-    res.json({ role: shapeRole(role) })
+    if (req.body.permissions !== undefined) await refreshChannelAccess(result.server._id)
+    res.json({ role: shapeRole(result.role) })
   } catch (e) { next(e) }
 }
 
