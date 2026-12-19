@@ -40,7 +40,13 @@ const props = withDefaults(defineProps<{
   tipPlacement?: 'above' | 'below'
   tipTo?: string | HTMLElement | null
   moreMode?: 'expand' | 'emit'
-}>(), { max: AVATAR_GROUP_MAX, tabbable: true, tipPlacement: 'above', tipTo: 'body', moreMode: 'expand' })
+  /**
+   * The sidebar's faces: a face of someone who is sharing hands over to the
+   * LIVE card (live-hover) instead of showing its name label, which the card
+   * carries. Off elsewhere, so a watcher who also shares keeps their label.
+   */
+  liveCard?: boolean
+}>(), { max: AVATAR_GROUP_MAX, tabbable: true, tipPlacement: 'above', tipTo: 'body', moreMode: 'expand', liveCard: false })
 const emit = defineEmits<{
   'open-profile': [e: MouseEvent, o: GroupOccupant]
   context: [e: MouseEvent, o: GroupOccupant]
@@ -48,6 +54,10 @@ const emit = defineEmits<{
   more: [anchor: HTMLElement, hidden: GroupOccupant[], via: 'hover' | 'click']
   /** moreMode 'emit': the mouse left the count. */
   'more-leave': []
+  /** liveCard: the mouse (or keyboard focus) is on the face of someone who is sharing. */
+  'live-hover': [anchor: HTMLElement, o: GroupOccupant]
+  /** liveCard: it left. */
+  'live-leave': []
 }>()
 
 // "+N" opens every face, so everyone's profile and menu stay reachable from
@@ -115,17 +125,23 @@ const onEnterFace = (e: PointerEvent, o: GroupOccupant) => {
   if (e.pointerType !== 'mouse') return
   const el = e.currentTarget as HTMLElement
   liftOf(el).to(-30)
+  // A sharer's face hands over to the LIVE card, which names them.
+  if (props.liveCard && o.sharing) { hideTip(); emit('live-hover', el, o); return }
   showTip(el, o)
 }
 const onLeaveFace = (e: PointerEvent) => {
   if (e.pointerType !== 'mouse') return
   liftOf(e.currentTarget as HTMLElement).to(0)
+  if (props.liveCard) emit('live-leave')
 }
 // Keyboard users get the same words without the lift.
 const onFocusFace = (e: FocusEvent, o: GroupOccupant) => {
   const el = e.currentTarget as HTMLElement
-  if (el.matches(':focus-visible')) showTip(el, o)
+  if (!el.matches(':focus-visible')) return
+  if (props.liveCard && o.sharing) { hideTip(); emit('live-hover', el, o); return }
+  showTip(el, o)
 }
+const onBlurFace = () => { if (props.liveCard) emit('live-leave') }
 
 /* ── Arrive and leave ──────────────────────────────────────────────────── */
 const onEnter = (el: Element, done: () => void) => {
@@ -167,6 +183,7 @@ onBeforeUnmount(hideTip)
         @pointerenter="onEnterFace($event, o)"
         @pointerleave="onLeaveFace($event)"
         @focus="onFocusFace($event, o)"
+        @blur="onBlurFace"
       >
         <Avatar :src="o.avatar" :alt="o.name" :crop="o.avatarCrop" :ring="o.speaking ? 'var(--green-text)' : null" />
         <span v-if="o.deafened || o.muted" class="vag-state" aria-hidden="true">

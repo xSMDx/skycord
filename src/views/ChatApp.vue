@@ -14,7 +14,7 @@ import { useMobileNav }                     from '@/composables/useMobileNav'
 import { useEdgeSwipe }                     from '@/composables/useEdgeSwipe'
 import { useMessages, type ConvKind }       from '@/composables/useMessages'
 import { useApi, type ApiUser, type PendingRequest, type ApiMessage, type WireChannel, type WireServer , type WireCategory, type HistoryCursor, type HistoryPage, type SearchScope } from '@/composables/useApi'
-import { avatarFor } from '@/composables/useAvatar'
+import { avatarFor, colorForUsername } from '@/composables/useAvatar'
 import { useUpdates } from '@/composables/useUpdates'
 import { shouldPrompt } from '@/composables/updatePrompt'
 import { appBridge } from '@/composables/desktopBridge'
@@ -31,7 +31,7 @@ import { toClientMessage } from '@/composables/useMessageAdapter'
 import { ownEcho } from '@/composables/ownEcho'
 import { statusLabel, setChosenStatus, chosenStatus, startIdleWatch, stopIdleWatch, applyPresence, livePresence, resetPresenceMap, type ChosenStatus } from '@/composables/usePresence'
 import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundSocket'
-import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline } from '@/composables/useSocket'
+import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { installWatcherCue } from '@/composables/watcherCue'
 import { useServers, resetServers, fallBackToInitials } from '@/composables/useServers'
@@ -92,7 +92,7 @@ import { familyOf, type DarkVariant, type LightVariant } from '@/composables/the
 import { resolveAccentHex } from '@/composables/onAccent'
 import { THEME_OPTS, STUDIO_OPTS, ALL_PRESETS, type ThemeOpt } from '@/composables/themePresets'
 import { savedThemes, applySavedTheme, type SavedTheme } from '@/composables/useSavedThemes'
-import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream } from '@/composables/useVoice'
+import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream, chosenStream } from '@/composables/useVoice'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
 import { useVoiceMedia }     from '@/composables/useVoiceMedia'
 import { whenJoined, type JoinWait } from '@/composables/whenJoined'
@@ -133,6 +133,12 @@ import SlashIcon from '@/components/ui/SlashIcon.vue'
 import ToastStack from '@/components/ui/ToastStack.vue'
 import { pushToast, dismissToast } from '@/composables/useToasts'
 import VoiceAvatarGroup from '@/components/voice/VoiceAvatarGroup.vue'
+import type { GroupOccupant } from '@/components/voice/VoiceAvatarGroup.vue'
+import LiveStreamCard from '@/components/voice/LiveStreamCard.vue'
+import { createHoverCard } from '@/composables/hoverCard'
+import { createPreviewFetcher } from '@/composables/streamPreviewFetch'
+import { createPendingWatch } from '@/composables/pendingWatch'
+import { watchersFor } from '@/composables/streamWatchers'
 import VoiceOccupantList from '@/components/voice/VoiceOccupantList.vue'
 import { useDesktopTitleBar } from '@/composables/desktopTitleBar'
 
@@ -152,7 +158,7 @@ const joinPromptCode = ref<string | null>(props.pendingJoinCode ?? null)
 if (joinPromptCode.value) emit('joinCodeConsumed')
 
 // ── Auth ───────────────────────────────────────────────────────────────────
-const { user: authUser, authFetch, updateUser } = useAuth()
+const { user: authUser, authFetch, updateUser, accessToken } = useAuth()
 
 // ── Mobile ─────────────────────────────────────────────────────────────────
 // The desktop shell can't fit a phone: the rail (68px) plus the sidebar (234px)
@@ -1221,6 +1227,150 @@ const joinVoiceChannel = (ch: Channel) => {
   viewVoiceChannel(ch.id)
   void vConnect(ch.id, 'channel', voiceChannelLabel(ch))
 }
+
+// ── The LIVE card (spec, Part 3A) ────────────────────────────────────────────
+// Rest the pointer on someone who is sharing, in an open voice channel's list
+// or on their face in a folded one, and one card (LiveStreamCard) shows a still
+// of what they share and a Watch button. createHoverCard decides when it is
+// open; this holds who it is about, their picture, and what Watch does.
+type LiveTarget = { channelId: string; o: GroupOccupant; anchor: HTMLElement }
+const liveKeyOf = (channelId: string, userId: string) => `${channelId}:${userId}`
+const liveCandidates = new Map<string, LiveTarget>()
+/** Who the card is about. Kept after it closes: the card leaves with its content. */
+const liveTarget = ref<LiveTarget | null>(null)
+const liveOpen = ref(false)
+const liveImage = ref<string | null>(null)
+const liveLoading = ref(false)
+let liveFetching: string | null = null
+
+const previewFetcher = createPreviewFetcher({
+  fetch: (input, init) => fetch(input, init),
+  token: () => accessToken.value,
+  url: api.streamPreviewUrl,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+  toUrl: b => URL.createObjectURL(b),
+  revoke: u => URL.revokeObjectURL(u),
+})
+
+const liveCard = createHoverCard<string>({
+  openDelay: TIP_OPEN_DELAY, closeGrace: 200,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+  onChange: s => {
+    const t = s.open && s.key ? liveCandidates.get(s.key) ?? null : null
+    if (t) {
+      liveTarget.value = t
+      liveOpen.value = true
+      // A request goes out only for a card that opened, and a new one only for a new person.
+      if (liveFetching !== s.key) {
+        liveFetching = s.key
+        liveImage.value = null
+        liveLoading.value = true
+        previewFetcher.open(t.channelId, t.o.id, url => { liveLoading.value = false; liveImage.value = url })
+      }
+    } else {
+      liveOpen.value = false
+      liveFetching = null
+      liveCandidates.clear()
+      previewFetcher.close()
+      liveImage.value = null
+      liveLoading.value = false
+    }
+  },
+})
+const closeLiveCard = () => liveCard.close()
+const onLiveHover = (channelId: string, anchor: HTMLElement, o: GroupOccupant) => {
+  if (o.id === authUser.value?.id) return          // your own row never opens one
+  const key = liveKeyOf(channelId, o.id)
+  liveCandidates.set(key, { channelId, o, anchor })
+  liveCard.enterAnchor(key)
+}
+
+/** The people on the stream, when you are in that call (the server tells nobody else). */
+const liveWatchers = computed<GroupOccupant[]>(() => {
+  const t = liveTarget.value
+  if (!t || !liveOpen.value) return []
+  const ids = watchersFor(streamWatchers.value, `voice:${t.channelId}`, t.o.id)
+  const here = voiceOccupants(t.channelId)
+  return ids.flatMap(id => { const o = here.find(x => x.id === id); return o ? [o] : [] })
+})
+
+// The card never stays up for a stream that has gone: the share ended or the
+// person left. (The row unmounting with the channel's fold closes it too.)
+watch(() => {
+  const t = liveTarget.value
+  if (!t || !liveOpen.value) return true
+  return voiceOccupants(t.channelId).some(x => x.id === t.o.id && x.sharing)
+}, still => {
+  const t = liveTarget.value
+  if (!still && t) liveCard.anchorGone(liveKeyOf(t.channelId, t.o.id))
+})
+watch(activeServerId, closeLiveCard)
+// Folding a channel to faces (or opening it back) swaps the rows for faces under the pointer.
+watch(collapsedVoice, closeLiveCard, { deep: true })
+
+// Esc, or a press anywhere that is neither the card nor the row it belongs to.
+const onLiveKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && liveOpen.value) liveCard.close() }
+const onLiveDown = (e: PointerEvent) => {
+  if (!liveOpen.value) return
+  const n = e.target as Node
+  if ((n as Element).closest?.('.lsc') || liveTarget.value?.anchor.contains(n)) return
+  liveCard.close()
+}
+onMounted(() => {
+  document.addEventListener('keydown', onLiveKey, true)
+  document.addEventListener('pointerdown', onLiveDown, true)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onLiveKey, true)
+  document.removeEventListener('pointerdown', onLiveDown, true)
+  liveCard.close()
+})
+
+/**
+ * Watch stream / Go to stream. Bring the stage up first, then join: joining
+ * brings the stream to the front of a stage that is already there (CallStage
+ * follows chosenStream), so a stage that is not mounted yet gets it a tick
+ * later, and a stream you already joined is joined again from the top.
+ */
+const goToStream = async (channelId: string, id: string) => {
+  viewVoiceChannel(channelId)
+  await nextTick()
+  if (chosenStream.value === id) { chosenStream.value = null; await nextTick() }
+  joinStream(id)
+}
+const voiceChannelById = (id: string): Channel | null => {
+  for (const list of Object.values(channelsByServer.value)) {
+    const ch = list.find(c => c.id === id && c.type === 'voice')
+    if (ch) return ch
+  }
+  return null
+}
+// Not in their call yet: join the channel, then their stream once their share
+// is in the room. Gives up quietly after 15 seconds (pendingWatch).
+const pendingWatch = createPendingWatch(() => Date.now())
+let pendingChannel: string | null = null
+const onLiveWatch = () => {
+  const t = liveTarget.value
+  if (!t) return
+  liveCard.close()
+  if (voice.connected && voice.activeConvId === t.channelId) { void goToStream(t.channelId, t.o.id); return }
+  const ch = voiceChannelById(t.channelId)
+  if (!ch) return
+  pendingChannel = t.channelId
+  pendingWatch.want(t.o.id)
+  joinVoiceChannel(ch)
+}
+watch(() => [voice.connected, voice.activeConvId, [...media.streamsAvailable].join('\n')] as const, () => {
+  if (!pendingChannel) return
+  if (!voice.connected || voice.activeConvId !== pendingChannel) return
+  const id = pendingWatch.check(media.streamsAvailable)
+  if (!id) return
+  const channelId = pendingChannel
+  pendingChannel = null
+  void goToStream(channelId, id)
+})
 
 /**
  * When the call you were watching ends, land somewhere real.
@@ -5219,6 +5369,18 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       to have; as it stands the panel simply cannot be aimed at, and leaving the
       rail item closes it.
     -->
+    <LiveStreamCard
+      :anchor="liveOpen ? liveTarget?.anchor ?? null : null"
+      :person-id="liveTarget?.o.id ?? ''"
+      :name="liveTarget?.o.name ?? ''"
+      :avatar="liveTarget?.o.avatar ?? ''"
+      :color="colorForUsername(liveTarget?.o.name ?? '')"
+      :image="liveImage" :loading="liveLoading"
+      :watchers="liveWatchers"
+      :watching="!!liveTarget && joinedStreams.has(liveTarget.o.id)"
+      @watch="onLiveWatch"
+      @enter="liveCard.enterCard()" @leave="liveCard.leaveCard()"
+    />
     <Teleport to="body">
       <Transition name="rvp">
         <div v-if="railPreview" ref="railPreviewEl" class="rvp" :style="railPreviewStyle">
@@ -5581,7 +5743,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         <!-- Right-click anywhere the channel rows are not. Rows and category
              headers stop propagation on their own contextmenu, so this only
              ever fires on empty space. -->
-        <div class="sb-body" @contextmenu.prevent="openSidebarMenu($event)"
+        <div class="sb-body" @scroll.passive="closeLiveCard" @contextmenu.prevent="openSidebarMenu($event)"
           @dragover="onCategoryDragOverBody" @drop="onCategoryDrop">
           <!-- The sidebar rendered nothing at all while a server's channel
                list was in flight, so opening an uncached server looked like an
@@ -5736,8 +5898,11 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                     <VoiceAvatarGroup
                       :occupants="voiceOccupants(ch.id)"
                       :tabbable="!rowFolded(group, ch)"
+                      live-card
                       @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
                       @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
+                      @live-hover="(anchor, o) => onLiveHover(ch.id, anchor, o)"
+                      @live-leave="liveCard.leaveAnchor()"
                     />
                   </span>
                 </Transition>
@@ -5773,6 +5938,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                   :tabbable="!rowFolded(group, ch) && !voiceFolded(ch.id)"
                   @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
                   @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
+                  @live-hover="(anchor, o) => onLiveHover(ch.id, anchor, o)"
+                  @live-leave="liveCard.leaveAnchor()"
                 />
               </div>
               </div>

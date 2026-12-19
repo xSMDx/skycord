@@ -533,6 +533,10 @@ export const useApi = () => {
    * streamSnapshot.ts). Raw bytes, not JSON, so it carries its own headers.
    * Rejects with the status on a refusal; the sender just tries again later.
    */
+  /** Where a sharer's latest preview picture is (the LIVE card fetches it with the token). */
+  const streamPreviewUrl = (channelId: string, userId: string): string =>
+    `/voice/stream-preview/${encodeURIComponent(channelId)}/${encodeURIComponent(userId)}`
+
   const putStreamPreview = async (blob: Blob): Promise<void> => {
     const res = await fetch('/voice/stream-preview', {
       method: 'PUT',
@@ -600,7 +604,7 @@ export const useApi = () => {
     createTheme, getTheme,
     getVoiceToken,
     listMyVoiceServers,
-    moveVoiceCall, putStreamPreview,
+    moveVoiceCall, putStreamPreview, streamPreviewUrl,
     listVoiceServers, createVoiceServer, updateVoiceServer, deleteVoiceServer,
     listRolesApi, createRoleApi, updateRoleApi, deleteRoleApi, setMemberRolesApi,
     createServerApi, getMyServers, getDiscoverServers, joinPublicServer, setServerPublic, updateServerApi, removeServerMember, getServerDetail, getServerMembers, getChannelMessagesApi, sendChannelRest,
