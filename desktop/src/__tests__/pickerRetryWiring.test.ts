@@ -36,7 +36,7 @@ describe('the picker retries a server that did not answer', () => {
     expect(page).toContain(manual)
     expect(page).toMatch(/giveUp: \(\) => say\(\$\('msg'\), manual, true\)/)
     expect(page).toMatch(/address\.addEventListener\('input', \(\) => \{\s*if \(retry\?\.active\(\)\) \{\s*retry\.stop\(\)\s*say\(\$\('msg'\), manual, true\)/)
-    expect(page).toMatch(/if \(!makeRetry\) \{\s*say\(\$\('msg'\), manual, true\)/)
+    expect(page).toMatch(/if \(!makeRetry \|\| log\?\.tooMany\(\)\) \{[^}]*say\(\$\('msg'\), manual, true\)/)
   })
 
   it('waits while a saved server is being edited or removed', () => {
@@ -49,9 +49,21 @@ describe('the picker retries a server that did not answer', () => {
   })
 
   it('stops the moment the person presses Check or picks a server', () => {
-    expect(page).toMatch(/\$\('form'\)\.addEventListener\('submit', async e => \{\s*e\.preventDefault\(\)\s*retry\?\.stop\(\)/)
+    expect(page).toMatch(/\$\('form'\)\.addEventListener\('submit', async e => \{\s*e\.preventDefault\(\)\s*const wasRetrying = retry\?\.active\(\) === true\s*retry\?\.stop\(\)/)
     expect(page).toMatch(/const connect = async \(origin: string\) => \{\s*retry\?\.stop\(\)/)
     expect(page).toMatch(/\$\('hosted'\)\.addEventListener\('click', async \(\) => \{\s*retry\?\.stop\(\)/)
+  })
+
+  it('goes on trying when a Check pressed too early misses on the same address', () => {
+    // Pressing Check is what the message invites; with the network still down it must not end the retry.
+    expect(page).toMatch(/if \(wasRetrying\) resumeRetry\?\.\(typed\)/)
+    expect(page).toMatch(/resumeRetry = typed => \{\s*if \(originOf\(typed\) !== originOf\(unreachable\)\) return\s*say\(\$\('msg'\), trying, true\)\s*retry\?\.start\(\)/)
+  })
+
+  it('stops opening on its own after three opens that came straight back', () => {
+    expect(page).toMatch(/if \(!makeRetry \|\| log\?\.tooMany\(\)\) \{[^}]*say\(\$\('msg'\), manual, true\)/)
+    expect(page).toMatch(/log\?\.record\(\)\s*const opened = await api\.choose\(/)
+    expect(page).toContain('createPickerOpenLog?.(sessionStorage)')
   })
 
   it('ships in the installer with the other scripts', () => {

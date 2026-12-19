@@ -1,26 +1,32 @@
-import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, type Mock } from 'vitest'
 
 // The picker page is a classic script and cannot import, so the retry's timing lives in
 // its own small script that leaves `createPickerRetry` on the global. These tests run it
 // on a fake clock: the page itself only supplies what "try" and "busy" mean.
 interface Deps { attempt(): Promise<boolean>; busy(): boolean; giveUp(): void }
 interface Retry { start(): void; stop(): void; active(): boolean }
+interface Store { getItem(k: string): string | null; setItem(k: string, v: string): void }
+interface OpenLog { recent(): number; tooMany(): boolean; record(): void }
 let create: (deps: Deps) => Retry
+let createLog: (store: Store, now?: () => number) => OpenLog
 
 beforeAll(async () => {
   await import('../pickerRetry')
-  create = (globalThis as unknown as { createPickerRetry: typeof create }).createPickerRetry
+  const g = globalThis as unknown as { createPickerRetry: typeof create; createPickerOpenLog: typeof createLog }
+  create = g.createPickerRetry
+  createLog = g.createPickerOpenLog
 })
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
 
 const s = (n: number) => n * 1000
-const make = (over: Partial<Deps> = {}) => {
-  const deps = {
-    attempt: vi.fn(async () => false),
-    busy: vi.fn(() => false),
-    giveUp: vi.fn(),
+interface Mocked { attempt: Mock<Deps['attempt']>; busy: Mock<Deps['busy']>; giveUp: Mock<Deps['giveUp']> }
+const make = (over: Partial<Mocked> = {}) => {
+  const deps: Mocked = {
+    attempt: vi.fn<Deps['attempt']>(async () => false),
+    busy: vi.fn<Deps['busy']>(() => false),
+    giveUp: vi.fn<Deps['giveUp']>(),
     ...over,
   }
   return { deps, retry: create(deps) }
@@ -124,5 +130,47 @@ describe('picker retry: when the person is busy', () => {
     // That was still the first try, so the next waits 4 seconds, not 8.
     await vi.advanceTimersByTimeAsync(s(4))
     expect(deps.attempt).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('picker retry: the bounce guard', () => {
+  const memory = (): Store & { raw: Map<string, string> } => {
+    const raw = new Map<string, string>()
+    return { raw, getItem: k => raw.get(k) ?? null, setItem: (k, v) => { raw.set(k, v) } }
+  }
+
+  it('is fine until three opens have landed back here within two minutes', () => {
+    let now = 1_000_000
+    const log = createLog(memory(), () => now)
+    expect(log.tooMany()).toBe(false)
+    log.record(); now += s(10)
+    log.record(); now += s(10)
+    expect(log.recent()).toBe(2)
+    expect(log.tooMany()).toBe(false)
+    log.record()
+    expect(log.recent()).toBe(3)
+    expect(log.tooMany()).toBe(true)
+  })
+
+  it('forgets an open after two minutes, so a later outage retries again', () => {
+    let now = 1_000_000
+    const log = createLog(memory(), () => now)
+    log.record(); log.record(); log.record()
+    expect(log.tooMany()).toBe(true)
+    now += s(120)
+    expect(log.recent()).toBe(0)
+    expect(log.tooMany()).toBe(false)
+  })
+
+  it('shrugs off storage that is missing, full or holds nonsense', () => {
+    const broken: Store = { getItem: () => { throw new Error('no storage') }, setItem: () => { throw new Error('full') } }
+    const log = createLog(broken)
+    expect(() => log.record()).not.toThrow()
+    expect(log.tooMany()).toBe(false)
+    const junk = memory()
+    junk.raw.set('skycordAutoOpens', '{"not":"a list"}')
+    expect(createLog(junk).recent()).toBe(0)
+    junk.raw.set('skycordAutoOpens', 'not json')
+    expect(createLog(junk).recent()).toBe(0)
   })
 })

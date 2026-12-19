@@ -31,6 +31,7 @@
 
   interface Retry { start(): void; stop(): void; active(): boolean }
   interface RetryDeps { attempt(): Promise<boolean>; busy(): boolean; giveUp(): void }
+  interface OpenLog { tooMany(): boolean; record(): void }
 
   const api = (window as unknown as { skycordPicker: PickerApi }).skycordPicker
   const HOSTED = 'https://app.skycord.xyz'
@@ -45,6 +46,8 @@
   let found: { origin: string; profile: Profile } | null = null
   /** Set for a server that didn't answer: keeps checking it until the person takes over. */
   let retry: Retry | null = null
+  /** A Check on the address that didn't answer, missed too: the retry goes on. */
+  let resumeRetry: ((typed: string) => void) | null = null
 
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
   const hostOf = (o: string) => { try { return new URL(o).host } catch { return o } }
@@ -223,13 +226,21 @@
 
     $('form').addEventListener('submit', async e => {
       e.preventDefault()
+      const wasRetrying = retry?.active() === true
       retry?.stop()
       const check = $<HTMLButtonElement>('check')
       check.disabled = true
       say($('msg'), 'Checking…')
-      const r = await api.lookup($<HTMLInputElement>('address').value)
+      const typed = $<HTMLInputElement>('address').value
+      const r = await api.lookup(typed)
       check.disabled = false
-      if (!r.ok) { say($('msg'), r.reason, true); $('found').classList.remove('on'); return }
+      if (!r.ok) {
+        say($('msg'), r.reason, true)
+        $('found').classList.remove('on')
+        // Pressed too early, with the network still down: the same address keeps being tried.
+        if (wasRetrying) resumeRetry?.(typed)
+        return
+      }
       say($('msg'), '')
       found = { origin: r.origin, profile: r.profile }
       $('name').textContent = r.profile.name
@@ -269,17 +280,26 @@
       const address = $<HTMLInputElement>('address')
       address.value = unreachable
       const manual = `Couldn’t reach ${hostOf(unreachable)}. Press Check to try again, or choose a different server.`
-      const makeRetry = (globalThis as unknown as { createPickerRetry?: (deps: RetryDeps) => Retry }).createPickerRetry
-      if (!makeRetry) {
+      const globals = globalThis as unknown as {
+        createPickerRetry?: (deps: RetryDeps) => Retry
+        createPickerOpenLog?: (store: Pick<Storage, 'getItem' | 'setItem'>) => OpenLog
+      }
+      const makeRetry = globals.createPickerRetry
+      let log: OpenLog | undefined
+      try { log = globals.createPickerOpenLog?.(sessionStorage) } catch { /* no storage: no bound */ }
+      if (!makeRetry || log?.tooMany()) {
+        // No retry script, or three opens have already come straight back here: stop opening on its own.
         say($('msg'), manual, true)
       } else {
-        say($('msg'), `Couldn’t reach ${hostOf(unreachable)}. Trying again in the background. Press Check to try now, or choose a different server.`, true)
+        const trying = `Couldn’t reach ${hostOf(unreachable)}. Trying again in the background. Press Check to try now, or choose a different server.`
+        say($('msg'), trying, true)
         retry = makeRetry({
           busy: () => editing !== null || confirming !== null,
           giveUp: () => say($('msg'), manual, true),
           attempt: async () => {
             const r = await api.lookup(unreachable)
             if (!r.ok || !retry?.active() || editing !== null || confirming !== null) return false
+            log?.record()
             const opened = await api.choose(r.origin, { name: nameOf(r.profile), icon: iconOf(r.profile, r.origin) })
             if (opened?.restarting) say($('msg'), 'Restarting once to finish connecting to this server…')
             return true
@@ -291,6 +311,11 @@
             say($('msg'), manual, true)
           }
         })
+        resumeRetry = typed => {
+          if (originOf(typed) !== originOf(unreachable)) return
+          say($('msg'), trying, true)
+          retry?.start()
+        }
         retry.start()
       }
     }

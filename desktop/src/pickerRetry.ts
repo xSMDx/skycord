@@ -12,7 +12,7 @@
  * over.
  *
  * A classic script, like pickerPage.js, which loads after it: it cannot import,
- * so it leaves `createPickerRetry` on the global. What "try" and "busy" mean is
+ * so it leaves `createPickerRetry` and `createPickerOpenLog` on the global. What "try" and "busy" mean is
  * the page's to say; only the timing lives here, where a test can reach it.
  */
 (() => {
@@ -67,5 +67,33 @@
     }
   }
 
-  ;(globalThis as unknown as { createPickerRetry: typeof createPickerRetry }).createPickerRetry = createPickerRetry
+  // A server that answers Check but whose page then fails to load sends the window
+  // back here, where a fresh retry would start again at 2 seconds. The page counts
+  // the opens it has made in this window's session storage, and stops opening on
+  // its own after three within two minutes. Real outages are further apart than that.
+  const OPENS_KEY = 'skycordAutoOpens'
+  const OPENS_WINDOW_MS = 2 * 60 * 1000
+  const MAX_OPENS = 3
+
+  interface Store { getItem(k: string): string | null; setItem(k: string, v: string): void }
+
+  const createPickerOpenLog = (store: Store, now: () => number = Date.now) => {
+    const read = (): number[] => {
+      try {
+        const v: unknown = JSON.parse(store.getItem(OPENS_KEY) || '[]')
+        return Array.isArray(v) ? v.filter((t): t is number => typeof t === 'number' && now() - t < OPENS_WINDOW_MS) : []
+      } catch { return [] }
+    }
+    return {
+      recent: () => read().length,
+      tooMany: () => read().length >= MAX_OPENS,
+      record: () => {
+        try { store.setItem(OPENS_KEY, JSON.stringify([...read(), now()])) } catch { /* no storage: no bound, and no harm */ }
+      },
+    }
+  }
+
+  const g = globalThis as unknown as { createPickerRetry: typeof createPickerRetry; createPickerOpenLog: typeof createPickerOpenLog }
+  g.createPickerRetry = createPickerRetry
+  g.createPickerOpenLog = createPickerOpenLog
 })()
