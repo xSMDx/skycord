@@ -110,25 +110,6 @@ const save = (r: Role, body: RoleBody) => {
   saver.save(r.id, body)
 }
 
-/*
- * Server truth in, without undoing what is being typed: fields this page has
- * not finished saving keep the page's value.
- */
-watch(() => rolesByServer.value[props.serverId], remote => {
-  if (!remote) return
-  // Someone else moved a role: the rows glide to their new places.
-  const rects = rowRects()
-  // Deleted elsewhere: an edit still queued for it has nowhere to go.
-  const still = new Set(remote.map(r => r.id))
-  for (const r of roles.value) if (!still.has(r.id)) saver.forget(r.id)
-  const merged = mergeRemoteRoles(roles.value, remote, saver.unsettled)
-  // A reorder is in flight: fields follow the server but the order stays the
-  // one on screen, or the rows would snap back and jump again at the answer.
-  roles.value = ordering.value ? keepOrder(merged, roles.value) : merged
-  if (!roles.value.some(r => r.id === selectedId.value)) selectedId.value = roles.value[0]?.id ?? ''
-  void glide(rects)
-}, { immediate: true, flush: 'pre' })
-
 onMounted(async () => {
   try {
     // Fetched fresh on every open: the store is only live for as long as its
@@ -262,6 +243,29 @@ const commitOrder = async (ids: string[]) => {
     ordering.value = false
   }
 }
+
+/*
+ * Server truth in, without undoing what is being typed: fields this page has
+ * not finished saving keep the page's value.
+ *
+ * Declared here, below everything it uses: it runs during setup when the store
+ * already holds the roles, and a const further down would still be in its
+ * temporal dead zone.
+ */
+watch(() => rolesByServer.value[props.serverId], remote => {
+  if (!remote) return
+  // Someone else moved a role: the rows glide to their new places.
+  const rects = rowRects()
+  // Deleted elsewhere: an edit still queued for it has nowhere to go.
+  const still = new Set(remote.map(r => r.id))
+  for (const r of roles.value) if (!still.has(r.id)) saver.forget(r.id)
+  const merged = mergeRemoteRoles(roles.value, remote, saver.unsettled)
+  // A reorder is in flight: fields follow the server but the order stays the
+  // one on screen, or the rows would snap back and jump again at the answer.
+  roles.value = ordering.value ? keepOrder(merged, roles.value) : merged
+  if (!roles.value.some(r => r.id === selectedId.value)) selectedId.value = roles.value[0]?.id ?? ''
+  void glide(rects)
+}, { immediate: true, flush: 'pre' })
 
 /** Alt+↑ / Alt+↓ on a focused row. Focus stays on the row it moved. */
 const nudge = async (r: Role, delta: -1 | 1) => {

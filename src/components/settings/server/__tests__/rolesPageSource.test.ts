@@ -165,12 +165,24 @@ describe('RolesPage reordering', () => {
     expect(c).toContain("e?.message || 'Could not reorder the roles'")
   })
   it('keeps the on-screen order while a reorder is in flight', () => {
-    const w = script.slice(script.indexOf('watch(() => rolesByServer'), script.indexOf('onMounted('))
+    const from = script.indexOf('watch(() => rolesByServer')
+    const w = script.slice(from, script.indexOf('{ immediate: true', from))
     expect(w).toContain('ordering.value ? keepOrder(merged, roles.value) : merged')
   })
   it('glides the other rows on the tile spring, transform only', () => {
     expect(script).toMatch(/flipDeltas\(/)
     expect(script).toMatch(/springAnimate\([\s\S]{0,200}PALETTE\.tile/)
     expect(script).not.toMatch(/glideHeight|glideWidth/)
+  })
+  it('declares everything the immediate watch uses before the watch runs', () => {
+    // The watch fires during setup when the store already holds the roles; a
+    // const declared below it is still in its temporal dead zone then.
+    const watchAt = script.indexOf('{ immediate: true')
+    expect(watchAt).toBeGreaterThan(-1)
+    for (const name of ['listEl', 'rowRects', 'glide', 'ordering', 'keepOrder', 'commitOrder']) {
+      const at = script.search(new RegExp(`const ${name}\\b`))
+      expect(at, `no "const ${name}"`).toBeGreaterThan(-1)
+      expect(at, `"${name}" is declared after the immediate watch`).toBeLessThan(watchAt)
+    }
   })
 })
