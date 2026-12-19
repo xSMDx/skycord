@@ -26,7 +26,9 @@ export interface UserMenuHandlers {
   openDM:      (u: MenuUser) => void | Promise<void>
   startCall:   (u: MenuUser) => void | Promise<void>
   copyId:      (id: string) => void
-  /** The Roles ▸ submenu rows. Only used when `ctx.roles` is set. */
+  /** The Roles ▸ submenu rows. Only used when `ctx.roles` is set. Handed to
+   *  the menu as a function (not called here), so the open flyout re-reads it
+   *  and its ticks follow the store. */
   roles?:      () => MenuItem[]
 }
 
@@ -58,7 +60,7 @@ export const userMenu = (
   }
 
   if (ctx.roles && h.roles) {
-    items.push({ label: 'Roles', icon: Shield, submenu: h.roles() })
+    items.push({ label: 'Roles', icon: Shield, submenu: h.roles })
   }
 
   items.push(
