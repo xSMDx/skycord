@@ -12,7 +12,7 @@ import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { notificationPrefs, setNotificationPref, type NotificationPrefKey } from '@/composables/notificationPrefs'
 import { appBridge, type AndroidNotifyState } from '@/composables/desktopBridge'
-import { soundMessage, soundRingOnce } from '@/composables/useSounds'
+import { soundMessage, soundRingOnce, soundShareStartOnce, soundStreamWatcherOnce } from '@/composables/useSounds'
 import { useViewport } from '@/composables/useViewport'
 
 // A touch screen has no right-click, and its notifications are not "desktop"
@@ -208,6 +208,50 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
       />
     </div>
 
+    <h3 class="nt-sub">In calls</h3>
+
+    <div class="st-field nt-pair" :class="{ 'nt-off': notificationPrefs.allSoundsOff }">
+      <div class="st-field-left">
+        <span class="st-field-label">Someone starts sharing their screen</span>
+        <span class="st-field-value prose">When someone in your call starts a screen share.</span>
+      </div>
+      <button type="button" class="st-btn st-btn--sm" :disabled="notificationPrefs.allSoundsOff" @click="soundShareStartOnce">Preview</button>
+      <ToggleSwitch
+        :model-value="notificationPrefs.shareSound"
+        label="Screen share started sound"
+        :disabled="notificationPrefs.allSoundsOff"
+        @update:model-value="flip('shareSound')"
+      />
+    </div>
+
+    <div class="st-field nt-pair" :class="{ 'nt-off': notificationPrefs.allSoundsOff }">
+      <div class="st-field-left">
+        <span class="st-field-label">Someone starts watching your stream</span>
+        <span class="st-field-value prose">Only while you share.</span>
+      </div>
+      <button type="button" class="st-btn st-btn--sm" :disabled="notificationPrefs.allSoundsOff" @click="soundStreamWatcherOnce">Preview</button>
+      <ToggleSwitch
+        :model-value="notificationPrefs.watchSound"
+        label="Someone watching your stream sound"
+        :disabled="notificationPrefs.allSoundsOff"
+        @update:model-value="flip('watchSound')"
+      />
+    </div>
+
+    <div class="st-field nt-pair" :class="{ 'nt-off': notificationPrefs.allSoundsOff }">
+      <div class="st-field-left">
+        <span class="st-field-label">Messages in your call's chat</span>
+        <span class="st-field-value prose">Even while it's on screen. Not while you're deafened.</span>
+      </div>
+      <button type="button" class="st-btn st-btn--sm" :disabled="notificationPrefs.allSoundsOff" @click="soundMessage">Preview</button>
+      <ToggleSwitch
+        :model-value="notificationPrefs.callChatSound"
+        label="Call chat message sound"
+        :disabled="notificationPrefs.allSoundsOff"
+        @update:model-value="flip('callChatSound')"
+      />
+    </div>
+
     <div class="st-field">
       <div class="st-field-left">
         <span class="st-field-label">Disable all notification sounds</span>
@@ -235,6 +279,14 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
 .nt-lead { margin: 0 0 6px; }
 /* A switch that does nothing while another is set: readable, plainly inert. */
 .nt-off .st-field-left { opacity: .55; }
+/* A group heading inside the Sounds card: the three call sounds sit under it,
+   set off from the rows above by the same hairline the rows use. */
+.nt-sub {
+  margin: 0; padding: 18px 20px 2px;
+  border-top: 1px solid var(--divider);
+  font-family: var(--font-ui); font-size: 12px; font-weight: 700; letter-spacing: .5px;
+  text-transform: uppercase; color: var(--text-2);
+}
 
 /* Phone: a row that carries Preview as well as the switch gives the sentence the
    whole width and puts the two controls on a line of their own beneath it, Preview
