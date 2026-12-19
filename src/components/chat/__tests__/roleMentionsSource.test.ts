@@ -31,6 +31,11 @@ describe('@role mentions: messages', () => {
     expect(item).toContain('roleByName')
   })
 
+  it('MessageItem reads the module-level role store, not a useServerRoles() closure per row', () => {
+    expect(item).toMatch(/import \{[^}]*\brolesByServer\b[^}]*\} from '@\/composables\/serverRoles'/)
+    expect(item).not.toContain('useServerRoles')
+  })
+
   it('MessageItem is told its server by MessageList, which ChatApp tells', () => {
     expect(item).toMatch(/serverId\?:\s*string \| null/)
     expect(list).toMatch(/serverId\?:\s*string \| null/)

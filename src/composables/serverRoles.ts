@@ -13,7 +13,7 @@ import { useApi, type WireRole } from './useApi'
  * server nobody has loaded are dropped rather than starting a partial list,
  * which would read as "this server has one role".
  */
-const rolesByServer = ref<Record<string, WireRole[]>>({})
+export const rolesByServer = ref<Record<string, WireRole[]>>({})
 
 /** Forget every server's roles: the account that loaded them signed out. */
 export const resetServerRoles = (): void => { rolesByServer.value = {} }

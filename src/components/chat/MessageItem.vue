@@ -9,7 +9,7 @@ import AttachmentList from './AttachmentList.vue'
 import GifImage from './GifImage.vue'
 import { isGifOnly, klipyGifLinks, previewText } from '@/utils/attachments'
 import { renderMessage, stripMarkers } from '@/utils/richText'
-import { useServerRoles } from '@/composables/serverRoles'
+import { rolesByServer } from '@/composables/serverRoles'
 import { roleByName } from '@/composables/roleMentions'
 import { appearance, THEME_CODE_RE } from '@/composables/useAppearance'
 import RollingNumber from '@/components/ui/RollingNumber.vue'
@@ -41,7 +41,6 @@ const emit  = defineEmits<{
 // from the content the server writes ("… started a call" vs "Call ended").
 // A <@&Role> in a channel message is drawn in the colour the role has on this
 // server right now. Anywhere else, or for a role that is gone, it is plain text.
-const { rolesByServer } = useServerRoles()
 const roleResolver = (name: string) => {
   if (props.msg.kind !== 'channel' || !props.serverId) return null
   const r = roleByName(rolesByServer.value[props.serverId], name)
