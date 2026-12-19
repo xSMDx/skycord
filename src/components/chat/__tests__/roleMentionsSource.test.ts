@@ -17,6 +17,9 @@ describe('@role mentions: composer', () => {
     expect(input.indexOf('props.roles')).toBeGreaterThan(input.indexOf('props.members'))
   })
 
+  it('heads the list "Members and roles" when a role row is shown', () => {
+    expect(input).toMatch(/acItems\.value\.some\(i => i\.key\.startsWith\('role:'\)\)\s*\?\s*'Members and roles'/)
+  })
   it('inserts <@&Name> with a trailing space', () => {
     expect(input).toContain("key.startsWith('role:')")
     expect(input).toContain('replaceToken(`<@&${key.slice(\'role:\'.length)}> `)')

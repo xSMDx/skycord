@@ -143,6 +143,11 @@ const createRole = async () => {
 /** The role the Delete button asked about; the dialog is open while it is set. */
 const confirmDelete = ref<Role | null>(null)
 const deleting = ref(false)
+// Someone else deleting the role while its confirm is open: nothing is left to confirm.
+watch(() => rolesByServer.value[props.serverId], list => {
+  const open = confirmDelete.value
+  if (open && !list?.some(r => r.id === open.id)) confirmDelete.value = null
+})
 
 const deleteRole = async (r: Role) => {
   if (r.base || deleting.value) return

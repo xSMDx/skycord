@@ -290,7 +290,9 @@ const acItems = computed<AcItem[]>(() => {
 })
 const acHeader = computed(() => {
   if (ac.value?.kind === 'song') return 'Your music'
-  if (ac.value?.kind !== 'slash') return 'Members'
+  if (ac.value?.kind !== 'slash') {
+    return acItems.value.some(i => i.key.startsWith('role:')) ? 'Members and roles' : 'Members'
+  }
   // Named for the group when every row shown is in it: "/s" listing only
   // music commands is clearer headed "Music" than "Commands".
   const shown = matchCommands(ac.value.query)

@@ -185,4 +185,7 @@ describe('RolesPage reordering', () => {
       expect(at, `"${name}" is declared after the immediate watch`).toBeLessThan(watchAt)
     }
   })
+  it('closes the delete confirm when its role is gone from the store', () => {
+    expect(script).toMatch(/watch\(\(\) => rolesByServer\.value\[props\.serverId\], list => \{\s*const open = confirmDelete\.value\s*if \(open && !list\?\.some\(r => r\.id === open\.id\)\) confirmDelete\.value = null/)
+  })
 })
