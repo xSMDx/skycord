@@ -105,7 +105,7 @@ import { openMenu, closeMenu, menu } from '@/composables/useContextMenu'
 import { useShortcuts } from '@/composables/useShortcuts'
 import { userMenu, type MenuUser } from '@/composables/contextMenus/userMenu'
 import { memberRolesItems, canEditMemberRoles, nextRoleSet } from '@/composables/contextMenus/memberRolesMenu'
-import { setMemberRolesOptimistic } from '@/composables/memberRoleWrites'
+import { setMemberRolesOptimistic, memberRoleWritePending } from '@/composables/memberRoleWrites'
 import { dmMenu, groupMenu }    from '@/composables/contextMenus/conversationMenu'
 import { buildServerMenu, buildSidebarMenu, buildRailMenu } from '@/composables/contextMenus/serverMenu'
 import { voiceOccupantMenu, voiceSelfMenu } from '@/composables/contextMenus/voiceOccupantMenu'
@@ -3055,6 +3055,10 @@ const setupSocket = () => {
   // and nothing listened, so an assignment made in one tab reached no other —
   // including the voice moderation rows, which gate on the rank this carries.
   socketOn('onMemberRoles', (p: any) => {
+    // Our own write's echo arrives before its answer; while writes for this
+    // member are queued the optimistic set is the truth, and the chain applies
+    // the confirmed one when it drains.
+    if (memberRoleWritePending(p.serverId, p.userId)) return
     applyMemberRoles(p.serverId, p.userId, p.roles ?? [], p.highestPosition ?? -1)
   })
 

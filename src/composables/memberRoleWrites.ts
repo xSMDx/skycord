@@ -16,6 +16,16 @@ interface Chain {
 const chains = new Map<string, Chain>()
 
 /**
+ * True while writes for this member are still in flight or queued. The server
+ * emits `member:roles` before it answers the PUT, so an echo of an earlier
+ * write lands while a later one is queued; applying it would put the member
+ * back to a set the user has already moved past. ChatApp skips such events,
+ * and the chain applies the confirmed set itself once it drains.
+ */
+export const memberRoleWritePending = (sid: string, uid: string): boolean =>
+  (chains.get(`${sid}:${uid}`)?.pending ?? 0) > 0
+
+/**
  * Set a member's whole role list: show it at once, save, put it back if refused.
  *
  * `next` is the FULL list because setMemberRoles replaces rather than merges,
@@ -57,16 +67,23 @@ export const setMemberRolesOptimistic = async (sid: string, uid: string, next: s
   applyMemberRoles(sid, uid, next, rankOf(next))
 
   const run = c.tail.then(async () => {
+    let ok = false
     try {
       const res = await setMemberRolesApi(sid, uid, next)
       c.confirmed = Array.isArray(res?.roles) ? [...res.roles] : [...next]
       c.confirmedRank = typeof res?.highestPosition === 'number' ? res.highestPosition : rankOf(c.confirmed)
+      ok = true
     } catch (e) {
       if (c.pending === 1) applyMemberRoles(sid, uid, c.confirmed, c.confirmedRank)
       throw e
     } finally {
       c.pending--
-      if (c.pending === 0 && chains.get(key) === c) chains.delete(key)
+      if (c.pending === 0) {
+        // Ends on the server's confirmed truth: echoes were ignored while the
+        // chain was busy, so this is where the store learns the final answer.
+        if (ok) applyMemberRoles(sid, uid, c.confirmed, c.confirmedRank)
+        if (chains.get(key) === c) chains.delete(key)
+      }
     }
   })
   c.tail = run.catch(() => {})
