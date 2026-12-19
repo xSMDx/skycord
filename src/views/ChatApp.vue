@@ -4004,16 +4004,17 @@ const openServer = async (srv: Server) => {
   // than bouncing the user back to Friends — same treatment as
   // loadChannelHistory below: the channel view they came here for already
   // loaded fine, and losing the member sidebar is not worth losing that too.
-  if (!membersByServer.value[srv.id]) {
-    try { await loadServerMembers(srv.id) }
-    catch (e) { console.error('[openServer members]', e) }
-  }
-  // Roles ride along with members: the role submenu, profile chips and
-  // @role mentions all read them from the shared store. Same quiet failure.
-  if (!serverRoles.rolesByServer.value[srv.id]) {
-    try { await serverRoles.loadServerRoles(srv.id) }
-    catch (e) { console.error('[openServer roles]', e) }
-  }
+  // Roles ride along with members (the role submenu, profile chips and @role
+  // mentions read them from the shared store) and load beside them, not after
+  // them. Each catches its own failure, so one cannot block the other or the
+  // history.
+  const membersLoad = membersByServer.value[srv.id]
+    ? undefined
+    : loadServerMembers(srv.id).catch(e => console.error('[openServer members]', e))
+  const rolesLoad = serverRoles.rolesByServer.value[srv.id]
+    ? undefined
+    : serverRoles.loadServerRoles(srv.id).catch(e => console.error('[openServer roles]', e))
+  await Promise.all([membersLoad, rolesLoad])
   if (activeChannelId.value) await loadChannelHistory(activeChannelId.value)
 }
 
@@ -4027,14 +4028,13 @@ const onServerCreated = async (serverId: string) => {
   showInvite.value = false
   showCreateChannel.value = false
   await enterServer(serverId)
-  if (!membersByServer.value[serverId]) {
-    try { await loadServerMembers(serverId) }
-    catch (e) { console.error('[onServerCreated members]', e) }
-  }
-  if (!serverRoles.rolesByServer.value[serverId]) {
-    try { await serverRoles.loadServerRoles(serverId) }
-    catch (e) { console.error('[onServerCreated roles]', e) }
-  }
+  const membersLoad = membersByServer.value[serverId]
+    ? undefined
+    : loadServerMembers(serverId).catch(e => console.error('[onServerCreated members]', e))
+  const rolesLoad = serverRoles.rolesByServer.value[serverId]
+    ? undefined
+    : serverRoles.loadServerRoles(serverId).catch(e => console.error('[onServerCreated roles]', e))
+  await Promise.all([membersLoad, rolesLoad])
   if (activeChannelId.value) await loadChannelHistory(activeChannelId.value)
 }
 

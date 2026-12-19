@@ -59,10 +59,14 @@ describe('roles follow the open server', () => {
   it('opening a server loads its roles', async () => {
     const { readFileSync } = await import('node:fs')
     const src = readFileSync(new URL('../../views/ChatApp.vue', import.meta.url), 'utf8')
-    expect(src).toMatch(/loadServerMembers\(srv\.id\)[\s\S]{0,400}loadServerRoles\(srv\.id\)/)
-    expect(src).toMatch(/!serverRoles\.rolesByServer\.value\[srv\.id\]/)
+    expect(src).toMatch(/loadServerMembers\(srv\.id\)[\s\S]{0,800}loadServerRoles\(srv\.id\)/)
+    expect(src).toMatch(/serverRoles\.rolesByServer\.value\[srv\.id\]\s*\? undefined/)
     expect(src).toMatch(/loadServerRoles\(serverId\)/)
-    expect(src).toMatch(/!serverRoles\.rolesByServer\.value\[serverId\]/)
+    expect(src).toMatch(/serverRoles\.rolesByServer\.value\[serverId\]\s*\? undefined/)
+    // Members and roles load side by side, not one round trip after the other.
+    expect(src.match(/await Promise\.all\(\[membersLoad, rolesLoad\]\)/g)).toHaveLength(2)
+    expect(src).not.toMatch(/await loadServerMembers\(/)
+    expect(src).not.toMatch(/await serverRoles\.loadServerRoles\(/)
     // One store handle at script-setup level: openServer and onServerCreated
     // live outside setupSocket, so a handle declared inside it is out of scope.
     const start = src.indexOf('const setupSocket = () => {')
