@@ -358,6 +358,15 @@ describe('useServers', () => {
     expect(s.viewedVoiceId.value).toBe('v1')
   })
 
+  it('resetServers forgets the roles of the account that signed out', async () => {
+    const { useServerRoles } = await import('../serverRoles')
+    useServerRoles().rolesByServer.value = {
+      s1: [{ id: 'r1', name: 'mod', color: null, position: 1, permissions: '0', hoist: false, mentionable: false, isEveryone: false }],
+    }
+    s.resetServers()
+    expect(useServerRoles().rolesByServer.value).toEqual({})
+  })
+
   it('resetServers clears viewedVoiceId', () => {
     s.viewedVoiceId.value = 'v1'
     s.resetServers()

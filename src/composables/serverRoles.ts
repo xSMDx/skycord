@@ -15,6 +15,9 @@ import { useApi, type WireRole } from './useApi'
  */
 const rolesByServer = ref<Record<string, WireRole[]>>({})
 
+/** Forget every server's roles: the account that loaded them signed out. */
+export const resetServerRoles = (): void => { rolesByServer.value = {} }
+
 /** Highest first, @everyone last — the order the hierarchy is drawn in. */
 export const byRank = (a: WireRole, b: WireRole): number =>
   (a.isEveryone ? 1 : 0) - (b.isEveryone ? 1 : 0) || b.position - a.position

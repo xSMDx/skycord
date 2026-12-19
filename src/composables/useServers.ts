@@ -15,7 +15,7 @@ import type {
   WireMyAccess, WireVoiceRestriction,
 } from './useApi'
 import { useApi } from './useApi'
-import { useServerRoles } from './serverRoles'
+import { useServerRoles, resetServerRoles } from './serverRoles'
 import { colorForUsername } from './useAvatar'
 import { livePresence } from './usePresence'
 import { PERMISSION_BIT, parseWireBits, type PermissionName } from './permissionMeta'
@@ -297,6 +297,9 @@ export const resetServers = () => {
   membersByServer.value    = {}
   myAccessByServer.value   = {}
   voiceRestrictionsByServer.value = {}
+  // Roles are per-server and module-level too: the next account must not read
+  // the last one's.
+  resetServerRoles()
   activeServerId.value     = null
   activeChannelId.value    = null
   viewedVoiceId.value      = null
