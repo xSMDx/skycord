@@ -30,6 +30,8 @@ import { perf } from './usePerformance'
 // stand in for useSocket do not carry it, and this runs as the module loads.
 import { setOthersSilenced, soundShareStart } from './useSounds'
 import { createShareStartCue } from './shareCues'
+import { createSnapshotScheduler } from './streamSnapshot'
+import { captureFrame } from './captureFrame'
 import {
   emitCallJoin, emitCallLeave, emitCallRejoin, getSocket, callServerMoved,
   connected as socketConnected,
@@ -336,6 +338,31 @@ const reportVoiceState = () => {
 watch(
   () => [voice.connected, voice.localMuted, voice.localDeafened, media.localScreenOn] as const,
   ([connected]) => { if (connected) reportVoiceState() },
+  { immediate: true },
+)
+
+/**
+ * The preview picture of your own share, for the LIVE hover card and the server
+ * rail: sent only while you share in a voice channel (a DM or group call has no
+ * card to show it on), and stopped the moment the share, the call or the
+ * channel ends. The api is asked for at send time, not here, so loading this
+ * module touches nothing a test has replaced.
+ */
+const snapshots = createSnapshotScheduler({
+  capture: () => {
+    const track = getRoom()?.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track?.mediaStreamTrack
+    return track ? captureFrame(track) : Promise.resolve(null)
+  },
+  upload: blob => useApi().putStreamPreview(blob),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+})
+watch(
+  () => [voice.connected, voice.activeKind, media.localScreenOn] as const,
+  ([connected, kind, sharing]) => {
+    if (connected && kind === 'channel' && sharing) snapshots.start()
+    else snapshots.stop()
+  },
   { immediate: true },
 )
 
