@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   MUSIC_IDENTITY, music, setMusicTarget, listenToMusic,
   onMusicState, onMusicError, clearMusicError, musicChannel,
-  createMusicChannel, skipMusic, shareToChannel, channelElapsed, musicNow,
+  createMusicChannel, skipMusic, queueMusic, moveMusic, removeMusic, clearMusic, setMusicShuffle, setMusicLoop, shareToChannel, channelElapsed, musicNow,
   seekMusic, playNowMusic, pauseMusic, resumeMusic, togglePauseMusic, isPaused, canPause, canPauseOrResume,
   isPausePending, PAUSE_SETTLE_MS,
   type MusicChannelView,
@@ -14,7 +14,7 @@ vi.mock('../useSocket', () => ({ getSocket: () => ({ emit }) }))
 const view = (channels: Partial<{ id: string; name: string; now: null; queued: number; listeners: string[] }>[]) => ({
   channels: channels.map(c => ({
     id: c.id ?? 'x', name: c.name ?? 'X', now: c.now ?? null,
-    queue: [], queued: c.queued ?? 0, listeners: c.listeners ?? [], previous: false,
+    queue: [], queued: c.queued ?? 0, listeners: c.listeners ?? [], previous: false, createdBy: 'u1', shuffle: false, loop: 'off' as const, fairOrder: true, control: 'listeners' as const, vote: null, lastChange: null,
   })),
 })
 
@@ -149,9 +149,9 @@ describe('errors', () => {
 /** A channel mid-song, as the server describes it at the moment it builds the state. */
 const playing = (elapsedMs: number, durationSec: number | null = 200): { channels: MusicChannelView[] } => ({
   channels: [{
-    id: 'p', name: 'Live', queue: [], queued: 0, listeners: [], previous: false,
+    id: 'p', name: 'Live', queue: [], queued: 0, listeners: [], previous: false, createdBy: 'u1', shuffle: false, loop: 'off' as const, fairOrder: true, control: 'listeners' as const, vote: null, lastChange: null,
     now: {
-      id: 'e0', kind: 'library', title: 'Song', artist: null, durationSec, addedBy: 'u1',
+      id: 'e0', kind: 'library', title: 'Song', artist: null, durationSec, addedBy: 'u1', pinned: false,
       url: null, cover: null, elapsedMs,
     },
   }],
@@ -222,9 +222,10 @@ describe('sharing a track to a channel', () => {
     onMusicState(view([{ id: 'a' }]))
     shareToChannel('a', 'trk1')
     const events = emit.mock.calls.map(c => c[0])
-    expect(events).toEqual(['music:queue', 'music:listen'])
-    expect(emit.mock.calls[0][1]).toMatchObject({ channelId: 'a', trackId: 'trk1' })
-    expect(emit.mock.calls[0][1]).not.toHaveProperty('url')
+    // Listen first: the server judges a queue by who is listening.
+    expect(events).toEqual(['music:listen', 'music:queue'])
+    expect(emit.mock.calls[1][1]).toMatchObject({ channelId: 'a', trackId: 'trk1' })
+    expect(emit.mock.calls[1][1]).not.toHaveProperty('url')
     expect(music.listeningTo).toBe('a')
   })
 
@@ -235,6 +236,32 @@ describe('sharing a track to a channel', () => {
     shareToChannel('a', 'trk2')
     // A second listen would replay the tune-in cue over the music.
     expect(emit.mock.calls.map(c => c[0])).toEqual(['music:queue'])
+  })
+})
+
+describe('the shared-control sends', () => {
+  it('queue sends `at` only when given', () => {
+    queueMusic('a', { url: 'u' })
+    expect(emit.mock.calls[0][1]).not.toHaveProperty('at')
+    queueMusic('a', { url: 'u' }, 'next')
+    expect(emit.mock.calls[1][1]).toMatchObject({ channelId: 'a', at: 'next' })
+  })
+  it('skip sends the entry id when given', () => {
+    skipMusic('a')
+    expect(emit.mock.calls[0][1]).not.toHaveProperty('entryId')
+    skipMusic('a', 'e1')
+    expect(emit).toHaveBeenLastCalledWith('music:skip', expect.objectContaining({ channelId: 'a', entryId: 'e1' }))
+  })
+  it('move, remove, clear, shuffle and loop carry their arguments', () => {
+    moveMusic('a', 'e1', 2)
+    removeMusic('a', 'e1')
+    clearMusic('a')
+    setMusicShuffle('a', true)
+    setMusicLoop('a', 'queue')
+    expect(emit.mock.calls.map(c => c[0])).toEqual(['music:move', 'music:remove', 'music:clear', 'music:shuffle', 'music:loop'])
+    expect(emit.mock.calls[0][1]).toMatchObject({ channelId: 'a', entryId: 'e1', toIndex: 2 })
+    expect(emit.mock.calls[3][1]).toMatchObject({ on: true })
+    expect(emit.mock.calls[4][1]).toMatchObject({ mode: 'queue' })
   })
 })
 

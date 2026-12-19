@@ -908,6 +908,7 @@ const handleSelfRevoked = () => handleLogout()
                 <div class="acc-idlerow">
                   <SpringSlider
                     class="pf-idle" :min="IDLE_MIN" :max="IDLE_MAX" step="1"
+                    :format="v => `${v} min`" :speak="v => `${v} minute${v === 1 ? '' : 's'}`"
                     :value="idleMinutes"
                     aria-label="Minutes of inactivity before your status turns to Idle"
                     @input="setIdleMinutes(+($event.target as HTMLInputElement).value)" />
@@ -1228,14 +1229,14 @@ const handleSelfRevoked = () => handleLogout()
             </div>
             <template v-if="appearance.scheme !== 'off'">
               <h3 class="ap-sub">Contrast — {{ CONTRAST_LABELS[contrastIdx] }}</h3>
-              <SpringSlider class="ap-slider" aria-label="Contrast" min="0" max="3" step="1" :value="contrastIdx" :style="{ '--fill': fillPct(contrastIdx, 0, 3) }" @input="setAppearance({ contrast: CONTRAST_STEPS[+($event.target as HTMLInputElement).value] })" />
+              <SpringSlider class="ap-slider" aria-label="Contrast" min="0" max="3" step="1" :format="i => CONTRAST_LABELS[i]" :value="contrastIdx" :style="{ '--fill': fillPct(contrastIdx, 0, 3) }" @input="setAppearance({ contrast: CONTRAST_STEPS[+($event.target as HTMLInputElement).value] })" />
               <p class="ap-hint">Scheme generates the whole palette from your accent color. Set the scheme to <strong>Off</strong> to use the theme presets above.</p>
             </template>
 
             <!-- ── Text Readability ── -->
             <h2 id="ap-readability" class="st-section">Text Readability</h2>
             <h3 class="ap-sub">Text size in chat — {{ appearance.msgSize }}px</h3>
-            <SpringSlider class="ap-slider" aria-label="Message font size" min="13" max="20" step="1" :value="appearance.msgSize" :style="{ '--fill': fillPct(appearance.msgSize, 13, 20) }" @input="setAppearance({ msgSize: +($event.target as HTMLInputElement).value })" />
+            <SpringSlider class="ap-slider" aria-label="Message font size" min="13" max="20" step="1" :format="v => `${v}px`" :speak="v => `${v} pixels`" :value="appearance.msgSize" :style="{ '--fill': fillPct(appearance.msgSize, 13, 20) }" @input="setAppearance({ msgSize: +($event.target as HTMLInputElement).value })" />
 
             <div class="st-card">
               <!-- Only where this server runs music: off, there is no music to colour. -->
@@ -1288,8 +1289,8 @@ const handleSelfRevoked = () => handleLogout()
 
             <h3 class="ap-sub">Space Between Message Groups — {{ appearance.groupSpacing }}px</h3>
             <div class="ap-stepwrap">
-              <SpringSlider class="ap-slider" aria-label="Space between message groups" min="0" :max="GAP_STEPS.length - 1" step="1" :value="gapIdx" :style="{ '--fill': fillPct(gapIdx, 0, GAP_STEPS.length - 1) }" @input="setAppearance({ groupSpacing: GAP_STEPS[+($event.target as HTMLInputElement).value] })" />
-              <div class="ap-ticks"><span v-for="g in GAP_STEPS" :key="g" :class="{ on: GAP_STEPS[gapIdx] === g }">{{ g }}px</span></div>
+              <SpringSlider class="ap-slider" aria-label="Space between message groups" min="0" :max="GAP_STEPS.length - 1" step="1" steady :format="i => `${GAP_STEPS[i]}px`" :speak="i => `${GAP_STEPS[i]} pixels`" :value="gapIdx" :style="{ '--fill': fillPct(gapIdx, 0, GAP_STEPS.length - 1) }" @input="setAppearance({ groupSpacing: GAP_STEPS[+($event.target as HTMLInputElement).value] })" />
+              <div class="ap-ticks" :style="{ '--n': GAP_STEPS.length - 1 }"><span v-for="(g, i) in GAP_STEPS" :key="g" :style="{ '--i': i }" :class="{ on: GAP_STEPS[gapIdx] === g }">{{ g }}px</span></div>
             </div>
 
             <!-- Not on a phone: the screen is already the size it is, and a zoom
@@ -1298,8 +1299,8 @@ const handleSelfRevoked = () => handleLogout()
               <h3 class="ap-sub">Zoom level — {{ appearance.zoom }}%</h3>
               <p class="ap-hint ap-hint-top">Adjust the size of the interface.</p>
               <div class="ap-stepwrap">
-                <SpringSlider class="ap-slider" aria-label="Interface zoom" min="0" :max="ZOOM_STEPS.length - 1" step="1" :value="zoomIdx" :style="{ '--fill': fillPct(zoomIdx, 0, ZOOM_STEPS.length - 1) }" @input="setAppearance({ zoom: ZOOM_STEPS[+($event.target as HTMLInputElement).value] })" />
-                <div class="ap-ticks ap-ticks-zoom"><span v-for="z in ZOOM_STEPS" :key="z" :class="{ on: ZOOM_STEPS[zoomIdx] === z }">{{ z }}</span></div>
+                <SpringSlider class="ap-slider" aria-label="Interface zoom" min="0" :max="ZOOM_STEPS.length - 1" step="1" steady :format="i => `${ZOOM_STEPS[i]}%`" :value="zoomIdx" :style="{ '--fill': fillPct(zoomIdx, 0, ZOOM_STEPS.length - 1) }" @input="setAppearance({ zoom: ZOOM_STEPS[+($event.target as HTMLInputElement).value] })" />
+                <div class="ap-ticks ap-ticks-zoom" :style="{ '--n': ZOOM_STEPS.length - 1 }"><span v-for="(z, i) in ZOOM_STEPS" :key="z" :style="{ '--i': i }" :class="{ on: ZOOM_STEPS[zoomIdx] === z }">{{ z }}</span></div>
               </div>
             </template>
 
@@ -2071,8 +2072,14 @@ img    { display: block; object-fit: cover; }
 }
 .ap-stepwrap { max-width: 560px; margin-bottom: 16px; }
 .ap-stepwrap .ap-slider { margin-bottom: 0; }
-.ap-ticks { display: flex; justify-content: space-between; margin-top: 6px; }
-.ap-ticks span { font-size: 10px; color: var(--text-faint); transition: color var(--dur-1) var(--ease-out); }
+/* Each label sits where its stop rests on the slider (the circle's travel, which
+   starts half a circle in), so the pill opens over its own label. */
+.ap-ticks { position: relative; height: 12px; margin-top: 6px; }
+.ap-ticks span {
+  position: absolute; top: 0; translate: -50% 0; white-space: nowrap;
+  left: calc(var(--slider-circle) / 2 + var(--i) * (100% - var(--slider-circle)) / var(--n));
+  font-size: 10px; color: var(--text-faint); transition: color var(--dur-1) var(--ease-out);
+}
 .ap-ticks span.on { color: var(--accent); font-weight: 700; }
 .ap-ticks-zoom span { font-size: 9px; }
 

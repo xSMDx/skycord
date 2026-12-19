@@ -82,13 +82,6 @@ const navigable = () => navigableIndices(items.value)
 
 const GAP = 8   // keep this far from the viewport edge
 
-// A range input has no native "filled" side, so the track is a gradient with a
-// hard stop at the current value.
-const sliderFill = (item: { value: number; min?: number; max?: number }) => {
-  const min = item.min ?? 0, max = item.max ?? 200
-  const pct = max === min ? 0 : ((item.value - min) / (max - min)) * 100
-  return `linear-gradient(to right, var(--accent) 0 ${pct}%, var(--track) ${pct}% 100%)`
-}
 
 // Measure AFTER render: the menu's size depends on its items, so it can only be
 // clamped once it exists. Until then it's rendered invisible to avoid a flash at
@@ -387,7 +380,7 @@ watch(() => items.value.map(it => (isAction(it) ? !!it.check : false)), (now, wa
                    :min="item.min ?? 0" :max="item.max ?? 200" :value="item.value"
                    :aria-label="item.label"
                    :aria-describedby="item.hint ? `cm-hint-${i}` : undefined"
-                   :style="{ background: sliderFill(item) }"
+                   :format="item.format"
                    @input="item.onInput(+($event.target as HTMLInputElement).value)" />
             <span v-if="item.hint" :id="`cm-hint-${i}`" class="cm-slider-hint">{{ item.hint }}</span>
           </div>

@@ -17,12 +17,13 @@ import { useAuth, silentRefresh } from './useAuth'
 import { useApi } from './useApi'
 import { getRoom, setRoom } from './voiceRoom'
 import { callRefusal } from './callRefusal'
-import { MUSIC_IDENTITY, music, musicAvailable, setMusicTarget } from './useMusic'
+import { MUSIC_IDENTITY, music, musicAvailable, setMusicTarget, setMusicPeople } from './useMusic'
 import { applySubscriptions } from './subscriptionPolicy'
 import {
-  volumePlan, sinkRoutable, sinkRefused, gainSupport, userVolumeMaxFor,
+  volumePlan, sinkRoutable, sinkRefused, gainSupport, userVolumeMaxFor, USER_VOLUME_MAX,
   amplify, release as releaseGain, stageGain, onGainStateChange, wakeGain, sleepGain,
 } from './remoteGain'
+import { selfAudio, setSelfAudio, holdsMicShut } from './selfAudio'
 import { qualityFor } from './callLimits'
 import { perf } from './usePerformance'
 import {
@@ -74,6 +75,10 @@ interface VoiceState {
   // media connection dropping and coming back is still one call, not a new one
   // starting at 0:00. null while not in a call.
   connectedAt:  number | null
+  // What this call is doing now. Mute and Deafen as you CHOSE them, kept
+  // between calls, through a reconnect and across a reload, are `selfAudio`
+  // (selfAudio.ts); every join and rejoin starts from that, and the controls
+  // write both.
   localMuted:   boolean
   localDeafened: boolean
   participants: VoiceParticipant[]
@@ -112,7 +117,6 @@ export const voice = reactive<VoiceState>({
 })
 
 const audioEls = new Map<string, HTMLAudioElement>()   // trackSid -> <audio>
-let muteBeforeDeafen = false
 /** Whether the microphone goes back on the air when a server mute is lifted:
  *  true when the person was talking as it was imposed, or joined to talk while
  *  it was already in force. See micStepOnPermitChange. */
@@ -136,8 +140,9 @@ let preferredVoiceServer: string | null = null
 let channelBitrate: number | null = null
 
 /** Publish the mic within the channel's ceiling. Every place that turns the
- *  microphone on goes through here — there are four, and a cap applied at only
- *  some of them is not a cap. */
+ *  microphone on goes through here — join, push-to-talk, a lifted server mute,
+ *  the chain's fallback and the Mute and Deafen controls (micTo) — and a cap
+ *  applied at only some of them is not a cap. */
 const publishMic = (p: LocalParticipant) => {
   // The one place that can refuse for everyone. The token would reject the
   // publish anyway, but the rejection is asynchronous and arrives after the UI
@@ -152,6 +157,14 @@ const publishMic = (p: LocalParticipant) => {
     channelBitrate ? { audioPreset: { maxBitrate: channelBitrate * 1000 } } : undefined,
   )
 }
+
+/**
+ * The microphone on or off, from the Mute and Deafen controls. On is through
+ * publishMic: a call joined muted or deafened has published nothing, so
+ * turning it on can be the microphone's first publish in the room.
+ */
+const micTo = (p: LocalParticipant, on: boolean) =>
+  on ? publishMic(p) : p.setMicrophoneEnabled(false)
 
 let intentionalLeave = false  // true while WE tear the room down, so the Disconnected
                               // handler doesn't try to reconnect our own hangup
@@ -386,9 +399,57 @@ export const isConnectedVoiceRoom = (channelId: string) => voice.activeConvId ==
 // its own number because a game turned down to hear the person over it must
 // not turn the person down with it.
 export interface UserAudioPref { volume: number; muted: boolean; videoOff: boolean; streamVolume: number }
-export const userPrefs = reactive<Record<string, UserAudioPref>>({})
 
 const DEFAULT_PREF: Readonly<UserAudioPref> = { volume: 100, muted: false, videoOff: false, streamVolume: 100 }
+
+/*
+ * Kept on this device, per person (their user id), so a reload or an app
+ * restart does not forget them. The stream-volume spec has always said
+ * "remembered per person like User Volume", and neither was: both lived only
+ * in this map. Stream Volume is keyed by the sharer, never by a share, so it
+ * also outlives the share it was set on — stop and share again, same number.
+ *
+ * Disable Video is not kept. It hides someone's camera with nothing on their
+ * tile to say so, and finding it still hidden in another call weeks later
+ * reads as their camera being broken. It lasts until the page goes, as before.
+ *
+ * Anything stored that is not a number in range, or not `true`, is read as
+ * the default rather than applied: this is a file anything can write to.
+ */
+const USER_PREFS_KEY = 'sykord_user_audio'
+
+const inRange = (v: unknown, lo: number, hi: number): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined
+
+const readUserPrefs = (): Record<string, UserAudioPref> => {
+  let raw: unknown
+  try { raw = JSON.parse(localStorage.getItem(USER_PREFS_KEY) || '{}') } catch { return {} }
+  if (!raw || typeof raw !== 'object') return {}
+  const out: Record<string, UserAudioPref> = {}
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object') continue
+    const s = v as Record<string, unknown>
+    out[id] = {
+      ...DEFAULT_PREF,
+      volume:       inRange(s.volume, 0, USER_VOLUME_MAX) ?? DEFAULT_PREF.volume,
+      muted:        s.muted === true,
+      streamVolume: inRange(s.streamVolume, 0, 100) ?? DEFAULT_PREF.streamVolume,
+    }
+  }
+  return out
+}
+
+/** Only the people something was changed for: an entry back at every default is dropped. */
+const saveUserPrefs = () => {
+  const out: Record<string, Pick<UserAudioPref, 'volume' | 'muted' | 'streamVolume'>> = {}
+  for (const [id, p] of Object.entries(userPrefs)) {
+    if (p.volume === DEFAULT_PREF.volume && !p.muted && p.streamVolume === DEFAULT_PREF.streamVolume) continue
+    out[id] = { volume: p.volume, muted: p.muted, streamVolume: p.streamVolume }
+  }
+  try { localStorage.setItem(USER_PREFS_KEY, JSON.stringify(out)) } catch { /* full, or private mode */ }
+}
+
+export const userPrefs = reactive<Record<string, UserAudioPref>>(readUserPrefs())
 
 export const userPref = (identity: string): UserAudioPref =>
   userPrefs[identity] ?? { ...DEFAULT_PREF }
@@ -406,6 +467,7 @@ const streamSids = new Set<string>()
 
 export const setUserPref = (identity: string, patch: Partial<UserAudioPref>) => {
   userPrefs[identity] = { ...userPref(identity), ...patch }
+  saveUserPrefs()
   // Re-apply to EVERY element, not just the ones audioOwner claims belong to
   // this identity. Each element is recomputed from its own owner, so this is
   // idempotent for the others — and it means a missing owner entry (a track
@@ -487,26 +549,52 @@ const canRouteSink = () =>
  */
 export const userVolumeMax = (): number => userVolumeMaxFor(canRouteSink())
 
+/**
+ * Heard at `volume`, or silent in a way LiveKit cannot undo: muted AND at
+ * volume 0.
+ *
+ * `muted` alone did not hold. livekit-client's Room.startAudio sets
+ * `muted = false` on every remote audio element in the room, and the Room runs
+ * it by itself whenever this device captures a new microphone stream or a
+ * screen share with sound (ParticipantEvent.AudioStreamAcquired), and on iOS
+ * each time the page comes back into view. A rejoin after a dropped connection
+ * captures the microphone after the room's voices have started to arrive, so
+ * someone deafened heard the channel again (reported 2026-12-09); a first
+ * push-to-talk press, or a first unmute, did the same to a person muted with
+ * the local Mute. The SDK never sets `volume` on these elements — this app
+ * never hands it one — so a silent element stays silent under it.
+ */
+const setHeard = (el: HTMLMediaElement, heard: boolean, volume: number) => {
+  el.volume = heard ? volume : 0
+  el.muted = !heard
+}
+
 /*
  * A voice: User Volume times the output level, Mute and Deafen.
  *
  * Up to 100 % that is the element's own volume. Past it, the element
  * cannot go (it throws), so the voice is played through the gain stage in
- * remoteGain.ts and the element is muted under it; when the stage cannot
- * play, it stays on the element at 100 %. The element's volume is set in
- * both cases, so it is right the moment the stage lets go of it.
+ * remoteGain.ts and the element is silent under it; when the stage cannot
+ * play, it stays on the element at 100 %. Every way the stage lets go of an
+ * element comes back through here (a level change, onGainStateChange), so the
+ * element is given its volume back as it is moved off the stage.
  */
 const applyAudioEl = (el: HTMLAudioElement, identity?: string) => {
   const u = identity ? userPref(identity) : DEFAULT_PREF
   const muted = voice.localDeafened || u.muted
   const plan = volumePlan(voiceSettings.outputVolume ?? 100, u.volume, canRouteSink())
-  el.volume = plan.elVolume
   // Even while amplified, as livekit-client's webAudioMix does: Chromium's
   // echo cancellation with a chosen output needs the element pointed at it too.
   routeToOutput(el)
-  if (plan.gain > 1 && amplify(el, plan.gain, muted, voiceSettings.outputDeviceId)) return
+  if (plan.gain > 1 && amplify(el, plan.gain, muted, voiceSettings.outputDeviceId)) {
+    // Muted by amplify, and at 0 as well: un-muted by startAudio, the element
+    // would otherwise play the voice a second time over the stage. It keeps
+    // playing, silent, because the stage is fed from its stream.
+    el.volume = 0
+    return
+  }
   releaseGain(el)
-  el.muted = muted
+  setHeard(el, !muted, plan.elVolume)
 }
 
 /*
@@ -520,9 +608,8 @@ const applyAudioEl = (el: HTMLAudioElement, identity?: string) => {
  */
 const applyStreamEl = (el: HTMLAudioElement, identity?: string) => {
   const pct = identity ? streamVolumeOf(identity) : DEFAULT_PREF.streamVolume
-  el.volume = Math.min(1, Math.max(0, ((voiceSettings.outputVolume ?? 100) / 100) * (pct / 100)))
   routeToOutput(el)
-  el.muted = voice.localDeafened
+  setHeard(el, !voice.localDeafened, Math.min(1, Math.max(0, ((voiceSettings.outputVolume ?? 100) / 100) * (pct / 100))))
 }
 
 /** Apply whichever rules this element is under, from its own owner. */
@@ -602,11 +689,10 @@ const purgeParticipantAudio = (identity: string) => {
  */
 const musicEls = new Map<string, HTMLAudioElement>()
 
+// Silent while deafened the same way voices are (setHeard): the music
+// service is a remote participant, so startAudio un-mutes its elements too.
 const applyMusicVolume = (): void => {
-  for (const el of musicEls.values()) {
-    el.volume = music.volume
-    el.muted = voice.localDeafened
-  }
+  for (const el of musicEls.values()) setHeard(el, !voice.localDeafened, music.volume)
 }
 
 const attachMusicTrack = (track: RemoteTrack): void => {
@@ -637,6 +723,9 @@ watch(() => [music.volume, voice.localDeafened], applyMusicVolume)
  * existed precisely because one of them had been missed — watching the state
  * the whole app already agrees on cannot be forgotten at a new call site.
  */
+// Names for the music notices; useMusic cannot import this file.
+setMusicPeople(() => voice.participants)
+
 watch(
   () => (voice.connected && voice.activeConvId && voice.activeKind
     ? { conversationId: voice.activeConvId, kind: voice.activeKind }
@@ -1235,6 +1324,10 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
     // cleanup has not run: the old reason must go here, not only there.
     voice.failReason = null
     voice.activeName = name   // set now so the "Connecting…" strip can label the call
+    // Your own Deafen, as you chose it (selfAudio): kept between calls and
+    // through a dropped connection, rather than whatever this call last had.
+    // Set before the room exists, so the first voice to arrive is under it.
+    voice.localDeafened = selfAudio.deafened
     // The token, asked for with the session as it is now. The access token can
     // lapse under a call: the timer that renews it sleeps with the machine, so
     // a call that drops as it wakes asks with a token that died meanwhile. That
@@ -1308,6 +1401,14 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
       // possible reasons applies, instead of collapsing every failure into
       // one boolean.
       const canCapture = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
+      // Read again here: Mute or Deafen pressed while the token was asked for
+      // or the room connected (the gap a dropped call spends reconnecting)
+      // lands in selfAudio, and it is what this call starts with.
+      if (voice.localDeafened !== selfAudio.deafened) {
+        voice.localDeafened = selfAudio.deafened
+        applyAllAudio()
+      }
+      const holdMic = holdsMicShut()
       if (effectiveInputMode() === 'ptt') {
         bindPtt()
         voice.mic = 'muted'
@@ -1335,8 +1436,16 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
         voice.mic = 'insecure'
       } else if (!permits.audio) {
         voice.mic = 'forbidden'
-        // They joined to talk; if the mute is lifted mid-call, they are on the air.
-        liveWhenAllowed = true
+        // They joined to talk — unless they muted or deafened themselves — so
+        // if the server mute is lifted mid-call, they are on the air.
+        liveWhenAllowed = !holdMic
+      } else if (holdMic) {
+        // Muted or deafened by choice: nothing is captured, nothing is sent.
+        // This is what keeps a rejoin after a dropped connection from putting
+        // someone back on the air who had muted or deafened: it used to open
+        // the microphone whatever they had chosen, and the capture itself made
+        // LiveKit un-mute every voice in the room (see setHeard).
+        voice.mic = 'muted'
       } else {
         try {
           await publishMic(r.localParticipant)
@@ -1442,7 +1551,10 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
     const micBefore = voice.mic
     voice.localMuted = !voice.localMuted
     voice.localMuted ? soundMute() : soundUnmute()
-    room.localParticipant.setMicrophoneEnabled(!voice.localMuted, micCaptureOptions())
+    // Your choice, kept for the next call and through a reconnect. Unmuting
+    // lifts a deafen (below), so it is kept lifted too.
+    setSelfAudio(voice.localMuted ? { muted: true } : { muted: false, deafened: false })
+    micTo(room.localParticipant, !voice.localMuted)
       .then(() => { voice.mic = micAfterToggle(micBefore, voice.localMuted) })
       .catch(e => {
         // The unmute did not take. Say so rather than drawing an open
@@ -1464,8 +1576,10 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
     if (!room) return
     voice.localDeafened = !voice.localDeafened
     voice.localDeafened ? soundDeafen() : soundUndeafen()
+    // Kept for the next call and through a reconnect. Your own Mute is not
+    // touched: it is what undeafening gives back.
+    setSelfAudio({ deafened: voice.localDeafened })
     if (voice.localDeafened) {
-      muteBeforeDeafen = voice.localMuted
       voice.localMuted = true
       room.localParticipant.setMicrophoneEnabled(false).catch(() => {})
       // Through the element rules, not `el.muted = true` on each: a voice
@@ -1473,12 +1587,14 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
       // already muted, and only applyAudioEl silences the stage.
       applyAllAudio()
     } else {
-      // Undeafening restores what you had before — unless the token forbids
-      // publishing, in which case "what you had before" is not available and
-      // staying muted is the only truthful outcome.
+      // Undeafening restores your own Mute (selfAudio.muted) — unless the token
+      // forbids publishing, in which case staying muted is the only truthful
+      // outcome, or push-to-talk keeps the microphone shut between presses.
+      // From the stored choice rather than the call's state before deafening,
+      // because a call joined deafened has no "before".
       const micBefore = voice.mic
-      voice.localMuted = muteBeforeDeafen || !permits.audio
-      room.localParticipant.setMicrophoneEnabled(!voice.localMuted, micCaptureOptions())
+      voice.localMuted = selfAudio.muted || !permits.audio || effectiveInputMode() === 'ptt'
+      micTo(room.localParticipant, !voice.localMuted)
         .then(() => { voice.mic = micAfterToggle(micBefore, voice.localMuted) })
         .catch(e => { voice.mic = micFailureReason(e); voice.localMuted = true })
       // Not a blanket unmute: someone you muted individually must STAY muted

@@ -8,7 +8,7 @@ import { okToPlaySolo, playFrom, next, queue } from '../useMusicPlayer'
 import type { LibTrack } from '../useMusicLibrary'
 import { leavePrompt, answerLeave } from '../leavePrompt'
 
-const one = { channels: [{ id: 'a', name: 'Chill', now: null, queue: [], queued: 0, listeners: [], previous: false }] }
+const one = { channels: [{ id: 'a', name: 'Chill', now: null, queue: [], queued: 0, listeners: [], previous: false, createdBy: 'u1', shuffle: false, loop: 'off' as const, fairOrder: true, control: 'listeners' as const, vote: null, lastChange: null }] }
 
 beforeEach(() => {
   answerLeave(false)

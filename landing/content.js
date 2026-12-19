@@ -121,6 +121,18 @@
 ];
 
   var RELEASES = [{
+    v: 'v0.23.3', date: 'Dec 14, 2026', time: '16:00 UTC+1', title: 'Sliders show their number, Skycord opens with Windows',
+    items: [
+      ['add', 'Open Skycord when you sign in to Windows. A new switch in Settings › Notifications, in the Windows app, opens Skycord by itself after you sign in, so calls and messages reach you without opening it. It starts off. It follows Windows: if you turn Skycord off in Task Manager, under Startup apps, the switch shows off. Uninstalling Skycord removes it.'],
+      ['imp', 'Sliders show their number. The handle on a slider is a small circle until you hold it. Then it opens into a pill with the value inside, and the unit with it: a percentage, minutes, pixels or kbps. On a phone the handle is bigger and the number also shows above your finger, so it is never hidden under it. The music seek bar shows minutes and seconds the same way.'],
+    ]
+  }, {
+    v: 'v0.23.2', date: 'Dec 13, 2026', time: '07:00 UTC+1', title: 'Deafen stays deafened',
+    items: [
+      ['fix', 'Deafen holds when your connection drops. If your connection dropped while you were deafened, Skycord rejoined the call with your microphone on, and you could hear everyone again while the button still said deafened. Now a rejoin keeps you deafened and your microphone off. Mute holds the same way.'],
+      ['fix', 'Your sound settings are remembered. The volume you set for each person, their stream volume and muting someone just for you now stay after you leave the call or reload the app, on that device. Your own Mute and Deafen stay as you left them too, and the next call you join starts that way.'],
+    ]
+  }, {
     v: 'v0.23.1', date: 'Dec 7, 2026', time: '23:00 UTC+1', title: 'Names in voice, Settings as a card',
     items: [
       ['add', 'Fold a voice channel to faces. A chevron on a voice channel folds its list down to a row of faces on the channel, and opens it again. Skycord remembers which channels you folded, on that device. On a phone the chevron is always there.'],

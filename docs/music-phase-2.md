@@ -1,5 +1,7 @@
 # Music, phase 2 — libraries, playlists, and a room to play them in
 
+> Superseded in part by 2026-12-07-music-bot-design.md — see its Supersedes table.
+
 Phase 1 gave a voice call several music channels, each decoding one link, with
 members tuning into at most one. It had no memory: close the channel and the
 link is gone. Nobody owns anything.

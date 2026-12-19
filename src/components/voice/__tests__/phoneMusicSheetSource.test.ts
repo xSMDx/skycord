@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import sheet from '../phone/PhoneMusicSheet.vue?raw'
 import flyout from '../MusicFlyout.vue?raw'
+import push from '@/composables/useChannelPush.ts?raw'
 
 /**
  * The call's music channels as a phone sheet, and the desktop flyout that
@@ -109,7 +110,7 @@ describe('the phone music sheet', () => {
     expect(tpl).toContain('@click="skipTrack(c.id)"')
     expect(tpl).toContain('@click="toggleQueue(c.id)"')
     expect(tpl).toContain('@click="closeChannel(c.id)"')
-    expect(openingTag(elementWith(tpl, '@submit.prevent="submitQueue(c.id)"'))).toContain('v-if="queueFor === c.id"')
+    expect(openingTag(elementWith(tpl, '@submit.prevent="submitQueue(c.id)"'))).toContain('v-if="queueFor === c.id && canControlMusic(c, me, manageMusic)"')
     expect(tpl).toContain('@submit.prevent="submitNew"')
   })
 
@@ -231,7 +232,7 @@ describe('the phone music sheet', () => {
   })
 
   it('lays the rows out at the full width of the sheet', () => {
-    for (const sel of ['.pms-tune', '.pms-link']) expect(ruleOf(css, sel), sel).toMatch(/width:\s*100%/)
+    for (const sel of ['.pms-open', '.pms-link']) expect(ruleOf(css, sel), sel).toMatch(/width:\s*100%|flex:\s*1/)
     expect(ruleOf(css, '.pms-acts')).toMatch(/display:\s*flex/)
   })
 
@@ -292,7 +293,7 @@ describe('the desktop flyout', () => {
   })
 
   it('keeps closing and skipping as they were: one tap, straight to useMusic, one refusal line', () => {
-    expect(tpl).toContain('@click="skipMusic(c.id)"')
+    expect(tpl).toContain('@click="skipMusic(c.id, c.now?.id)"')
     expect(tpl).toContain('@click="closeMusicChannel(c.id)"')
     expect(flyout).not.toMatch(/\b(closeChannel|skipTrack|refusedAt|closing|origin|disarm)\b/)
     expect(tpl.match(/role="alert"/g)).toHaveLength(1)
@@ -303,5 +304,64 @@ describe('the desktop flyout', () => {
     expect(flyout).toContain('useCallMusic(')
     expect(flyout).not.toMatch(/const (listeners|nameOf|submitNew|submitQueue|canAdd|toggle) =/)
     expect(flyout).not.toMatch(/\b(createMusicChannel|queueMusic|listenToMusic)\b/)
+  })
+})
+
+describe('the phone sheet: Add follows the control rule', () => {
+  const tpl = templateOf(sheet)
+
+  it('disables the add button without control, like Pause beside it', () => {
+    const add = tagWith(tpl, '@click="toggleQueue(c.id)"')
+    expect(add).toContain('`Add a track to ${c.name}`')
+    expect(add).toContain(':disabled="!canControlMusic(c, me, manageMusic)"')
+  })
+
+  it('cannot show the add row for a channel you may not control', () => {
+    const form = openingTag(elementWith(tpl, '@submit.prevent="submitQueue(c.id)"'))
+    expect(form).toContain('v-if="queueFor === c.id && canControlMusic(c, me, manageMusic)"')
+  })
+})
+
+describe('the phone sheet: the channel card', () => {
+  const tpl = templateOf(sheet)
+
+  it('renders the same MusicChannelCard inside the sheet and goes back to the list', () => {
+    expect(sheet).toMatch(/import MusicChannelCard from '@\/components\/music\/MusicChannelCard\.vue'/)
+    const card = tagWith(tpl, '<MusicChannelCard')
+    expect(tagWith(tpl, 'ref="cardEl"')).toContain('v-if="openId"')
+    expect(card).toContain(':channel-id="openId"')
+    expect(card).toContain(':people="voice.participants"')
+    expect(card).toContain('@back="back"')
+  })
+
+  it("pushes it with the flyout's own motion, not a second copy", () => {
+    expect(sheet).toMatch(/from '@\/composables\/useChannelPush'/)
+    expect(sheet).toContain('useChannelPush(')
+    expect(sheet).not.toMatch(/springAnimate|tweenAnimate|pageIn|pageOut/)
+    expect(push).toContain('PALETTE.page')
+  })
+
+  it('opens from a row button, keeps the list inert while the card is up, and keeps its own sheet motion', () => {
+    expect(tagWith(tpl, '@click="openCard(c.id, $event.currentTarget as HTMLElement)"')).toContain('class="pms-open"')
+    expect(tagWith(tpl, 'ref="listEl"')).toContain(`:inert="inertList || undefined"`)
+    expect(openingTag(elementWith(tpl, '<BottomSheet'))).toContain(':height=')
+  })
+
+  it('drops an open card when the sheet closes', () => {
+    expect(sheet).toMatch(/watch\(\(\) => props\.open, o => \{ if \(!o\) \{[^}]*\breset\(\)/)
+  })
+
+  it('tunes in from its own pill', () => {
+    const pill = tagWith(tpl, '@click="toggleListen(c.id)"')
+    expect(pill).toContain('class="pms-tune"')
+    expect(pill).toContain(':aria-pressed="music.listeningTo === c.id"')
+  })
+
+  it('takes who may do what from the one rights composable', () => {
+    expect(sheet).toMatch(/from '@\/composables\/useMusicRights'/)
+    expect(sheet).not.toMatch(/canInServer|channelsByServer/)
+    expect(tagWith(tpl, '@click="skipTrack(c.id)"')).toContain(':disabled="!canSkipMusic(c, me, canControlMusic(c, me, manageMusic))"')
+    expect(tagWith(tpl, '@click="togglePause(c.id)"')).toContain(':disabled="!canControlMusic(c, me, manageMusic)"')
+    expect(tagWith(tpl, '@click="closeChannel(c.id)"')).toContain(':disabled="!canCloseMusic(c, me, canControlMusic(c, me, manageMusic))"')
   })
 })

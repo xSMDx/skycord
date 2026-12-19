@@ -52,6 +52,7 @@ import {
   type LibTrack, type Quiet,
 } from '@/composables/useMusicLibrary'
 import * as Sel from '@/composables/selectionModel'
+import { spokenClock } from '@/motion/slider'
 import { noPushToTalkKey } from '@/composables/useVoiceSettings'
 import { AUDIO_ACCEPT } from '@/composables/uploadScheduler'
 import { runBulk, type Refused } from '@/composables/bulkRun'
@@ -1335,7 +1336,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
           <span class="mm-time">{{ live.now ? clock(liveDrag ?? liveAt) : '' }}</span>
           <!-- A link that never said how long it is has no end to drag to,
                so its bar stays still. -->
-          <SpringSlider :format="clock"
+          <SpringSlider :format="clock" :speak="spokenClock"
             class="mm-seek" min="0" step="1"
             :max="live.now?.durationSec || 1" :value="liveDrag ?? liveAt"
             :style="{ '--p': pct(liveDrag ?? liveAt, live.now?.durationSec) + '%' }"
@@ -1384,7 +1385,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
         </div>
         <div class="mm-scrub">
           <span class="mm-time">{{ clock(at) }}</span>
-          <SpringSlider :format="clock"
+          <SpringSlider :format="clock" :speak="spokenClock"
             class="mm-seek" min="0" :max="playing?.durationSec || 1" :value="at"
             :style="{ '--p': pct(at, playing?.durationSec) + '%' }"
             step="1" aria-label="Seek" :disabled="!playing" @input="onSeek"

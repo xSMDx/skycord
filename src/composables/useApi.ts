@@ -6,6 +6,7 @@ import { useAuth } from './useAuth'
 import type { ConvPref } from './useConvPrefs'
 import type { LevelChoice } from './notifyLevels'
 import type { AttachmentSummary } from '@/types'
+import type { HistoryEntry } from './musicControl'
 
 /**
  * Turn a failed response into something a caller can actually branch on.
@@ -372,7 +373,7 @@ export const useApi = () => {
    */
   const updateServerApi = (
     sid: string,
-    body: Partial<Pick<WireServer, 'name' | 'icon' | 'iconCrop' | 'bannerColor' | 'description' | 'isPublic'>>,
+    body: Partial<Pick<WireServer, 'name' | 'icon' | 'iconCrop' | 'bannerColor' | 'description' | 'isPublic' | 'music'>>,
   ) => patch<{ server: WireServer }>(`/servers/${sid}`, body)
 
   /** Remove someone from a server. Owner-only, enforced server-side. */
@@ -569,6 +570,9 @@ export const useApi = () => {
 
   const listPlaylistsApi = () => get<{ playlists: WirePlaylist[] }>('/music/playlists')
   const getPlaylistApi = (id: string) => get<{ playlist: WirePlaylist }>(`/music/playlists/${id}`)
+  /** The last songs played in a server voice channel, newest first. 404 for one you cannot see. */
+  const getMusicHistoryApi = (voiceChannelId: string) =>
+    get<{ entries: HistoryEntry[] }>(`/music/history/${encodeURIComponent(voiceChannelId)}`)
   const createPlaylistApi = (name: string) => post<{ playlist: WirePlaylist }>('/music/playlists', { name })
   const deletePlaylistApi = (id: string) => del<{ ok: true }>(`/music/playlists/${id}`)
   const addToPlaylistApi = (id: string, trackId: string) =>
@@ -602,7 +606,7 @@ export const useApi = () => {
     getServerInvite, joinServerInvite,
     searchMessagesApi,
     listMusicTracks, importMusicTrack, deleteMusicTrack,
-    listPlaylistsApi, getPlaylistApi, createPlaylistApi, deletePlaylistApi,
+    listPlaylistsApi, getPlaylistApi, getMusicHistoryApi, createPlaylistApi, deletePlaylistApi,
     addToPlaylistApi, removeFromPlaylistApi,
   }
 }
@@ -753,6 +757,16 @@ export interface ApiMessage {
 }
 
 /** Exactly `shapeServer` in server/controllers/serversController.ts:11. */
+/** Mirrors `MusicSettings` in server/sockets/musicRules.ts (the client never
+ *  imports server code). */
+export interface WireMusicSettings {
+  autoplay:  boolean
+  takeTurns: boolean
+  perPerson: number
+  control:   'listeners' | 'call'
+  voteSkip:  boolean
+}
+
 export interface WireServer {
   id:          string
   name:        string
@@ -763,6 +777,8 @@ export interface WireServer {
   owner:       string
   memberCount: number
   isPublic:    boolean
+  /** Always the full merged settings, defaults filled in. */
+  music:       WireMusicSettings
   createdAt:   string
 }
 

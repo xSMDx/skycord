@@ -38,8 +38,13 @@ export interface ServerConfig {
   ingestLimits?: IngestLimits
   /** Null when no scanner is configured; ingest then reports `skipped`. */
   clam?: ClamConfig | null
-  /** Told when a track finishes on its own, so the API can advance its queue. */
-  onEnded?: (room: string, channelId: string) => void
+  /**
+   * Told when a track finishes, so the API can advance its queue. `failed` is
+   * true when the song could not be played: the link or the track could not be
+   * read, the source closed early and could not be fetched again, or it
+   * decoded to nothing. The room can then be told, and the song is never repeated.
+   */
+  onEnded?: (room: string, channelId: string, failed?: boolean) => void
   log?: (msg: string) => void
 }
 
@@ -174,6 +179,20 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
     return playing
   }
 
+  /**
+   * Report how a play finished, so the API can move its queue on.
+   *
+   * 'replaced' means something else is already playing on this channel —
+   * reporting an end then would advance a queue that has already moved. A
+   * 'failed' play is reported as failed, never as a natural end: the API
+   * repeats a song that ends naturally (loop song, loop queue) and must not
+   * repeat one that could not be played, or an unplayable link would loop
+   * without limit. Both ways of playing end here, so they cannot disagree.
+   */
+  const finished = (room: string, channelId: string, how: 'ended' | 'replaced' | 'failed'): void => {
+    if (how !== 'replaced') cfg.onEnded?.(room, channelId, how === 'failed')
+  }
+
   /** Fetch and play, reporting the end so the API can move its queue on. */
   const start = async (
     room: string, channelId: string, url: string, startSec: number,
@@ -196,7 +215,7 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       if (got.kind !== 'stream') {
         log(`${room}/${channelId}: ${got.kind === 'error' ? got.reason : 'unexpected redirect'}`)
         started()
-        cfg.onEnded?.(room, channelId)        // nothing to play: treat as finished
+        cfg.onEnded?.(room, channelId, true)  // nothing to play: finished, and failed
         return
       }
 
@@ -217,9 +236,7 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       if (startSec) log(`${room}/${channelId}: starting at ${startSec}s`)
       const how = await playNow(room, channelId, got.body, startSec, reopen, started)
       if (tooBig()) log(`${room}/${channelId}: stopped at the size limit`)
-      // 'replaced' means something else is already playing on this channel —
-      // reporting an end then would advance a queue that has already moved.
-      if (how !== 'replaced') cfg.onEnded?.(room, channelId)
+      finished(room, channelId, how)
     } finally {
       started()
     }
@@ -249,7 +266,7 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
     if (!base) {
       log(`${room}/${channelId}: no API_INTERNAL_URL, cannot read library tracks`)
       started()
-      cfg.onEnded?.(room, channelId)
+      cfg.onEnded?.(room, channelId, true)
       return
     }
     const read = async (): Promise<Readable | null> => {
@@ -274,17 +291,17 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       if (!current()) { body?.destroy(); stale(); return }
       if (!body) {
         started()
-        cfg.onEnded?.(room, channelId)
+        cfg.onEnded?.(room, channelId, true)
         return
       }
       if (startSec) log(`${room}/${channelId}: starting at ${startSec}s`)
       const how = await playNow(room, channelId, body, startSec, reopen, started)
-      if (how !== 'replaced') cfg.onEnded?.(room, channelId)
+      finished(room, channelId, how)
     } catch (e) {
       if (!current()) { stale(); return }
       log(`${room}/${channelId}: could not read track ${trackId}: ${String(e).slice(0, 160)}`)
       started()
-      cfg.onEnded?.(room, channelId)
+      cfg.onEnded?.(room, channelId, true)
     } finally {
       started()
     }
