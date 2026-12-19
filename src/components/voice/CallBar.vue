@@ -38,6 +38,7 @@ import PhonePersonSheet from './phone/PhonePersonSheet.vue'
 import PhoneWatchersSheet from './phone/PhoneWatchersSheet.vue'
 import { streamWatchers } from '@/composables/useSocket'
 import { currentCallRoom } from '@/composables/useVoice'
+import { shareTip } from './shareTip'
 import { watchersFor, facesOf } from '@/composables/streamWatchers'
 import { phoneCall, minimizePhoneCall } from '@/composables/phoneCall'
 import { callSubtitle, type FocusKind } from '@/composables/phoneCallRules'
@@ -708,7 +709,7 @@ onBeforeUnmount(() => {
             :class="{ on: media.localScreenOn }"
             v-tip="!shareSupported ? 'Screen sharing needs the desktop app — a phone browser cannot capture its screen'
                    : !joinedHere ? 'Connecting…'
-                   : (media.localScreenOn ? 'Stop sharing' : 'Share your screen')"
+                   : shareTip(kind, media.localScreenOn)"
             @click="onShare">
             <MonitorUp :size="20" :stroke-width="2.25" />
           </button>
