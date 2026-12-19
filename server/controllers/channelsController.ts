@@ -18,6 +18,8 @@ import { parseOverwrites } from '../permissions'
 import { emitChannelEvent, refreshChannelAccess } from '../sockets/visibility'
 import { loadHistoryWindow, type HistoryQuery } from '../utils/historyWindow'
 import { wellFormed } from '../utils/wellFormed'
+import { roleMentionNames } from '../utils/searchFields'
+import { resolveRoleMentions } from '../utils/roleMentions'
 
 /**
  * Serializes callbacks per server id, within this process only. Guards every
@@ -535,6 +537,18 @@ export const sendChannelMessage = async (req: Request, res: Response, next: Next
     const mentionsEveryone = /@(everyone|here)\b/.test(content ?? '')
       && has(found.bits, 'MentionEveryone')
 
+    /*
+     * Which roles this message really pings, decided once, here, and by the same
+     * principle: the text stays as typed and only the ping is filtered. A role
+     * can be pinged if it is mentionable or the author may mention everyone
+     * (the owner holds every bit). The model's hook turns the roles into the
+     * people who hold them.
+     */
+    const text = wellFormed((content ?? '').trim())
+    const mentionRoles = await resolveRoleMentions(
+      found.server._id, roleMentionNames(text), has(found.bits, 'MentionEveryone'),
+    )
+
     const made = await createWithAttachments(keys, userId, channelId, (_id, attachments) => Message.create({
       _id,
       attachments,
@@ -544,8 +558,9 @@ export const sendChannelMessage = async (req: Request, res: Response, next: Next
       authorName:       sender?.displayName || sender?.username || 'Unknown',
       authorAvatar:     sender?.avatar ?? null,
       authorAvatarCrop: (sender as any)?.avatarCrop ?? null,
-      content:          wellFormed((content ?? '').trim()),
+      content:          text,
       mentionsEveryone,
+      mentionRoles,
       // Persist only the ids that survived the channel-scoped validation
       // above (replyTo.map), never the raw request-body ids. Storing `ids`
       // here let a client name a message from an unrelated channel or a DM
@@ -577,6 +592,9 @@ export const sendChannelMessage = async (req: Request, res: Response, next: Next
       reactions:        [],
       pinned:           false,
       mentionsEveryone,
+      // Who this message pings by name or by role, resolved at send. A client
+      // decides "for me" from this, since a role token names no one.
+      mentionIds:       msg.mentions.map(String),
       edited:           false,
       replyTo,
       createdAt:        msg.createdAt.toISOString(),
