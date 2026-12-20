@@ -85,6 +85,7 @@ const dragStyle = (id: string) =>
         @pointerdown="onDown($event, t.id)" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp"
       >
         <div class="ts-body">
+          <img v-if="t.image" :src="t.image" alt="" class="ts-img">
           <span class="ts-text">{{ t.text }}</span>
           <button v-for="a in t.actions" :key="a.label" type="button" class="ts-btn" :class="{ primary: a.primary }" @click="a.run()">{{ a.label }}</button>
         </div>
@@ -117,6 +118,7 @@ const dragStyle = (id: string) =>
   transition: opacity var(--dur-2) var(--ease-out);
 }
 .ts-text { flex: 1; min-width: 0; }
+.ts-img { width: 32px; height: 32px; flex: none; object-fit: cover; border-radius: var(--edge-lg); }
 /* Behind the newest, the words fade so only the edge peeks out. */
 .ts-item.behind .ts-body { opacity: 0; }
 

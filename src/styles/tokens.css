@@ -854,6 +854,15 @@ html.names-plain { --name-hover: var(--text-strong); }
      Light level) set it to 0, so pop-ups still fade, just sharp. */
   --blur-pop: 4px;
 
+  /* The slider thumb (owner's pick, 2026-12-13): a circle at rest that opens
+     into a pill holding the value while it is held. The track stops a gap
+     short of it on both sides. SpringSlider reads these from CSS and JS, so a
+     finger gets the bigger sizes below through this one place. */
+  --slider-circle: 16px;
+  --slider-pill: 22px;
+  --slider-gap: 3px;
+  --slider-track: 4px;
+
   /* The member list drawer (owner-approved N-07): it slides in with a 1%
      overshoot and leaves decisively, in less than half the time. */
   --dur-drawer: 400ms;
@@ -1143,3 +1152,9 @@ html.names-plain { --name-hover: var(--text-strong); }
 /* Blur effects off (the Blur switch, or the Light level): pop-ups keep their
    fade and lose the softness. */
 :root[data-blur="off"] { --blur-pop: 0px; }
+
+/* A finger covers the thumb: on a touch screen the circle and the pill are
+   bigger (22px and 28px), and the number also shows above the finger. */
+@media (pointer: coarse) {
+  :root { --slider-circle: 22px; --slider-pill: 28px; }
+}

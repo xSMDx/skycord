@@ -150,7 +150,7 @@ export const useCallMusic = (people: () => readonly CallPerson[]) => {
     disarm()
     clearMusicError()
     origin.value = id
-    skipMusic(id)
+    skipMusic(id, music.channels.find(x => x.id === id)?.now?.id)
   }
 
   /**

@@ -474,11 +474,11 @@ describe('streamRow: Join stream or Leave stream in the person sheet', () => {
 // ── the Music card ──────────────────────────────────────────────────────────
 type Now =NonNullable<MusicChannelView['now']>
 const song = (o: Partial<Now> = {}): Now => ({
-  id: 'e1', kind: 'library', title: 'Midnight City', artist: 'M83', durationSec: 243, addedBy: 'u1',
+  id: 'e1', kind: 'library', title: 'Midnight City', artist: 'M83', durationSec: 243, addedBy: 'u1', pinned: false,
   url: null, cover: '/covers/e1.jpg', elapsedMs: 0, ...o,
 })
 const channel = (id: string, now: Now | null): MusicChannelView =>
-  ({ id, name: id, now, queue: [], queued: 0, listeners: [], previous: false })
+  ({ id, name: id, now, queue: [], queued: 0, listeners: [], previous: false, createdBy: 'u1', shuffle: false, loop: 'off' as const, fairOrder: true, control: 'listeners' as const, vote: null, lastChange: null })
 
 describe('musicCardLabel', () => {
   it('unavailable → null', () => {

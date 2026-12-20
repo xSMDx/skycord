@@ -51,6 +51,12 @@ export interface IServer extends Document {
    */
   memberVoice: { user: Types.ObjectId; mute: boolean; deafen: boolean }[]
   isPublic:    boolean
+  /** Shared music rules for this server's voice channels. Every field is
+   *  optional: a missing one reads as its default (see utils/musicSettings). */
+  music?: {
+    autoplay?: boolean; takeTurns?: boolean; perPerson?: number
+    control?: 'listeners' | 'call'; voteSkip?: boolean
+  }
   createdAt:   Date
   updatedAt:   Date
 }
@@ -92,6 +98,19 @@ const ServerSchema = new Schema<IServer>(
     // published would expose every private friend-group server on the
     // instance, which is the opposite of what this project is for.
     isPublic:    { type: Boolean, default: false },
+    // No defaults here on purpose: absent means "use the default", so changing
+    // a default later reaches servers that never touched the setting.
+    music: {
+      type: {
+        autoplay:  { type: Boolean },
+        takeTurns: { type: Boolean },
+        perPerson: { type: Number },
+        control:   { type: String, enum: ['listeners', 'call'] },
+        voteSkip:  { type: Boolean },
+      },
+      default: undefined,
+      _id: false,
+    },
   },
   { timestamps: true, versionKey: false }
 )

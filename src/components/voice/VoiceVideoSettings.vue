@@ -260,11 +260,11 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
     <div class="vv-row2">
       <label class="vv-field">
         <span class="vv-label">Input Volume — {{ voiceSettings.inputVolume }}%</span>
-        <SpringSlider class="vv-slider" aria-label="Input volume" min="0" max="100" :value="voiceSettings.inputVolume" @input="setVoiceSettings({ inputVolume: +($event.target as HTMLInputElement).value })" />
+        <SpringSlider class="vv-slider" aria-label="Input volume" min="0" max="100" :format="v => `${v}%`" :value="voiceSettings.inputVolume" @input="setVoiceSettings({ inputVolume: +($event.target as HTMLInputElement).value })" />
       </label>
       <label class="vv-field">
         <span class="vv-label">Output Volume — {{ voiceSettings.outputVolume }}%</span>
-        <SpringSlider class="vv-slider" aria-label="Output volume" min="0" max="100" :value="voiceSettings.outputVolume" @input="onOutputVolume(+($event.target as HTMLInputElement).value)" />
+        <SpringSlider class="vv-slider" aria-label="Output volume" min="0" max="100" :format="v => `${v}%`" :value="voiceSettings.outputVolume" @input="onOutputVolume(+($event.target as HTMLInputElement).value)" />
       </label>
     </div>
 
@@ -315,7 +315,7 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
 
     <template v-if="shownMode==='voice'">
       <h3 class="vv-sub">Input Sensitivity — {{ voiceSettings.sensitivity }}</h3>
-      <SpringSlider class="vv-slider" aria-label="Input sensitivity" min="0" max="100" :value="voiceSettings.sensitivity" @input="setVoiceSettings({ sensitivity: +($event.target as HTMLInputElement).value })" />
+      <SpringSlider class="vv-slider" aria-label="Input sensitivity" min="0" max="100" :format="v => `${v}%`" :value="voiceSettings.sensitivity" @input="setVoiceSettings({ sensitivity: +($event.target as HTMLInputElement).value })" />
     </template>
     <template v-else>
       <h3 class="vv-sub">Push-to-Talk Key</h3>

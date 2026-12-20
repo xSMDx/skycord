@@ -29,6 +29,10 @@
     close(): Promise<void>
   }
 
+  interface Retry { start(): void; stop(): void; active(): boolean }
+  interface RetryDeps { attempt(): Promise<boolean>; busy(): boolean; giveUp(): void }
+  interface OpenLog { tooMany(): boolean; record(): void }
+
   const api = (window as unknown as { skycordPicker: PickerApi }).skycordPicker
   const HOSTED = 'https://app.skycord.xyz'
   const svg = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
@@ -40,6 +44,10 @@
   let editing: string | null = null
   let confirming: string | null = null
   let found: { origin: string; profile: Profile } | null = null
+  /** Set for a server that didn't answer: keeps checking it until the person takes over. */
+  let retry: Retry | null = null
+  /** A Check on the address that didn't answer, missed too: the retry goes on. */
+  let resumeRetry: ((typed: string) => void) | null = null
 
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
   const hostOf = (o: string) => { try { return new URL(o).host } catch { return o } }
@@ -85,6 +93,7 @@
 
   // ── the list ──
   const connect = async (origin: string) => {
+    retry?.stop()
     const r = await api.choose(origin)
     if (r?.restarting) say($('list-msg'), 'Restarting once to finish connecting to this server…')
   }
@@ -210,18 +219,28 @@
     }
 
     $('hosted').addEventListener('click', async () => {
+      retry?.stop()
       const r = await api.choose(HOSTED)
       if (r?.restarting) say($('msg'), 'Restarting once to finish connecting to this server…')
     })
 
     $('form').addEventListener('submit', async e => {
       e.preventDefault()
+      const wasRetrying = retry?.active() === true
+      retry?.stop()
       const check = $<HTMLButtonElement>('check')
       check.disabled = true
       say($('msg'), 'Checking…')
-      const r = await api.lookup($<HTMLInputElement>('address').value)
+      const typed = $<HTMLInputElement>('address').value
+      const r = await api.lookup(typed)
       check.disabled = false
-      if (!r.ok) { say($('msg'), r.reason, true); $('found').classList.remove('on'); return }
+      if (!r.ok) {
+        say($('msg'), r.reason, true)
+        $('found').classList.remove('on')
+        // Pressed too early, with the network still down: the same address keeps being tried.
+        if (wasRetrying) resumeRetry?.(typed)
+        return
+      }
       say($('msg'), '')
       found = { origin: r.origin, profile: r.profile }
       $('name').textContent = r.profile.name
@@ -253,11 +272,52 @@
     render()
 
     // Sent back here because the saved server didn't answer: say so, and leave
-    // its address in the box so trying again is one press.
+    // its address in the box so trying again is one press. Windows can start
+    // Skycord before the network is up, so the page also presses Check for the
+    // person (pickerRetry.ts) until they take over: typing, Check, or a server.
     const unreachable = params.get('unreachable')
     if (unreachable) {
-      $<HTMLInputElement>('address').value = unreachable
-      say($('msg'), `Couldn’t reach ${hostOf(unreachable)}. Press Check to try again, or choose a different server.`, true)
+      const address = $<HTMLInputElement>('address')
+      address.value = unreachable
+      const manual = `Couldn’t reach ${hostOf(unreachable)}. Press Check to try again, or choose a different server.`
+      const globals = globalThis as unknown as {
+        createPickerRetry?: (deps: RetryDeps) => Retry
+        createPickerOpenLog?: (store: Pick<Storage, 'getItem' | 'setItem'>) => OpenLog
+      }
+      const makeRetry = globals.createPickerRetry
+      let log: OpenLog | undefined
+      try { log = globals.createPickerOpenLog?.(sessionStorage) } catch { /* no storage: no bound */ }
+      if (!makeRetry || log?.tooMany()) {
+        // No retry script, or three opens have already come straight back here: stop opening on its own.
+        say($('msg'), manual, true)
+      } else {
+        const trying = `Couldn’t reach ${hostOf(unreachable)}. Trying again in the background. Press Check to try now, or choose a different server.`
+        say($('msg'), trying, true)
+        retry = makeRetry({
+          busy: () => editing !== null || confirming !== null,
+          giveUp: () => say($('msg'), manual, true),
+          attempt: async () => {
+            const r = await api.lookup(unreachable)
+            if (!r.ok || !retry?.active() || editing !== null || confirming !== null) return false
+            log?.record()
+            const opened = await api.choose(r.origin, { name: nameOf(r.profile), icon: iconOf(r.profile, r.origin) })
+            if (opened?.restarting) say($('msg'), 'Restarting once to finish connecting to this server…')
+            return true
+          },
+        })
+        address.addEventListener('input', () => {
+          if (retry?.active()) {
+            retry.stop()
+            say($('msg'), manual, true)
+          }
+        })
+        resumeRetry = typed => {
+          if (originOf(typed) !== originOf(unreachable)) return
+          say($('msg'), trying, true)
+          retry?.start()
+        }
+        retry.start()
+      }
     }
     if (!manage) $<HTMLInputElement>('address').focus()
   }

@@ -483,3 +483,52 @@ describe('a song that is over', () => {
     expect(body.destroyed).toBe(true)
   })
 })
+
+describe('a song that decodes to nothing', () => {
+  // An audio-typed link that is not audio decodes to no frames. ffmpeg exits,
+  // the output ends, and that used to read as the song having played out: an
+  // end that did not fail, which a loop-song channel would repeat forever.
+  it('is a failure, not an end, when the decoder gives no frame at all', async () => {
+    const rec = recorder()
+    const head = new Playhead(0, rec.sink)
+    const how = await playThrough({ head, body: Readable.from([]), startSec: 0, decode: fakeDecode })
+    expect(how).toBe('failed')
+    expect(rec.seen).toEqual([])
+  })
+
+  it('is a failure when what it gives is less than one frame', async () => {
+    const head = new Playhead(0, recorder().sink)
+    const how = await playThrough({ head, body: Readable.from([Buffer.alloc(BYTES_PER_FRAME - 2)]), startSec: 0, decode: fakeDecode })
+    expect(how).toBe('failed')
+  })
+
+  it('is still an end after a single frame', async () => {
+    const rec = recorder()
+    const head = new Playhead(0, rec.sink)
+    expect(await playThrough({ head, body: Readable.from([pcm(1)]), startSec: 0, decode: fakeDecode })).toBe('ended')
+    expect(rec.seen).toEqual([0])
+  })
+
+  it('is replaced, not failed, when it was stopped before any frame went out', async () => {
+    const head = new Playhead(0, recorder().sink)
+    head.stop()
+    expect(await playThrough({ head, body: Readable.from([pcm(5)]), startSec: 0, decode: fakeDecode })).toBe('replaced')
+  })
+
+  it('is still an end when frames went out before a refetch that then gave none', async () => {
+    // Frames were heard, so the song did play: a source that closes during a
+    // pause and whose second fetch is empty is where the file ran out, not a dud.
+    let head!: Playhead
+    const rec = recorder({ onFrame: (_i, n) => { if (n === 5) head.pause() } })
+    head = new Playhead(0, rec.sink)
+    const first = new PassThrough()
+    first.write(pcm(20))
+    const done = playThrough({ head, body: first, startSec: 0, decode: fakeDecode, reopen: async () => Readable.from([]) })
+    await tick()
+    first.destroy()
+    await tick()
+    head.resume()
+    expect(await done).toBe('ended')
+    expect(rec.seen).toEqual(range(0, 20))
+  })
+})

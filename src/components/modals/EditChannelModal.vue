@@ -251,13 +251,14 @@ const expiry = (iso: string | null) => {
 
           <template v-else>
             <label class="ec-label" for="ec-bitrate">Bitrate — {{ form.bitrate }} kbps</label>
-            <SpringSlider id="ec-bitrate" v-model="form.bitrate" class="ec-range" min="8" max="96" step="8" />
+            <SpringSlider id="ec-bitrate" v-model="form.bitrate" class="ec-range" min="8" max="96" step="8" :format="v => `${v} kbps`" />
             <p class="ec-hint">Above 64 kbps sounds no better for speech and costs anyone on a poor connection.</p>
 
             <label class="ec-label" for="ec-limit">
               User limit — {{ form.userLimit === 0 ? 'unlimited' : form.userLimit }}
             </label>
-            <SpringSlider id="ec-limit" v-model="form.userLimit" class="ec-range" min="0" max="99" step="1" />
+            <SpringSlider id="ec-limit" v-model="form.userLimit" class="ec-range" min="0" max="99" step="1"
+              :format="v => (v ? String(v) : '∞')" :speak="v => (v ? `${v} people` : 'No limit')" />
             <p class="ec-hint">0 means no limit. You can always join a full channel.</p>
 
             <!-- Always shown, never hidden. An owner who has registered

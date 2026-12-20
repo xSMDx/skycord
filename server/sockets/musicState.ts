@@ -14,6 +14,8 @@
 import { randomUUID } from 'crypto'
 import type { MusicCaps, Check } from '../utils/musicLimits'
 import { canOpenChannel, canQueue } from '../utils/musicLimits'
+import { DEFAULT_MUSIC_SETTINGS, orderUpNext, votesNeeded } from './musicRules'
+import type { LoopMode, MusicSettings } from './musicRules'
 
 /**
  * One thing to play, and where it comes from.
@@ -55,7 +57,23 @@ export type Track = Source & {
   entryId: string
   addedBy: string
   addedAt: number
+  /**
+   * Placed by hand ("play next", or dragged to a slot). Turn order never moves
+   * a pinned entry: it keeps its place and the others are dealt around it.
+   */
+  pinned: boolean
 }
+
+/** Why the playing song last changed. The client words its toast from this. */
+export type ChangeWhy = 'start' | 'end' | 'failed' | 'skip' | 'vote' | 'play' | 'previous'
+
+/**
+ * Why the playing song last changed, for the room to be told. `votes` and
+ * `listeners` are filled only for 'vote'. `failed` is the notice for a song
+ * that could not be played ("Couldn't play <title>.", or "Couldn't play that
+ * link." when it has no title), and null for every other change.
+ */
+export interface ChangeNotice { why: ChangeWhy; votes: number; listeners: number; failed: string | null }
 
 export interface MusicChannel {
   id: string
@@ -80,6 +98,15 @@ export interface MusicChannel {
    * rather than release the hold.
    */
   movedWhilePaused: boolean
+  /** Play in random order. Pinned entries still go first, and turn order waits. */
+  shuffle: boolean
+  loop: LoopMode
+  /** Listeners who have asked to skip the playing song. Emptied on every song change. */
+  votes: Set<string>
+  /** Person -> when a song of theirs last started. What "longest ago" means for turns. */
+  lastPlayed: Map<string, number>
+  /** Why `now` last changed, for the room to be told. Null before the first song. */
+  lastChange: ChangeNotice | null
 }
 
 /** What a client is told. Sets become counts and arrays; nothing else leaks. */
@@ -92,11 +119,14 @@ export interface MusicEntryView {
   artist: string | null
   durationSec: number | null
   addedBy: string
+  pinned: boolean
 }
 
 export interface MusicChannelView {
   id: string
   name: string
+  /** Who opened it, so the client can offer them Close. */
+  createdBy: string
   now: (MusicEntryView & {
     /** The link itself, for a pasted link; null for a library track. */
     url: string | null
@@ -124,6 +154,15 @@ export interface MusicChannelView {
    * service makes this absent, and a client shows no Pause without it.
    */
   pausable?: boolean
+  shuffle: boolean
+  loop: LoopMode
+  /** The server's Take turns setting. Still true while shuffle suspends the ordering. */
+  fairOrder: boolean
+  control: 'listeners' | 'call'
+  /** Open skip vote, or null. `needed` is how many it takes with today's listeners. */
+  vote: { voters: string[]; needed: number } | null
+  /** Why the song last changed; `votes` and `listeners` only for 'vote', `failed` (the notice text) only for a song that could not play. */
+  lastChange: ChangeNotice | null
 }
 
 /**
@@ -152,6 +191,7 @@ const entry = (t: Track): MusicEntryView => ({
   artist: t.kind === 'library' ? (t.artist || null) : null,
   durationSec: t.kind === 'library' ? t.durationSec : null,
   addedBy: t.addedBy,
+  pinned: t.pinned,
 })
 
 const no = (reason: string): Check => ({ ok: false, reason })
@@ -178,7 +218,19 @@ export class MusicRooms {
     private readonly now: () => number = Date.now,
     /** Whether the music service can pause. Asked on every view, so it must be cheap. */
     private readonly canPause: () => boolean = () => false,
+    private readonly opts: {
+      /** Chooses the next song while shuffling. */
+      random?: () => number
+      /** The server's music settings, asked whenever a rule needs them. */
+      settings?: (room: string) => MusicSettings
+      /** Called for every song that starts, to record the play, except a loop-song repeat. It does not start the service. */
+      onStarted?: (room: string, channelId: string, t: Track) => void
+    } = {},
   ) {}
+
+  private settings(room: string): MusicSettings {
+    return this.opts.settings?.(room) ?? DEFAULT_MUSIC_SETTINGS
+  }
 
   // ── reading ────────────────────────────────────────────────────────────
 
@@ -201,6 +253,16 @@ export class MusicRooms {
   private elapsed(c: MusicChannel): number | null {
     if (c.startedAt === null) return null
     return Math.max(0, (c.pausedAt ?? this.now()) - c.startedAt)
+  }
+
+  /**
+   * Whether Previous would restart the playing song (it is past three seconds
+   * in) rather than step back. A restart ends nothing, so it needs no vote.
+   */
+  previousRestarts(room: string, channelId: string): boolean {
+    const c = this.get(room, channelId)
+    if (!c?.now) return false
+    return (this.elapsed(c) ?? 0) > RESTART_AFTER_MS
   }
 
   private ticket(c: MusicChannel): PauseTicket {
@@ -228,6 +290,7 @@ export class MusicRooms {
       channels: [...here.values()].map(c => ({
         id: c.id,
         name: c.name,
+        createdBy: c.createdBy,
         now: c.now
           ? {
               ...entry(c.now),
@@ -244,6 +307,14 @@ export class MusicRooms {
         // Absent rather than false for an older service, so the field means
         // one thing: this server can pause here.
         ...(pausable ? { pausable: true } : {}),
+        shuffle: c.shuffle,
+        loop: c.loop,
+        fairOrder: this.settings(room).takeTurns,
+        control: this.settings(room).control,
+        vote: c.votes.size > 0
+          ? { voters: [...c.votes], needed: votesNeeded(c.listeners.size) }
+          : null,
+        lastChange: c.lastChange,
       })),
     }
   }
@@ -261,11 +332,14 @@ export class MusicRooms {
     if (!here) { here = new Map(); this.rooms.set(room, here) }
 
     const id = randomUUID()
-    const track: Track = { ...source, entryId: randomUUID(), addedBy: by, addedAt: this.now() }
-    here.set(id, {
-      id, name, createdBy: by, now: track, startedAt: this.now(), queue: [], history: [], listeners: new Set(),
+    const track: Track = { ...source, entryId: randomUUID(), addedBy: by, addedAt: this.now(), pinned: false }
+    const channel: MusicChannel = {
+      id, name, createdBy: by, now: null, startedAt: null, queue: [], history: [], listeners: new Set(),
       pausedAt: null, movedWhilePaused: false,
-    })
+      shuffle: false, loop: 'off', votes: new Set(), lastPlayed: new Map(), lastChange: null,
+    }
+    here.set(id, channel)
+    this.setNow(room, channel, track, 'start')
 
     /*
      * The creator is NOT made a listener.
@@ -279,12 +353,175 @@ export class MusicRooms {
     return { ok: true, id }
   }
 
-  queue(room: string, channelId: string, source: Source, by: string): Check {
+  /**
+   * The one place a song change happens, so none of its consequences can be
+   * forgotten by one of the many ways a song changes: the clock starts, a
+   * pause ends (skipping while paused means "play the next one", not "queue
+   * it paused"), the skip vote is over, the adder's turn is stamped, the room
+   * learns why, and `onStarted` runs, which is the hook for recording a play.
+   * Callers still tell the music service to play the song themselves.
+   *
+   * `tally` is only kept for a vote, where the toast says how many agreed.
+   */
+  private setNow(
+    room: string,
+    channel: MusicChannel,
+    track: Track | null,
+    why: ChangeWhy,
+    tally?: { votes: number; listeners: number },
+    failed: string | null = null,
+  ): void {
+    // A loop-song repeat plays the same entry again. It is not a new line in
+    // the history, or an hour of one looped song would wipe the other 49.
+    const before = channel.now?.entryId
+    channel.now = track
+    channel.startedAt = track ? this.now() : null
+    this.unpause(channel)
+    channel.votes.clear()
+    channel.lastChange = {
+      why,
+      votes: why === 'vote' ? tally?.votes ?? 0 : 0,
+      listeners: why === 'vote' ? tally?.listeners ?? 0 : 0,
+      failed,
+    }
+    if (track) {
+      channel.lastPlayed.set(track.addedBy, this.now())
+      // Someone's turn just came round, so everyone else's moves up.
+      this.fairOrder(room, channel)
+      if (track.entryId !== before) this.opts.onStarted?.(room, channel.id, track)
+    }
+  }
+
+  /** Deal Up next out by turns, when that is on and shuffle is not overriding it. */
+  private fairOrder(room: string, channel: MusicChannel): void {
+    if (!this.settings(room).takeTurns || channel.shuffle) return
+    channel.queue = orderUpNext(channel.queue, channel.lastPlayed)
+  }
+
+  /**
+   * The entry that plays next: the front one, or while shuffling the first
+   * pinned one wherever it sits (a pin can be dragged to any slot), and only
+   * with no pin waiting a random unpinned one.
+   */
+  private takeNext(channel: MusicChannel): Track | null {
+    if (channel.queue.length === 0) return null
+    if (!channel.shuffle) return channel.queue.shift()!
+    const pin = channel.queue.findIndex(t => t.pinned)
+    if (pin >= 0) return channel.queue.splice(pin, 1)[0]
+    const roll = Math.floor((this.opts.random ?? Math.random)() * channel.queue.length)
+    return channel.queue.splice(Math.min(channel.queue.length - 1, roll), 1)[0]
+  }
+
+  /** Behind the "play next" entries already stacked at the front, so they play in the order made. */
+  private playNextSlot(channel: MusicChannel): number {
+    let i = 0
+    while (i < channel.queue.length && channel.queue[i].pinned) i++
+    return i
+  }
+
+  queue(room: string, channelId: string, source: Source, by: string, at: 'end' | 'next' = 'end'): Check & { entryId?: string } {
     const channel = this.get(room, channelId)
     if (!channel) return no('That music channel is gone.')
     const room_ok = canQueue(channel.queue.length, this.caps)
     if (!room_ok.ok) return room_ok
-    channel.queue.push({ ...source, entryId: randomUUID(), addedBy: by, addedAt: this.now() })
+    const limit = Math.min(this.settings(room).perPerson, this.caps.queuePerChannel)
+    if (channel.queue.filter(t => t.addedBy === by).length >= limit) {
+      return no(`You have ${limit} song${limit === 1 ? '' : 's'} waiting in ${channel.name}.`)
+    }
+    const t: Track = { ...source, entryId: randomUUID(), addedBy: by, addedAt: this.now(), pinned: at === 'next' }
+    if (at === 'next') {
+      channel.queue.splice(this.playNextSlot(channel), 0, t)
+    } else {
+      channel.queue.push(t)
+    }
+    this.fairOrder(room, channel)
+    return { ok: true, entryId: t.entryId }
+  }
+
+  /**
+   * The service says the song is over: it played out, or it could not be
+   * played (`failed`). A song on loop repeats and a loop queue takes it back,
+   * but a failed one never does — repeating something that cannot play would
+   * be an endless loop of errors.
+   */
+  ended(room: string, channelId: string, opts: { failed?: boolean } = {}): Check & { now?: Track | null } {
+    const channel = this.get(room, channelId)
+    if (!channel) return no('That music channel is gone.')
+    const failed = opts.failed === true
+    const done = channel.now
+    if (done && !failed && channel.loop === 'song') {
+      this.setNow(room, channel, done, 'end')
+      return { ok: true, now: channel.now }
+    }
+    this.retire(channel)
+    let next = this.takeNext(channel)
+    if (done && !failed && channel.loop === 'queue') {
+      /*
+       * Returned AFTER the next song is taken, so Up next never grows past
+       * where it was, and exempt from the channel cap and the per-person
+       * limit: it was counted when it was first added, and a full queue must
+       * not make a song drop out of the loop.
+       */
+      channel.queue.push({ ...done, entryId: randomUUID(), addedAt: this.now(), pinned: false })
+      this.fairOrder(room, channel)
+      // A queue of one has nothing else to play: the returned song is next.
+      next ??= this.takeNext(channel)
+    }
+    const title = done && 'title' in done ? done.title : ''
+    const notice = failed ? (title ? `Couldn't play ${title}.` : "Couldn't play that link.") : null
+    this.setNow(room, channel, next, failed ? 'failed' : 'end', undefined, notice)
+    return { ok: true, now: channel.now }
+  }
+
+  // ── editing the queue ──────────────────────────────────────────────────
+
+  /** Put an entry at an exact slot. Placing it by hand pins it there. */
+  move(room: string, channelId: string, entryId: string, toIndex: number): Check {
+    const channel = this.get(room, channelId)
+    if (!channel) return no('That music channel is gone.')
+    const i = channel.queue.findIndex(t => t.entryId === entryId)
+    if (i < 0) return no('That song is not in the queue any more.')
+    const [t] = channel.queue.splice(i, 1)
+    const to = Number.isFinite(toIndex) ? Math.trunc(toIndex) : 0
+    channel.queue.splice(Math.max(0, Math.min(to, channel.queue.length)), 0, { ...t, pinned: true })
+    this.fairOrder(room, channel)
+    return { ok: true }
+  }
+
+  /** Take one entry out. Says who added it, so the caller can tell them. */
+  remove(room: string, channelId: string, entryId: string): Check & { addedBy?: string } {
+    const channel = this.get(room, channelId)
+    if (!channel) return no('That music channel is gone.')
+    const i = channel.queue.findIndex(t => t.entryId === entryId)
+    if (i < 0) return no('That song is not in the queue any more.')
+    const [t] = channel.queue.splice(i, 1)
+    this.fairOrder(room, channel)
+    return { ok: true, addedBy: t.addedBy }
+  }
+
+  /** Empty Up next. What is playing carries on. */
+  clear(room: string, channelId: string): Check {
+    const channel = this.get(room, channelId)
+    if (!channel) return no('That music channel is gone.')
+    channel.queue = []
+    return { ok: true }
+  }
+
+  setShuffle(room: string, channelId: string, on: boolean): Check {
+    const channel = this.get(room, channelId)
+    if (!channel) return no('That music channel is gone.')
+    if (typeof on !== 'boolean') return no('That is not a shuffle setting.')
+    channel.shuffle = on
+    // Turn order resumes the moment shuffle stops overriding it.
+    this.fairOrder(room, channel)
+    return { ok: true }
+  }
+
+  setLoop(room: string, channelId: string, mode: unknown): Check {
+    const channel = this.get(room, channelId)
+    if (!channel) return no('That music channel is gone.')
+    if (mode !== 'off' && mode !== 'song' && mode !== 'queue') return no('That is not a loop setting.')
+    channel.loop = mode
     return { ok: true }
   }
 
@@ -292,11 +529,8 @@ export class MusicRooms {
   skip(room: string, channelId: string): Check & { now?: Track | null } {
     const channel = this.get(room, channelId)
     if (!channel) return no('That music channel is gone.')
-    this.retire(channel)
-    channel.now = channel.queue.shift() ?? null
-    channel.startedAt = channel.now ? this.now() : null
-    // Skipping while paused means "play the next one", not "queue it paused".
-    this.unpause(channel)
+    // Skipping a channel that was silent is how a song queued into silence starts.
+    this.advance(room, channel, channel.now ? 'skip' : 'start')
     /*
      * An empty channel is not closed here.
      *
@@ -306,6 +540,94 @@ export class MusicRooms {
      * conversation about what to play next.
      */
     return { ok: true, now: channel.now }
+  }
+
+  /**
+   * Leave the playing song for the next one. A song on loop is skipped like
+   * any other; only a natural end repeats it. Shared by a skip and a vote that
+   * passes, so the two cannot choose differently.
+   */
+  private advance(
+    room: string,
+    channel: MusicChannel,
+    why: ChangeWhy,
+    tally?: { votes: number; listeners: number },
+  ): void {
+    this.retire(channel)
+    this.setNow(room, channel, this.takeNext(channel), why, tally)
+  }
+
+  /** Whether the votes in hand are enough for the people listening. One is always needed. */
+  private votePasses(channel: MusicChannel): boolean {
+    return channel.votes.size > 0 && channel.votes.size >= Math.max(1, votesNeeded(channel.listeners.size))
+  }
+
+  /**
+   * Ask to skip the playing song, or take the request back.
+   *
+   * `entryId` names the song the voter was looking at. A vote that arrives
+   * after the song changed is for something nobody is hearing now, so it is
+   * dropped quietly rather than counted against the next song.
+   */
+  vote(
+    room: string,
+    channelId: string,
+    userId: string,
+    entryId?: string,
+  ): Check & { voted?: boolean; passed?: boolean; now?: Track | null } {
+    const channel = this.get(room, channelId)
+    if (!channel) return no('That music channel is gone.')
+    if (!channel.now || (entryId !== undefined && entryId !== channel.now.entryId)) {
+      return { ok: true, voted: false }
+    }
+    if (channel.votes.delete(userId)) return { ok: true, voted: false, passed: false }
+    channel.votes.add(userId)
+    if (!this.votePasses(channel)) return { ok: true, voted: true, passed: false }
+    this.advance(room, channel, 'vote', { votes: channel.votes.size, listeners: channel.listeners.size })
+    return { ok: true, voted: true, passed: true, now: channel.now }
+  }
+
+  /**
+   * Called after something that can change who may control a channel (a
+   * setting, a role, someone leaving). A vote lasts only while its voter has
+   * control, so the others are dropped, and a channel whose remaining votes
+   * now reach the bar skips. Returns the channels that skipped.
+   */
+  settleVotes(
+    room: string,
+    eligible: (channelId: string, userId: string) => boolean,
+  ): { channelId: string; now: Track | null }[] {
+    const passed: { channelId: string; now: Track | null }[] = []
+    for (const channel of this.rooms.get(room)?.values() ?? []) {
+      for (const u of [...channel.votes]) if (!eligible(channel.id, u)) channel.votes.delete(u)
+      if (!this.votePasses(channel)) continue
+      this.advance(room, channel, 'vote', { votes: channel.votes.size, listeners: channel.listeners.size })
+      passed.push({ channelId: channel.id, now: channel.now })
+    }
+    return passed
+  }
+
+  /** Put a queued song at the front, pinned: "Play now" for someone who can only vote. */
+  pinNext(room: string, channelId: string, entryId: string): Check {
+    const channel = this.get(room, channelId)
+    if (!channel) return no('That music channel is gone.')
+    const i = channel.queue.findIndex(t => t.entryId === entryId)
+    if (i < 0) return no('That song is not in the queue any more.')
+    const [t] = channel.queue.splice(i, 1)
+    channel.queue.splice(this.playNextSlot(channel), 0, { ...t, pinned: true })
+    return { ok: true }
+  }
+
+  /** Put the last song that played at the front, pinned: "Previous" for someone who can only vote. */
+  pinPrevious(room: string, channelId: string): Check {
+    const channel = this.get(room, channelId)
+    if (!channel) return no('That music channel is gone.')
+    const back = channel.history.pop()
+    if (!back) return no('There is no song to go back to.')
+    channel.queue.splice(this.playNextSlot(channel), 0, {
+      ...back, entryId: randomUUID(), addedAt: this.now(), pinned: true,
+    })
+    return { ok: true }
   }
 
   /**
@@ -426,10 +748,10 @@ export class MusicRooms {
     }
     const back = channel.history.pop()
     if (!back) return no('Nothing played before this.')
-    if (channel.now) channel.queue.unshift(channel.now)
-    channel.now = back
-    channel.startedAt = this.now()
-    this.unpause(channel)
+    // Pinned, so turn order cannot move it off the front and "forward" lands where you were.
+    const left = channel.now
+    if (left) channel.queue.unshift({ ...left, pinned: true })
+    this.setNow(room, channel, back, 'previous')
     return { ok: true, now: back }
   }
 
@@ -452,9 +774,7 @@ export class MusicRooms {
     if (i < 0) return no('That song is not in the queue any more.')
     const [t] = channel.queue.splice(i, 1)
     this.retire(channel)
-    channel.now = t
-    channel.startedAt = this.now()
-    this.unpause(channel)
+    this.setNow(room, channel, t, 'play')
     return { ok: true, now: t }
   }
 

@@ -90,6 +90,10 @@ Settings is a card over the app again. Changelog: `docs/changelog/v0.23.1.md`.
 mute hold through a dropped connection and the app's rejoin, and per-person volume, stream volume
 and mute are remembered on the device. Changelog: `docs/changelog/v0.23.2.md`.
 
+**v0.23.3 (drafted 2026-12-14):** two changes after v0.23.2, two tags (`v0.23.3` and
+`desktop-v0.23.3`): the Windows app can open itself when you sign in to Windows (PR #42), and
+sliders show their number inside the handle while you hold it. Changelog: `docs/changelog/v0.23.3.md`.
+
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
 (server `v0.20.99` and Windows `desktop-v0.20.99`): the phone call screen in the browser, hold
 to talk on phones, the new logo, the music and screen-share batch, and the phone UI fixes.

@@ -17,10 +17,10 @@ const LIB = [
 ]
 
 const channel = (over: Partial<MusicChannelView> = {}): MusicChannelView => ({
-  id: 'c1', name: 'Chill', queue: [], queued: 0, listeners: ['u1'], previous: false,
+  id: 'c1', name: 'Chill', queue: [], queued: 0, listeners: ['u1'], previous: false, createdBy: 'u1', shuffle: false, loop: 'off' as const, fairOrder: true, control: 'listeners' as const, vote: null, lastChange: null,
   now: {
     id: 'e0', kind: 'library', title: 'Khaar', artist: 'Kourosh', durationSec: 409,
-    addedBy: 'u2', url: null, cover: null, elapsedMs: 0,
+    addedBy: 'u2', pinned: false, url: null, cover: null, elapsedMs: 0,
   },
   ...over,
 })
@@ -231,7 +231,7 @@ describe('/prev', () => {
   })
 
   it('tuned in with nothing before: says so and sends nothing', async () => {
-    const c = channel({ previous: false })
+    const c = channel({ previous: false, createdBy: 'u1', shuffle: false, loop: 'off' as const, fairOrder: true, control: 'listeners' as const, vote: null, lastChange: null })
     const w = world({ inCall: true, channels: [c], tuned: c, elapsedSec: 1 })
     expect(await run('previous', '', w)).toBe('Nothing played before this in Chill.')
     expect(w.act.previous).not.toHaveBeenCalled()
@@ -390,8 +390,8 @@ describe('/np and /queue', () => {
   it('the channel queue, with who added each', async () => {
     const c = channel({
       queue: [
-        { id: 'e1', kind: 'library', title: 'Bluebird', artist: null, durationSec: 200, addedBy: 'u1' },
-        { id: 'e2', kind: 'link', title: null, artist: null, durationSec: null, addedBy: 'u2' },
+        { id: 'e1', kind: 'library', title: 'Bluebird', artist: null, durationSec: 200, addedBy: 'u1', pinned: false },
+        { id: 'e2', kind: 'link', title: null, artist: null, durationSec: null, addedBy: 'u2', pinned: false },
       ],
     })
     expect(await run('q', '', world({ inCall: true, channels: [c], tuned: c })))

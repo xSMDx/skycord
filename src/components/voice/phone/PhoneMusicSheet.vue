@@ -19,9 +19,13 @@ import SpringSlider from '@/components/ui/SpringSlider.vue'
 import { computed, watch } from 'vue'
 import { Music2, Pause, Play, Plus, SkipForward, X, Library, ChevronRight } from 'lucide-vue-next'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
+import MusicChannelCard from '@/components/music/MusicChannelCard.vue'
 import { voice } from '@/composables/useVoice'
 import { music, isPaused, canPauseOrResume, isPausePending } from '@/composables/useMusic'
 import { useCallMusic } from '@/composables/callMusic'
+import { useMusicRights } from '@/composables/useMusicRights'
+import { useChannelPush } from '@/composables/useChannelPush'
+import { canControlMusic, canSkipMusic, canCloseMusic } from '@/composables/musicControl'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: []; openLibrary: [] }>()
@@ -33,6 +37,11 @@ const {
   openNew, cancelNew, submitNew, toggleQueue, submitQueue, toggleListen,
   skipTrack, togglePause, closeChannel, disarm,
 } = useCallMusic(() => voice.participants)
+
+// Who may do what, and the card pushed in over the list: both shared with the
+// desktop flyout, so the two cannot disagree.
+const { me, manageMusic } = useMusicRights()
+const { openId, inertList, listEl, cardEl, open: openCard, back, reset } = useChannelPush()
 
 /**
  * A refusal with no card to sit in: it arrived before anything was sent from
@@ -62,20 +71,23 @@ const vReveal = { mounted: (el: HTMLElement) => el.scrollIntoView({ block: 'near
 
 // Closed means done with: a form left open, a refusal from last time, or a
 // Close still armed would otherwise greet the next visit.
-watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value = null } })
+watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value = null; reset() } })
 </script>
 
 <template>
   <BottomSheet :open="open" title="Music in this call" :height="0.92" @close="emit('close')">
-    <div class="pms">
+    <div class="pms-stage" :class="{ pushed: openId !== null }">
+    <div
+      ref="listEl" class="pms pms-pane"
+      :inert="inertList || undefined" :aria-hidden="inertList ? 'true' : undefined"
+    >
       <ul v-if="music.channels.length" class="pms-list">
         <li v-for="c in music.channels" :key="c.id" class="pms-ch" :class="{ on: music.listeningTo === c.id }">
+          <div class="pms-row">
+          <!-- The row opens the channel's card; the pill beside it tunes you in. -->
           <button
-            type="button"
-            class="pms-tune"
-            :aria-pressed="music.listeningTo === c.id"
-            :aria-label="music.listeningTo === c.id ? `Stop listening to ${c.name}` : `Listen to ${c.name}`"
-            @click="toggleListen(c.id)"
+            type="button" class="pms-open" :aria-label="`Open ${c.name}`"
+            @click="openCard(c.id, $event.currentTarget as HTMLElement)"
           >
             <!-- The song's cover where it has one; the glyph only for a link,
                  which arrives with no art to show. -->
@@ -89,7 +101,6 @@ watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value =
                    a row is chosen by, and they were the ones being cut off. -->
               <span class="pms-top">
                 <span class="pms-name">{{ c.name }}</span>
-                <span class="pms-join">{{ music.listeningTo === c.id ? 'Listening' : 'Join' }}</span>
               </span>
               <!-- What is actually playing. A library track carries its title;
                    a pasted link has none, so that case says so rather than
@@ -102,6 +113,14 @@ watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value =
               </span>
             </span>
           </button>
+          <button
+            type="button"
+            class="pms-tune"
+            :aria-pressed="music.listeningTo === c.id"
+            :aria-label="music.listeningTo === c.id ? `Stop listening to ${c.name}` : `Listen to ${c.name}`"
+            @click="toggleListen(c.id)"
+          ><span class="pms-join">{{ music.listeningTo === c.id ? 'Listening' : 'Join' }}</span></button>
+          </div>
 
           <div class="pms-acts" :class="{ arming: closing === c.id }">
             <!-- Pause while it plays, Resume while it is held: one control,
@@ -111,17 +130,23 @@ watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value =
               v-if="canPauseOrResume(c)" type="button" class="pms-act" :class="{ pending: isPausePending(c) }"
               :aria-label="isPaused(c) ? `Resume for everyone in ${c.name}` : `Pause for everyone in ${c.name}`"
               :aria-busy="isPausePending(c)" :aria-disabled="isPausePending(c)"
+              :disabled="!canControlMusic(c, me, manageMusic)"
               @click="togglePause(c.id)"
             >
               <component :is="isPaused(c) ? Play : Pause" :size="16" :stroke-width="2.25" />
               <span>{{ isPaused(c) ? 'Resume' : 'Pause' }}</span>
             </button>
-            <button type="button" class="pms-act" :aria-label="`Skip the track in ${c.name}`" @click="skipTrack(c.id)">
+            <button
+              type="button" class="pms-act" :aria-label="`Skip the track in ${c.name}`"
+              :disabled="!canSkipMusic(c, me, canControlMusic(c, me, manageMusic))"
+              @click="skipTrack(c.id)"
+            >
               <SkipForward :size="16" :stroke-width="2.25" />
               <span>Skip</span>
             </button>
             <button
               type="button" class="pms-act" :aria-label="`Add a track to ${c.name}`"
+              :disabled="!canControlMusic(c, me, manageMusic)"
               :aria-expanded="queueFor === c.id" @click="toggleQueue(c.id)"
             >
               <Plus :size="16" :stroke-width="2.25" />
@@ -133,6 +158,7 @@ watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value =
             <button
               type="button" class="pms-act danger" :class="{ armed: closing === c.id }"
               :aria-label="closing === c.id ? `Tap again to close ${c.name} for everyone` : `Close ${c.name} for everyone`"
+              :disabled="!canCloseMusic(c, me, canControlMusic(c, me, manageMusic))"
               @click="closeChannel(c.id)"
             >
               <X :size="16" :stroke-width="2.25" />
@@ -144,7 +170,7 @@ watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value =
                every card where a long list would leave it off-screen. -->
           <p v-if="music.error && refusedAt === c.id" v-reveal class="pms-err" role="alert">{{ music.error }}</p>
 
-          <form v-if="queueFor === c.id" class="pms-inline" @submit.prevent="submitQueue(c.id)">
+          <form v-if="queueFor === c.id && canControlMusic(c, me, manageMusic)" class="pms-inline" @submit.prevent="submitQueue(c.id)">
             <input
               v-model="queueUrl" v-focus class="pms-input" placeholder="https://…/next.mp3"
               inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false"
@@ -201,6 +227,13 @@ watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value =
         </button>
       </div>
     </div>
+
+    <!-- The opened channel, in flow while open so the sheet is as tall as the
+         card; the list is parked beside it. -->
+    <div v-if="openId" ref="cardEl" class="pms-card-pane">
+      <MusicChannelCard :channel-id="openId" :people="voice.participants" @back="back" />
+    </div>
+    </div>
   </BottomSheet>
 </template>
 
@@ -208,6 +241,12 @@ watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value =
 /* Groups are 16px apart, as on the call sheet this opens from; the rows inside
    a group are separated by hairlines rather than by space or by fills. */
 .pms { display: flex; flex-direction: column; gap: 16px; padding-bottom: 4px; }
+
+/* The list and an opened card in one clipped stage; the list is parked beside
+   the card while it is open, so nothing glides a height or a width. */
+.pms-stage { position: relative; overflow: hidden; }
+.pms-stage.pushed .pms-pane { position: absolute; top: 0; left: 0; width: 100%; transform: translateX(-100%); }
+.pms-card-pane { min-width: 0; }
 
 .pms-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 
@@ -226,11 +265,18 @@ watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value =
  */
 .pms-ch.on { background: var(--hover-strong); box-shadow: inset 0 0 0 1px var(--active-ring); }
 
-.pms-tune {
+.pms-row { display: flex; align-items: center; }
+.pms-open {
   display: flex; align-items: center; gap: 12px;
-  width: 100%; min-height: 64px; padding: 12px 16px;
+  flex: 1; width: 100%; min-width: 0; min-height: 64px; padding: 12px 8px 12px 16px;
   border: none; background: none; color: var(--text-1);
   font-family: inherit; text-align: left; cursor: pointer;
+}
+.pms-tune {
+  flex: none; min-width: 44px; min-height: 44px; margin-right: 12px; padding: 0 14px;
+  display: grid; place-items: center;
+  border: none; border-radius: var(--edge-pill); background: var(--bg-panel);
+  font-family: inherit; cursor: pointer;
 }
 .pms-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .pms-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -281,6 +327,7 @@ watch(() => props.open, o => { if (!o) { disarm(); cancelNew(); queueFor.value =
 /* A pause on its way: dimmed like a disabled control and deaf to the pointer,
    after a beat, so an answer that comes at once never flickers it. */
 .pms-act.pending { opacity: .5; pointer-events: none; transition-delay: var(--dur-1); }
+.pms-act:disabled { opacity: .4; cursor: default; }
 .pms-act + .pms-act { border-left: 1px solid var(--divider); }
 .pms-act svg { flex: none; }
 .pms-act span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

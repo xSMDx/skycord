@@ -24,6 +24,8 @@ import {
   type MusicChannelView, type MusicEntryView,
 } from '@/composables/useMusic'
 import { clock, type LibTrack } from '@/composables/useMusicLibrary'
+import { useMusicRights } from '@/composables/useMusicRights'
+import { canControlMusic, canSkipMusic, canCloseMusic } from '@/composables/musicControl'
 import type { VoiceRoomChoice } from './rooms'
 
 const props = defineProps<{ selected: LibTrack | null; rooms: VoiceRoomChoice[] }>()
@@ -38,6 +40,8 @@ const newName = ref('')
 const inCall = computed(() => voice.connected && !!voice.activeConvId)
 
 const { user } = useAuth()
+// Who may change a channel: the same answer the card and the flyout give.
+const { me, manageMusic } = useMusicRights()
 
 const nameOf = (id: string): string =>
   voice.participants.find(p => p.id === id)?.name ?? 'Someone'
@@ -232,6 +236,7 @@ const startWith = (): void => {
                 v-if="canPauseOrResume(c)" class="cr-icon" :class="{ pending: isPausePending(c) }"
                 :aria-label="isPaused(c) ? `Resume for everyone in ${c.name}` : `Pause for everyone in ${c.name}`"
                 :aria-busy="isPausePending(c)" :aria-disabled="isPausePending(c)"
+                :disabled="!canControlMusic(c, me, manageMusic)"
                 v-tip="isPaused(c) ? 'Resume — for everyone listening' : 'Pause — for everyone listening'"
                 @click="togglePauseMusic(c)"
               >
@@ -239,13 +244,15 @@ const startWith = (): void => {
               </button>
               <button
                 v-if="c.now" class="cr-icon" :aria-label="`Skip for everyone in ${c.name}`"
+                :disabled="!canSkipMusic(c, me, canControlMusic(c, me, manageMusic))"
                 v-tip="'Skip — for everyone listening'"
-                @click="skipMusic(c.id)"
+                @click="skipMusic(c.id, c.now?.id)"
               >
                 <SkipForward :size="13" :stroke-width="2.25" />
               </button>
               <button
                 class="cr-icon danger" :aria-label="`Close ${c.name} for everyone`"
+                :disabled="!canCloseMusic(c, me, canControlMusic(c, me, manageMusic))"
                 v-tip="'Close this channel for everyone'"
                 @click="closeMusicChannel(c.id)"
               >
@@ -263,6 +270,7 @@ const startWith = (): void => {
               <li v-for="e in shownQueue(c)" :key="e.id" class="cr-nextrow">
                 <button
                   class="cr-playnow" :aria-label="`Play ${titleOf(e)} now, for everyone in ${c.name}`"
+                  :disabled="!canControlMusic(c, me, manageMusic)"
                   v-tip="'Play now — for everyone listening'"
                   @click="playNowMusic(c.id, e.id)"
                 >
@@ -439,6 +447,7 @@ const startWith = (): void => {
 .cr-nextrow:hover .cr-playnow, .cr-playnow:focus-visible { opacity: 1; }
 @media (hover: hover) and (pointer: fine) { .cr-playnow:hover { background: var(--hover-strong); color: var(--text-1); } }
 .cr-playnow:active { transform: scale(.92); }
+.cr-playnow:disabled { opacity: .35; cursor: not-allowed; pointer-events: none; }
 .cr-nextby { flex-shrink: 0; color: var(--text-3); font-size: 10.5px; }
 .cr-nextmore {
   align-self: flex-start; padding: 0; border: none; background: none; cursor: pointer;

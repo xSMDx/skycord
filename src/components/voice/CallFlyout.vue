@@ -72,10 +72,15 @@ const onResize = () => { void place() }
 // Anchor clicks are ignored here — the anchor's own handler toggles the menu,
 // and closing on the way in would make it impossible to ever close by clicking
 // the button again.
+// A menu or a dialog opened from inside the panel (a row's right-click menu, a
+// confirm) lives outside it, at the app root or teleported to <body>. A press
+// on one of its items is not a click-away: closing here would unmount the
+// confirm before the click lands, and Clear would silently do nothing.
 const onDocPointerDown = (e: PointerEvent) => {
   const t = e.target as Node
   if (panel.value?.contains(t)) return
   if (root.value?.parentElement?.contains(t)) return
+  if (e.target instanceof Element && e.target.closest('[role="menu"], [role="dialog"]')) return
   requestClose()
 }
 
