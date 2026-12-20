@@ -209,18 +209,6 @@ const onHold = (e: MouseEvent) => {
       <div class="ps-scrim" :class="{ 'is-hidden': hidden }"></div>
     </template>
 
-    <!-- Who is watching the share in the slot. No hover on touch, so a tap
-         anywhere on the faces opens the list of them (the capture keeps a face
-         from taking it as its own). Hides with the controls. -->
-    <div
-      v-if="share && shareOwner && watchers.length" class="ps-watchers" :class="{ 'is-hidden': hidden }"
-      role="button" tabindex="0" :aria-label="`${watchers.length} watching. Show who`"
-      @click.capture.stop="emit('watchers', shareOwner)"
-      @keydown.enter.prevent="emit('watchers', shareOwner)" @keydown.space.prevent="emit('watchers', shareOwner)"
-    >
-      <VoiceAvatarGroup :occupants="watchers" :max="4" :tabbable="false" more-mode="emit" />
-    </div>
-
     <div ref="main" class="ps-main" :class="{ 'over-video': bigVideo }" @contextmenu="onHold">
       <div
         v-if="!bigVideo && bigPerson" ref="solo" :key="bigPerson.id"
@@ -271,6 +259,20 @@ const onHold = (e: MouseEvent) => {
 
     <!-- Yours, and it stays when the controls hide: it is how you know what
          the others see. -->
+    <!-- Who is watching the share in the slot. No hover on touch, so a tap
+         anywhere on the faces opens the list of them (the capture keeps a face
+         from taking it as its own). Hides with the controls.
+         After the main slot on purpose: that slot covers the whole stage and this stage
+         has no z-index, so a tap only reaches what comes later in the markup. -->
+    <div
+      v-if="share && shareOwner && watchers.length" class="ps-watchers" :class="{ 'is-hidden': hidden }"
+      role="button" tabindex="0" :aria-label="`${watchers.length} watching. Show who`"
+      @click.capture.stop="emit('watchers', shareOwner)"
+      @keydown.enter.prevent="emit('watchers', shareOwner)" @keydown.space.prevent="emit('watchers', shareOwner)"
+    >
+      <VoiceAvatarGroup :occupants="watchers" :max="4" :tabbable="false" more-mode="emit" />
+    </div>
+
     <div v-if="selfVideo" class="ps-self">
       <VideoTile class="is-own" :track="selfVideo.track" fit="cover" />
     </div>

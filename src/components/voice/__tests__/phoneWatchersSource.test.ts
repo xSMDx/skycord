@@ -37,6 +37,16 @@ describe('PhoneStage', () => {
     expect(block).toMatch(/role="button"/)
     expect(block).toMatch(/:tabbable="false"/)
   })
+
+  // Found by the headless run (390x844): the stage's main slot is absolutely
+  // positioned over the whole stage, and this stage uses no z-index, so what
+  // is earlier in the markup is underneath. The chip sat before it and a tap
+  // landed on the slot, never on the chip.
+  it('comes after the main slot in the markup, so a tap reaches it (this stage has no z-index)', () => {
+    expect(stage.indexOf('class="ps-main"')).toBeGreaterThan(-1)
+    expect(stage.indexOf('class="ps-watchers"')).toBeGreaterThan(stage.indexOf('class="ps-main"'))
+    expect(styleOf(stage)).not.toMatch(/\.ps-watchers\s*\{[^}]*z-index/)
+  })
 })
 
 describe('the sheet', () => {
