@@ -1385,8 +1385,14 @@ const allowsInChannel = (bits: bigint | null, perm: PermissionName): boolean =>
  * possibly-different set of rules for the socket path:
  *
  *   - channel: Channel -> Server -> members (same resolution as
- *     `canAccessMessage`'s channel branch above), AND `channel.type ===
- *     'voice'`. Without the type check, a member could name a TEXT channel:
+ *     `canAccessMessage`'s channel branch above), AND ViewChannels and
+ *     Connect through the category and the channel, exactly as the voice
+ *     token route resolves them. A seat is a second door into the call and
+ *     carries the room's live picture of who shares and who watches them
+ *     (`stream:watchers`) and the right to put a preview picture there, so
+ *     it may not be wider than the token: a member who cannot see a private
+ *     channel could otherwise sit in it with a modified client. AND
+ *     `channel.type === 'voice'`. Without the type check, a member could name a TEXT channel:
  *     they could never actually join its LiveKit room, but `voice:<id>` still
  *     entered `activeCalls` and `call:state` fanned out to `chan:<id>` —
  *     every member of the server — as permanent phantom occupancy in a
@@ -1413,10 +1419,14 @@ const canJoinCall = async (
 ): Promise<boolean> => {
   try {
     if (kind === 'channel') {
-      const channel = await Channel.findById(conversationId).select('server type').lean()
+      const channel = await Channel.findById(conversationId).select('server type category overwrites').lean()
       if (!channel || channel.type !== 'voice') return false
-      const server = await Server.findById(channel.server).select('members').lean()
-      return !!server && server.members.some(m => m.toString() === userId)
+      const server = await Server.findById(channel.server)
+      if (!server || !server.members.some(m => m.toString() === userId)) return false
+      const access = await loadAccess(server, userId)
+      const cat = channel.category ? await Category.findById(channel.category) : null
+      const bits = channelBits(access, parseOverwrites(cat?.overwrites), parseOverwrites((channel as any).overwrites))
+      return hasPerm(bits, 'ViewChannels') && hasPerm(bits, 'Connect')
     }
     if (kind === 'dm') {
       if (conversationId === userId) return false
