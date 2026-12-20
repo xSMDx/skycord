@@ -13,6 +13,7 @@ import { useViewport }                      from '@/composables/useViewport'
 import { useMobileNav }                     from '@/composables/useMobileNav'
 import { useEdgeSwipe }                     from '@/composables/useEdgeSwipe'
 import { useMessages, type ConvKind }       from '@/composables/useMessages'
+import { createHistoryLoad }                from '@/composables/historyLoad'
 import { useApi, type ApiUser, type PendingRequest, type ApiMessage, type WireChannel, type WireServer , type WireCategory, type HistoryCursor, type HistoryPage, type SearchScope } from '@/composables/useApi'
 import { avatarFor, colorForUsername } from '@/composables/useAvatar'
 import { useUpdates } from '@/composables/useUpdates'
@@ -1567,7 +1568,6 @@ watch([currentCall, activeCalls, appFocused], () => {
 const newMessage    = ref('')
 const friendsTab    = ref<'online' | 'all' | 'pending'>('online')
 const friendSearch  = ref('')
-const loadingMsgs   = ref(false)
 /** An older page is in flight (MessageList asked from the top of the list). */
 const loadingOlder  = ref(false)
 /** A newer page is in flight, for a window that is back in history. */
@@ -2668,29 +2668,29 @@ const loadFriends = async () => {
   }
 }
 
-const loadDMHistory = async (partnerId: string) => {
-  loadingMsgs.value = true
-  try {
-    const data = await fetchDMMessages(partnerId)
-    const msgs: Message[] = data.messages.map((m: ApiMessage) => toClientMessage(m, authUser.value?.id))
-    // Always overwrite from DB — and this is the newest page, so the window is live.
-    setWindow('dm', partnerId, msgs, { hasOlder: !!data.hasOlder, hasNewer: false })
-    // Resolve any reply previews that came back unresolved from REST
-    await resolveReplyPreviews(partnerId)
-  } catch (e) {
-    console.error('[loadDMHistory]', e)
-    initDM(partnerId, [])
-  } finally {
-    loadingMsgs.value = false
-    await nextTick()
-    msgListRef.value?.scrollToBottom()
-  }
-}
-
-// The REST history + socket paths now both resolve reply previews server-side
-// (resolveMessages returns a full { id, author, content }[] array), so there's
-// nothing left to patch up client-side. Kept as a no-op for the call site.
-const resolveReplyPreviews = async (_partnerId: string) => { /* resolved server-side */ }
+/*
+ * A conversation's newest page, and opening one (load, then keep the store
+ * inside its memory limit). One sequence for DMs, groups and channels: see
+ * historyLoad.ts. Reply previews arrive resolved from the server, so nothing
+ * is patched up here after a load.
+ */
+const history = createHistoryLoad({
+  fetchNewest: async (c) => {
+    const page = c.kind === 'dm' ? await fetchDMMessages(c.id)
+      : c.kind === 'group' ? await fetchGroupMessages(c.id)
+      : await getChannelMessagesApi(activeServerId.value!, c.id)
+    return { messages: page.messages.map((m: ApiMessage) => toClientMessage(m, authUser.value?.id)), hasOlder: !!page.hasOlder }
+  },
+  setWindow,
+  clear: c => (c.kind === 'dm' ? initDM : c.kind === 'group' ? initGroup : initChannel)(c.id, []),
+  touch: touchConversation,
+  evict,
+  scrollToBottom: () => { msgListRef.value?.scrollToBottom() },
+  // Read when a load lands, by which time activeConv (declared below) exists.
+  onScreen: () => activeConv.value,
+})
+const loadingMsgs = history.loading
+const loadDMHistory = (partnerId: string) => history.load({ kind: 'dm', id: partnerId })
 
 // ── Group helpers ──────────────────────────────────────────────────────────
 const groupDisplayName = (g: Group) =>
@@ -2714,42 +2714,16 @@ const loadMyGroups = async () => {
   } catch (e) { console.error('[loadMyGroups]', e) }
 }
 
-const loadGroupHistory = async (groupId: string) => {
-  loadingMsgs.value = true
-  try {
-    const data = await fetchGroupMessages(groupId)
-    const msgs: Message[] = data.messages.map((m: ApiMessage) => toClientMessage(m, authUser.value?.id))
-    setWindow('group', groupId, msgs, { hasOlder: !!data.hasOlder, hasNewer: false })
-  } catch (e) {
-    console.error('[loadGroupHistory]', e)
-    initGroup(groupId, [])
-  } finally {
-    loadingMsgs.value = false
-    await nextTick()
-    msgListRef.value?.scrollToBottom()
-  }
-}
+const loadGroupHistory = (groupId: string) => history.load({ kind: 'group', id: groupId })
 
-// Mirrors loadGroupHistory. Declared here (a sibling of it) rather than beside
-// the socket handlers below that call it: setupSocket() only runs on mount, by
-// which point this const is long since defined, but a definition placed after
-// the call site would read as forward-referencing something that isn't hoisted.
+// Declared here (a sibling of the other loaders) rather than beside the socket
+// handlers below that call it: setupSocket() only runs on mount, by which
+// point this const is long since defined, but a definition placed after the
+// call site would read as forward-referencing something that isn't hoisted.
+// A channel's history is read through its server, so there is none without one.
 const loadChannelHistory = async (channelId: string) => {
-  const sid = activeServerId.value
-  if (!sid) return
-  loadingMsgs.value = true
-  try {
-    const data = await getChannelMessagesApi(sid, channelId)
-    setWindow('channel', channelId, data.messages.map(m => toClientMessage(m, authUser.value?.id)),
-      { hasOlder: !!data.hasOlder, hasNewer: false })
-  } catch (e) {
-    console.error('[loadChannelHistory]', e)
-    initChannel(channelId, [])
-  } finally {
-    loadingMsgs.value = false
-    await nextTick()
-    msgListRef.value?.scrollToBottom()
-  }
+  if (!activeServerId.value) return
+  await history.load({ kind: 'channel', id: channelId })
 }
 
 /** The conversation on screen, as the message store and the history API name it. */
@@ -2851,11 +2825,7 @@ const openGroup = async (group: Group) => {
   membersOpen.value = !isMobile.value
   const g = groupsData.value.find(x => x.id === group.id)
   if (g) g.unread = undefined
-  await loadGroupHistory(group.id)
-  // After, not before: evicting first could drop the conversation being
-  // opened, since it isn't "current" from the store's point of view until now.
-  touchConversation('group', group.id)
-  evict({ kind: 'group', id: group.id })
+  await history.open({ kind: 'group', id: group.id })
 }
 
 /**
@@ -2873,11 +2843,7 @@ const selectChannel = async (ch: Channel) => {
   // messages behind a list screen that never got out of the way.
   mobileNav.openConversation()
   openChannel(ch.id)
-  await loadChannelHistory(ch.id)
-  // After, not before: evicting first could drop the conversation being
-  // opened, since it isn't "current" from the store's point of view until now.
-  touchConversation('channel', ch.id)
-  evict({ kind: 'channel', id: ch.id })
+  if (activeServerId.value) await history.open({ kind: 'channel', id: ch.id })
 }
 
 // CreateChannelModal's `created` emit — select the channel the user just
@@ -3428,12 +3394,7 @@ const openDM = async (dm: DM) => {
   // Clear unread
   const d = dmsData.value.find(x => x.id === dm.id)
   if (d) d.unread = undefined
-  // Load history from DB
-  await loadDMHistory(dm.id)
-  // After, not before: evicting first could drop the conversation being
-  // opened, since it isn't "current" from the store's point of view until now.
-  touchConversation('dm', dm.id)
-  evict({ kind: 'dm', id: dm.id })
+  await history.open({ kind: 'dm', id: dm.id })
 }
 
 // ── Context menus ───────────────────────────────────────────────────────────
