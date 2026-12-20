@@ -188,16 +188,22 @@ export const inCallChat = (e: Incoming, s: RuleState): boolean => {
 
 /**
  * The call's chat chime: someone else's message there plays even on screen
- * and focused, whatever "In the chat you're reading" says, and at any channel
- * level. Silent under Do Not Disturb, in a conversation you muted, while
- * deafened, or with its switch off.
+ * and focused, whatever "In the chat you're reading" says, and whatever a
+ * channel's notification level, except Nothing. (The server default is "Only
+ * @mentions", which this chime ignores, or it would be silent for everybody;
+ * a channel you set to Nothing, or a category or server, stays silent.) Silent
+ * under Do Not Disturb, in a conversation you muted, and while deafened.
+ *
+ * With "Messages in your call's chat" off the chat is not special at all: the
+ * ordinary rules apply, as they did before the switch existed (see chime).
  */
 const callChime = (e: Extract<Incoming, { type: 'dm' | 'group' | 'channel' }>, s: RuleState, call: NonNullable<RuleState['call']>): 'message' | 'notification' | null => {
-  if (s.status === 'dnd' || call.deafened || !call.sound || e.authorId === s.me.id) return null
+  if (s.status === 'dnd' || call.deafened || e.authorId === s.me.id) return null
   const muted = e.type === 'dm' ? s.isMuted(e.partnerId)
     : e.type === 'group' ? s.isMuted(e.groupId)
     : placeMuted({ channelId: e.channelId, categoryId: e.categoryId, serverId: e.serverId }, s)
   if (muted) return null
+  if (e.type === 'channel' && placeLevel({ channelId: e.channelId, categoryId: e.categoryId, serverId: e.serverId }, s) === 'nothing') return null
   const everyone = e.type === 'channel' ? e.mentionsEveryone : /@everyone/.test(e.content ?? '')
   return everyone || mentionsMe(e.content, s.me) ? 'notification' : 'message'
 }
@@ -209,7 +215,9 @@ const callChime = (e: Extract<Incoming, { type: 'dm' | 'group' | 'channel' }>, s
  * follows its own rule (callChime) and never also takes the ordinary one.
  */
 export const chime = (e: Incoming, s: RuleState): 'message' | 'notification' | null => {
-  if (s.call && (e.type === 'dm' || e.type === 'group' || e.type === 'channel') && inCallChat(e, s)) return callChime(e, s, s.call)
+  // Deafened keeps the call's chat quiet even with its switch off; with the
+  // switch off and not deafened, a message there takes the ordinary path below.
+  if (s.call && (s.call.sound || s.call.deafened) && (e.type === 'dm' || e.type === 'group' || e.type === 'channel') && inCallChat(e, s)) return callChime(e, s, s.call)
   if (s.status === 'dnd' || !s.sounds.messages || e.type === 'call') return null
   const kind = classify(e, s)
   if (!kind) return null

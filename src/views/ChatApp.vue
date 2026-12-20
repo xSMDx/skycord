@@ -1357,10 +1357,15 @@ const onLiveHover = (channelId: string, anchor: HTMLElement, o: GroupOccupant) =
   liveCard.enterAnchor(key)
 }
 
-/** The people on the stream, when you are in that call (the server tells nobody else). */
+/**
+ * The people on the stream, when you are in that call. The server tells nobody
+ * else, and leaving a call does not clear its entry in streamWatchers, so the
+ * guard is here: outside the call the line is absent, not stale.
+ */
 const liveWatchers = computed<GroupOccupant[]>(() => {
   const t = liveTarget.value
   if (!t || !liveOpen.value) return []
+  if (!(voice.connected && voice.activeConvId === t.channelId)) return []
   const ids = watchersFor(streamWatchers.value, `voice:${t.channelId}`, t.o.id)
   const here = voiceOccupants(t.channelId)
   return ids.flatMap(id => { const o = here.find(x => x.id === id); return o ? [o] : [] })
@@ -4901,7 +4906,9 @@ function consider(e: Incoming, iconSrc: string | null): void {
   // The gate is asked only when a chime would play, so a silent message (your
   // own, DND) never uses up the second.
   const chimed = chime(e, s)
-  const sound = chimed && inCallChat(e, s) && !callChatGate() ? null : chimed
+  // Only the call chat's own chime is held to the second; with its switch off
+  // a message there is an ordinary one.
+  const sound = chimed && s.call?.sound && inCallChat(e, s) && !callChatGate() ? null : chimed
   if (sound === 'message') soundMessage()
   else if (sound === 'notification') soundNotification()
   void notify(decide(e, s), iconSrc)

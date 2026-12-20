@@ -155,6 +155,17 @@ describe('ChatApp holds the one card', () => {
     expect(app).toMatch(/watchersFor\(streamWatchers\.value, `voice:\$\{t\.channelId\}`, t\.o\.id\)/)
   })
 
+  // Final review: leaving a call does not clear its room's entry, and the server
+  // sends nothing to a page with no seat, so a card opened from outside showed
+  // the faces of whoever was watching when you left. The guard is what makes the
+  // "absent outside the call" rule true on this path.
+  it('reads nothing for a call you are not in, whatever an old entry says', async () => {
+    const app = await chat()
+    const body = /const liveWatchers = computed[\s\S]*?\n\}\)/.exec(app)?.[0] ?? ''
+    expect(body).toMatch(/voice\.connected && voice\.activeConvId === t\.channelId/)
+    expect(body.indexOf('voice.activeConvId === t.channelId')).toBeLessThan(body.indexOf('watchersFor('))
+  })
+
   it('Watch: in their call it brings the stage up and joins the stream; elsewhere it joins the channel and waits for the share', async () => {
     const app = await chat()
     expect(app).toMatch(/if \(voice\.connected && voice\.activeConvId === t\.channelId\) \{ void goToStream\(t\.channelId, t\.o\.id\); return \}/)

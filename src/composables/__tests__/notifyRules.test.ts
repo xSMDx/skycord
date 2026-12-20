@@ -214,11 +214,35 @@ describe("the call's chat", () => {
   it('chimes for a message there, on screen and focused, with reading off', () => {
     expect(chime(dm(), inCall())).toBe('message')
   })
-  it('is quiet while deafened, under Do Not Disturb, when muted, or with its switch off', () => {
+  it('is quiet while deafened, under Do Not Disturb, or when muted', () => {
     expect(chime(dm(), inCall({ deafened: true }))).toBeNull()
     expect(chime(dm(), inCall({}, { status: 'dnd' }))).toBeNull()
     expect(chime(dm(), inCall({}, { isMuted: k => k === 'ana' }))).toBeNull()
-    expect(chime(dm(), inCall({ sound: false }))).toBeNull()
+  })
+  // Final review: "off" is "as before", not "silent". A partner's DM while you
+  // look at another chat chimed under "Message sounds" before this switch
+  // existed, and turning the new switch off must not take that away.
+  it('with its switch off, leaves the call chat to the ordinary rules', () => {
+    const away = { focused: false, open: null }
+    expect(chime(dm(), inCall({ sound: false }, away))).toBe('message')
+    expect(chime(dm(), inCall({ sound: false }))).toBeNull()                        // on screen and focused: the old quiet
+    expect(chime(dm(), inCall({ sound: false }, { ...away, sounds: { messages: false, reading: false } }))).toBeNull()
+  })
+  it('with its switch off and deafened, is still quiet', () => {
+    expect(chime(dm(), inCall({ sound: false, deafened: true }, { focused: false, open: null }))).toBeNull()
+  })
+  // Final review: a text channel you set to Nothing stays silent in the call's
+  // chat. The server default is "Only @mentions" (SERVER_DEFAULT), which this
+  // chime deliberately ignores, or it would be silent for everybody.
+  it("keeps a text channel set to Nothing quiet, here and in its category or server", () => {
+    expect(chime(channel(), inCall({}, { levelOf: id => (id === 'c1' ? 'nothing' : 'default') }))).toBeNull()
+    expect(chime(channel(), inCall({}, { levelOf: id => (id === 'k1' ? 'nothing' : 'default') }))).toBeNull()
+    expect(chime(channel(), inCall({}, { levelOf: id => (id === 's1' ? 'nothing' : 'default') }))).toBeNull()
+    expect(chime(channel({ content: 'ping <@Sam Doe>' }), inCall({}, { levelOf: id => (id === 'c1' ? 'nothing' : 'default') }))).toBeNull()
+  })
+  it('still chimes in a channel left on its default or set to mentions', () => {
+    expect(chime(channel(), inCall({}, { levelOf: id => (id === 'c1' ? 'mentions' : 'default') }))).toBe('message')
+    expect(chime(channel(), inCall({}, { levelOf: id => (id === 'c1' ? 'all' : 'default') }))).toBe('message')
   })
   it('chimes brighter for a mention', () => {
     expect(chime(channel({ content: 'ping <@Sam Doe>' }), inCall())).toBe('notification')
@@ -285,5 +309,7 @@ describe('the app', () => {
     expect(app).toMatch(/sound: notificationPrefs\.callChatSound/)
     expect(app).toMatch(/const callChatGate = createRateGate\(1000\)/)
     expect(app).toMatch(/inCallChat\(e, s\) && !callChatGate\(\)/)
+    // Final review: with the switch off the ordinary chime plays, and is not held to the second.
+    expect(app).toMatch(/chimed && s\.call\?\.sound && inCallChat\(e, s\) && !callChatGate\(\)/)
   })
 })
