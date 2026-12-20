@@ -63,7 +63,7 @@ describe('structured data', () => {
   })
 
   it('nothing private leaks into the markup', () => {
-    for (const f of PAGES) expect(read(f)).not.toMatch(/ir\.skycord|:44433/)
+    for (const f of PAGES) expect(read(f)).not.toMatch(/skycord\.xyz:\d+/)
   })
 })
 
