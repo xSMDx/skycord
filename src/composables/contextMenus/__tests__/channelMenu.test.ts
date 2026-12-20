@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { buildChannelMenu, UNCATEGORISED_LABEL, type MenuChannel } from '../channelMenu'
-import { isAction, isSeparator, hasSubmenu, type MenuItem } from '../../useContextMenu'
+import { isAction, isSeparator, hasSubmenu, resolveSubmenu, type MenuItem } from '../../useContextMenu'
 
 const ch = { id: 'c1', name: 'general', type: 'text' as const, serverId: 's1' }
 const inCat = (category: string | null): MenuChannel => ({ ...ch, category })
@@ -23,7 +23,7 @@ const rows = (i: MenuItem[]) => i.map(x => (isSeparator(x) ? '—' : isAction(x)
 const submenuOf = (i: MenuItem[], label: string) => {
   const parent = i.find(x => isAction(x) && x.label === label)
   if (!parent || !hasSubmenu(parent)) throw new Error(`no submenu on "${label}"`)
-  return parent.submenu
+  return resolveSubmenu(parent)
 }
 
 describe('buildChannelMenu', () => {

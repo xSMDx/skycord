@@ -144,3 +144,29 @@ describe('member:roles', () => {
     })
   })
 })
+
+describe('deleting a role', () => {
+  it('tells everyone the former holders’ new rank', async () => {
+    // Every client gates moderation rows on a member's rank. Deleting a role
+    // moves the rank of everyone who held it, and nothing used to say so —
+    // other clients kept the deleted role's rank until a reload.
+    const owner = await register()
+    const member = await register()
+    const server = await mkServer(owner)
+    await join(server.id, member.id)
+    const low = await mkRole(owner, server.id, 'low')
+    const high = await mkRole(owner, server.id, 'high')
+    await setRoles(owner, server.id, member.id, [low.id, high.id])
+
+    // In the role:deleted event itself, once — not a member:roles per holder,
+    // which is holders × members emits for one click.
+    const sock = track(await connectSocket(sockets.url, owner.token))
+    const received = nextEvent<any>(sock, 'role:deleted')
+    await app().delete(`/servers/${server.id}/roles/${high.id}`).set(auth(owner))
+
+    expect(await received).toMatchObject({
+      serverId: server.id, roleId: high.id,
+      holders: [{ userId: member.id, roles: [low.id], highestPosition: low.position }],
+    })
+  })
+})

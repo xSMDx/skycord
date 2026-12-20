@@ -4,7 +4,7 @@ import { Category, MAX_CATEGORIES } from '../models/Category'
 import { Channel } from '../models/Channel'
 import { loadServer, requireOwner, shapeCategory, emitToServer } from './serversController'
 import { withServerLock } from './channelsController'
-import { requirePerm, loadAccess, validateOverwrites } from '../utils/access'
+import { requirePerm, loadAccess, validateOverwrites, overwritesKey, STALE_OVERWRITES } from '../utils/access'
 import { refreshChannelAccess } from '../sockets/visibility'
 import { wellFormed } from '../utils/wellFormed'
 
@@ -73,18 +73,33 @@ export const createCategory = async (req: Request, res: Response, next: NextFunc
 export const updateCategory = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const found = await loadCategory(req, res); if (!found) return
-    if (!await requirePerm(found.server, req.user!.sub, 'ManageChannels', res)) return
+
+    /*
+     * Two different powers, checked against what the body actually changes —
+     * the same split updateChannel makes. Manage Channels covers the name;
+     * Manage Roles covers who may see what. Demanding Manage Channels for a
+     * permissions-only edit meant a moderator trusted with permissions could
+     * lock a channel but not the category around it.
+     */
+    if (req.body.name !== undefined) {
+      if (!await requirePerm(found.server, req.user!.sub, 'ManageChannels', res)) return
+    }
 
     /*
      * Permissions on a category reach every channel inside it that has not
      * overridden them — live inheritance, so this is the one edit here with
-     * blast radius. Manage Roles, like the channel equivalent.
+     * blast radius. Manage Roles, like the channel equivalent, and judged on
+     * what changed against what is stored.
      */
     let overwrites: Awaited<ReturnType<typeof validateOverwrites>> = null
+    let judged = ''
     if (req.body.overwrites !== undefined) {
       if (!await requirePerm(found.server, req.user!.sub, 'ManageRoles', res)) return
       const actor = await loadAccess(found.server, req.user!.sub)
-      overwrites = await validateOverwrites(req.body.overwrites, found.server, actor, res)
+      judged = overwritesKey(found.category.overwrites as never)
+      overwrites = await validateOverwrites(
+        req.body.overwrites, found.server, actor, res, found.category.overwrites as never,
+      )
       if (!overwrites) return
     }
 
@@ -127,12 +142,16 @@ export const updateCategory = async (req: Request, res: Response, next: NextFunc
     const fresh = await withServerLock(serverId, async () => {
       const current = await Category.findOne({ _id: found.category._id, server: found.server._id })
       if (!current) return null
+      // Judged against the list stored when the request arrived; refuse if a
+      // save landed since (see overwritesKey).
+      if (overwrites !== null && overwritesKey(current.overwrites as never) !== judged) return 'stale' as const
       if (wantsName) current.name = name
       if (overwrites !== null) current.overwrites = overwrites
       await current.save()
       return current
     })
     if (!fresh) { res.status(404).json({ message: 'Category not found' }); return }
+    if (fresh === 'stale') { res.status(409).json({ message: STALE_OVERWRITES }); return }
 
     const shaped = shapeCategory(fresh)
     emitToServer(found.server, 'category:updated', {

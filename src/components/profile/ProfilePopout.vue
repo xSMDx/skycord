@@ -23,6 +23,9 @@ import { useApi } from '@/composables/useApi'
 import { chosenStatus } from '@/composables/usePresence'
 import StatusDot from '@/components/ui/StatusDot.vue'
 import SwapText from '@/components/ui/SwapText.vue'
+import RoleChip from '@/components/roles/RoleChip.vue'
+import { useServerRoles, byRank } from '@/composables/serverRoles'
+import { useServers } from '@/composables/useServers'
 
 const props = withDefaults(defineProps<{
   /** Whose profile. When it matches the signed-in user, the self rows show. */
@@ -32,7 +35,9 @@ const props = withDefaults(defineProps<{
    *  instead of flashing empty while the fetch lands. */
   seed?:   Record<string, any> | null
   placement?: 'above' | 'left'
-}>(), { seed: null, placement: 'above' })
+  /** The server this card was opened in. Only then are their roles shown. */
+  serverId?: string | null
+}>(), { seed: null, placement: 'above', serverId: null })
 
 const emit = defineEmits<{
   close: []; editProfile: []; setStatus: []; message: [user: Record<string, any>]
@@ -68,6 +73,19 @@ const load = async () => {
 }
 watch(() => props.userId, () => { data.value = props.seed; void load() })
 
+// Their roles in this server, highest first, @everyone left out. Read from the
+// shared stores so a role renamed or recoloured elsewhere changes here too.
+const { rolesByServer } = useServerRoles()
+const { membersByServer } = useServers()
+const memberRoles = computed(() => {
+  const sid = props.serverId
+  if (!sid) return []
+  const ids = membersByServer.value[sid]?.find(m => m.id === props.userId)?.roles ?? []
+  return (rolesByServer.value[sid] ?? [])
+    .filter(r => !r.isEveryone && ids.includes(r.id))
+    .sort(byRank)
+})
+
 const panel = ref<HTMLElement | null>(null)
 const pos   = ref<{ left: number; top: number } | null>(null)
 const GAP = 10, EDGE = 8
@@ -95,6 +113,9 @@ const place = async () => {
   top  = Math.min(Math.max(EDGE, top),  window.innerHeight - h - EDGE)
   pos.value = { left, top }
 }
+
+// The row appears (or empties) after the card is placed, so place it again.
+watch(() => memberRoles.value.length, () => { void place() })
 
 /**
  * The four statuses you can CHOOSE.
@@ -270,6 +291,12 @@ onBeforeUnmount(() => {
         @open-profile="isSelf ? emit('editProfile') : emit('viewFull', userId)"
       >
         <template #footer>
+          <div v-if="serverId && memberRoles.length" class="pp-roles">
+            <div class="pp-roles-label">Roles</div>
+            <div class="pp-roles-list">
+              <RoleChip v-for="r in memberRoles" :key="r.id" :name="r.name" :color="r.color" />
+            </div>
+          </div>
           <!-- ── your own ── -->
           <div v-if="isSelf" class="pp-rows">
             <button class="pp-row" @click="emit('editProfile')">
@@ -382,6 +409,10 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 
 .pp :deep(.pc) { width: 100%; box-shadow: none; border-radius: 0; }
 
+.pp-roles { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--divider); }
+.pp-roles-label { font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
+.pp-roles-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.pp-roles + .pp-rows { margin-top: 12px; }
 .pp-rows {
   margin-top: 14px; padding-top: 12px;
   border-top: 1px solid var(--divider);

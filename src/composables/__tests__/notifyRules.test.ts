@@ -247,6 +247,12 @@ describe("the call's chat", () => {
   it('chimes brighter for a mention', () => {
     expect(chime(channel({ content: 'ping <@Sam Doe>' }), inCall())).toBe('notification')
   })
+  // Roles (merged from main): a ping of a role I hold arrives as mentionIds, and
+  // classify() counts it as a mention. The call's chat chimes brighter for it too.
+  it('chimes brighter for a role ping that includes me, and plain for one that does not', () => {
+    expect(chime(channel({ content: 'hi <@&Mods>', mentionIds: ['me'] }), inCall())).toBe('notification')
+    expect(chime(channel({ content: 'hi <@&Mods>', mentionIds: ['ana2'] }), inCall())).toBe('message')
+  })
   it('chimes for a plain message in the call channel, below its notification level', () => {
     expect(chime(channel(), inCall())).toBe('message')
   })
@@ -311,5 +317,31 @@ describe('the app', () => {
     expect(app).toMatch(/inCallChat\(e, s\) && !callChatGate\(\)/)
     // Final review: with the switch off the ordinary chime plays, and is not held to the second.
     expect(app).toMatch(/chimed && s\.call\?\.sound && inCallChat\(e, s\) && !callChatGate\(\)/)
+  })
+})
+
+describe('role mentions', () => {
+  const only = { levelOf: () => 'mentions' as const }
+
+  it('a channel event whose mentionIds include me counts as a mention on an Only @mentions channel', () => {
+    const e = channel({ content: 'hi <@&Mods>', mentionIds: ['me'] })
+    expect(classify(e, state(only))).toBe('mention')
+    expect(decide(e, state(only))?.kind).toBe('mention')
+    expect(decide(e, state(only))?.body).toBe('hi @Mods')
+  })
+
+  it('stays quiet when the role ping is for somebody else', () => {
+    expect(classify(channel({ content: 'hi <@&Mods>', mentionIds: ['ana2'] }), state(only))).toBeNull()
+    expect(classify(channel({ content: 'hi <@&Mods>', mentionIds: [] }), state(only))).toBeNull()
+    expect(classify(channel({ content: 'hi <@&Mods>' }), state(only))).toBeNull()
+  })
+
+  it('never reads a role token as a person with that name', () => {
+    expect(mentionsMe('<@&Sam Doe>', me)).toBe(false)
+    expect(mentionsMe('<@&samd> and <@samd>', me)).toBe(true)
+  })
+
+  it('still not notified of my own message', () => {
+    expect(classify(channel({ authorId: 'me', mentionIds: ['me'] }), state(only))).toBeNull()
   })
 })

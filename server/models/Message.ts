@@ -1,5 +1,8 @@
 import mongoose, { Document, Schema, Types } from 'mongoose'
-import { classifyHas, mentionNames, resolveMentions, SEARCH_HAS, type SearchHas } from '../utils/searchFields'
+import { classifyHas, mentionNames, resolveMentions, roleMentionNames, SEARCH_HAS, type SearchHas } from '../utils/searchFields'
+import { holdersOf } from '../utils/roleMentions'
+import { Channel } from './Channel'
+import { Role } from './Role'
 import { mentionCandidates } from '../utils/searchMembers'
 import { searchWords } from '../utils/searchWords'
 import type { EmbeddedAttachment } from './Attachment'
@@ -46,6 +49,14 @@ export interface IMessage extends Document {
   has:        SearchHas[]
   /** Whom it mentions, for `mentions:` search. Resolved from `<@Name>` tokens. */
   mentions:   Types.ObjectId[]
+  /**
+   * The roles this message pings, as the server resolved them at send: named by
+   * a `<@&Name>` token AND pingable by the author. Their holders at that moment
+   * are folded into `mentions`. Kept so an edit can tell which pings it may
+   * keep; narrowed on an edit, never widened. A deleted role's id lingers here
+   * and is harmless — it has no holders.
+   */
+  mentionRoles: Types.ObjectId[]
   /** Its words as search reads them, for whole-word matching. Never sent to clients. */
   words:      string[]
   edited:     boolean
@@ -92,6 +103,7 @@ const MessageSchema = new Schema<IMessage>(
     mentionsEveryone: { type: Boolean, default: false },
     has:            [{ type: String, enum: SEARCH_HAS }],
     mentions:       [{ type: Schema.Types.ObjectId, ref: 'User' }],
+    mentionRoles:   { type: [{ type: Schema.Types.ObjectId, ref: 'Role' }], default: [] },
     words:          { type: [String], select: false },
     edited:         { type: Boolean, default: false },
     replyTo:        { type: Schema.Types.ObjectId, ref: 'Message', default: null },
@@ -123,12 +135,50 @@ MessageSchema.index({ conversationId: 1, authorId: 1, createdAt: -1 })
  */
 MessageSchema.pre('validate', async function () {
   if (!this.isNew && !this.isModified('content')) return
-  if (this.kind === 'system') { this.has = []; this.mentions = []; this.words = []; return }
+  if (this.kind === 'system') { this.has = []; this.mentions = []; this.mentionRoles = []; this.words = []; return }
   this.has = classifyHas(this.content, this.attachments ?? [])
   this.words = searchWords(this.content)
+  // Read before it is overwritten below: on an edit these are the people the
+  // message already pinged, which is the most a role ping may keep.
+  const previous = new Set((this.mentions ?? []).map(String))
   const names = mentionNames(this.content)
   const people = names.length ? await mentionCandidates(this.kind, this.conversationId, names) : []
-  this.mentions = resolveMentions(names, people).map(id => new Types.ObjectId(id))
+  const mentioned = new Set(resolveMentions(names, people))
+
+  /*
+   * Role pings. `mentionRoles` is decided by the controller at send, from the
+   * author's permission; here it only becomes people.
+   *
+   * New message: the holders of those roles, except the author, join `mentions`.
+   *
+   * Edit: an edit can drop a ping but never add one. The roles narrow to the
+   * ones the new text still names; their holders are taken only if the message
+   * already pinged them. So nobody new is reached — not someone who got the
+   * role after the send, and not anyone via a role token typed into an edit.
+   * Holders who cannot read the channel are stored like any `@person` who
+   * cannot: nothing delivers to them (live goes to the channel's room, the
+   * catch-up and search are scoped to readable channels).
+   */
+  if (this.mentionRoles?.length) {
+    const channel = this.kind === 'channel'
+      ? await Channel.findById(this.conversationId).select('server').lean()
+      : null
+    if (!channel) {
+      this.mentionRoles = []
+    } else {
+      if (!this.isNew) {
+        const named = new Set(roleMentionNames(this.content).map(n => n.toLowerCase()))
+        const stillThere = await Role.find({ _id: { $in: this.mentionRoles }, server: channel.server })
+          .select('name').lean()
+        this.mentionRoles = stillThere.filter(r => named.has(r.name.toLowerCase())).map(r => r._id)
+      }
+      const author = this.authorId.toString()
+      for (const id of await holdersOf(channel.server, this.mentionRoles)) {
+        if (id !== author && (this.isNew || previous.has(id))) mentioned.add(id)
+      }
+    }
+  }
+  this.mentions = [...mentioned].map(id => new Types.ObjectId(id))
 })
 
 /**

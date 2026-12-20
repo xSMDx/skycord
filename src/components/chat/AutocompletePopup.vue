@@ -1,9 +1,12 @@
 <script setup lang="ts">
 defineProps<{
   header: string
-  items: { key: string; title: string; subtitle?: string; glyph?: string; avatar?: string }[]
+  /** `dot` marks a role: a colour dot in place of an avatar (null = the role has no colour). */
+  items: { key: string; title: string; subtitle?: string; glyph?: string; avatar?: string; dot?: string | null }[]
   selectedIndex: number
 }>()
+// A role's colour reaches a style only as a plain #rrggbb, never as anything else.
+const swatch = (c: string | null | undefined) => (c && /^#[0-9a-f]{6}$/i.test(c) ? c : 'var(--text-3)')
 const emit = defineEmits<{ select: [key: string]; hover: [index: number] }>()
 </script>
 
@@ -19,6 +22,7 @@ const emit = defineEmits<{ select: [key: string]; hover: [index: number] }>()
       >
         <span class="ac-icon">
           <Avatar v-if="it.avatar" :src="it.avatar" :alt="it.title" :crop="(it as any).avatarCrop" />
+          <span v-else-if="it.dot !== undefined" class="ac-dot" :style="{ background: swatch(it.dot) }" aria-hidden="true" />
           <span v-else class="ac-glyph">{{ it.glyph || '/' }}</span>
         </span>
         <span class="ac-text">
@@ -54,6 +58,7 @@ img { display: block; width: 100%; height: 100%; object-fit: cover; }
   background: var(--bg-input); display: flex; align-items: center; justify-content: center;
 }
 .ac-glyph { font-size: 16px; }
+.ac-dot { width: 12px; height: 12px; border-radius: 50%; }
 .ac-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .ac-title { font-size: 14px; font-weight: 600; color: var(--text-strong); white-space: nowrap; }
 .ac-sub { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

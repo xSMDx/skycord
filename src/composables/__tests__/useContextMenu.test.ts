@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
+import { ref, computed } from 'vue'
 import {
   isAction, isSection, menuGroups, navigableIndices, actionOrdinal,
+  hasSubmenu, resolveSubmenu, menuItems, openMenu, closeMenu,
   type MenuAction, type MenuItem,
 } from '../useContextMenu'
 
@@ -93,5 +95,65 @@ describe('actionOrdinal', () => {
     const items: MenuItem[] = [{ section: 'S' }, slider, row('One'), { sep: true }, row('Two')]
     expect(actionOrdinal(items, 2)).toBe(0)
     expect(actionOrdinal(items, 4)).toBe(1)
+  })
+})
+
+describe('submenus: an array, or a function that returns one', () => {
+  const kid = (label: string): MenuItem => ({ label })
+
+  it('resolveSubmenu returns an array submenu as it is, and a function submenu\'s result', () => {
+    const arr = [kid('A')]
+    expect(resolveSubmenu(row('P', { submenu: arr }) as MenuAction)).toBe(arr)
+    expect(resolveSubmenu(row('P', { submenu: () => arr }) as MenuAction)).toBe(arr)
+    expect(resolveSubmenu(row('P') as MenuAction)).toEqual([])
+  })
+
+  it('hasSubmenu is true for a non-empty array or a function returning rows, false for empty or none', () => {
+    expect(hasSubmenu(row('P', { submenu: [kid('A')] }))).toBe(true)
+    expect(hasSubmenu(row('P', { submenu: () => [kid('A')] }))).toBe(true)
+    expect(hasSubmenu(row('P', { submenu: [] }))).toBe(false)
+    expect(hasSubmenu(row('P', { submenu: () => [] }))).toBe(false)
+    expect(hasSubmenu(row('P'))).toBe(false)
+    expect(hasSubmenu({ sep: true })).toBe(false)
+  })
+
+  it('arrow keys still skip the parent row\'s disabled siblings the same way with a function submenu', () => {
+    const items: MenuItem[] = [row('P', { submenu: () => [kid('A')] }), row('Off', { disabled: true }), row('Q')]
+    expect(navigableIndices(items)).toEqual([0, 2])
+  })
+
+  describe('through openMenu (prepare)', () => {
+    afterEach(() => { closeMenu() })
+    // openMenu remembers the focused element; the node environment has no document.
+    ;(globalThis as any).document ??= { activeElement: null }
+
+    it('keeps a function submenu a function, so it is read again each time the flyout renders', () => {
+      const held = ref<string[]>([])
+      const sub = () => ['Mods', 'Helpers'].map(n => ({ label: n, check: held.value.includes(n) }) as MenuItem)
+      openMenu({ clientX: 0, clientY: 0, preventDefault() {}, stopPropagation() {} }, [row('Roles', { submenu: sub })])
+      const parent = menuItems.value[0] as MenuAction
+      expect(typeof parent.submenu).toBe('function')
+
+      // The flyout derives its rows from the parent, exactly as ContextMenu does.
+      const flyout = computed(() => resolveSubmenu(menuItems.value[0] as MenuAction))
+      expect(flyout.value.map(i => (i as MenuAction).check)).toEqual([false, false])
+      held.value = ['Helpers']
+      expect(flyout.value.map(i => (i as MenuAction).check)).toEqual([false, true])
+    })
+
+    it('still prepares the rows a function submenu returns (icons marked raw), and array submenus unchanged', () => {
+      const Icon = { render: () => null }
+      openMenu({ clientX: 0, clientY: 0, preventDefault() {}, stopPropagation() {} }, [
+        row('Fn', { submenu: () => [row('A', { icon: Icon as any })] }),
+        row('Arr', { submenu: [row('B', { icon: Icon as any })] }),
+      ])
+      const [fn, arr] = menuItems.value as MenuAction[]
+      const a = resolveSubmenu(fn)[0] as MenuAction
+      const b = resolveSubmenu(arr)[0] as MenuAction
+      expect(a.label).toBe('A'); expect(b.label).toBe('B')
+      expect((a.icon as any).__v_skip).toBe(true)
+      expect((b.icon as any).__v_skip).toBe(true)
+      expect(Array.isArray(arr.submenu)).toBe(true)
+    })
   })
 })

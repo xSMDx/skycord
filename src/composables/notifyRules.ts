@@ -68,6 +68,8 @@ export type Incoming =
       type: 'channel'; messageId: string; channelId: string; channelName: string
       categoryId: string | null; serverId: string; serverName: string
       authorId: string; authorName: string; content: string; mentionsEveryone: boolean
+      /** Everyone this message pings, role holders included — the server's list. */
+      mentionIds?: string[]
     }
   | { type: 'friend'; userId: string; name: string; accepted: boolean }
   | { type: 'call'; room: string; kind: 'dm' | 'group'; convId: string; muteKey: string; name: string }
@@ -90,7 +92,9 @@ const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export const mentionsMe = (content: string, me: Me): boolean => {
   const names = [me.displayName, me.username].map(n => (n ?? '').trim()).filter(Boolean).map(literal)
   if (!names.length) return false
-  return new RegExp(`<@(?:${names.join('|')})>`, 'i').test(content ?? '')
+  // A role token, <@&Name>, is not a person even if someone is called "&Name".
+  const text = (content ?? '').replace(/<@&[^>\n]+>/g, '')
+  return new RegExp(`<@(?:${names.join('|')})>`, 'i').test(text)
 }
 
 /**
@@ -107,7 +111,7 @@ export const classify = (e: Incoming, s: RuleState): Notice['kind'] | null => {
       const place = { channelId: e.channelId, categoryId: e.categoryId, serverId: e.serverId }
       if (placeMuted(place, s)) return null
       const level = placeLevel(place, s)
-      const forMe = e.mentionsEveryone || mentionsMe(e.content, s.me)
+      const forMe = e.mentionsEveryone || mentionsMe(e.content, s.me) || !!e.mentionIds?.includes(s.me.id)
       if (level === 'nothing' || (level === 'mentions' && !forMe)) return null
       return forMe ? 'mention' : 'message'
     }
@@ -205,7 +209,9 @@ const callChime = (e: Extract<Incoming, { type: 'dm' | 'group' | 'channel' }>, s
   if (muted) return null
   if (e.type === 'channel' && placeLevel({ channelId: e.channelId, categoryId: e.categoryId, serverId: e.serverId }, s) === 'nothing') return null
   const everyone = e.type === 'channel' ? e.mentionsEveryone : /@everyone/.test(e.content ?? '')
-  return everyone || mentionsMe(e.content, s.me) ? 'notification' : 'message'
+  // A ping of a role I hold arrives as mentionIds (the same test classify uses).
+  const viaRole = e.type === 'channel' && !!e.mentionIds?.includes(s.me.id)
+  return everyone || viaRole || mentionsMe(e.content, s.me) ? 'notification' : 'message'
 }
 
 /**

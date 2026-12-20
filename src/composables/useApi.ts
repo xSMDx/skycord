@@ -320,6 +320,10 @@ export const useApi = () => {
   const updateRoleApi = (sid: string, rid: string, body: Partial<WireRole>) =>
     patch<{ role: WireRole }>(`/servers/${sid}/roles/${rid}`, body)
 
+  /** `order` is every role except @everyone, highest first. */
+  const reorderRolesApi = (sid: string, order: string[]) =>
+    put<{ roles: WireRole[] }>(`/servers/${sid}/roles/order`, { order })
+
   const deleteRoleApi = (sid: string, rid: string) =>
     del<{ ok: true }>(`/servers/${sid}/roles/${rid}`)
 
@@ -610,7 +614,7 @@ export const useApi = () => {
     listMyVoiceServers,
     moveVoiceCall, putStreamPreview, streamPreviewUrl,
     listVoiceServers, createVoiceServer, updateVoiceServer, deleteVoiceServer,
-    listRolesApi, createRoleApi, updateRoleApi, deleteRoleApi, setMemberRolesApi,
+    listRolesApi, createRoleApi, updateRoleApi, deleteRoleApi, reorderRolesApi, setMemberRolesApi,
     createServerApi, getMyServers, getDiscoverServers, joinPublicServer, setServerPublic, updateServerApi, removeServerMember, getServerDetail, getServerMembers, getChannelMessagesApi, sendChannelRest,
     setMemberVoiceApi, disconnectMemberVoice,
     reorderChannelsApi, reorderCategoriesApi,

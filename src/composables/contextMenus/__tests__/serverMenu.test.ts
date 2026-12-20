@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { buildServerMenu, buildSidebarMenu, type ServerMenuAccess } from '../serverMenu'
-import { isAction, isSeparator, isSection, menuGroups, type MenuItem } from '../../useContextMenu'
+import { isAction, isSeparator, isSection, menuGroups, resolveSubmenu, type MenuItem } from '../../useContextMenu'
 
 const handlers = () => ({
   markRead: vi.fn(),
@@ -263,9 +263,9 @@ describe('notifications on the server menu', () => {
   it('mutes and sets the level of the server itself', () => {
     const h = handlers()
     const items = buildServerMenu(theirs, 'me', h, NOTHING).filter(isAction)
-    items.find(i => i.label === 'Mute Server')!.submenu!.filter(isAction).at(-1)!.onSelect!()
+    resolveSubmenu(items.find(i => i.label === 'Mute Server')!).filter(isAction).at(-1)!.onSelect!()
     expect(h.setMute).toHaveBeenCalledWith('s1', 'forever')
-    items.find(i => i.label === 'Notification Settings')!.submenu!.filter(isAction)
+    resolveSubmenu(items.find(i => i.label === 'Notification Settings')!).filter(isAction)
       .find(i => i.label === 'All Messages')!.onSelect!()
     expect(h.setLevel).toHaveBeenCalledWith('s1', 'all')
   })
