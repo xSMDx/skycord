@@ -20,7 +20,23 @@ const props = withDefaults(defineProps<{ occupants: GroupOccupant[]; tabbable?: 
 const emit = defineEmits<{
   'open-profile': [e: MouseEvent, o: GroupOccupant]
   context: [e: MouseEvent, o: GroupOccupant]
+  /** The mouse (or keyboard focus) is on the row of someone who is sharing: ChatApp opens the LIVE card. */
+  'live-hover': [anchor: HTMLElement, o: GroupOccupant]
+  'live-leave': []
 }>()
+
+// Only a mouse opens the card from a pointer (a tap opens the profile and
+// leaves nothing standing), and only for someone who is sharing.
+const onEnterRow = (e: PointerEvent, o: GroupOccupant) => {
+  if (e.pointerType !== 'mouse' || !o.sharing) return
+  emit('live-hover', e.currentTarget as HTMLElement, o)
+}
+// Keyboard focus opens it too, as it shows a tooltip on the faces.
+const onFocusRow = (e: FocusEvent, o: GroupOccupant) => {
+  const el = e.currentTarget as HTMLElement
+  if (!el.matches(':focus-visible') || !o.sharing) return
+  emit('live-hover', el, o)
+}
 
 const onEnter = (el: Element, done: () => void) => {
   // Let go once it lands: springAnimate fills 'both', which would keep the
@@ -44,6 +60,10 @@ const onLeave = (el: Element, done: () => void) => {
       :tabindex="props.tabbable ? 0 : -1"
       @click.stop="emit('open-profile', $event, o)"
       @contextmenu.prevent.stop="emit('context', $event, o)"
+      @pointerenter="onEnterRow($event, o)"
+      @pointerleave="emit('live-leave')"
+      @focus="onFocusRow($event, o)"
+      @blur="emit('live-leave')"
     >
       <span class="vc-occ-av"><Avatar :src="o.avatar" :alt="o.name" :crop="o.avatarCrop" :ring="o.speaking ? 'var(--green-text)' : null" /></span>
       <span class="vc-occ-name">{{ o.name }}</span>
@@ -52,7 +72,7 @@ const onLeave = (el: Element, done: () => void) => {
            room for the name. -->
       <span v-if="o.deafened" class="vc-occ-ic" v-tip="'Deafened'"><HeadphoneOff :size="14" :stroke-width="2.25"/></span>
       <span v-else-if="o.muted" class="vc-occ-ic" v-tip="'Muted'"><MicOff :size="14" :stroke-width="2.25"/></span>
-      <span v-if="o.sharing" class="vc-live" v-tip="'Sharing their screen'">LIVE</span>
+      <span v-if="o.sharing" class="vc-live">LIVE</span>
     </button>
   </TransitionGroup>
 </template>

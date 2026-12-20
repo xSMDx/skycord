@@ -48,6 +48,11 @@ vi.mock('../useSocket', async () => {
 
 let voice: typeof import('../useVoice').voice
 let reannounceCall: typeof import('../useVoice').reannounceCall
+let joinStream: typeof import('../useVoice').joinStream
+let leaveStream: typeof import('../useVoice').leaveStream
+let joinedStreams: typeof import('../useVoice').joinedStreams
+let currentCallRoom: typeof import('../useVoice').currentCallRoom
+let resendStreamWatching: typeof import('../useVoice').resendStreamWatching
 let connected: import('vue').Ref<boolean>
 let nextTick: typeof import('vue').nextTick
 
@@ -65,7 +70,7 @@ beforeAll(async () => {
 
   ;({ nextTick } = await import('vue'))
   ;({ connected } = await import('../useSocket') as unknown as { connected: import('vue').Ref<boolean> })
-  ;({ voice, reannounceCall } = await import('../useVoice'))
+  ;({ voice, reannounceCall, joinStream, leaveStream, joinedStreams, currentCallRoom, resendStreamWatching } = await import('../useVoice'))
 })
 
 /** Module-level state, shared app-wide by design — reset, not reconstructed. */
@@ -84,6 +89,7 @@ const blip = async () => {
 }
 
 beforeEach(async () => {
+  joinedStreams.clear()
   inCall(false)
   voice.localMuted = false
   voice.localDeafened = false
@@ -151,13 +157,21 @@ describe('re-announcing a call after the socket comes back', () => {
  * when there is no live call to speak for.
  */
 describe('reannounceCall', () => {
-  it('sends the rejoin and the state, in that order', () => {
+  it('sends the rejoin, the state and the streams being watched, in that order', () => {
     inCall(true)
     voice.localMuted = true
     expect(reannounceCall()).toBe(true)
-    expect(emitted.map(e => e.event)).toEqual(['call:rejoin', 'voice:state'])
+    expect(emitted.map(e => e.event)).toEqual(['call:rejoin', 'voice:state', 'stream:watching'])
     expect(emitted[0].payload).toEqual({ conversationId: 'chan-1', kind: 'channel' })
     expect(emitted[1].payload).toMatchObject({ muted: true })
+  })
+
+  it('re-sends the streams this page had joined, which the dropped socket took with it', () => {
+    inCall(true)
+    joinStream('sharer-1')
+    emitted.length = 0
+    reannounceCall()
+    expect(emitted.find(e => e.event === 'stream:watching')?.payload).toEqual({ sharers: ['sharer-1'] })
   })
 
   it('says nothing outside a call', () => {
@@ -171,6 +185,65 @@ describe('reannounceCall', () => {
     voice.activeKind = 'channel'
     voice.connected = false
     expect(reannounceCall()).toBe(false)
+    expect(emitted).toEqual([])
+  })
+})
+
+/**
+ * Who this page is watching, told to the call as it changes: the server shows
+ * everyone in the call the faces of who is watching each stream.
+ */
+describe('reporting the streams this page watches', () => {
+  it('sends the whole list when a stream is joined and when one is left', async () => {
+    inCall(true)
+    await nextTick()
+    emitted.length = 0
+    joinStream('s1')
+    await nextTick()
+    joinStream('s2')
+    await nextTick()
+    leaveStream('s1')
+    await nextTick()
+    expect(emitted.filter(e => e.event === 'stream:watching').map(e => e.payload)).toEqual([
+      { sharers: ['s1'] }, { sharers: ['s1', 's2'] }, { sharers: ['s2'] },
+    ])
+  })
+
+  it('names the call room this page is in, and none outside a call', () => {
+    inCall(true)
+    expect(currentCallRoom.value).toBe('voice:chan-1')
+    inCall(false)
+    expect(currentCallRoom.value).toBe(null)
+  })
+
+  it('says nothing outside a call', async () => {
+    inCall(false)
+    await nextTick()
+    joinStream('s1')
+    await nextTick()
+    expect(emitted.filter(e => e.event === 'stream:watching')).toEqual([])
+  })
+})
+
+/** voiceSeat.ts asks for this when the call's list changes (see voiceSeat.test.ts). */
+describe('resendStreamWatching', () => {
+  it('sends the list again while watching something', () => {
+    inCall(true)
+    joinStream('s1')
+    emitted.length = 0
+    resendStreamWatching()
+    expect(emitted).toEqual([{ event: 'stream:watching', payload: { sharers: ['s1'] } }])
+  })
+
+  it('says nothing while watching nothing, or outside a call', () => {
+    inCall(true)
+    emitted.length = 0
+    resendStreamWatching()
+    expect(emitted).toEqual([])
+    inCall(false)
+    joinStream('s1')
+    emitted.length = 0
+    resendStreamWatching()
     expect(emitted).toEqual([])
   })
 })

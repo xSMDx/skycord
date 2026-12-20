@@ -170,7 +170,9 @@ describe('N-08 voice occupants as an avatar group', () => {
     expect(g).toMatch(/PALETTE\.lift/)
     expect(g).toMatch(/-30/)
     expect(g).toMatch(/PALETTE\.tooltip/)
-    expect(g).toMatch(/TIP_GAP = 25/)
+    // The 25px gap moved into avatarGroup.ts, beside tipPoint, which places the label.
+    expect(read('components/voice/avatarGroup.ts')).toMatch(/TIP_GAP = 25/)
+    expect(g).toMatch(/tipPoint\(/)
     expect(g).toMatch(/duration: 140/)
     expect(g).toMatch(/pointerType [!=]== 'mouse'/)
     expect(g).toMatch(/margin: 0 0 0 -8px/)
@@ -336,7 +338,9 @@ describe('N-08 review fix: everyone in a voice channel stays reachable', () => {
   // so their profile and moderation menu could not be reached from the sidebar.
   it('makes "+N" a button that shows every face, with a way back', () => {
     const g = read('components/voice/VoiceAvatarGroup.vue')
-    expect(g).toMatch(/<button v-if="faces\.more" type="button" class="vag-more"[^>]*@click\.stop="expanded = true"/)
+    // Unfolds in place unless the host takes the count (moreMode 'emit', the stream tile).
+    expect(g).toMatch(/v-if="faces\.more" type="button" class="vag-more"[^>]*@click\.stop="onMoreClick"/)
+    expect(g).toMatch(/if \(props\.moreMode === 'emit'\)[^\n]*\n\s*else expanded\.value = true/)
     expect(g).toMatch(/expanded\.value \? \{ shown: props\.occupants, more: 0 \}/)
     expect(g).toMatch(/class="vag-more"[^>]*@click\.stop="expanded = false"/)
   })

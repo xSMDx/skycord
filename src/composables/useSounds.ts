@@ -125,10 +125,27 @@ const voice = (ac: AudioContext, n: Note) => {
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur + A.release)
 }
 
-const play = (notes: Note[]) => {
+/**
+ * Whether the sounds about other people are silenced. Deafened, the room is
+ * silent to you, and nothing from it should say otherwise: no chime for
+ * someone arriving, leaving, sharing, watching your stream, or music opening.
+ * Your own sounds stay (joining, leaving, mute, deafen are about what you
+ * did), and so do messages and the ring, which are not the room's.
+ *
+ * The call is useVoice's to know, so it registers the source here rather than
+ * this file reaching into it.
+ */
+let othersSilenced: () => boolean = () => false
+export const setOthersSilenced = (get: () => boolean): void => { othersSilenced = get }
+
+/** Whose sound a cue is: yours (always heard), or the room's (silenced while deafened). */
+type About = 'self' | 'others'
+
+const play = (notes: Note[], about: About = 'self') => {
   // Settings › Notifications › Disable all notification sounds: every cue
   // comes through here, the ring and the call sounds included.
   if (notificationPrefs.allSoundsOff) return
+  if (about === 'others' && othersSilenced()) return
   const ac = ctx(); if (!ac) return
   // Ask for a resume when suspended, but schedule REGARDLESS and never wait on
   // that promise. Deferring the schedule until resume() settles looks tidier
@@ -203,11 +220,37 @@ export const soundCallLeave = () => play([
 export const soundUserJoin  = () => play([
   { hz: A3, at: 0,    dur: 0.07, vol: 0.09 },
   { hz: D4, at: 0.06, dur: 0.16, vol: 0.09 },
-])
+], 'others')
 export const soundUserLeave = () => play([
   { hz: D4, at: 0,    dur: 0.07, vol: 0.09 },
   { hz: A3, at: 0.06, dur: 0.16, vol: 0.09 },
-])
+], 'others')
+
+// ── Screen share ────────────────────────────────────────────────────────────
+// Someone in your call started sharing their screen. A rising fourth, C4 to
+// F4: rising because something opened, and a fourth rather than the join's
+// fifth so it is not mistaken for someone arriving. The top note is held,
+// because a share is something to go and look at rather than a passing event.
+// At someone-else volume: it is about them.
+const SHARE_START: Note[] = [
+  { hz: C4, at: 0,    dur: 0.09, vol: 0.10 },
+  { hz: F4, at: 0.08, dur: 0.30, vol: 0.10 },
+]
+export const soundShareStart = () => { if (notificationPrefs.shareSound) play(SHARE_START, 'others') }
+/** Settings' Preview: whatever the switch says, and heard even while deafened. */
+export const soundShareStartOnce = () => play(SHARE_START)
+
+// Someone started watching your stream (only the sharer hears it). D4 up a
+// minor third to F4, short and the quietest cue here: it lands while you are
+// presenting, often while you are talking, so it should register without
+// interrupting. It ends on the share cue's F4, so the two read as one family.
+const STREAM_WATCHER: Note[] = [
+  { hz: D4, at: 0,    dur: 0.06, vol: 0.08 },
+  { hz: F4, at: 0.05, dur: 0.16, vol: 0.08 },
+]
+export const soundStreamWatcher = () => { if (notificationPrefs.watchSound) play(STREAM_WATCHER, 'others') }
+/** Settings' Preview: whatever the switch says, and heard even while deafened. */
+export const soundStreamWatcherOnce = () => play(STREAM_WATCHER)
 
 // ── Music ───────────────────────────────────────────────────────────────────
 // A music channel opening is an event in the room with nothing visible to
@@ -227,7 +270,7 @@ export const soundMusicOpen = () => play([
   { hz: A3, at: 0.045, dur: 0.07, vol: 0.09 },
   { hz: C4, at: 0.09,  dur: 0.07, vol: 0.10 },
   { hz: D4, at: 0.135, dur: 0.30, vol: 0.10 },
-])
+], 'others')
 
 // Tuning in and out: the same shape, two notes, so moving between channels
 // does not sound like opening one.
