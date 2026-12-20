@@ -121,7 +121,7 @@
 ];
 
   var RELEASES = [{
-    v: 'v0.24.0', date: 'Dec 18, 2026', time: '14:00 UTC+1', title: 'Music the whole call controls',
+    v: 'v0.24.0', date: 'Dec 20, 2026', time: '22:00 UTC+1', title: 'Music the whole call controls, roles finished, and who is watching',
     items: [
       ['add', 'A queue the whole call shares. Songs take turns between the people who added them, so one person cannot fill the queue. Play next and Move up or Move down still go ahead of the turn order, and Clear empties what is waiting and leaves the song that is playing.'],
       ['add', 'Vote to skip. With three or more people listening, a skip needs half of them, and whoever added the song can always skip it. A banner shows the vote, with a Skip too button.'],
@@ -129,7 +129,15 @@
       ['add', 'Who can change the music. By default the people listening to it, or everyone in the call if the server chooses. A new Manage music permission can always change it.'],
       ['add', 'A card for the channel music, and its history. In the call flyout and on a phone: what is playing, who is listening, the vote, Up next, and History, the last 50 songs played in that voice channel. Notices tell you when a song starts, when one is skipped by vote and when one could not be played.'],
       ['add', 'Server Settings › Music. Take turns, Songs per person, Who can change a channel and Vote to skip, for each server.'],
+      ['add', 'Roles, finished. Drag a role on the Roles page, or use Alt and the up or down arrow, to put it in order, and the other rows glide aside. Deleting a role asks first and says how many people have it. You cannot move a role at or above your own.'],
+      ['add', 'Roles on people. A Roles menu on a member in the member list ticks roles on and off while it is open, and the profile card shows the roles someone has. A new Members page in Server Settings lets you search people, filter by a role and add or remove roles, and it is read-only without the Manage Roles permission.'],
+      ['add', 'Mention a role. Type @ and pick a role after the people, and everyone who has it gets the ping. A role can be pinged if it allows mentions, or if you may mention @everyone. Editing a message can take a ping away but never adds one.'],
+      ['add', 'See who is watching a screen share. The faces of the people watching sit at the top left of the stream, four of them and then a count, and a name shows under a face when you hover it. On a phone a small chip opens a Watching list.'],
+      ['add', 'Call sounds. A sound when someone starts sharing their screen, when someone starts watching your share (only you hear that) and when a message arrives in the chat of your call. Each has a switch in Settings › Notifications › In calls, and being deafened silences them.'],
+      ['add', 'Hover previews. Hover someone who is live in the voice list for a Streaming now card with a still picture of their screen, who is watching and a Watch button. Hover a server icon to see who is in voice and who is streaming.'],
+      ['imp', 'Escape closes only the menu. With a right-click menu open, Escape now closes the menu and nothing underneath it, such as Server Settings.'],
       ['fix', 'A song that cannot be played no longer loops forever. With Loop song on, a link that could not be played was tried again without end. Now it counts as a failed song and is skipped.'],
+      ['fix', 'Roles are safer to edit. Changing the same role from two places at once no longer clashes, and a role colour is checked before it is saved.'],
     ]
   }, {
     v: 'v0.23.3', date: 'Dec 14, 2026', time: '16:00 UTC+1', title: 'Sliders show their number, Skycord opens with Windows',
