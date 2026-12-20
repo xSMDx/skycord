@@ -35,6 +35,11 @@ import PhoneCallScreen from './phone/PhoneCallScreen.vue'
 import PhoneCallSheet from './phone/PhoneCallSheet.vue'
 import PhoneMusicSheet from './phone/PhoneMusicSheet.vue'
 import PhonePersonSheet from './phone/PhonePersonSheet.vue'
+import PhoneWatchersSheet from './phone/PhoneWatchersSheet.vue'
+import { streamWatchers } from '@/composables/useSocket'
+import { currentCallRoom } from '@/composables/useVoice'
+import { shareTip } from './shareTip'
+import { watchersFor, facesOf } from '@/composables/streamWatchers'
 import { phoneCall, minimizePhoneCall } from '@/composables/phoneCall'
 import { callSubtitle, type FocusKind } from '@/composables/phoneCallRules'
 import { joinProgress, failedCallId } from '@/composables/callStatus'
@@ -535,6 +540,17 @@ const openPerson = (id: string) => {
   personOpen.value = true
 }
 
+/**
+ * Everyone watching a stream, as a sheet (spec, "UI: phones"): a tap on the
+ * faces in the stage's slot. Kept live from the server's list for this call,
+ * and closed when nobody is left watching (the share ended, or they all left).
+ */
+const watchersOpen = ref(false)
+const watchingOf = ref<string | null>(null)
+const watchingList = computed(() => facesOf(watchersFor(streamWatchers.value, currentCallRoom.value, watchingOf.value), stageTiles.value))
+const openWatchers = (sharerId: string) => { watchingOf.value = sharerId; watchersOpen.value = true }
+watch(() => watchingList.value.length, n => { if (!n) watchersOpen.value = false })
+
 // The person whose sheet is open has left the call: its controls would act on
 // nobody, so it closes. Someone still here keeps their name and face current.
 watch(phonePeople, list => {
@@ -611,6 +627,7 @@ onBeforeUnmount(() => {
     @ring-again="ringAgain"
     @focus="phoneFocus = $event"
     @person="openPerson"
+    @watchers="openWatchers"
   >
     <template #default="{ hidden }">
       <PhoneCallSheet
@@ -642,6 +659,13 @@ onBeforeUnmount(() => {
         :person="person"
         @close="personOpen = false"
       />
+      <PhoneWatchersSheet
+        :open="watchersOpen"
+        :watchers="watchingList"
+        :self-id="selfId"
+        @close="watchersOpen = false"
+        @person="openPerson"
+      />
     </template>
   </PhoneCallScreen>
 
@@ -655,7 +679,7 @@ onBeforeUnmount(() => {
       <!-- stage wrapper is the positioning context for the ⛶ overlay, so the
            button sits over the video area (not down at the control-bar row) -->
       <div class="cb-stagewrap">
-        <CallStage class="cb-callstage" :tiles="stageTiles" :videos="videoList" :show-filmstrip="showFilmstrip" @tile-ctx="onTileCtx" />
+        <CallStage class="cb-callstage" :tiles="stageTiles" :videos="videoList" :show-filmstrip="showFilmstrip" @profile="emit('profile', $event)" @tile-ctx="onTileCtx" />
       </div>
 
       <!-- Discord-style grouped pill controls -->
@@ -685,7 +709,7 @@ onBeforeUnmount(() => {
             :class="{ on: media.localScreenOn }"
             v-tip="!shareSupported ? 'Screen sharing needs the desktop app — a phone browser cannot capture its screen'
                    : !joinedHere ? 'Connecting…'
-                   : (media.localScreenOn ? 'Stop sharing' : 'Share your screen')"
+                   : shareTip(kind, media.localScreenOn)"
             @click="onShare">
             <MonitorUp :size="20" :stroke-width="2.25" />
           </button>

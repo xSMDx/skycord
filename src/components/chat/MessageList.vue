@@ -16,7 +16,7 @@ const SK_GROUPS = [
   { k: 3, name: 88,  lines: ['55%'] },
 ] as const
 
-const props = defineProps<{ messages: Message[]; myId: string; typers: string[]; channelName: string; isDM: boolean; dmPartner?: { name: string; avatar: string | null }; group?: { name: string; avatar?: string | null }; loadingMsgs: boolean; hasOlder?: boolean; live?: boolean; awayCount?: number; loadingOlder?: boolean; loadingNewer?: boolean }>()
+const props = defineProps<{ messages: Message[]; myId: string; typers: string[]; channelName: string; isDM: boolean; dmPartner?: { name: string; avatar: string | null }; group?: { name: string; avatar?: string | null }; loadingMsgs: boolean; serverId?: string | null; hasOlder?: boolean; live?: boolean; awayCount?: number; loadingOlder?: boolean; loadingNewer?: boolean }>()
 const emit  = defineEmits<{
   react:         [msgId: number, emoji: string]
   openEmoji:     [msgId: number]
@@ -394,6 +394,7 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
           :isEditing="editingId===row.msg.id"
           :editText="editingText"
           :myId="myId"
+          :serverId="serverId"
           :typeIn="shouldType(row.msg, { settledIds, myId, channelVisible: pageVisible })"
           :class="{ 'msg-no-anim': !isNewMessage(row.msg.id) }"
           @react="(msgId,emoji) => emit('react',msgId,emoji)"

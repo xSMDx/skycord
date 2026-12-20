@@ -13,7 +13,7 @@ import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { Check, ChevronRight, ChevronLeft } from 'lucide-vue-next'
 import { useViewport } from '@/composables/useViewport'
 import { useSheetDrag } from '@/composables/useSheetDrag'
-import { menu, menuItems as items, closeMenu, isSeparator, isSlider, isAction, hasSubmenu, menuGroups, navigableIndices, actionOrdinal, type MenuAction, type MenuItem } from '@/composables/useContextMenu'
+import { menu, menuItems as items, closeMenu, isSeparator, isSlider, isAction, hasSubmenu, resolveSubmenu, menuGroups, navigableIndices, actionOrdinal, type MenuAction, type MenuItem } from '@/composables/useContextMenu'
 import { applyClickOrigin } from '@/composables/useClickOrigin'
 import { useSharedHighlight, staggerIn, tweenAnimate } from '@/motion'
 
@@ -22,8 +22,10 @@ const subEl = ref<HTMLElement | null>(null)
 const pos  = ref({ x: 0, y: 0 })
 const active = ref(-1)
 
-// Open submenu: which row owns it, its items, and where the flyout sits.
-const sub = ref<{ index: number; items: MenuItem[]; x: number; y: number } | null>(null)
+// Open submenu: which row owns it and where the flyout sits. The ROWS are not
+// stored: they are derived from the owning row each time (subItems), so a
+// submenu built from live state (Roles ▸ ticks) follows it while open.
+const sub = ref<{ index: number; x: number; y: number } | null>(null)
 
 // ── Mobile: the menu is a bottom sheet, not a popover ───────────────────────
 // A cursor-anchored popover has no meaning on a touch screen — there's no
@@ -37,14 +39,24 @@ const { isMobile } = useViewport()
  * beside a full-width sheet, and a floating child popover over a sheet reads
  * as two competing surfaces. Holds the submenu currently being shown.
  */
-const drill = ref<{ label: string; items: MenuItem[] } | null>(null)
+const drill = ref<{ label: string; index: number } | null>(null)
+
+/** The rows of the submenu owned by the row at `index`, read from the live
+ *  items and resolved inside the caller's computed, so what that function reads
+ *  is tracked. Empty when the row has none (or the menu changed under it). */
+const submenuAt = (index: number): MenuItem[] => {
+  const it = items.value[index]
+  return it && isAction(it) ? resolveSubmenu(it) : []
+}
+/** What the flyout shows. */
+const subItems = computed<MenuItem[]>(() => submenuAt(sub.value?.index ?? -1))
 /** What the sheet is currently listing — the menu, or a submenu drilled into. */
-const rows = computed<MenuItem[]>(() => drill.value?.items ?? items.value)
+const rows = computed<MenuItem[]>(() => drill.value ? submenuAt(drill.value.index) : items.value)
 
 /** What the menu and the flyout render: the rows in groups, each label over
  *  only the rows it names (see menuGroups). */
 const groups    = computed(() => menuGroups(rows.value))
-const subGroups = computed(() => menuGroups(sub.value?.items ?? []))
+const subGroups = computed(() => menuGroups(subItems.value))
 
 // Physics live in useSheetDrag, shared with ModalBase.
 const sheetDrag = useSheetDrag(
@@ -112,10 +124,10 @@ const closeSub = () => { sub.value = null; subActive.value = -1 }
 
 // Opens to the right of the parent row, flipping to its left when there isn't
 // room. Anchored to the ROW, not the cursor, so it lines up with what opened it.
-const openSub = async (index: number, items: MenuItem[], rowEl: HTMLElement) => {
+const openSub = async (index: number, rowEl: HTMLElement) => {
   if (sub.value?.index === index) return
   const r = rowEl.getBoundingClientRect()
-  sub.value = { index, items, x: r.right - 4, y: r.top - 6 }
+  sub.value = { index, x: r.right - 4, y: r.top - 6 }
   subActive.value = -1
   await nextTick()
   const n = subEl.value; if (!n) return
@@ -132,7 +144,7 @@ const onRowEnter = (i: number, item: MenuAction, e: MouseEvent) => {
   // flyout the moment a finger grazes a row while scrolling.
   if (isMobile.value) return
   active.value = i
-  if (hasSubmenu(item)) void openSub(i, item.submenu!, e.currentTarget as HTMLElement)
+  if (hasSubmenu(item)) void openSub(i, e.currentTarget as HTMLElement)
   else closeSub()   // moving onto a plain row dismisses a sibling's flyout
 }
 
@@ -141,7 +153,9 @@ const select = (item: MenuAction) => {
   // A submenu parent has no action of its own — clicking it just opens the
   // flyout, so swallow the click rather than closing the whole menu.
   if (hasSubmenu(item)) {
-    if (isMobile.value) drill.value = { label: item.label, items: item.submenu! }
+    // The phone drills into the row by its index in the live items.
+    const index = items.value.indexOf(item)
+    if (isMobile.value && index >= 0) drill.value = { label: item.label, index }
     return
   }
   if (item.keepOpen) { void item.onSelect?.(); return }   // toggles stay open
@@ -158,7 +172,7 @@ const move = (dir: 1 | -1) => {
   closeSub()
 }
 
-const subNavigable = () => navigableIndices(sub.value?.items ?? [])
+const subNavigable = () => navigableIndices(subItems.value)
 
 const onKey = (e: KeyboardEvent) => {
   if (!menu.open) return
@@ -180,7 +194,7 @@ const onKey = (e: KeyboardEvent) => {
       }
       case 'Enter':
       case ' ': {
-        const it = sub.value.items[subActive.value]
+        const it = subItems.value[subActive.value]
         if (it && isAction(it)) { e.preventDefault(); select(it) }
         return
       }
@@ -200,7 +214,7 @@ const onKey = (e: KeyboardEvent) => {
       if (it && hasSubmenu(it)) {
         e.preventDefault()
         const row = el.value?.querySelectorAll('.cm-row')[actionOrdinal(items.value, active.value)] as HTMLElement | undefined
-        if (row) void openSub(active.value, it.submenu!, row)
+        if (row) void openSub(active.value, row)
       }
       break
     }
@@ -285,8 +299,10 @@ watch(active, i => nextTick(() => {
   const row = rowAt(el.value, items.value, i)
   if (row && !isMobile.value && !row.classList.contains('disabled')) hl.to(row)
 }))
+// A flyout whose owner stops having rows has nothing left to show.
+watch(subItems, (rows) => { if (sub.value && !rows.length) closeSub() })
 watch(subActive, i => nextTick(() => {
-  const row = rowAt(subEl.value, sub.value?.items ?? [], i)
+  const row = rowAt(subEl.value, subItems.value, i)
   if (row && !row.classList.contains('disabled')) subHl.to(row)
 }))
 // A toggle that turns on draws its tick (300ms) rather than popping it in.

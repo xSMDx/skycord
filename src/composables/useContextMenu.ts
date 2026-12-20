@@ -17,8 +17,13 @@ export interface MenuAction {
   /** Renders a checkmark — for toggles like "Show Own Camera". */
   check?:    boolean
   /** Nested items (Mute ▸ durations). A submenu item has no onSelect of its
-   *  own — opening the flyout IS its action. */
-  submenu?:  MenuItem[]
+   *  own — opening the flyout IS its action.
+   *
+   *  An array is a snapshot. A FUNCTION is read again whenever the flyout
+   *  renders, so a submenu whose rows depend on live state (Roles ▸ ticks)
+   *  follows it while open: the function reads that state, and the flyout
+   *  recomputes when it changes. Read it through resolveSubmenu. */
+  submenu?:  MenuItem[] | (() => MenuItem[])
   /** Leave the menu open after selecting. For toggles: closing on every click
    *  means you never see the checkbox you just ticked, and flipping two of them
    *  takes two round trips through the right-click. */
@@ -59,8 +64,13 @@ export const isSlider    = (i: MenuItem): i is MenuSlider    => 'slider' in i
 export const isSection   = (i: MenuItem): i is MenuSection   => 'section' in i
 /** Rows that behave like buttons — everything that isn't a separator, slider or section. */
 export const isAction    = (i: MenuItem): i is MenuAction    => !isSeparator(i) && !isSlider(i) && !isSection(i)
-export const hasSubmenu  = (i: MenuItem): i is MenuAction & { submenu: MenuItem[] } =>
-  isAction(i) && !!i.submenu?.length
+/** The rows of an action's submenu, calling it when it is a function. Empty
+ *  when there is none. Call it where a reactive effect (a computed, a render)
+ *  can track what it reads. */
+export const resolveSubmenu = (i: MenuAction): MenuItem[] =>
+  typeof i.submenu === 'function' ? i.submenu() : (i.submenu ?? [])
+export const hasSubmenu  = (i: MenuItem): i is MenuAction & { submenu: NonNullable<MenuAction['submenu']> } =>
+  isAction(i) && resolveSubmenu(i).length > 0
 
 export interface MenuGroup {
   /** Absent for rows no section names: above the first section, and past the
@@ -126,10 +136,16 @@ export const menu = reactive<MenuState>({ open: false, x: 0, y: 0, items: [] })
 let lastFocused: HTMLElement | null = null
 
 const prepare = (items: MenuItem[]): MenuItem[] =>
-  items.map(i => !isAction(i) ? i : {
-    ...i,
-    icon:    i.icon ? markRaw(i.icon) : undefined,
-    submenu: i.submenu ? prepare(i.submenu) : undefined,
+  items.map(i => {
+    if (!isAction(i)) return i
+    const sub = i.submenu
+    return {
+      ...i,
+      icon:    i.icon ? markRaw(i.icon) : undefined,
+      // A function submenu stays a function (prepared on every call), so it is
+      // still read live; an array is prepared once, as before.
+      submenu: typeof sub === 'function' ? () => prepare(sub()) : sub ? prepare(sub) : undefined,
+    }
   })
 
 // A menu may be given either a fixed array or a BUILDER. With a builder the

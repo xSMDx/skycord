@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { classifyHas, mentionNames, resolveMentions } from '../utils/searchFields'
+import { classifyHas, mentionNames, resolveMentions, roleMentionNames } from '../utils/searchFields'
 
 describe('classifyHas', () => {
   it('counts attachments: images and videos by kind, everything else as a file', () => {
@@ -39,6 +39,20 @@ describe('mentionNames', () => {
   })
   it('ignores an empty token and plain @words', () => {
     expect(mentionNames('<@> @everyone @ada')).toEqual([])
+  })
+})
+
+describe('role mention tokens', () => {
+  it('a role token is not a person mention, and a person token is not a role', () => {
+    expect(mentionNames('<@&Mods> <@Bea>')).toEqual(['Bea'])
+    expect(roleMentionNames('<@&Mods> <@Bea>')).toEqual(['Mods'])
+  })
+  it('reads role names trimmed, each once, and ignores an empty token', () => {
+    expect(roleMentionNames('<@& Mods > <@&Mods> <@&> <@&Two Words>')).toEqual(['Mods', 'Two Words'])
+  })
+  it('a lone <@&Name> yields no person name', () => {
+    expect(mentionNames('<@&Mods>')).toEqual([])
+    expect(roleMentionNames('<@Bea> @everyone')).toEqual([])
   })
 })
 

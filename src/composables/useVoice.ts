@@ -4,7 +4,7 @@
  * reactive participant/mute/deafen state, and keep the server presence in sync
  * (call:join / call:leave) so others see the call.
  */
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
   Room, RoomEvent, Track, VideoQuality, DisconnectReason,
   type RemoteTrack, type RemoteTrackPublication, type RemoteParticipant, type Participant,
@@ -26,6 +26,12 @@ import {
 import { selfAudio, setSelfAudio, holdsMicShut } from './selfAudio'
 import { qualityFor } from './callLimits'
 import { perf } from './usePerformance'
+// Straight from the palette, not through useSocket's re-exports: tests that
+// stand in for useSocket do not carry it, and this runs as the module loads.
+import { setOthersSilenced, soundShareStart } from './useSounds'
+import { createShareStartCue } from './shareCues'
+import { createSnapshotScheduler } from './streamSnapshot'
+import { captureFrame } from './captureFrame'
 import {
   emitCallJoin, emitCallLeave, emitCallRejoin, getSocket, callServerMoved,
   connected as socketConnected,
@@ -115,6 +121,12 @@ export const voice = reactive<VoiceState>({
   ping: null, quality: 'unknown', mic: 'muted', voiceServer: null,
   serverMuted: false, serverDeafened: false,
 })
+
+// Deafened in a call, the sounds about other people go quiet with the room
+// (useSounds' 'others'): someone arriving, leaving, sharing, watching your
+// stream, music opening. Your own deafen only, as everywhere a deafen decides
+// what you hear: a moderator's lands mid-call without this client knowing.
+setOthersSilenced(() => voice.connected && voice.localDeafened)
 
 const audioEls = new Map<string, HTMLAudioElement>()   // trackSid -> <audio>
 /** Whether the microphone goes back on the air when a server mute is lifted:
@@ -330,6 +342,31 @@ watch(
 )
 
 /**
+ * The preview picture of your own share, for the LIVE hover card and the server
+ * rail: sent only while you share in a voice channel (a DM or group call has no
+ * card to show it on), and stopped the moment the share, the call or the
+ * channel ends. The api is asked for at send time, not here, so loading this
+ * module touches nothing a test has replaced.
+ */
+const snapshots = createSnapshotScheduler({
+  capture: () => {
+    const track = getRoom()?.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track?.mediaStreamTrack
+    return track ? captureFrame(track) : Promise.resolve(null)
+  },
+  upload: blob => useApi().putStreamPreview(blob),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+})
+watch(
+  () => [voice.connected, voice.activeKind, media.localScreenOn] as const,
+  ([connected, kind, sharing]) => {
+    if (connected && kind === 'channel' && sharing) snapshots.start()
+    else snapshots.stop()
+  },
+  { immediate: true },
+)
+
+/**
  * Put ourselves back in the call the moment the socket is back.
  *
  * The media and the presence are two separate connections to two separate
@@ -367,6 +404,7 @@ export const reannounceCall = (): boolean => {
   if (!voice.connected || !voice.activeConvId || !voice.activeKind) return false
   emitCallRejoin(voice.activeConvId, voice.activeKind)
   reportVoiceState()
+  reportStreamWatching()
   return true
 }
 
@@ -374,6 +412,12 @@ export const voiceRoomName = (kind: 'dm' | 'group' | 'channel', convId: string, 
   kind === 'channel' ? `voice:${convId}`
   : kind === 'group' ? `group:${convId}`
   : `dm:${[myId, convId].sort().join('_')}`
+
+/** The server's name for the call this page is in, while it is in one. */
+export const currentCallRoom = computed<string | null>(() =>
+  voice.connected && voice.activeConvId && voice.activeKind
+    ? voiceRoomName(voice.activeKind, voice.activeConvId, useAuth().user.value?.id ?? '')
+    : null)
 
 /**
  * Is `channelId` the ONE voice channel you're actually connected to right now?
@@ -764,6 +808,9 @@ const screenSidOf = (p: RemoteParticipant | undefined): string | undefined => {
   return undefined
 }
 
+/** "Someone started sharing" (shareCues.ts), fed by wireRoom; forgotten with the call. */
+const shareStartCue = createShareStartCue(() => soundShareStart())
+
 /**
  * The stream this member joined last: an explicit choice of what to watch,
  * from whichever surface it was made. The phone stage gives it the slot at
@@ -792,6 +839,39 @@ export const leaveStream = (identity: string): void => {
   joinedShare.delete(identity)
   joinedStreams.delete(identity)
   if (chosenStream.value === identity) chosenStream.value = null
+}
+
+/**
+ * Tell the call which streams this page is watching, so everyone in it sees
+ * the faces of who is watching each share (spec, "Who is watching").
+ *
+ * The whole list every time, never a change: the server replaces what it had,
+ * so a lost event heals at the next one. Sent while connected whenever the
+ * list changes, including the empty list on arriving, and again with the
+ * rejoin after a socket blip (reannounceCall), which took the old socket's
+ * report with it. Leaving needs nothing: the server drops a person's report
+ * with their seat. Through getSocket, as reportVoiceState is, so the tests
+ * that stand in a fake socket for useSocket see it.
+ */
+const reportStreamWatching = () => {
+  getSocket()?.emit('stream:watching', { sharers: [...joinedStreams] })
+}
+watch(
+  () => [voice.connected, [...joinedStreams].join('\n')] as const,
+  ([connected]) => { if (connected) reportStreamWatching() },
+)
+
+/**
+ * Say again what this page watches, when its call's list changes (voiceSeat).
+ *
+ * The server only records watching someone who is in the call, so a report
+ * that landed before the sharer was seated — every page rejoining at once
+ * after an API restart, a sharer whose seat dropped and came back — recorded
+ * nothing for them, and the list here has not changed to send it again.
+ * Nothing to say while watching nothing: the server already has that.
+ */
+export const resendStreamWatching = (): void => {
+  if (voice.connected && joinedStreams.size) reportStreamWatching()
 }
 
 /**
@@ -998,6 +1078,24 @@ const wireRoom = (r: Room, seq: number) => {
   r.on(RoomEvent.TrackPublished, sweep)
   r.on(RoomEvent.TrackUnpublished, sweep)
 
+  /*
+   * "Someone started sharing" (shareCues.ts). The room's shares when it
+   * connects, or comes back from a reconnect, are what you arrive into, and
+   * stay quiet; one published after that, by someone else, plays. The same
+   * `seq` guard as the sweep: a superseded attempt's events are not news.
+   */
+  let arrived = false
+  const shareBaseline = () => {
+    if (seq !== connectSeq) return
+    shareStartCue.baseline([...r.remoteParticipants.values()].flatMap(p => { const sid = screenSidOf(p); return sid ? [sid] : [] }))
+  }
+  r.on(RoomEvent.Connected, () => { shareBaseline(); if (seq === connectSeq) arrived = true })
+  r.on(RoomEvent.Reconnected, shareBaseline)
+  r.on(RoomEvent.TrackPublished, (pub: RemoteTrackPublication, p: RemoteParticipant) => {
+    if (seq !== connectSeq || pub.source !== Track.Source.ScreenShare) return
+    shareStartCue.published(pub.trackSid, p.identity, { selfId: r.localParticipant.identity, ready: arrived })
+  })
+
   r.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant: RemoteParticipant) => {
     // Music has its own gain, so that music volume is not voice volume and
     // muting a PERSON does not silence the music.
@@ -1085,6 +1183,7 @@ const cleanup = () => {
   audioEls.forEach(dropAudioEl)
   audioEls.clear()
   streamSids.clear()
+  shareStartCue.reset()
   // Nothing plays through the gain stage between calls; joining wakes it.
   sleepGain()
   unbindPtt()

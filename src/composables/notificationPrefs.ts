@@ -23,6 +23,12 @@ export interface NotificationPrefs {
   readingSound: boolean
   /** The incoming call ring. */
   ringSound: boolean
+  /** Someone in your call started sharing their screen. */
+  shareSound: boolean
+  /** Someone started watching your stream (heard by the sharer only). */
+  watchSound: boolean
+  /** A message in the chat of the call you are in. */
+  callChatSound: boolean
   /** Every sound the app makes. Leaves the switches above as they were. */
   allSoundsOff: boolean
 }
@@ -31,6 +37,7 @@ export type NotificationPrefKey = keyof NotificationPrefs
 const DEFAULTS: NotificationPrefs = {
   enabled: true, previews: true, asked: false, flash: true, badge: true,
   messageSound: true, readingSound: false, ringSound: true, allSoundsOff: false,
+  shareSound: true, watchSound: true, callChatSound: true,
 }
 
 const read = (): Partial<Record<NotificationPrefKey, unknown>> => {

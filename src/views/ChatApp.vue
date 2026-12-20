@@ -3,7 +3,7 @@ import {
   ref, computed, nextTick, onMounted, onBeforeUnmount, watch, watchEffect } from 'vue'
 import type { Directive } from 'vue'
 // layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
-import { glideHeight, glideWidth, springAnimate, tweenAnimate, EASE_CONTENT, PALETTE } from '@/motion'
+import { glideHeight, glideWidth, springAnimate, tweenAnimate, EASE_CONTENT, PALETTE, createSpring, type SpringHandle } from '@/motion'
 import {
   Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
 } from 'lucide-vue-next'
@@ -14,7 +14,7 @@ import { useMobileNav }                     from '@/composables/useMobileNav'
 import { useEdgeSwipe }                     from '@/composables/useEdgeSwipe'
 import { useMessages, type ConvKind }       from '@/composables/useMessages'
 import { useApi, type ApiUser, type PendingRequest, type ApiMessage, type WireChannel, type WireServer , type WireCategory, type HistoryCursor, type HistoryPage, type SearchScope } from '@/composables/useApi'
-import { avatarFor } from '@/composables/useAvatar'
+import { avatarFor, colorForUsername } from '@/composables/useAvatar'
 import { useUpdates } from '@/composables/useUpdates'
 import { shouldPrompt } from '@/composables/updatePrompt'
 import { appBridge } from '@/composables/desktopBridge'
@@ -31,9 +31,12 @@ import { toClientMessage } from '@/composables/useMessageAdapter'
 import { ownEcho } from '@/composables/ownEcho'
 import { statusLabel, setChosenStatus, chosenStatus, startIdleWatch, stopIdleWatch, applyPresence, livePresence, resetPresenceMap, type ChosenStatus } from '@/composables/usePresence'
 import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundSocket'
-import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline } from '@/composables/useSocket'
+import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
+import { installWatcherCue } from '@/composables/watcherCue'
 import { useServers, resetServers, fallBackToInitials } from '@/composables/useServers'
+import { useServerRoles } from '@/composables/serverRoles'
+import { pingableRoles } from '@/composables/roleMentions'
 import { filterMembers } from '@/composables/memberFilter'
 import { canActOnMemberUI } from '@/composables/permissionMeta'
 import { hideTip, OPEN_DELAY as TIP_OPEN_DELAY } from '@/composables/useTooltip'
@@ -91,7 +94,7 @@ import { familyOf, type DarkVariant, type LightVariant } from '@/composables/the
 import { resolveAccentHex } from '@/composables/onAccent'
 import { THEME_OPTS, STUDIO_OPTS, ALL_PRESETS, type ThemeOpt } from '@/composables/themePresets'
 import { savedThemes, applySavedTheme, type SavedTheme } from '@/composables/useSavedThemes'
-import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream } from '@/composables/useVoice'
+import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream, chosenStream } from '@/composables/useVoice'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
 import { useVoiceMedia }     from '@/composables/useVoiceMedia'
 import { whenJoined, type JoinWait } from '@/composables/whenJoined'
@@ -102,6 +105,8 @@ import ConnectionBanner      from '@/components/ui/ConnectionBanner.vue'
 import { openMenu, closeMenu, menu } from '@/composables/useContextMenu'
 import { useShortcuts } from '@/composables/useShortcuts'
 import { userMenu, type MenuUser } from '@/composables/contextMenus/userMenu'
+import { memberRolesItems, canEditMemberRoles, nextRoleSet } from '@/composables/contextMenus/memberRolesMenu'
+import { setMemberRolesOptimistic, memberRoleWritePending } from '@/composables/memberRoleWrites'
 import { dmMenu, groupMenu }    from '@/composables/contextMenus/conversationMenu'
 import { buildServerMenu, buildSidebarMenu, buildRailMenu } from '@/composables/contextMenus/serverMenu'
 import { voiceOccupantMenu, voiceSelfMenu } from '@/composables/contextMenus/voiceOccupantMenu'
@@ -114,7 +119,7 @@ import { formatChannelName } from '@/utils/channelName'
 // aborted ChatApp's update entirely, taking the sidebar and the incoming-call
 // modal down with it.
 import { convPref, isPinned, isMuted as isConvMuted, levelOf, hidesMuted, setAllConvPrefs, setConvPrefLocal, type ConvPref } from '@/composables/useConvPrefs'
-import { decide, chime, classify, unreadCount, everyoneMuteKey, type ConvRef, type Incoming, type RuleState } from '@/composables/notifyRules'
+import { decide, chime, classify, unreadCount, everyoneMuteKey, callChats, createRateGate, inCallChat, type ConvRef, type Incoming, type RuleState } from '@/composables/notifyRules'
 import { placeMuted, type LevelChoice } from '@/composables/notifyLevels'
 import {
   notify, ringFor, setUnread, setCallTray, onNoticeActivated, onCallAction, onTrayCommand,
@@ -132,6 +137,13 @@ import SlashIcon from '@/components/ui/SlashIcon.vue'
 import ToastStack from '@/components/ui/ToastStack.vue'
 import { pushToast, dismissToast } from '@/composables/useToasts'
 import VoiceAvatarGroup from '@/components/voice/VoiceAvatarGroup.vue'
+import type { GroupOccupant } from '@/components/voice/VoiceAvatarGroup.vue'
+import LiveStreamCard from '@/components/voice/LiveStreamCard.vue'
+import { createHoverCard } from '@/composables/hoverCard'
+import { railSummary } from '@/composables/railSummary'
+import { createPreviewFetcher } from '@/composables/streamPreviewFetch'
+import { createPendingWatch } from '@/composables/pendingWatch'
+import { watchersFor } from '@/composables/streamWatchers'
 import VoiceOccupantList from '@/components/voice/VoiceOccupantList.vue'
 import { useDesktopTitleBar } from '@/composables/desktopTitleBar'
 
@@ -151,7 +163,7 @@ const joinPromptCode = ref<string | null>(props.pendingJoinCode ?? null)
 if (joinPromptCode.value) emit('joinCodeConsumed')
 
 // ── Auth ───────────────────────────────────────────────────────────────────
-const { user: authUser, authFetch, updateUser } = useAuth()
+const { user: authUser, authFetch, updateUser, accessToken } = useAuth()
 
 // ── Mobile ─────────────────────────────────────────────────────────────────
 // The desktop shell can't fit a phone: the rail (68px) plus the sidebar (234px)
@@ -188,6 +200,8 @@ watch(() => mobileNav.screen.value, () => {
 
 // ── API ────────────────────────────────────────────────────────────────────
 const api = useApi()
+// The shared role store: opened servers load into it, socket events patch it.
+const serverRoles = useServerRoles()
 const {
   getFriends, getPending, acceptFriendRequest, declineFriendRequest,
   getDMMessages: fetchDMMessages, sendDMRest,
@@ -236,7 +250,7 @@ const {
   loadServers, loadServerDetail, loadServerMembers, openServer: enterServer, moveChannel,
   myAccessIn, canInServer, voiceRestrictionOf, applyVoiceRestriction, refreshServerAccess,
   reorderCategories,
-  reorderChannels, applyMemberRoles,
+  reorderChannels, applyMemberRoles, applyRolePositions,
 } = useServers()
 
 // ── Socket ─────────────────────────────────────────────────────────────────
@@ -265,6 +279,8 @@ const { voice, connect: vConnect, leave: vLeave, voiceRoomName } = useVoice()
 const { media, toggleCamera } = useVoiceMedia()
 // While this page is in a call, the voice list must have it: see voiceSeat.ts.
 onBeforeUnmount(installVoiceSeatWatch())
+// Someone starting to watch your stream chimes for you: see watcherCue.ts.
+onBeforeUnmount(installWatcherCue())
 
 // ── Incoming DM call ─────────────────────────────────────────────────────────
 // Derived from call presence: a DM room (stable per friend-pair id) where the
@@ -1096,29 +1112,64 @@ const HEADER_VOICE_FACES = 3
  * where some items answer a hover in 400ms and others instantly reads as
  * broken, not as two features.
  */
-const railPreviewAnchor = ref<{ serverId: string; x: number; y: number; w: number; h: number } | null>(null)
+type RailAnchor = { serverId: string; x: number; y: number; w: number; h: number }
+const railPreviewAnchor = ref<RailAnchor | null>(null)
 const railPreviewEl     = ref<HTMLElement | null>(null)
-const railPreviewTop    = ref(0)
-let railPreviewTimer: ReturnType<typeof setTimeout> | null = null
+/** The rail item each hover is on, kept so the card can be measured when it opens. */
+const railIcons = new Map<string, HTMLElement>()
 
-const closeRailPreview = () => {
-  if (railPreviewTimer) { clearTimeout(railPreviewTimer); railPreviewTimer = null }
-  railPreviewAnchor.value = null
-}
+/**
+ * How long the card waits after the pointer leaves an icon before it closes,
+ * so crossing the gap to the next icon moves the card instead of closing it
+ * and making you wait the open delay again. Nothing inside the card takes the
+ * pointer, so this is the only grace there is. (my pick)
+ */
+const RAIL_CLOSE_GRACE = 120
 
-const onRailHover = (e: MouseEvent, serverId: string) => {
-  closeRailPreview()
-  const el = e.currentTarget as HTMLElement
-  railPreviewTimer = setTimeout(() => {
+/**
+ * When the card is open and for which server: the same controller as the LIVE
+ * card, because resting on an icon, moving to the next one and leaving are the
+ * same three moves. Not a menu, so nothing calls enterCard.
+ */
+const railCard = createHoverCard<string>({
+  openDelay: TIP_OPEN_DELAY, closeGrace: RAIL_CLOSE_GRACE,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+  onChange: st => {
+    const el = st.open && st.key ? railIcons.get(st.key) ?? null : null
+    if (!el || !st.key) { railPreviewAnchor.value = null; railIcons.clear(); return }
     const r = el.getBoundingClientRect()
-    if (r.width === 0 && r.height === 0) return        // scrolled out from under the pointer
-    // Belt and braces for "one hover, one thing": the rail item that opened
-    // this has no v-tip text, but a tooltip from whatever the pointer crossed
-    // on the way in may still be up and warm.
+    if (r.width === 0 && r.height === 0) { railCard.close(); return }   // scrolled out from under the pointer
+    // Belt and braces for "one hover, one thing": a tooltip from whatever the
+    // pointer crossed on the way in may still be up and warm.
     hideTip()
-    railPreviewAnchor.value = { serverId, x: r.left, y: r.top, w: r.width, h: r.height }
-  }, TIP_OPEN_DELAY)
+    railPreviewAnchor.value = { serverId: st.key, x: r.left, y: r.top, w: r.width, h: r.height }
+  },
+})
+const onRailHover = (e: MouseEvent, serverId: string) => {
+  railIcons.set(serverId, e.currentTarget as HTMLElement)
+  railCard.enterAnchor(serverId)
 }
+
+/** Who in these people is sharing, by the server-wide voice state (sent with call:state). */
+const sharingIn = (channelId: string, userIds: string[]): string[] => {
+  const states = voiceStates.value[`voice:${channelId}`]
+  return states ? userIds.filter(id => states[id]?.sharing) : []
+}
+/** "4 in voice · 1 streaming" for a server; '' when nobody is in voice. */
+const railSummaryOf = (serverId: string): string =>
+  railSummary((voiceActivityByServer.value[serverId] ?? []).map(v => ({ userIds: v.userIds, sharing: sharingIn(v.channelId, v.userIds) })))
+/** The rail item's accessible name: the server, and the same line the card shows. */
+const railLabel = (srv: { id: string; name: string }): string => {
+  const line = railSummaryOf(srv.id)
+  return line ? `${srv.name} — ${line}` : srv.name
+}
+
+/** A face for the card: no audio state, which is not what it shows. */
+const railFace = (o: VoiceOccupant): GroupOccupant => ({
+  id: o.id, name: o.name, avatar: o.avatar, avatarCrop: o.avatarCrop,
+  speaking: false, muted: false, deafened: false,
+})
 
 /**
  * What the panel draws, recomputed from live state rather than captured at
@@ -1131,53 +1182,87 @@ const railPreview = computed(() => {
   const srv = servers.value.find(s => s.id === a.serverId)
   if (!srv) return null
   const activity = voiceActivityByServer.value[a.serverId] ?? []
+  const summary = railSummaryOf(srv.id)
   return {
     anchor: a,
+    serverId: srv.id,
     name:   srv.name,
     /**
      * The state line under the name, or null when there is nothing true to
-     * say. The reference shows "Muted" here; this app has no server mute, so
-     * that particular line is not available to be shown — inventing it would
-     * be a label that lies. These are the states we actually hold.
+     * say. Unread first, then that you are in voice, then who is. The
+     * reference shows "Muted" here; this app has no server mute, so that
+     * particular line is not available to be shown — inventing it would be a
+     * label that lies. These are the states we actually hold.
      */
     sub: serverUnread(srv.id, channelMuted)
       ? `${serverUnread(srv.id, channelMuted)} unread`
       : liveVoiceChannel.value?.serverId === srv.id
         ? 'You are in voice'
-        : activity.length ? 'Someone is in voice' : null,
-    channels: activity.map(v => ({
-      id:   v.channelId,
-      // null when we hold no channel list for this server — see
-      // `voiceActivityByServer`. The template renders that case as a plain
-      // "In a voice channel" rather than guessing at a name or dropping the
-      // row, because we genuinely know someone is in voice and genuinely do
-      // not know where.
-      name: v.channelName,
-      occupants: v.userIds.map(resolveVoiceUser),
-    })),
+        : (summary || null),
+    channels: activity.map(v => {
+      const sharing = new Set(sharingIn(v.channelId, v.userIds))
+      const occupants = v.userIds.map(resolveVoiceUser).map(railFace)
+      return {
+        id:   v.channelId,
+        // null when we hold no channel list for this server — see
+        // `voiceActivityByServer`. The template renders that case as a plain
+        // "In a voice channel" rather than guessing at a name or dropping the
+        // row, because we genuinely know someone is in voice and genuinely do
+        // not know where.
+        name: v.channelName,
+        occupants,
+        sharers: occupants.filter(o => sharing.has(o.id)),
+      }
+    }),
   }
 })
 
-/**
- * Vertically centre the panel on the rail item, then keep it on screen —
- * measured rather than estimated, the same as TooltipLayer, because the height
- * depends on how many people are in the call.
- */
-watch(railPreview, async (p) => {
-  if (!p) return
-  await nextTick()
-  const h  = railPreviewEl.value?.offsetHeight ?? 0
-  const vh = window.innerHeight
-  railPreviewTop.value = Math.max(8, Math.min(p.anchor.y + p.anchor.h / 2 - h / 2, vh - h - 8))
-})
+// ── Where the card sits, and how it moves ───────────────────────────────────
+// Right of the icon, centred on it, kept on screen — measured, because the
+// height depends on how many are in the call. Moving to another icon glides
+// `top` on the tooltip spring while the content swaps through a blur.
+let railGlide: SpringHandle | null = null
+let railTopNow = 0
+const railTargetTop = (): number => {
+  const p = railPreview.value
+  const h = railPreviewEl.value?.offsetHeight ?? 0
+  if (!p) return railTopNow
+  return Math.max(8, Math.min(p.anchor.y + p.anchor.h / 2 - h / 2, window.innerHeight - h - 8))
+}
+/** top, and the origin it grows from: the icon's centre, which is not the card's when it is kept on screen. */
+const putRailTop = (v: number | number[]) => {
+  const top = v as number
+  railTopNow = top
+  const el = railPreviewEl.value
+  const p = railPreview.value
+  if (!el) return
+  el.style.top = `${top}px`
+  if (p) el.style.setProperty('--rvp-oy', `${p.anchor.y + p.anchor.h / 2 - top}px`)
+}
+const placeRail = () => {
+  const top = railTargetTop()
+  railGlide?.stop()
+  railGlide = createSpring(PALETTE.tooltip, putRailTop, top)
+  putRailTop(top)
+}
+const settleRail = () => { if (railGlide && railPreview.value) railGlide.to(railTargetTop()) }
+const stopRailGlide = () => { railGlide?.stop(); railGlide = null }
+watch(railPreview, () => { void nextTick(settleRail) })
+
+// Another server's content takes the card's place through a short blur.
+const railSwapOut = (node: Element, done: () => void) => {
+  tweenAnimate(node, [{ opacity: 1, filter: 'blur(0px)' }, { opacity: 0, filter: 'blur(4px)' }],
+    { duration: 150, easing: 'cubic-bezier(0,0,.58,1)', fill: 'forwards' }).finished.then(done, done)
+}
+const railSwapIn = (node: Element, done: () => void) => {
+  void nextTick(settleRail)
+  tweenAnimate(node, [{ opacity: 0, filter: 'blur(4px)' }, { opacity: 1, filter: 'blur(0px)' }],
+    { duration: 300, easing: EASE_CONTENT }).finished.then(done, done)
+}
 
 const railPreviewStyle = computed(() => ({
   left: `${(railPreview.value?.anchor.x ?? 0) + (railPreview.value?.anchor.w ?? 0) + 8}px`,
-  top:  `${railPreviewTop.value}px`,
 }))
-
-/** Faces before the panel stops listing them one per row. */
-const PREVIEW_FACES = 6
 
 /**
  * Join a voice channel AND look at it. Instant on desktop — no confirmation,
@@ -1218,6 +1303,155 @@ const joinVoiceChannel = (ch: Channel) => {
   viewVoiceChannel(ch.id)
   void vConnect(ch.id, 'channel', voiceChannelLabel(ch))
 }
+
+// ── The LIVE card (spec, Part 3A) ────────────────────────────────────────────
+// Rest the pointer on someone who is sharing, in an open voice channel's list
+// or on their face in a folded one, and one card (LiveStreamCard) shows a still
+// of what they share and a Watch button. createHoverCard decides when it is
+// open; this holds who it is about, their picture, and what Watch does.
+type LiveTarget = { channelId: string; o: GroupOccupant; anchor: HTMLElement }
+const liveKeyOf = (channelId: string, userId: string) => `${channelId}:${userId}`
+const liveCandidates = new Map<string, LiveTarget>()
+/** Who the card is about. Kept after it closes: the card leaves with its content. */
+const liveTarget = ref<LiveTarget | null>(null)
+const liveOpen = ref(false)
+const liveImage = ref<string | null>(null)
+const liveLoading = ref(false)
+let liveFetching: string | null = null
+
+const previewFetcher = createPreviewFetcher({
+  fetch: (input, init) => fetch(input, init),
+  token: () => accessToken.value,
+  url: api.streamPreviewUrl,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+  toUrl: b => URL.createObjectURL(b),
+  revoke: u => URL.revokeObjectURL(u),
+})
+
+const liveCard = createHoverCard<string>({
+  openDelay: TIP_OPEN_DELAY, closeGrace: 200,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+  onChange: s => {
+    const t = s.open && s.key ? liveCandidates.get(s.key) ?? null : null
+    if (t) {
+      liveTarget.value = t
+      liveOpen.value = true
+      // A request goes out only for a card that opened, and a new one only for a new person.
+      if (liveFetching !== s.key) {
+        liveFetching = s.key
+        liveImage.value = null
+        liveLoading.value = true
+        previewFetcher.open(t.channelId, t.o.id, url => { liveLoading.value = false; liveImage.value = url })
+      }
+    } else {
+      liveOpen.value = false
+      liveFetching = null
+      liveCandidates.clear()
+      previewFetcher.close()
+      liveImage.value = null
+      liveLoading.value = false
+    }
+  },
+})
+const closeLiveCard = () => liveCard.close()
+const onLiveHover = (channelId: string, anchor: HTMLElement, o: GroupOccupant) => {
+  if (o.id === authUser.value?.id) return          // your own row never opens one
+  const key = liveKeyOf(channelId, o.id)
+  liveCandidates.set(key, { channelId, o, anchor })
+  liveCard.enterAnchor(key)
+}
+
+/**
+ * The people on the stream, when you are in that call. The server tells nobody
+ * else, and leaving a call does not clear its entry in streamWatchers, so the
+ * guard is here: outside the call the line is absent, not stale.
+ */
+const liveWatchers = computed<GroupOccupant[]>(() => {
+  const t = liveTarget.value
+  if (!t || !liveOpen.value) return []
+  if (!(voice.connected && voice.activeConvId === t.channelId)) return []
+  const ids = watchersFor(streamWatchers.value, `voice:${t.channelId}`, t.o.id)
+  const here = voiceOccupants(t.channelId)
+  return ids.flatMap(id => { const o = here.find(x => x.id === id); return o ? [o] : [] })
+})
+
+// The card never stays up for a stream that has gone: the share ended or the
+// person left. (The row unmounting with the channel's fold closes it too.)
+watch(() => {
+  const t = liveTarget.value
+  if (!t || !liveOpen.value) return true
+  return voiceOccupants(t.channelId).some(x => x.id === t.o.id && x.sharing)
+}, still => {
+  const t = liveTarget.value
+  if (!still && t) liveCard.anchorGone(liveKeyOf(t.channelId, t.o.id))
+})
+watch(activeServerId, closeLiveCard)
+// Folding a channel to faces (or opening it back) swaps the rows for faces under the pointer.
+watch(collapsedVoice, closeLiveCard, { deep: true })
+
+// Esc, or a press anywhere that is neither the card nor the row it belongs to.
+const onLiveKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && liveOpen.value) liveCard.close() }
+const onLiveDown = (e: PointerEvent) => {
+  if (!liveOpen.value) return
+  const n = e.target as Node
+  if ((n as Element).closest?.('.lsc') || liveTarget.value?.anchor.contains(n)) return
+  liveCard.close()
+}
+onMounted(() => {
+  document.addEventListener('keydown', onLiveKey, true)
+  document.addEventListener('pointerdown', onLiveDown, true)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onLiveKey, true)
+  document.removeEventListener('pointerdown', onLiveDown, true)
+  liveCard.close()
+})
+
+/**
+ * Watch stream / Go to stream. Bring the stage up first, then join: joining
+ * brings the stream to the front of a stage that is already there (CallStage
+ * follows chosenStream), so a stage that is not mounted yet gets it a tick
+ * later, and a stream you already joined is joined again from the top.
+ */
+const goToStream = async (channelId: string, id: string) => {
+  viewVoiceChannel(channelId)
+  await nextTick()
+  if (chosenStream.value === id) { chosenStream.value = null; await nextTick() }
+  joinStream(id)
+}
+const voiceChannelById = (id: string): Channel | null => {
+  for (const list of Object.values(channelsByServer.value)) {
+    const ch = list.find(c => c.id === id && c.type === 'voice')
+    if (ch) return ch
+  }
+  return null
+}
+// Not in their call yet: join the channel, then their stream once their share
+// is in the room. Gives up quietly after 15 seconds (pendingWatch).
+const pendingWatch = createPendingWatch(() => Date.now())
+let pendingChannel: string | null = null
+const onLiveWatch = () => {
+  const t = liveTarget.value
+  if (!t) return
+  liveCard.close()
+  if (voice.connected && voice.activeConvId === t.channelId) { void goToStream(t.channelId, t.o.id); return }
+  const ch = voiceChannelById(t.channelId)
+  if (!ch) return
+  pendingChannel = t.channelId
+  pendingWatch.want(t.o.id)
+  joinVoiceChannel(ch)
+}
+watch(() => [voice.connected, voice.activeConvId, [...media.streamsAvailable].join('\n')] as const, () => {
+  if (!pendingChannel) return
+  if (!voice.connected || voice.activeConvId !== pendingChannel) return
+  const id = pendingWatch.check(media.streamsAvailable)
+  if (!id) return
+  const channelId = pendingChannel
+  pendingChannel = null
+  void goToStream(channelId, id)
+})
 
 /**
  * When the call you were watching ends, land somewhere real.
@@ -1362,16 +1596,18 @@ const settingsPage      = ref<'account' | 'profile' | 'appearance' | 'voice'>('a
 const profilePopout = ref<{
   id: string; anchor: HTMLElement; seed: Record<string, any> | null
   placement: 'above' | 'left'
+  serverId?: string | null
 } | null>(null)
 
 const openProfilePopout = (
   e: MouseEvent, id: string,
   seed: Record<string, any> | null = null,
   placement: 'above' | 'left' = 'above',
+  serverId: string | null = null,
 ) => {
   // Clicking the same row again closes it rather than re-opening in place.
   if (profilePopout.value?.id === id) { profilePopout.value = null; return }
-  profilePopout.value = { id, anchor: e.currentTarget as HTMLElement, seed, placement }
+  profilePopout.value = { id, anchor: e.currentTarget as HTMLElement, seed, placement, serverId }
 }
 const toggleSelfPopout = (e: MouseEvent) =>
   openProfilePopout(e, authUser.value?.id || '', authUser.value as any, 'above')
@@ -2336,6 +2572,17 @@ const chatMembers = computed<{ id: string; name: string; username?: string; avat
   return []
 })
 
+// The roles the composer's @ list may offer: a server channel only (a DM or a
+// group has no roles), those that allow mentions, or all of them for someone
+// holding Mention @everyone. Presentation only: the server decides who is pinged.
+const composerRoles = computed(() => {
+  if (view.value !== 'server' || !activeServerId.value) return undefined
+  return pingableRoles(
+    serverRoles.rolesByServer.value[activeServerId.value],
+    canInServer(activeServerId.value, 'MentionEveryone'),
+  ).map(r => ({ name: r.name, color: r.color }))
+})
+
 // Who's typing in the current DM (not self)
 const currentTypers = computed(() => {
   if (view.value !== 'dm' || !activeDM.value) return []
@@ -2951,6 +3198,7 @@ const setupSocket = () => {
         serverName: home?.srv.name ?? servers.value.find(s => s.id === serverId)?.name ?? 'a server',
         authorId: payload.authorId, authorName: payload.authorName ?? 'Someone', content: previewText(payload),
         mentionsEveryone: !!payload.mentionsEveryone,
+        mentionIds: Array.isArray(payload.mentionIds) ? payload.mentionIds : undefined,
       }
     }
     let home = channelHome(channelId)
@@ -3035,7 +3283,29 @@ const setupSocket = () => {
   // and nothing listened, so an assignment made in one tab reached no other —
   // including the voice moderation rows, which gate on the rank this carries.
   socketOn('onMemberRoles', (p: any) => {
+    // Our own write's echo arrives before its answer; while writes for this
+    // member are queued the optimistic set is the truth, and the chain applies
+    // the confirmed one when it drains.
+    if (memberRoleWritePending(p.serverId, p.userId)) return
     applyMemberRoles(p.serverId, p.userId, p.roles ?? [], p.highestPosition ?? -1)
+  })
+
+  // A role was made, edited or deleted — into the shared role store, which
+  // the Roles page draws from. Emitted since roles shipped; nothing listened.
+  socketOn('onRoleCreated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
+  socketOn('onRoleUpdated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
+  // A deleted role moves the rank of everyone who held it; their remaining
+  // roles and new rank ride in the deletion itself.
+  socketOn('onRoleDeleted', (p: any) => {
+    serverRoles.removeRole(p.serverId, p.roleId)
+    for (const h of p.holders ?? []) applyMemberRoles(p.serverId, h.userId, h.roles, h.highestPosition)
+  })
+  // Roles moved — a new one slotted in, or the list was reordered. Positions
+  // into the role store, ranks into the member list. This client's own rank
+  // arrives separately, as a server:accessChanged refetch.
+  socketOn('onRolesReordered', (p: any) => {
+    serverRoles.applyPositions(p.serverId, p.positions ?? {})
+    applyRolePositions(p.serverId, p.positions ?? {})
   })
 
   // Who may see or do what here changed for this user — a channel locked or
@@ -3192,6 +3462,39 @@ const userMenuHandlers = {
 }
 const openUserMenu = (e: MouseEvent, u: MenuUser, ctx: { isSelf?: boolean; isCurrentDM?: boolean } = {}) =>
   openMenu(e, userMenu(u, userMenuHandlers, ctx))
+
+/**
+ * The Roles ▸ rows for one member of the active server, or null when the
+ * viewer may not edit them. A builder, read live: the ticks, the viewer's own
+ * rank and the member's roles are all current each time the menu re-runs.
+ *
+ * Each tick builds its next set from the member's roles AT CLICK TIME, never
+ * from what the menu was drawn with, so two quick ticks keep both roles.
+ */
+const memberRolesFor = (sid: string, uid: string) => {
+  const live = () => membersByServer.value[sid]?.find(x => x.id === uid)
+  const member = live()
+  if (!member || !canEditMemberRoles(myAccessIn(sid), member)) return null
+  return () => memberRolesItems({
+    roles:  serverRoles.rolesByServer.value[sid] ?? [],
+    held:   live()?.roles ?? [],
+    viewer: myAccessIn(sid),
+    onToggle: (roleId, on) => {
+      const cur = live()
+      if (!cur) return
+      setMemberRolesOptimistic(sid, uid, nextRoleSet(cur.roles, roleId, on))
+        .catch((err: any) => showToast(err?.message || 'That change did not save'))
+    },
+  })
+}
+
+/** A server's member list row: the person menu plus Roles ▸ where allowed. */
+const openMemberMenu = (e: MouseEvent, u: MenuUser) => {
+  const sid = activeServerId.value
+  const roles = sid ? memberRolesFor(sid, u.id) : null
+  if (!roles) { openUserMenu(e, u); return }
+  openMenu(e, () => userMenu(u, { ...userMenuHandlers, roles }, { roles: true }))
+}
 
 /**
  * Right-clicking a voice-channel occupant in the sidebar.
@@ -3929,10 +4232,17 @@ const openServer = async (srv: Server) => {
   // than bouncing the user back to Friends — same treatment as
   // loadChannelHistory below: the channel view they came here for already
   // loaded fine, and losing the member sidebar is not worth losing that too.
-  if (!membersByServer.value[srv.id]) {
-    try { await loadServerMembers(srv.id) }
-    catch (e) { console.error('[openServer members]', e) }
-  }
+  // Roles ride along with members (the role submenu, profile chips and @role
+  // mentions read them from the shared store) and load beside them, not after
+  // them. Each catches its own failure, so one cannot block the other or the
+  // history.
+  const membersLoad = membersByServer.value[srv.id]
+    ? undefined
+    : loadServerMembers(srv.id).catch(e => console.error('[openServer members]', e))
+  const rolesLoad = serverRoles.rolesByServer.value[srv.id]
+    ? undefined
+    : serverRoles.loadServerRoles(srv.id).catch(e => console.error('[openServer roles]', e))
+  await Promise.all([membersLoad, rolesLoad])
   if (activeChannelId.value) await loadChannelHistory(activeChannelId.value)
 }
 
@@ -3946,10 +4256,13 @@ const onServerCreated = async (serverId: string) => {
   showInvite.value = false
   showCreateChannel.value = false
   await enterServer(serverId)
-  if (!membersByServer.value[serverId]) {
-    try { await loadServerMembers(serverId) }
-    catch (e) { console.error('[onServerCreated members]', e) }
-  }
+  const membersLoad = membersByServer.value[serverId]
+    ? undefined
+    : loadServerMembers(serverId).catch(e => console.error('[onServerCreated members]', e))
+  const rolesLoad = serverRoles.rolesByServer.value[serverId]
+    ? undefined
+    : serverRoles.loadServerRoles(serverId).catch(e => console.error('[onServerCreated roles]', e))
+  await Promise.all([membersLoad, rolesLoad])
   if (activeChannelId.value) await loadChannelHistory(activeChannelId.value)
 }
 
@@ -4480,6 +4793,12 @@ watch(() => menu.open, (open) => {
 // ── Global key / click handlers ────────────────────────────────────────────
 const onKey = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
+    // An open context menu owns this press: ContextMenu's own handler closes
+    // the flyout first, then the menu, and marks the press handled. This
+    // listener is on `document`, so it runs before every window listener; if
+    // it closed the menu itself the press would reach the layer under it
+    // (Server Settings) looking unhandled, and that would close too.
+    if (menu.open) return
     showSettings.value = showAddFriend.value = showQuickSwitcher.value =
     showEmojiPicker.value = showPinned.value = showReactionPicker.value =
     showNewDM.value = showEditGroup.value = showInviteGroup.value =
@@ -4582,7 +4901,7 @@ onBeforeUnmount(() => {
   // A hover in flight when the component goes away — logging out with the
   // pointer resting on a rail server — would otherwise fire its timer into a
   // dead component and leave a teleported panel over the auth page.
-  closeRailPreview()
+  railCard.close()
   document.removeEventListener('keydown', onKey)
   document.removeEventListener('click',   onClick)
 })
@@ -4654,13 +4973,33 @@ const ruleState = (): RuleState => ({
   levelOf,
   open: onScreen(),
   sounds: { messages: notificationPrefs.messageSound, reading: notificationPrefs.readingSound },
+  // The call's chat chimes wherever you are looking. In a DM call the call's id
+  // is the partner's id, which is how onScreen() names that DM too.
+  call: voice.connected ? {
+    chats: callChats({
+      kind: voice.activeKind,
+      convId: voice.activeConvId,
+      viewServerId: view.value === 'server' ? activeServerId.value : null,
+      voiceServerId: liveVoiceChannel.value?.serverId ?? null,
+      activeChannelId: activeChannelId.value,
+    }),
+    deafened: voice.localDeafened,
+    sound: notificationPrefs.callChatSound,
+  } : null,
 })
+/** The call's chat chimes at most once a second: a burst of messages is one ding. */
+const callChatGate = createRateGate(1000)
 /** Everything that might notify comes through here: its sound, then its notice. */
 function consider(e: Incoming, iconSrc: string | null): void {
   // In the Android app's background its service has the sound and the notice.
   if (!pageAlerts.value) return
   const s = ruleState()
-  const sound = chime(e, s)
+  // The gate is asked only when a chime would play, so a silent message (your
+  // own, DND) never uses up the second.
+  const chimed = chime(e, s)
+  // Only the call chat's own chime is held to the second; with its switch off
+  // a message there is an ordinary one.
+  const sound = chimed && s.call?.sound && inCallChat(e, s) && !callChatGate() ? null : chimed
   if (sound === 'message') soundMessage()
   else if (sound === 'notification') soundNotification()
   void notify(decide(e, s), iconSrc)
@@ -5055,6 +5394,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       :anchor="profilePopout.anchor"
       :seed="profilePopout.seed"
       :placement="profilePopout.placement"
+      :server-id="profilePopout.serverId"
       @close="profilePopout = null"
       @edit-profile="profilePopout = null; openSettings('profile')"
       @set-status="profilePopout = null; openSettings('profile')"
@@ -5198,31 +5538,49 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       to have; as it stands the panel simply cannot be aimed at, and leaving the
       rail item closes it.
     -->
+    <LiveStreamCard
+      :anchor="liveOpen ? liveTarget?.anchor ?? null : null"
+      :person-id="liveTarget?.o.id ?? ''"
+      :name="liveTarget?.o.name ?? ''"
+      :avatar="liveTarget?.o.avatar ?? ''"
+      :color="colorForUsername(liveTarget?.o.name ?? '')"
+      :image="liveImage" :loading="liveLoading"
+      :watchers="liveWatchers"
+      :watching="!!liveTarget && joinedStreams.has(liveTarget.o.id)"
+      @watch="onLiveWatch"
+      @enter="liveCard.enterCard()" @leave="liveCard.leaveCard()"
+    />
     <Teleport to="body">
-      <Transition name="rvp">
-        <div v-if="railPreview" ref="railPreviewEl" class="rvp" :style="railPreviewStyle">
-          <div class="rvp-name">{{ railPreview.name }}</div>
-          <div v-if="railPreview.sub" class="rvp-sub">{{ railPreview.sub }}</div>
-          <div v-for="ch in railPreview.channels" :key="ch.id" class="rvp-ch">
-            <div class="rvp-ch-head">
-              <Volume2 :size="14" :stroke-width="2.25" class="rvp-ch-ic"/>
-              <!--
-                A server whose channel list we have never fetched gives us
-                occupancy without a name (see `voiceActivityByServer`). Saying
-                so is the honest option: an invented name would be wrong and an
-                empty row would throw away the fact that someone IS in there.
-              -->
-              <span v-if="ch.name" class="rvp-ch-name">{{ ch.name }}</span>
-              <span v-else class="rvp-ch-name unnamed">In a voice channel</span>
+      <Transition name="rvp" @enter="placeRail" @after-leave="stopRailGlide">
+        <div v-if="railPreview" ref="railPreviewEl" class="rvp blurs" :style="railPreviewStyle">
+          <Transition :css="false" mode="out-in" @enter="railSwapIn" @leave="railSwapOut">
+            <div :key="railPreview.serverId" class="rvp-body">
+              <div class="rvp-name">{{ railPreview.name }}</div>
+              <div v-if="railPreview.sub" class="rvp-sub">{{ railPreview.sub }}</div>
+              <div v-for="ch in railPreview.channels" :key="ch.id" class="rvp-ch">
+                <div class="rvp-ch-head">
+                  <Volume2 :size="14" :stroke-width="2.25" class="rvp-ch-ic"/>
+                  <!--
+                    A server whose channel list we have never fetched gives us
+                    occupancy without a name (see `voiceActivityByServer`). Saying
+                    so is the honest option: an invented name would be wrong and an
+                    empty row would throw away the fact that someone IS in there.
+                  -->
+                  <span v-if="ch.name" class="rvp-ch-name">{{ ch.name }}</span>
+                  <span v-else class="rvp-ch-name unnamed">In a voice channel</span>
+                </div>
+                <!-- Faces, not a row per person: the card cannot be hovered, so names would
+                     be a list nobody can act on. The sidebar has them once the server is open. -->
+                <VoiceAvatarGroup
+                  :occupants="ch.occupants" :max="6" :tabbable="false"
+                  class="rvp-faces" />
+                <div v-if="ch.sharers.length" class="rvp-live">
+                  <span class="rvp-live-pill">LIVE</span>
+                  <VoiceAvatarGroup :occupants="ch.sharers" :max="6" :tabbable="false" class="rvp-faces" />
+                </div>
+              </div>
             </div>
-            <div v-for="o in ch.occupants.slice(0, PREVIEW_FACES)" :key="o.id" class="rvp-occ">
-              <span class="rvp-occ-av"><Avatar :src="o.avatar" :alt="o.name" :crop="o.avatarCrop" /></span>
-              <span class="rvp-occ-name">{{ o.name }}</span>
-            </div>
-            <div v-if="ch.occupants.length > PREVIEW_FACES" class="rvp-more">
-              +{{ ch.occupants.length - PREVIEW_FACES }} more
-            </div>
-          </div>
+          </Transition>
         </div>
       </Transition>
     </Teleport>
@@ -5352,13 +5710,13 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         <div v-for="srv in servers" :key="srv.id"
           class="ri" :class="{ active: view==='server' && activeServerId===srv.id }"
           role="button" tabindex="0"
-          :aria-label="voiceActivityByServer[srv.id] ? srv.name + ' — someone is in voice' : srv.name"
+          :aria-label="railLabel(srv)"
           :aria-current="view==='server' && activeServerId===srv.id ? 'page' : undefined"
           @keydown.self.enter.prevent="openServer(srv)"
           @keydown.self.space.prevent="openServer(srv)"
           @mouseenter="onRailHover($event, srv.id)"
-          @mouseleave="closeRailPreview"
-          @pointerdown="closeRailPreview"
+          @mouseleave="railCard.leaveAnchor()"
+          @pointerdown="railCard.close()"
           @contextmenu.prevent.stop="openRailMenu($event, srv)"
           @click.stop="openServer(srv)">
           <div class="ri-pip" />
@@ -5560,7 +5918,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         <!-- Right-click anywhere the channel rows are not. Rows and category
              headers stop propagation on their own contextmenu, so this only
              ever fires on empty space. -->
-        <div class="sb-body" @contextmenu.prevent="openSidebarMenu($event)"
+        <div class="sb-body" @scroll.passive="closeLiveCard" @contextmenu.prevent="openSidebarMenu($event)"
           @dragover="onCategoryDragOverBody" @drop="onCategoryDrop">
           <!-- The sidebar rendered nothing at all while a server's channel
                list was in flight, so opening an uncached server looked like an
@@ -5715,8 +6073,11 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                     <VoiceAvatarGroup
                       :occupants="voiceOccupants(ch.id)"
                       :tabbable="!rowFolded(group, ch)"
-                      @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
+                      live-card
+                      @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar }, 'above', activeServerId)"
                       @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
+                      @live-hover="(anchor, o) => onLiveHover(ch.id, anchor, o)"
+                      @live-leave="liveCard.leaveAnchor()"
                     />
                   </span>
                 </Transition>
@@ -5750,8 +6111,10 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                 <VoiceOccupantList
                   :occupants="voiceOccupants(ch.id)"
                   :tabbable="!rowFolded(group, ch) && !voiceFolded(ch.id)"
-                  @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
+                  @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar }, 'above', activeServerId)"
                   @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
+                  @live-hover="(anchor, o) => onLiveHover(ch.id, anchor, o)"
+                  @live-leave="liveCard.leaveAnchor()"
                 />
               </div>
               </div>
@@ -6281,6 +6644,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :dmPartner="activeDM ? { name: activeDM.name, avatar: activeDM.avatar } : undefined"
             :group="view==='group' && activeGroup ? { name: groupDisplayName(activeGroup), avatar: activeGroup.avatar } : undefined"
             :loadingMsgs="loadingMsgs"
+            :serverId="view==='server' ? activeServerId : null"
             :hasOlder="activeWindow?.hasOlder ?? false"
             :live="activeWindow?.live ?? true"
             :awayCount="activeWindow?.awayCount ?? 0"
@@ -6313,6 +6677,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :sending="sendingMsg"
             :replyTargets="replyTargetMeta"
             :members="chatMembers"
+            :roles="composerRoles"
             :slowmode="slowmodeSeconds"
             :slowmode-exempt="slowmodeExempt"
             :cooldown-until="activeCooldownUntil"
@@ -6354,8 +6719,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                  happens to be offline should not announce "Online — 0". -->
             <template v-if="shownMembers.online.length">
             <div class="mp-section-label">Online — {{ shownMembers.online.length }}</div>
-            <div v-for="m in shownMembers.online" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left')"
-                 @contextmenu="openUserMenu($event, m)">
+            <div v-for="m in shownMembers.online" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left', activeServerId)"
+                 @contextmenu="openMemberMenu($event, m)">
               <div class="mp-av">
                 <Avatar :src="m.avatar || avatarFor(m.username)" :alt="m.displayName || m.username" :crop="m.avatarCrop" />
                 <StatusDot class="mp-dot" :status="livePresence(m.id, m.status)" />
@@ -6370,8 +6735,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
 
             <template v-if="shownMembers.offline.length">
               <div class="mp-section-label">Offline — {{ shownMembers.offline.length }}</div>
-              <div v-for="m in shownMembers.offline" :key="m.id" class="mp-member mp-offline" @click.stop="openProfilePopout($event, m.id, m, 'left')"
-                   @contextmenu="openUserMenu($event, m)">
+              <div v-for="m in shownMembers.offline" :key="m.id" class="mp-member mp-offline" @click.stop="openProfilePopout($event, m.id, m, 'left', activeServerId)"
+                   @contextmenu="openMemberMenu($event, m)">
                 <div class="mp-av">
                   <Avatar :src="m.avatar || avatarFor(m.username)" :alt="m.displayName || m.username" :crop="m.avatarCrop" />
                 </div>
@@ -6566,7 +6931,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    Surfaces and shadows deliberately match TooltipLayer's `.tip`, one z-index
    below it: the two are the same gesture answered at two levels of detail, and
    they should not look like they came from different apps. */
-.rvp{position:fixed;z-index:9999;pointer-events:none;width:214px;padding: 10px 12px;border-radius: var(--edge-xl);background:var(--bg-floor,var(--bg-floor));border:1px solid var(--border);box-shadow:var(--shadow-md)}
+.rvp{position:fixed;z-index:9999;pointer-events:none;width:214px;padding: 10px 12px;border-radius: var(--edge-xl);background:var(--bg-floor,var(--bg-floor));border:1px solid var(--border);box-shadow:var(--shadow-md);
+  /* Grows out of the icon it belongs to: left edge, at the icon's centre (--rvp-oy is set as the card is placed). */
+  transform-origin: 0 var(--rvp-oy, 50%);--vag-ring:var(--bg-floor);--vag-size:24px}
 .rvp-name{font-size:13px;font-weight:700;color:var(--text-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rvp-sub{font-size:11.5px;color:var(--text-3);margin-top: 1px}
 .rvp-ch{margin-top: 8px}
@@ -6576,19 +6943,22 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 /* The row we could not name. Same slot, visibly not a channel name — it is not
    uppercased like one, and it does not pretend to be a title. */
 .rvp-ch-name.unnamed{text-transform:none;letter-spacing:0;font-weight:500;font-style:italic;color:var(--text-faint,var(--text-3))}
-.rvp-occ{display:flex;align-items:center;gap: 8px;margin-top: 6px;padding-left: 2px}
-.rvp-occ-av{display:flex;width:20px;height:20px;border-radius: 50%;overflow:hidden;flex-shrink:0}
-.rvp-occ-name{font-size:12.5px;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rvp-more{font-size:11px;font-weight:600;color:var(--text-3);margin-top: 6px;padding-left: 30px}
-/* Slides out of the rail rather than fading in place, so the panel reads as
-   belonging to the icon the pointer is on. */
-.rvp-enter-active{transition: opacity var(--dur-1) var(--ease-out),transform var(--dur-1) var(--ease-out)}
-.rvp-leave-active{transition: opacity var(--dur-exit) var(--ease-in)}
-.rvp-enter-from{opacity:0;transform:translateX(-4px) scale(.97)}
-.rvp-leave-to{opacity:0}
+/* The faces overlap leftwards by their own margin, so the row starts a little in. */
+.rvp-faces{margin-top: 6px;padding-left: 8px}
+/* Who is sharing in that channel, under its faces: the same red LIVE as the rows. */
+.rvp-live{display:flex;align-items:center;gap: 8px}
+.rvp-live .rvp-faces{padding-left: 8px}
+.rvp-live-pill{flex-shrink:0;margin-top: 6px;font-size:9.5px;font-weight:800;letter-spacing:.4px;line-height:1.4;padding:1px 4px;border-radius: var(--edge-sm);background:var(--danger);color:var(--text-on-danger)}
+/* Grows out of the rail icon the way menus grow (owner-approved O-04): from .9,
+   coming into focus. The leave is shorter, into the same blur. --blur-pop is 0
+   when blur is off, and .blurs takes the filter away outright. */
+.rvp-enter-active{transition: opacity var(--dur-menu) var(--ease-dialog-in),transform var(--dur-menu) var(--ease-dialog-in),filter var(--dur-menu) var(--ease-dialog-in)}
+.rvp-leave-active{transition: opacity var(--dur-exit) cubic-bezier(0,0,.58,1),transform var(--dur-exit) cubic-bezier(0,0,.58,1),filter var(--dur-exit) cubic-bezier(0,0,.58,1)}
+.rvp-enter-from{opacity:0;transform:scale(.9);filter:blur(var(--blur-pop))}
+.rvp-leave-to{opacity:0;transform:scale(.96);filter:blur(var(--blur-pop))}
 @media (prefers-reduced-motion: reduce){
   .rvp-enter-active,.rvp-leave-active{transition: opacity var(--dur-1) var(--ease-out)}
-  .rvp-enter-from{transform:none}
+  .rvp-enter-from,.rvp-leave-to{transform:none;filter:none}
 }
 .ri-divider{width:32px;height:2px;background:var(--bg-panel);border-radius: 1px;margin: 4px 0}
 .add-icon,.exp-icon{display:flex;align-items:center;justify-content:center;color:var(--green)}

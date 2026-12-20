@@ -11,10 +11,10 @@ import { HEAD, GEAR, MARK, MARK_SMALL } from '@/brand/mark'
 
 const ROOT = resolve(__dirname, '..', '..')
 const read = (file: string) => readFileSync(resolve(ROOT, file), 'utf8')
-/** An SVG favicon in a data: URI, decoded back to markup. */
+/** The SVG favicon a landing page links, read from the file it points at. */
 const favicon = (file: string) => {
-  const href = /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,([^"]*)"/.exec(read(file))?.[1]
-  return decodeURIComponent(href ?? '')
+  const href = /<link rel="icon" type="image\/svg\+xml" href="(\/[^"]*)"/.exec(read(file))?.[1]
+  return href ? read('landing' + href) : ''
 }
 
 describe('every copy of the Skycord mark matches src/brand/mark.ts', () => {
@@ -26,7 +26,7 @@ describe('every copy of the Skycord mark matches src/brand/mark.ts', () => {
     ['landing/index.html', MARK_SMALL],
     ['landing/index.html', HEAD + GEAR],
     ['landing/pages.js', MARK],
-    ['landing/pages.js', HEAD + GEAR],
+    ['landing/render.js', HEAD + GEAR],
     ['desktop/static/splash.html', HEAD + GEAR],
     ['desktop/static/picker.html', MARK],
     ['android/app/src/main/res/drawable/ic_launcher_foreground.xml', MARK],

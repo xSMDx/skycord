@@ -12,6 +12,7 @@ import { rtc, retainRtcStats, releaseRtcStats, avgPing, outLossPct } from '@/com
 import { useApi, type WireMyVoiceServer } from '@/composables/useApi'
 import { micNotice } from '@/composables/micState'
 import { joinProgress } from '@/composables/callStatus'
+import { shareTip } from './shareTip'
 
 // Persistent "Voice Connected" strip above the user panel — stays put while you
 // browse other chats, so the call survives navigation. Mute/deafen live in the
@@ -251,7 +252,7 @@ onBeforeUnmount(() => {
         <Phone :size="18" :stroke-width="2.25" />
       </button>
       <button class="vcp-btn" :class="{ on: media.localScreenOn }" :disabled="!ready"
-              v-tip="media.localScreenOn ? 'Stop sharing' : 'Share your screen'" @click="onShare">
+              v-tip="shareTip(voice.activeKind, media.localScreenOn)" @click="onShare">
         <MonitorUp :size="18" :stroke-width="2.25" />
       </button>
     </div>

@@ -62,6 +62,8 @@ const emit = defineEmits<{
   focus: [f: { kind: FocusKind; id: string } | null]
   /** A long-press on a stream you joined: the host opens that person's sheet. */
   person: [id: string]
+  /** A tap on who is watching a share: the host opens the list of them. */
+  watchers: [sharerId: string]
 }>()
 
 defineSlots<{
@@ -211,6 +213,7 @@ onBeforeUnmount(clearHold)
         :focus="focus" :hidden="hidden" :last-spoke-at="lastSpokeAt"
         :raised-sheet="raisedSheet" :share="stageShare"
         @join="joinStream" @leave="leaveStream" @person="emit('person', $event)"
+        @watchers="emit('watchers', $event)"
       >
         <template #ringing>
           <button v-if="ringAgain" type="button" class="pcs-ring" @click="emit('ringAgain')">Ring again</button>

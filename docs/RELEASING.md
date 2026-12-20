@@ -32,6 +32,8 @@ server in the world — including skycord.xyz — takes it with `skycord update`
    ```bash
    cd ~/sykord && git pull origin main
    sudo cp -r ~/sykord/landing/* /var/www/skycord.xyz/
+   node ~/sykord/landing/build-landing.mjs /var/www/skycord.xyz
+   node ~/sykord/landing/stamp-assets.mjs /var/www/skycord.xyz
    ```
 
 Nothing is built or copied on the server any more, so the old traps — the
@@ -45,11 +47,23 @@ behind a four-hour TTL, so a deploy reached the origin and stayed invisible
 until the TTL expired — which reads exactly like a deploy that silently
 failed, and was diagnosed as one for a while.
 
-The landing now gets the same property, without gaining a build step:
+The landing now gets the same property, with two small deploy-time scripts and
+no build step. Run both after the rsync, in this order:
 
 ```bash
+node ~/sykord/landing/build-landing.mjs /var/www/skycord.xyz
 node ~/sykord/landing/stamp-assets.mjs /var/www/skycord.xyz
 ```
+
+`build-landing.mjs` writes what the rsync cannot: the changelog and roadmap
+pages are pre-rendered into their HTML (they are otherwise a shell that
+JavaScript fills in, which crawlers without JavaScript read as empty), using
+the same `render.js` the browser uses, and `sitemap.xml` gets its `<lastmod>`
+dates from the git history of what each URL is made of. It is idempotent and
+needs no packages. Skipping it is safe, only worse for search: the pages still
+render in a browser.
+
+`stamp-assets.mjs` does the cache work below.
 
 Run it **after** the rsync, against the deployed copy, so nothing generated is
 committed. It rewrites `href="/pages.css"` to `href="/pages.css?v=56255a1f"`,
@@ -138,6 +152,7 @@ cd ~/sykord && git checkout -- package-lock.json && git pull origin main
 npm install --include=dev && npm run build
 sudo rsync -a --delete --exclude 'server' ~/sykord/dist/ /var/www/app.<host>/
 sudo rsync -a --delete ~/sykord/landing/ /var/www/<host>/
+node ~/sykord/landing/build-landing.mjs /var/www/<host>/ && node ~/sykord/landing/stamp-assets.mjs /var/www/<host>/
 pm2 restart sykord-api && pm2 save
 sudo nginx -t && sudo systemctl reload nginx
 ```

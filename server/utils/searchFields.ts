@@ -16,7 +16,9 @@ const VIDEO_EXT = /\.(?:mp4|webm|mov)(?:\?\S*)?$/i
 const CARD_LINK_RE = /https?:\/\/[^/\s]+\/(?:join|invite|theme)\/[A-Za-z0-9_-]{6,16}\/?/i
 /** Mirrors THEME_CODE_RE in src/composables/useAppearance.ts — pinned by a parity test. */
 export const THEME_CODE_RE = /(?:skycord|sykord)-theme:[A-Za-z0-9_-]+/
-const MENTION_RE = /<@([^>\n]+)>/g
+/** A person token. `<@&Name>` is a role, which the negative lookahead keeps out. */
+const MENTION_RE = /<@(?!&)([^>\n]+)>/g
+const ROLE_MENTION_RE = /<@&([^>\n]+)>/g
 
 /** Sentence punctuation after a link is not part of it. */
 const trimUrl = (u: string) => u.replace(/[).,!?:;]+$/, '')
@@ -45,6 +47,16 @@ export const classifyHas = (content: string, attachments: readonly { kind: strin
 export const mentionNames = (content: string): string[] => {
   const out = new Set<string>()
   for (const m of content.matchAll(MENTION_RE)) {
+    const name = m[1].trim()
+    if (name) out.add(name)
+  }
+  return [...out]
+}
+
+/** The role names inside `<@&Name>` tokens, trimmed, each once. */
+export const roleMentionNames = (content: string): string[] => {
+  const out = new Set<string>()
+  for (const m of content.matchAll(ROLE_MENTION_RE)) {
     const name = m[1].trim()
     if (name) out.add(name)
   }
