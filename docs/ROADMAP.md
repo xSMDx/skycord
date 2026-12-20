@@ -94,6 +94,15 @@ and mute are remembered on the device. Changelog: `docs/changelog/v0.23.2.md`.
 `desktop-v0.23.3`): the Windows app can open itself when you sign in to Windows (PR #42), and
 sliders show their number inside the handle while you hold it. Changelog: `docs/changelog/v0.23.3.md`.
 
+**v0.24.0 (drafted 2026-12-18, widened 2026-12-20):** three pieces of work, one tag (`v0.24.0`:
+server, web client and music service). Shared controls for music in a call (PR #44, phase 2 of the
+music design): a queue that takes turns, vote to skip, shuffle and loop, who can change a channel
+with a new Manage music permission, a card and a 50-song history per voice channel, and a Music
+page in Server Settings. Roles, finished (PR #45): reorder by drag, a Members page, a Roles ▸ menu
+and role chips, `@role` mentions. Voice (PR #49): who is watching a screen share, call sounds and
+hover previews. Search, playlists from other services and autoplay behaviour are later phases.
+Changelog: `docs/changelog/v0.24.0.md`.
+
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
 (server `v0.20.99` and Windows `desktop-v0.20.99`): the phone call screen in the browser, hold
 to talk on phones, the new logo, the music and screen-share batch, and the phone UI fixes.
@@ -277,7 +286,7 @@ state, voice occupant menus).
 - ✅ **Roles and permissions** — shipped v0.17.0 (2026-09-05). 31-bit model, roles with
   position-based hierarchy, channel and category overwrites, live category inheritance,
   enforcement at five points.
-- ✅ **Roles, finished (branch `server-roles`, 2026-12; not released yet).** Drag a role (or
+- ✅ **Roles, finished (PR #45, merged 2026-12-20; ships in v0.24.0).** Drag a role (or
   Alt+↑/↓) to reorder it, with the other rows gliding aside; deleting a role asks first; a
   **Roles ▸** submenu on a member and role chips on the profile card; Server Settings →
   **Members** page (search, role filter, add and remove roles); `@Role` mentions
@@ -286,6 +295,16 @@ state, voice occupant menus).
   and groups ("Show members separately"), transfer ownership. Open follow-ups: Android does
   not highlight role pings yet (its own `NotifyRules` matches on text), and the missed-mentions
   endpoint's events carry no per-person flag for role pings.
+- ✅ **Voice: who is watching, call sounds, hover previews (PR #49, merged 2026-12-20; ships in
+  v0.24.0).** The server keeps who watches each share in a call; the stream tile shows the
+  watchers' faces (four, then a count) and a phone chip opens a "Watching" list. Sounds for a share
+  starting, someone watching your share, and a message in the call's chat, with three switches in
+  Settings › Notifications › In calls. A "Streaming now" card on a live person's row (a still
+  picture the sharer's client uploads about every 20 s, held in server memory only) and a rail card
+  that says who is in voice and who is streaming. Open: whether the picture needs a first-time
+  notice or a switch (today everyone who can see the channel sees it), and whether an explicit
+  "Only @mentions" should silence plain call-chat chimes. Not tried on real phones, the desktop app
+  or Android, and nobody has listened to the sounds.
 - ✅ **Moderation in voice — mute, deafen, disconnect** (2026-09-06). `Server.memberVoice`
   side-car, `PATCH /servers/:sid/members/:uid/voice`, `POST …/voice/disconnect`. Enforced in
   TWO places and both are needed: the LiveKit token grant (`canPublish`/`canSubscribe`,
