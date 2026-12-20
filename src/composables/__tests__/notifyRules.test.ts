@@ -196,3 +196,29 @@ describe('everyoneMuteKey', () => {
     expect(everyoneMuteKey('64b7f0c2a1b2c3d4e5f60718', 'me')).toBe('64b7f0c2a1b2c3d4e5f60718')
   })
 })
+
+describe('role mentions', () => {
+  const only = { levelOf: () => 'mentions' as const }
+
+  it('a channel event whose mentionIds include me counts as a mention on an Only @mentions channel', () => {
+    const e = channel({ content: 'hi <@&Mods>', mentionIds: ['me'] })
+    expect(classify(e, state(only))).toBe('mention')
+    expect(decide(e, state(only))?.kind).toBe('mention')
+    expect(decide(e, state(only))?.body).toBe('hi @Mods')
+  })
+
+  it('stays quiet when the role ping is for somebody else', () => {
+    expect(classify(channel({ content: 'hi <@&Mods>', mentionIds: ['ana2'] }), state(only))).toBeNull()
+    expect(classify(channel({ content: 'hi <@&Mods>', mentionIds: [] }), state(only))).toBeNull()
+    expect(classify(channel({ content: 'hi <@&Mods>' }), state(only))).toBeNull()
+  })
+
+  it('never reads a role token as a person with that name', () => {
+    expect(mentionsMe('<@&Sam Doe>', me)).toBe(false)
+    expect(mentionsMe('<@&samd> and <@samd>', me)).toBe(true)
+  })
+
+  it('still not notified of my own message', () => {
+    expect(classify(channel({ authorId: 'me', mentionIds: ['me'] }), state(only))).toBeNull()
+  })
+})

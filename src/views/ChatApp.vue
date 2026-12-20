@@ -34,6 +34,8 @@ import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundS
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { useServers, resetServers, fallBackToInitials } from '@/composables/useServers'
+import { useServerRoles } from '@/composables/serverRoles'
+import { pingableRoles } from '@/composables/roleMentions'
 import { filterMembers } from '@/composables/memberFilter'
 import { canActOnMemberUI } from '@/composables/permissionMeta'
 import { hideTip, OPEN_DELAY as TIP_OPEN_DELAY } from '@/composables/useTooltip'
@@ -102,6 +104,8 @@ import ConnectionBanner      from '@/components/ui/ConnectionBanner.vue'
 import { openMenu, closeMenu, menu } from '@/composables/useContextMenu'
 import { useShortcuts } from '@/composables/useShortcuts'
 import { userMenu, type MenuUser } from '@/composables/contextMenus/userMenu'
+import { memberRolesItems, canEditMemberRoles, nextRoleSet } from '@/composables/contextMenus/memberRolesMenu'
+import { setMemberRolesOptimistic, memberRoleWritePending } from '@/composables/memberRoleWrites'
 import { dmMenu, groupMenu }    from '@/composables/contextMenus/conversationMenu'
 import { buildServerMenu, buildSidebarMenu, buildRailMenu } from '@/composables/contextMenus/serverMenu'
 import { voiceOccupantMenu, voiceSelfMenu } from '@/composables/contextMenus/voiceOccupantMenu'
@@ -188,6 +192,8 @@ watch(() => mobileNav.screen.value, () => {
 
 // ── API ────────────────────────────────────────────────────────────────────
 const api = useApi()
+// The shared role store: opened servers load into it, socket events patch it.
+const serverRoles = useServerRoles()
 const {
   getFriends, getPending, acceptFriendRequest, declineFriendRequest,
   getDMMessages: fetchDMMessages, sendDMRest,
@@ -236,7 +242,7 @@ const {
   loadServers, loadServerDetail, loadServerMembers, openServer: enterServer, moveChannel,
   myAccessIn, canInServer, voiceRestrictionOf, applyVoiceRestriction, refreshServerAccess,
   reorderCategories,
-  reorderChannels, applyMemberRoles,
+  reorderChannels, applyMemberRoles, applyRolePositions,
 } = useServers()
 
 // ── Socket ─────────────────────────────────────────────────────────────────
@@ -1362,16 +1368,18 @@ const settingsPage      = ref<'account' | 'profile' | 'appearance' | 'voice'>('a
 const profilePopout = ref<{
   id: string; anchor: HTMLElement; seed: Record<string, any> | null
   placement: 'above' | 'left'
+  serverId?: string | null
 } | null>(null)
 
 const openProfilePopout = (
   e: MouseEvent, id: string,
   seed: Record<string, any> | null = null,
   placement: 'above' | 'left' = 'above',
+  serverId: string | null = null,
 ) => {
   // Clicking the same row again closes it rather than re-opening in place.
   if (profilePopout.value?.id === id) { profilePopout.value = null; return }
-  profilePopout.value = { id, anchor: e.currentTarget as HTMLElement, seed, placement }
+  profilePopout.value = { id, anchor: e.currentTarget as HTMLElement, seed, placement, serverId }
 }
 const toggleSelfPopout = (e: MouseEvent) =>
   openProfilePopout(e, authUser.value?.id || '', authUser.value as any, 'above')
@@ -2336,6 +2344,17 @@ const chatMembers = computed<{ id: string; name: string; username?: string; avat
   return []
 })
 
+// The roles the composer's @ list may offer: a server channel only (a DM or a
+// group has no roles), those that allow mentions, or all of them for someone
+// holding Mention @everyone. Presentation only: the server decides who is pinged.
+const composerRoles = computed(() => {
+  if (view.value !== 'server' || !activeServerId.value) return undefined
+  return pingableRoles(
+    serverRoles.rolesByServer.value[activeServerId.value],
+    canInServer(activeServerId.value, 'MentionEveryone'),
+  ).map(r => ({ name: r.name, color: r.color }))
+})
+
 // Who's typing in the current DM (not self)
 const currentTypers = computed(() => {
   if (view.value !== 'dm' || !activeDM.value) return []
@@ -2951,6 +2970,7 @@ const setupSocket = () => {
         serverName: home?.srv.name ?? servers.value.find(s => s.id === serverId)?.name ?? 'a server',
         authorId: payload.authorId, authorName: payload.authorName ?? 'Someone', content: previewText(payload),
         mentionsEveryone: !!payload.mentionsEveryone,
+        mentionIds: Array.isArray(payload.mentionIds) ? payload.mentionIds : undefined,
       }
     }
     let home = channelHome(channelId)
@@ -3035,7 +3055,29 @@ const setupSocket = () => {
   // and nothing listened, so an assignment made in one tab reached no other —
   // including the voice moderation rows, which gate on the rank this carries.
   socketOn('onMemberRoles', (p: any) => {
+    // Our own write's echo arrives before its answer; while writes for this
+    // member are queued the optimistic set is the truth, and the chain applies
+    // the confirmed one when it drains.
+    if (memberRoleWritePending(p.serverId, p.userId)) return
     applyMemberRoles(p.serverId, p.userId, p.roles ?? [], p.highestPosition ?? -1)
+  })
+
+  // A role was made, edited or deleted — into the shared role store, which
+  // the Roles page draws from. Emitted since roles shipped; nothing listened.
+  socketOn('onRoleCreated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
+  socketOn('onRoleUpdated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
+  // A deleted role moves the rank of everyone who held it; their remaining
+  // roles and new rank ride in the deletion itself.
+  socketOn('onRoleDeleted', (p: any) => {
+    serverRoles.removeRole(p.serverId, p.roleId)
+    for (const h of p.holders ?? []) applyMemberRoles(p.serverId, h.userId, h.roles, h.highestPosition)
+  })
+  // Roles moved — a new one slotted in, or the list was reordered. Positions
+  // into the role store, ranks into the member list. This client's own rank
+  // arrives separately, as a server:accessChanged refetch.
+  socketOn('onRolesReordered', (p: any) => {
+    serverRoles.applyPositions(p.serverId, p.positions ?? {})
+    applyRolePositions(p.serverId, p.positions ?? {})
   })
 
   // Who may see or do what here changed for this user — a channel locked or
@@ -3192,6 +3234,39 @@ const userMenuHandlers = {
 }
 const openUserMenu = (e: MouseEvent, u: MenuUser, ctx: { isSelf?: boolean; isCurrentDM?: boolean } = {}) =>
   openMenu(e, userMenu(u, userMenuHandlers, ctx))
+
+/**
+ * The Roles ▸ rows for one member of the active server, or null when the
+ * viewer may not edit them. A builder, read live: the ticks, the viewer's own
+ * rank and the member's roles are all current each time the menu re-runs.
+ *
+ * Each tick builds its next set from the member's roles AT CLICK TIME, never
+ * from what the menu was drawn with, so two quick ticks keep both roles.
+ */
+const memberRolesFor = (sid: string, uid: string) => {
+  const live = () => membersByServer.value[sid]?.find(x => x.id === uid)
+  const member = live()
+  if (!member || !canEditMemberRoles(myAccessIn(sid), member)) return null
+  return () => memberRolesItems({
+    roles:  serverRoles.rolesByServer.value[sid] ?? [],
+    held:   live()?.roles ?? [],
+    viewer: myAccessIn(sid),
+    onToggle: (roleId, on) => {
+      const cur = live()
+      if (!cur) return
+      setMemberRolesOptimistic(sid, uid, nextRoleSet(cur.roles, roleId, on))
+        .catch((err: any) => showToast(err?.message || 'That change did not save'))
+    },
+  })
+}
+
+/** A server's member list row: the person menu plus Roles ▸ where allowed. */
+const openMemberMenu = (e: MouseEvent, u: MenuUser) => {
+  const sid = activeServerId.value
+  const roles = sid ? memberRolesFor(sid, u.id) : null
+  if (!roles) { openUserMenu(e, u); return }
+  openMenu(e, () => userMenu(u, { ...userMenuHandlers, roles }, { roles: true }))
+}
 
 /**
  * Right-clicking a voice-channel occupant in the sidebar.
@@ -3929,10 +4004,17 @@ const openServer = async (srv: Server) => {
   // than bouncing the user back to Friends — same treatment as
   // loadChannelHistory below: the channel view they came here for already
   // loaded fine, and losing the member sidebar is not worth losing that too.
-  if (!membersByServer.value[srv.id]) {
-    try { await loadServerMembers(srv.id) }
-    catch (e) { console.error('[openServer members]', e) }
-  }
+  // Roles ride along with members (the role submenu, profile chips and @role
+  // mentions read them from the shared store) and load beside them, not after
+  // them. Each catches its own failure, so one cannot block the other or the
+  // history.
+  const membersLoad = membersByServer.value[srv.id]
+    ? undefined
+    : loadServerMembers(srv.id).catch(e => console.error('[openServer members]', e))
+  const rolesLoad = serverRoles.rolesByServer.value[srv.id]
+    ? undefined
+    : serverRoles.loadServerRoles(srv.id).catch(e => console.error('[openServer roles]', e))
+  await Promise.all([membersLoad, rolesLoad])
   if (activeChannelId.value) await loadChannelHistory(activeChannelId.value)
 }
 
@@ -3946,10 +4028,13 @@ const onServerCreated = async (serverId: string) => {
   showInvite.value = false
   showCreateChannel.value = false
   await enterServer(serverId)
-  if (!membersByServer.value[serverId]) {
-    try { await loadServerMembers(serverId) }
-    catch (e) { console.error('[onServerCreated members]', e) }
-  }
+  const membersLoad = membersByServer.value[serverId]
+    ? undefined
+    : loadServerMembers(serverId).catch(e => console.error('[onServerCreated members]', e))
+  const rolesLoad = serverRoles.rolesByServer.value[serverId]
+    ? undefined
+    : serverRoles.loadServerRoles(serverId).catch(e => console.error('[onServerCreated roles]', e))
+  await Promise.all([membersLoad, rolesLoad])
   if (activeChannelId.value) await loadChannelHistory(activeChannelId.value)
 }
 
@@ -4480,6 +4565,12 @@ watch(() => menu.open, (open) => {
 // ── Global key / click handlers ────────────────────────────────────────────
 const onKey = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
+    // An open context menu owns this press: ContextMenu's own handler closes
+    // the flyout first, then the menu, and marks the press handled. This
+    // listener is on `document`, so it runs before every window listener; if
+    // it closed the menu itself the press would reach the layer under it
+    // (Server Settings) looking unhandled, and that would close too.
+    if (menu.open) return
     showSettings.value = showAddFriend.value = showQuickSwitcher.value =
     showEmojiPicker.value = showPinned.value = showReactionPicker.value =
     showNewDM.value = showEditGroup.value = showInviteGroup.value =
@@ -5055,6 +5146,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       :anchor="profilePopout.anchor"
       :seed="profilePopout.seed"
       :placement="profilePopout.placement"
+      :server-id="profilePopout.serverId"
       @close="profilePopout = null"
       @edit-profile="profilePopout = null; openSettings('profile')"
       @set-status="profilePopout = null; openSettings('profile')"
@@ -5715,7 +5807,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                     <VoiceAvatarGroup
                       :occupants="voiceOccupants(ch.id)"
                       :tabbable="!rowFolded(group, ch)"
-                      @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
+                      @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar }, 'above', activeServerId)"
                       @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
                     />
                   </span>
@@ -5750,7 +5842,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                 <VoiceOccupantList
                   :occupants="voiceOccupants(ch.id)"
                   :tabbable="!rowFolded(group, ch) && !voiceFolded(ch.id)"
-                  @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
+                  @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar }, 'above', activeServerId)"
                   @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
                 />
               </div>
@@ -6281,6 +6373,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :dmPartner="activeDM ? { name: activeDM.name, avatar: activeDM.avatar } : undefined"
             :group="view==='group' && activeGroup ? { name: groupDisplayName(activeGroup), avatar: activeGroup.avatar } : undefined"
             :loadingMsgs="loadingMsgs"
+            :serverId="view==='server' ? activeServerId : null"
             :hasOlder="activeWindow?.hasOlder ?? false"
             :live="activeWindow?.live ?? true"
             :awayCount="activeWindow?.awayCount ?? 0"
@@ -6313,6 +6406,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :sending="sendingMsg"
             :replyTargets="replyTargetMeta"
             :members="chatMembers"
+            :roles="composerRoles"
             :slowmode="slowmodeSeconds"
             :slowmode-exempt="slowmodeExempt"
             :cooldown-until="activeCooldownUntil"
@@ -6354,8 +6448,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                  happens to be offline should not announce "Online — 0". -->
             <template v-if="shownMembers.online.length">
             <div class="mp-section-label">Online — {{ shownMembers.online.length }}</div>
-            <div v-for="m in shownMembers.online" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left')"
-                 @contextmenu="openUserMenu($event, m)">
+            <div v-for="m in shownMembers.online" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left', activeServerId)"
+                 @contextmenu="openMemberMenu($event, m)">
               <div class="mp-av">
                 <Avatar :src="m.avatar || avatarFor(m.username)" :alt="m.displayName || m.username" :crop="m.avatarCrop" />
                 <StatusDot class="mp-dot" :status="livePresence(m.id, m.status)" />
@@ -6370,8 +6464,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
 
             <template v-if="shownMembers.offline.length">
               <div class="mp-section-label">Offline — {{ shownMembers.offline.length }}</div>
-              <div v-for="m in shownMembers.offline" :key="m.id" class="mp-member mp-offline" @click.stop="openProfilePopout($event, m.id, m, 'left')"
-                   @contextmenu="openUserMenu($event, m)">
+              <div v-for="m in shownMembers.offline" :key="m.id" class="mp-member mp-offline" @click.stop="openProfilePopout($event, m.id, m, 'left', activeServerId)"
+                   @contextmenu="openMemberMenu($event, m)">
                 <div class="mp-av">
                   <Avatar :src="m.avatar || avatarFor(m.username)" :alt="m.displayName || m.username" :crop="m.avatarCrop" />
                 </div>

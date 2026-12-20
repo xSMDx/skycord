@@ -20,8 +20,10 @@ import { useAuth } from '@/composables/useAuth'
 import { useViewport } from '@/composables/useViewport'
 import { useServers } from '@/composables/useServers'
 import { useSharedHighlight, pageOut, pageIn, travelDirection } from '@/motion'
+import { menu } from '@/composables/useContextMenu'
 import ServerProfilePage from '../settings/server/ServerProfilePage.vue'
 import RolesPage from '../settings/server/RolesPage.vue'
+import MembersPage from '../settings/server/MembersPage.vue'
 import MusicPage from '../settings/server/MusicPage.vue'
 import '@/styles/settingsShared.css'
 
@@ -58,7 +60,7 @@ const NAV: { label?: string; items: { id: string; label: string; ready: boolean 
     { id: 'music',      label: 'Music',      ready: true },
   ] },
   { label: 'People', items: [
-    { id: 'members', label: 'Members', ready: false },
+    { id: 'members', label: 'Members', ready: true },
     { id: 'roles',   label: 'Roles',   ready: true },
     { id: 'invites', label: 'Invites', ready: false },
   ] },
@@ -132,13 +134,35 @@ onMounted(async () => {
 // Esc closes, matching the reference's own "ESC" affordance beside the X. On a
 // phone it first backs out of the detail, because that is the screen you are
 // actually looking at.
+//
+// An open context menu (the Members page's Roles tick list) keeps its own
+// Escape: that press closes the menu, not Server Settings under it.
+//
+// The guard cannot rely on seeing the menu open or the press marked handled:
+// ChatApp's Escape handler listens on `document`, which runs before any window
+// listener, and it used to close the menu without marking the press — so by
+// the time this ran the menu was already gone and Settings closed under it
+// (found in a real browser). A capture listener on window runs before all of
+// them, so it records whether a menu was open when the press STARTED, which
+// holds whatever order the others run in.
+let menuWasOpen = false
+const onKeyCapture = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') menuWasOpen = menu.open
+}
 const onKey = (e: KeyboardEvent) => {
   if (e.key !== 'Escape') return
+  if (e.defaultPrevented || menuWasOpen || menu.open) return
   if (isMobile.value && mobileDetail.value) { mobileDetail.value = false; return }
   emit('close')
 }
-onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+onMounted(() => {
+  window.addEventListener('keydown', onKeyCapture, true)
+  window.addEventListener('keydown', onKey)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyCapture, true)
+  window.removeEventListener('keydown', onKey)
+})
 </script>
 
 <template>
@@ -215,6 +239,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               <RolesPage
                 v-else-if="page === 'roles'"
                 key="roles"
+                :server-id="serverId"
+                :is-owner="isOwner"
+                @toast="m => emit('toast', m)"
+              />
+              <MembersPage
+                v-else-if="page === 'members'"
+                key="members"
                 :server-id="serverId"
                 :is-owner="isOwner"
                 @toast="m => emit('toast', m)"

@@ -5,6 +5,7 @@ import { Channel } from '../models/Channel'
 import { Category } from '../models/Category'
 import { Role } from '../models/Role'
 import { PERMISSIONS, ALL_PERMISSIONS } from '../permissions'
+import { withServerLock } from '../controllers/channelsController'
 
 /**
  * Writing overwrites.
@@ -264,5 +265,242 @@ describe('categories', () => {
     const res = await app().patch(`/servers/${server.id}/categories/${cat._id}`)
       .set(auth(owner)).send({})
     expect(res.status).toBe(400)
+  })
+})
+
+/*
+ * ── Fixes, 2026-12-09 ──────────────────────────────────────────────────────
+ * A channel's permission list arrives whole and replaces what was stored, so
+ * the checks have to be on what CHANGED. Checked entry by entry on the list
+ * as sent, a moderator could neither save beside an entry they could not
+ * have written, nor be stopped from deleting one by leaving it out.
+ */
+
+const setupMod = async (modBits: bigint) => {
+  const owner = await register()
+  const mod = await register()
+  const server = await mkServer(owner)
+  await joinAsMember(server.id, mod.id)
+  await grant(server.id, mod.id, modBits, 5)
+  const boss = await Role.create({ server: server.id, name: 'Boss', position: 9 })
+  const text = (await detail(owner, server.id)).body.channels.find((c: any) => c.type === 'text')
+  const everyone = await everyoneId(owner, server.id)
+  return { owner, mod, server, boss, text, everyone }
+}
+
+const stored = async (cid: string) =>
+  ((await Channel.findById(cid).lean())!.overwrites ?? []).map((o: any) => ({
+    id: o.id.toString(), type: o.type, allow: String(o.allow), deny: String(o.deny),
+  }))
+
+const MOD_BITS = PERMISSIONS.ViewChannels | PERMISSIONS.ManageRoles | PERMISSIONS.SendMessages
+
+describe('channel permissions are checked as a change', () => {
+  it('lets a moderator save beside an entry for a role above them, untouched', async () => {
+    const { owner, mod, server, boss, text, everyone } = await setupMod(MOD_BITS)
+    const bossEntry = { id: boss._id.toString(), type: 'role', allow: '0', deny: PERMISSIONS.ViewChannels.toString() }
+    expect((await patchChannel(owner, server.id, text.id, { overwrites: [bossEntry] })).status).toBe(200)
+
+    const mine = { id: everyone, type: 'role', allow: '0', deny: PERMISSIONS.SendMessages.toString() }
+    const res = await patchChannel(mod, server.id, text.id, { overwrites: [bossEntry, mine] })
+    expect(res.status).toBe(200)
+    expect(await stored(text.id)).toEqual(expect.arrayContaining([bossEntry, mine]))
+  })
+
+  it('refuses to drop an entry for a role above them by leaving it out', async () => {
+    const { owner, mod, server, boss, text, everyone } = await setupMod(MOD_BITS)
+    const bossEntry = { id: boss._id.toString(), type: 'role', allow: '0', deny: PERMISSIONS.ViewChannels.toString() }
+    await patchChannel(owner, server.id, text.id, { overwrites: [bossEntry] })
+
+    const mine = { id: everyone, type: 'role', allow: '0', deny: PERMISSIONS.SendMessages.toString() }
+    const res = await patchChannel(mod, server.id, text.id, { overwrites: [mine] })
+    expect(res.status).toBe(403)
+    expect(await stored(text.id)).toEqual([bossEntry])
+  })
+
+  it('lets a moderator keep a bit they do not hold where somebody else set it', async () => {
+    const { owner, mod, server, text, everyone } = await setupMod(MOD_BITS)
+    const ban = { id: everyone, type: 'role', allow: '0', deny: PERMISSIONS.BanMembers.toString() }
+    await patchChannel(owner, server.id, text.id, { overwrites: [ban] })
+
+    // Same entry, plus a bit they do hold.
+    const res = await patchChannel(mod, server.id, text.id, {
+      overwrites: [{ ...ban, deny: (PERMISSIONS.BanMembers | PERMISSIONS.SendMessages).toString() }],
+    })
+    expect(res.status).toBe(200)
+  })
+
+  it('refuses to clear a bit they do not hold, by edit or by leaving the entry out', async () => {
+    const { owner, mod, server, text, everyone } = await setupMod(MOD_BITS)
+    const both = { id: everyone, type: 'role', allow: '0', deny: (PERMISSIONS.BanMembers | PERMISSIONS.SendMessages).toString() }
+    await patchChannel(owner, server.id, text.id, { overwrites: [both] })
+
+    const edited = await patchChannel(mod, server.id, text.id, {
+      overwrites: [{ ...both, deny: PERMISSIONS.SendMessages.toString() }],
+    })
+    expect(edited.status).toBe(403)
+    const dropped = await patchChannel(mod, server.id, text.id, { overwrites: [] })
+    expect(dropped.status).toBe(403)
+    expect(await stored(text.id)).toEqual([both])
+
+    // Clearing only the bit they hold is theirs to do.
+    const mine = await patchChannel(mod, server.id, text.id, {
+      overwrites: [{ ...both, deny: PERMISSIONS.BanMembers.toString() }],
+    })
+    expect(mine.status).toBe(200)
+  })
+
+  it('refuses a member entry aimed at somebody who outranks the actor', async () => {
+    // The role check stops a moderator writing an entry for a role above
+    // them; aiming the same deny at the person holding it must not get round it.
+    const { owner, mod, server, text } = await setupMod(MOD_BITS)
+    const senior = await register()
+    await joinAsMember(server.id, senior.id)
+    await grant(server.id, senior.id, PERMISSIONS.ViewChannels, 7)
+
+    const res = await patchChannel(mod, server.id, text.id, {
+      overwrites: [{ id: senior.id, type: 'member', allow: '0', deny: PERMISSIONS.SendMessages.toString() }],
+    })
+    expect(res.status).toBe(403)
+    expect((await patchChannel(owner, server.id, text.id, {
+      overwrites: [{ id: senior.id, type: 'member', allow: '0', deny: PERMISSIONS.SendMessages.toString() }],
+    })).status).toBe(200)
+  })
+})
+
+describe('category permissions', () => {
+  it('need Manage Roles only, as a channel’s do', async () => {
+    // A permissions-only channel edit has never needed Manage Channels; the
+    // category equivalent demanded it, so the same moderator could lock a
+    // channel but not the category around it.
+    const { server, mod, everyone } = await setupMod(MOD_BITS)
+    const cat = await Category.create({ server: server.id, name: 'Staff' })
+    const res = await app().patch(`/servers/${server.id}/categories/${cat._id}`)
+      .set(auth(mod)).send({
+        overwrites: [{ id: everyone, type: 'role', allow: '0', deny: PERMISSIONS.SendMessages.toString() }],
+      })
+    expect(res.status).toBe(200)
+  })
+
+  it('still need Manage Roles — Manage Channels alone is not enough', async () => {
+    const { server, mod, everyone } = await setupMod(PERMISSIONS.ViewChannels | PERMISSIONS.ManageChannels)
+    const cat = await Category.create({ server: server.id, name: 'Staff' })
+    const res = await app().patch(`/servers/${server.id}/categories/${cat._id}`)
+      .set(auth(mod)).send({
+        overwrites: [{ id: everyone, type: 'role', allow: '0', deny: PERMISSIONS.SendMessages.toString() }],
+      })
+    expect(res.status).toBe(403)
+    expect(res.body.message).toMatch(/manage roles/i)
+  })
+
+  it('are checked as a change too', async () => {
+    const { owner, server, mod, boss, everyone } = await setupMod(MOD_BITS)
+    const cat = await Category.create({ server: server.id, name: 'Staff' })
+    const bossEntry = { id: boss._id.toString(), type: 'role', allow: '0', deny: PERMISSIONS.ViewChannels.toString() }
+    await app().patch(`/servers/${server.id}/categories/${cat._id}`).set(auth(owner)).send({ overwrites: [bossEntry] })
+
+    const res = await app().patch(`/servers/${server.id}/categories/${cat._id}`).set(auth(mod)).send({
+      overwrites: [{ id: everyone, type: 'role', allow: '0', deny: PERMISSIONS.SendMessages.toString() }],
+    })
+    expect(res.status).toBe(403)
+  })
+})
+
+describe('entries whose target is gone', () => {
+  it('do not stop a channel being saved after the role they name is deleted', async () => {
+    // Deleting a role leaves any entry naming it in place, and the settings
+    // tab sends every stored entry back. The save used to 400 "Unknown role"
+    // for good — the channel's permissions could never be edited again.
+    const owner = await register()
+    const server = await mkServer(owner)
+    const text = (await detail(owner, server.id)).body.channels.find((c: any) => c.type === 'text')
+    const everyone = await everyoneId(owner, server.id)
+    const gone = (await app().post(`/servers/${server.id}/roles`).set(auth(owner)).send({ name: 'gone' })).body.role
+    const goneEntry = { id: gone.id, type: 'role', allow: '0', deny: PERMISSIONS.SendMessages.toString() }
+    await patchChannel(owner, server.id, text.id, { overwrites: [goneEntry] })
+    await app().delete(`/servers/${server.id}/roles/${gone.id}`).set(auth(owner))
+
+    const mine = { id: everyone, type: 'role', allow: '0', deny: PERMISSIONS.AddReactions.toString() }
+    const res = await patchChannel(owner, server.id, text.id, { overwrites: [goneEntry, mine] })
+    expect(res.status).toBe(200)
+    expect(await stored(text.id)).toEqual([mine])
+  })
+
+  it('do not stop a channel being saved after the member they name leaves', async () => {
+    const owner = await register()
+    const member = await register()
+    const server = await mkServer(owner)
+    await joinAsMember(server.id, member.id)
+    const text = (await detail(owner, server.id)).body.channels.find((c: any) => c.type === 'text')
+    const theirs = { id: member.id, type: 'member', allow: '0', deny: PERMISSIONS.SendMessages.toString() }
+    await patchChannel(owner, server.id, text.id, { overwrites: [theirs] })
+    await app().delete(`/servers/${server.id}/members/${member.id}`).set(auth(member))
+
+    const res = await patchChannel(owner, server.id, text.id, { overwrites: [theirs] })
+    expect(res.status).toBe(200)
+    expect(await stored(text.id)).toEqual([])
+  })
+
+  it('still refuses a NEW entry for a role that does not exist', async () => {
+    const owner = await register()
+    const server = await mkServer(owner)
+    const text = (await detail(owner, server.id)).body.channels.find((c: any) => c.type === 'text')
+    const res = await patchChannel(owner, server.id, text.id, {
+      overwrites: [{ id: '64b000000000000000000000', type: 'role', allow: '0', deny: '1' }],
+    })
+    expect(res.status).toBe(400)
+  })
+})
+
+/*
+ * ── Review follow-up, 2026-12-12 ───────────────────────────────────────────
+ * A save is judged against the list stored when it arrived, then replaces the
+ * whole list. Somebody else's save landing between the two used to be wiped
+ * by it, unjudged — an owner's lock on a channel undone by a moderator who
+ * never saw it. The save now refuses when the list it was judged against is
+ * no longer the one stored.
+ *
+ * Forced by holding the server's lock: the moderator's save is judged, then
+ * waits; the owner's change lands; the save goes on.
+ */
+const whileHeld = async (sid: string, send: () => Promise<any>, meanwhile: () => Promise<unknown>) => {
+  let release!: () => void
+  const held = new Promise<void>(r => { release = r })
+  const locked = withServerLock(sid, () => held)
+  const pending = send()
+  await new Promise(r => setTimeout(r, 400))
+  await meanwhile()
+  release()
+  await locked
+  return pending
+}
+
+describe('a save judged against a list that has since changed', () => {
+  it('is refused on a channel, and the newer list stays', async () => {
+    const { mod, server, boss, text, everyone } = await setupMod(MOD_BITS)
+    const bossEntry = { id: boss._id.toString(), type: 'role', allow: '0', deny: PERMISSIONS.ViewChannels.toString() }
+    const mine = { id: everyone, type: 'role', allow: '0', deny: PERMISSIONS.SendMessages.toString() }
+
+    const res = await whileHeld(server.id,
+      () => patchChannel(mod, server.id, text.id, { overwrites: [mine] }).then(r => r),
+      () => Channel.updateOne({ _id: text.id }, { $set: { overwrites: [{ ...bossEntry, id: boss._id }] } }))
+
+    expect(res.status).toBe(409)
+    expect(await stored(text.id)).toEqual([bossEntry])
+  })
+
+  it('is refused on a category, and the newer list stays', async () => {
+    const { mod, server, boss, everyone } = await setupMod(MOD_BITS)
+    const cat = await Category.create({ server: server.id, name: 'Staff' })
+    const bossEntry = { id: boss._id.toString(), type: 'role', allow: '0', deny: PERMISSIONS.ViewChannels.toString() }
+    const mine = { id: everyone, type: 'role', allow: '0', deny: PERMISSIONS.SendMessages.toString() }
+
+    const res = await whileHeld(server.id,
+      () => app().patch(`/servers/${server.id}/categories/${cat._id}`).set(auth(mod)).send({ overwrites: [mine] }).then(r => r),
+      () => Category.updateOne({ _id: cat._id }, { $set: { overwrites: [{ ...bossEntry, id: boss._id }] } }))
+
+    expect(res.status).toBe(409)
+    const back = (await Category.findById(cat._id).lean())!.overwrites.map((o: any) => o.id.toString())
+    expect(back).toEqual([boss._id.toString()])
   })
 })
