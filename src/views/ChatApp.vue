@@ -95,7 +95,7 @@ import { familyOf, type DarkVariant, type LightVariant } from '@/composables/the
 import { resolveAccentHex } from '@/composables/onAccent'
 import { THEME_OPTS, STUDIO_OPTS, ALL_PRESETS, type ThemeOpt } from '@/composables/themePresets'
 import { savedThemes, applySavedTheme, type SavedTheme } from '@/composables/useSavedThemes'
-import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream, chosenStream } from '@/composables/useVoice'
+import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream, chosenStream, isDeafened } from '@/composables/useVoice'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
 import { useVoiceMedia }     from '@/composables/useVoiceMedia'
 import { whenJoined, type JoinWait } from '@/composables/whenJoined'
@@ -4944,7 +4944,7 @@ const ruleState = (): RuleState => ({
       voiceServerId: liveVoiceChannel.value?.serverId ?? null,
       activeChannelId: activeChannelId.value,
     }),
-    deafened: voice.localDeafened,
+    deafened: isDeafened(),
     sound: notificationPrefs.callChatSound,
   } : null,
 })

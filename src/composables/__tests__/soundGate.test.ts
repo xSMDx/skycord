@@ -130,8 +130,13 @@ describe('the new switches', () => {
 })
 
 describe('the call tells the palette when you are deafened', () => {
-  it('useVoice registers your own deafen, in a call, as the source', async () => {
+  it('useVoice registers either deafen, yours or a moderator’s, in a call, as the source', async () => {
     const src = (await import('../useVoice.ts?raw')).default
-    expect(src).toMatch(/setOthersSilenced\(\(\) => voice\.connected && voice\.localDeafened\)/)
+    expect(src).toMatch(/isDeafened = \(\) => voice\.localDeafened \|\| voice\.serverDeafened/)
+    expect(src).toMatch(/setOthersSilenced\(\(\) => voice\.connected && isDeafened\(\)\)/)
+  })
+  it('the sound for a message in your call’s chat follows the same rule', async () => {
+    const src = (await import('../../views/ChatApp.vue?raw')).default
+    expect(src).toMatch(/deafened: isDeafened\(\),\s*sound: notificationPrefs\.callChatSound/)
   })
 })

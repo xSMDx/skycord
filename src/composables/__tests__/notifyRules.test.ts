@@ -311,7 +311,7 @@ describe('the app', () => {
   it("tells the rules about the call you are in, and holds the call's chat to one chime a second", async () => {
     const app = (await import('@/views/ChatApp.vue?raw')).default
     expect(app).toMatch(/call: voice\.connected \? \{/)
-    expect(app).toMatch(/deafened: voice\.localDeafened/)
+    expect(app).toMatch(/deafened: isDeafened\(\)/)
     expect(app).toMatch(/sound: notificationPrefs\.callChatSound/)
     expect(app).toMatch(/const callChatGate = createRateGate\(1000\)/)
     expect(app).toMatch(/inCallChat\(e, s\) && !callChatGate\(\)/)

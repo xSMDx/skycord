@@ -126,7 +126,9 @@ export const voice = reactive<VoiceState>({
 // (useSounds' 'others'): someone arriving, leaving, sharing, watching your
 // stream, music opening. Your own deafen only, as everywhere a deafen decides
 // what you hear: a moderator's lands mid-call without this client knowing.
-setOthersSilenced(() => voice.connected && voice.localDeafened)
+/** Deafened by your own choice or by a moderator: nothing from the room reaches you. */
+export const isDeafened = () => voice.localDeafened || voice.serverDeafened
+setOthersSilenced(() => voice.connected && isDeafened())
 
 const audioEls = new Map<string, HTMLAudioElement>()   // trackSid -> <audio>
 /** Whether the microphone goes back on the air when a server mute is lifted:
@@ -937,10 +939,13 @@ watch([() => music.listeningTo, () => [...joinedStreams]], () => {
  * nobody shows as talking, and nobody's arrival or departure chimes (reported
  * 2026-12-13: someone joined, and a deafened person heard them and saw their
  * ring). Your own sounds stay — joining, leaving, mute and deafen are about
- * what you did. Your own deafen only: a moderator's server deafen is known to
- * this client at join and not when it lands mid-call.
+ * what you did.
+ *
+ * A moderator's server deafen counts the same. The media server already stops
+ * sending a deafened member the room's audio and its speaker list, so what is
+ * left for this client to hold back is what it makes itself: the chimes.
  */
-const hearsRoom = () => !voice.localDeafened
+const hearsRoom = () => !isDeafened()
 
 /*
  * Whether to show someone as talking: the rings and highlights say "you can
@@ -1026,6 +1031,10 @@ watch(() => perf.pauseVideoWhenHidden, applyHiddenPause)
 const onLocalPermissionsChanged = (r: Room) => {
   const grant = r.localParticipant.permissions
   if (!grant) return
+  // Only a server deafen takes away listening, so the live grant says whether
+  // one is on, as it lands and as it is lifted.
+  const wasDeafened = voice.serverDeafened
+  voice.serverDeafened = grant.canSubscribe === false
   const next = permitsFromGrant(
     grant,
     Track.sourceToProto(Track.Source.Microphone),
@@ -1055,7 +1064,7 @@ const onLocalPermissionsChanged = (r: Room) => {
     liveWhenAllowed = false
     voice.mic = 'muted'
   }
-  if (step !== 'none') syncParticipants()
+  if (step !== 'none' || voice.serverDeafened !== wasDeafened) syncParticipants()
 }
 
 const wireRoom = (r: Room, seq: number) => {
