@@ -819,3 +819,68 @@ describe('a deafened person hears no chime when someone joins or leaves', () => 
     expect([chimes.userJoin.mock.calls.length, chimes.userLeave.mock.calls.length]).toEqual([1, 1])
   })
 })
+
+// ── A moderator's deafen, landing mid-call or already there at the join ───
+
+describe("a moderator's server deafen goes quiet the same way", () => {
+  const inCall = async (extra: Record<string, unknown> = {}) => {
+    h.seed = () => ({ u1: [mic('M1')] })
+    const room = await join(extra)
+    chimes.userJoin.mockClear()
+    chimes.userLeave.mockClear()
+    return room
+  }
+  /** What the media server does with a live member: a new grant, and the event for it. */
+  const grant = (room: FakeRoomShape, canPublish: boolean, canSubscribe: boolean) => {
+    const me = room.localParticipant as unknown as { permissions: unknown }
+    me.permissions = { canPublish, canSubscribe, canPublishSources: [] }
+    room.emit(RoomEvent.ParticipantPermissionsChanged, undefined, room.localParticipant)
+  }
+  const serverDeafen = (room: FakeRoomShape) => grant(room, false, false)
+  const lift = (room: FakeRoomShape) => grant(room, true, true)
+  /** u2 arrives and u1 leaves; how many of each chime that made. */
+  const comeAndGo = (room: FakeRoomShape) => {
+    const p = h.person('u2', [mic()])
+    room.remoteParticipants.set('u2', p)
+    room.emit(RoomEvent.ParticipantConnected, p)
+    const gone = room.remoteParticipants.get('u1')!
+    room.remoteParticipants.delete('u1')
+    room.emit(RoomEvent.ParticipantDisconnected, gone)
+    return [chimes.userJoin.mock.calls.length, chimes.userLeave.mock.calls.length]
+  }
+
+  it('no chime once it lands mid-call', async () => {
+    const room = await inCall()
+    serverDeafen(room)
+    expect(V.voice.serverDeafened).toBe(true)
+    expect(comeAndGo(room)).toEqual([0, 0])
+  })
+
+  it('no chime when you join already deafened by the server', async () => {
+    const room = await inCall({ serverDeafen: true, mayPublishAudio: false })
+    expect(comeAndGo(room)).toEqual([0, 0])
+  })
+
+  it('chimes again once it is lifted, whether it landed mid-call or at the join', async () => {
+    const room = await inCall({ serverDeafen: true, mayPublishAudio: false })
+    lift(room)
+    expect(V.voice.serverDeafened).toBe(false)
+    expect(comeAndGo(room)).toEqual([1, 1])
+  })
+
+  it('lifting theirs leaves your own deafen in place', async () => {
+    const room = await inCall()
+    V.useVoice().toggleDeafen()
+    serverDeafen(room)
+    lift(room)
+    expect(V.voice.localDeafened).toBe(true)
+    expect(comeAndGo(room)).toEqual([0, 0])
+  })
+
+  it('a server mute alone is not a deafen', async () => {
+    const room = await inCall()
+    grant(room, false, true)
+    expect(V.voice.serverDeafened).toBe(false)
+    expect(comeAndGo(room)).toEqual([1, 1])
+  })
+})

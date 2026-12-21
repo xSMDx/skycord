@@ -31,6 +31,9 @@
  *   D6  A deafened; C, a third person, joins the call and talks
  *   D7  A deafened; B leaves the call and joins it again
  *   D8  B muted, A deafened; B unmutes and talks
+ *   D9  a moderator server-deafens A mid-call, then lifts it
+ *   D10 A is server-deafened before joining, and is lifted during the call
+ *   D11 A server-deafened; C joins and leaves: no chime for either
  * D6 to D8 are voices that arrive, or come back, after A deafened, rather than
  * ones A had when deafening (reported 2026-12-13).
  * Each deafened scenario ends by checking the same ear can hear B once A
@@ -58,7 +61,7 @@
  */
 import net from 'node:net'
 import { spawn, execFileSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -83,7 +86,7 @@ const CFG = {
   slowMicMs: Number(process.env.E2E_SLOW_MIC_MS ?? 1500),
 }
 const WEB = `http://localhost:${CFG.web}`
-const only = new Set(process.argv.slice(2).filter(a => /^D\d$/.test(a)))
+const only = new Set(process.argv.slice(2).filter(a => /^D\d+$/.test(a)))
 const wanted = s => only.size === 0 || only.has(s)
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -237,6 +240,46 @@ const watchEars = async (page, done, tailMs) => {
   return { everHeard: [...everHeard], samples, sawVoice, back: until !== Infinity }
 }
 
+/**
+ * Who A's page shows as talking, other than A, over `ms`; stops early once
+ * `until` has shown. The rings and highlights are drawn from this.
+ */
+const watchRings = async (page, ms, until) => {
+  const ever = new Set()
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    const on = await page.evaluate(async () => (await import('/src/composables/useVoice.ts')).voice.participants
+      .filter(p => p.speaking && !p.local).map(p => p.id)).catch(() => [])
+    on.forEach(id => ever.add(id))
+    if (until && ever.has(until)) break
+    await sleep(100)
+  }
+  return [...ever]
+}
+
+/**
+ * A loud, unbroken, wavering tone for the fake microphones. Chromium's own
+ * fake device only beeps, too briefly for LiveKit to call anyone a speaker,
+ * and a ring nobody can ever show makes "nobody shows as talking" empty.
+ */
+const talkingWav = file => {
+  const rate = 48_000, n = rate * 5
+  const b = Buffer.alloc(44 + n * 2)
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8)
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22)
+  b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34)
+  b.write('data', 36); b.writeUInt32LE(n * 2, 40)
+  for (let i = 0; i < n; i++) {
+    const s = i / rate
+    const wobble = 0.6 + 0.4 * Math.sin(2 * Math.PI * 4 * s)
+    const tone = Math.sin(2 * Math.PI * (220 + 60 * Math.sin(2 * Math.PI * 3 * s)) * s)
+      + 0.5 * Math.sin(2 * Math.PI * 700 * s)
+    b.writeInt16LE(Math.round(16_000 * wobble * tone / 1.5), 44 + i * 2)
+  }
+  writeFileSync(file, b)
+  return file
+}
+
 const join = (page, convId, kind, name) => page.evaluate(async ([convId, kind, name]) => {
   const v = await import('/src/composables/useVoice.ts')
   await v.useVoice().connect(convId, kind, name)
@@ -337,7 +380,8 @@ const main = async () => {
     browser = await chromium.launch({
       headless: true,
       channel: process.env.E2E_CHROME_CHANNEL || undefined,
-      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
+      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required',
+        `--use-file-for-fake-audio-capture=${talkingWav(path.join(instanceDir, 'talking.wav'))}`],
     })
     const probe = await browser.newContext()
     const baseUa = await (await probe.newPage()).evaluate(() => navigator.userAgent)
@@ -351,6 +395,13 @@ const main = async () => {
       const real = md.getUserMedia.bind(md)
       md.getUserMedia = c => new Promise(r => setTimeout(r, ms)).then(() => real(c))
     }, CFG.slowMicMs)
+    // Every cue useSounds plays is made of oscillators, so counting them on A's
+    // page is counting the notes A is played.
+    await ctxA.addInitScript(() => {
+      window.__notes = 0
+      const real = BaseAudioContext.prototype.createOscillator
+      BaseAudioContext.prototype.createOscillator = function () { window.__notes++; return real.call(this) }
+    })
     const pageA = await ctxA.newPage(), pageB = await ctxB.newPage()
     await signIn(pageA, A)
     await signIn(pageB, B)
@@ -513,6 +564,101 @@ const main = async () => {
         w.everHeard.length ? `heard: [${w.everHeard}]` : '')
       await press(pageA, 'deafen')
       await hearsB('D8, undeafened')
+    }
+
+    /*
+     * A moderator's server deafen, landing while A is in the call. B is made
+     * the server's owner to be able to do it: A, who made the server, cannot
+     * be moderated by anyone else.
+     */
+    const modDeafen = async deafen => {
+      await mongoose.connection.db.collection('servers').updateOne({ _id: new mongoose.Types.ObjectId(made.server.id) },
+        { $set: { owner: new mongoose.Types.ObjectId(B.id) } })
+      return api(`/servers/${made.server.id}/members/${A.id}/voice`, { token: B.token, method: 'PATCH', body: { deafen } })
+    }
+    const ownState = async () => {
+      if (!(await earOf(pageA)).deafened) return
+      await press(pageA, 'deafen')
+    }
+    /** A server-deafened and settled: nobody is heard and nobody shows as talking. */
+    const roomIsSilent = async label => {
+      await waitFor(async () => (await earOf(pageA)).heard.length === 0, 5_000)
+      const w = await watchEars(pageA, async () => true, 3_000)
+      check(`${label}: A hears nobody, at any of ${w.samples} samples`, w.everHeard.length === 0,
+        w.everHeard.length ? `heard: [${w.everHeard}]` : '')
+      const rings = await watchRings(pageA, 4_000)
+      check(`${label}: nobody shows as talking`, rings.length === 0, rings.length ? `ringing: [${rings}]` : '')
+    }
+    const roomIsBack = async label => {
+      await hearsB(label)
+      const rings = await watchRings(pageA, 8_000, B.id)
+      check(`${label}: B shows as talking again`, rings.includes(B.id))
+    }
+
+    if (wanted('D9')) {
+      log('D9: a moderator server-deafens A mid-call, then lifts it')
+      await ownState()
+      await roomIsBack('D9, before')
+      const on = await modDeafen(true)
+      check('D9: the deafen was applied to the live call', on.live === 'applied', `live: ${on.live}`)
+      await roomIsSilent('D9, server-deafened')
+      check('D9: the media server has no open microphone from A', !(await micSent(room, A.id)))
+      await modDeafen(false)
+      await roomIsBack('D9, lifted, without rejoining')
+      check('D9: lifted, A\'s microphone is open again', !!await waitFor(() => micSent(room, A.id), 15_000))
+
+      // A's own deafen is A's own: a moderator lifting theirs must not undo it.
+      await press(pageA, 'deafen')
+      await modDeafen(true)
+      await modDeafen(false)
+      await sleep(1_500)
+      await roomIsSilent('D9, own deafen kept after the lift')
+      check('D9: A is still deafened', (await earOf(pageA)).deafened === true)
+      await press(pageA, 'deafen')
+      await roomIsBack('D9, undeafened')
+    }
+    if (wanted('D10')) {
+      log('D10: A is server-deafened, joins the call, and is then lifted')
+      await ownState()
+      await leave(pageA)
+      await modDeafen(true)
+      await join(pageA, voiceId, 'channel', 'General')
+      await waitFor(async () => (await earOf(pageA)).inCall, 30_000)
+      await roomIsSilent('D10, joined server-deafened')
+      await modDeafen(false)
+      await roomIsBack('D10, lifted, without rejoining')
+    }
+    if (wanted('D11')) {
+      log('D11: A server-deafened; C joins the call and leaves it')
+      await ownState()
+      const ctxC = await contextFor(C)
+      const pageC = await ctxC.newPage()
+      await signIn(pageC, C)
+      const notes = () => pageA.evaluate(() => window.__notes)
+      const onList = () => pageA.evaluate(async id => (await import('/src/composables/useVoice.ts')).voice.participants
+        .some(p => p.id === id), C.id)
+      /** C comes and goes; how many notes A was played, and whether A's list saw C. */
+      const visit = async () => {
+        const before = await notes()
+        await join(pageC, voiceId, 'channel', 'General')
+        const seen = !!await waitFor(onList, 20_000)
+        await sleep(1_000)
+        await leave(pageC)
+        await waitFor(async () => !(await onList()), 20_000)
+        await sleep(1_000)
+        return { seen, played: await notes() - before }
+      }
+      const heard = await visit()
+      check('D11, before: C joining and leaving chimes', heard.seen && heard.played > 0, `${heard.played} notes`)
+      await modDeafen(true)
+      await sleep(1_500)
+      const quiet = await visit()
+      check('D11: server-deafened, C joining and leaving is silent', quiet.seen && quiet.played === 0,
+        `${quiet.played} notes, C seen: ${quiet.seen}`)
+      await modDeafen(false)
+      await sleep(1_500)
+      const again = await visit()
+      check('D11, lifted: the chimes are back', again.seen && again.played > 0, `${again.played} notes`)
     }
 
     await leave(pageA).catch(() => {})
