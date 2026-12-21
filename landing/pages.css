@@ -2,17 +2,28 @@
    Reference pages, not marketing. Same shell and type as the home page,
    quieter rhythm: these are read, not scanned on the way to a button. */
 
-.page-hero {
-  padding: clamp(52px, 7vw, 88px) 0 clamp(30px, 4vw, 48px);
-  background:
-    radial-gradient(110% 100% at 50% -20%, rgba(var(--accent-rgb), .16) 0%, transparent 62%),
-    linear-gradient(180deg, #0f1319 0%, var(--ink) 80%);
-  border-bottom: 1px solid var(--divider);
+/* The header is a band of the home page's night (world.css draws the sky,
+   the stars and the cloud edge); the words and the logo sit in it. */
+.page-hero { padding-top: calc(var(--bar-h) + clamp(28px, 4vw, 52px)); }
+.hero-row { display: flex; align-items: center; justify-content: space-between; gap: 32px; padding-bottom: 20px; }
+.hero-text { min-width: 0; }
+.page-hero h1 {
+  font-size: clamp(40px, 6vw, 68px); text-transform: uppercase; color: #fff;
+  text-shadow: 0 4px 0 rgba(5, 11, 31, .55);
 }
-.page-hero h1 { font-size: clamp(40px, 6vw, 68px); }
-.page-hero p { margin-top: 16px; color: var(--text-2); max-width: 52ch; font-size: 17px; }
+.page-hero p { margin-top: 16px; color: var(--on-world-2); max-width: 52ch; font-size: 17px; }
+.page-hero .glance {
+  margin-top: 14px; font: 500 13px/1.6 var(--font-mono); font-variant-numeric: tabular-nums;
+}
+.glance:empty { display: none; }
+.hero-mark { display: block; flex: none; width: 112px; height: 112px; color: #fff; --mark-eye: #0c1f55; }
+.hero-mark svg { display: block; width: 100%; height: 100%; }
+/* The engine writes its size inline from data-size; here the box decides. */
+.hero-mark .pi { border-radius: 0; --pi-size: 100% !important; }
+.hero-mark .pi-mark-eye { fill: var(--mark-eye); }
+.hero-mark .pi-face { stroke: var(--mark-eye); }
 
-.page-body { padding: clamp(40px, 5vw, 64px) 0 clamp(64px, 8vw, 104px); }
+.page-body { padding: clamp(24px, 3vw, 40px) 0 clamp(64px, 8vw, 104px); }
 
 /* ── Roadmap ───────────────────────────────────────────────────────── */
 .stage { margin-bottom: clamp(36px, 4.5vw, 56px); }
@@ -29,15 +40,13 @@
 .stage-title[data-stage="shipped"] .dot { background: var(--green); }
 .stage-title[data-stage="next"] .dot { background: var(--warning); }
 
-.rm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+.rm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 18px; position: relative; isolation: isolate; }
+/* The card's fill is its own layer, so the lit box can pass between it and the words. */
 .rm-card {
-  border: 1px solid var(--border); border-radius: 12px;
-  background: var(--panel); padding: 20px 22px;
-  transition: transform var(--dur-ui) var(--ease-out), border-color var(--dur-ui) ease;
+  position: relative; border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px;
 }
-@media (hover: hover) and (pointer: fine) {
-  .rm-card:hover { transform: translateY(-2px); border-color: var(--hover-strong); }
-}
+.rm-card::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--panel); z-index: -2; }
+.rm-grid .hl { z-index: -1; border-radius: 12px; background: #282c34; }
 .rm-card h3 { font: 700 19px/1.2 var(--font-display); color: var(--text-strong); letter-spacing: -.01em; }
 .rm-card ul { list-style: none; margin-top: 14px; display: grid; gap: 10px; }
 .rm-card li { position: relative; padding-left: 18px; font-size: 14px; color: var(--text-2); line-height: 1.55; }
@@ -137,9 +146,9 @@
   background: none; border: none; cursor: pointer;
   font: 500 13px/1 var(--font-ui); color: var(--text-3);
   display: inline-flex; align-items: center; gap: 7px;
-  transition: color var(--dur-ui) ease, transform var(--dur-press) var(--ease-out);
+  transition: color var(--dur-ui) ease, transform var(--spring-press-dur) var(--spring-press);
 }
-.rel-toggle:active { transform: scale(0.97); }
+.rel-toggle:active { transform: scale(0.97); transition: none; }
 @media (hover: hover) and (pointer: fine) {
   .rel-toggle:hover { color: var(--text-1); }
 }
@@ -156,22 +165,124 @@
   display: grid; grid-template-rows: 0fr;
   opacity: 0;
   /* visibility, not just height: a panel collapsed with 0fr and opacity is
-     still in the accessibility tree, so a screen reader would read all 33
-     releases whether or not they were open. The old markup used the hidden
-     attribute and got this for free. Delayed on the way out so it does not
+     still in the accessibility tree, so a screen reader would read every
+     release whether or not it was open. Delayed on the way out so it does not
      cut the animation, instant on the way in. */
   visibility: hidden;
-  transition: grid-template-rows var(--dur-panel) var(--ease-out),
-              opacity 160ms ease,
-              visibility 0s linear var(--dur-panel);
+  transition: grid-template-rows 350ms cubic-bezier(.215,.61,.355,1),
+              opacity 350ms cubic-bezier(.215,.61,.355,1),
+              visibility 0s linear 350ms;
 }
-.changes-wrap > div { overflow: hidden; }
+.changes-wrap > div {
+  overflow: hidden;
+  filter: blur(min(var(--fx-blur), 2px));
+  transition: filter 350ms cubic-bezier(.215,.61,.355,1);
+}
 .rel[data-open] .changes-wrap {
   grid-template-rows: 1fr; opacity: 1; visibility: visible;
-  transition: grid-template-rows var(--dur-panel) var(--ease-out),
-              opacity 160ms ease,
+  transition: grid-template-rows 350ms cubic-bezier(.215,.61,.355,1),
+              opacity 350ms cubic-bezier(.215,.61,.355,1),
               visibility 0s;
 }
+.rel[data-open] .changes-wrap > div { filter: none; }
+/* Opening or closing all of them at once is a jump, not forty-six glides. */
+.log.no-glide .changes-wrap, .log.no-glide .changes-wrap > div { transition: none; }
+
+/* Without scripts nothing can be folded or unfolded, so nothing is folded. */
+html:not(.js) .changes-wrap { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
+html:not(.js) .changes-wrap > div { filter: none; }
+html:not(.js) .rel-toggle { display: none; }
+
+/* ── Finding your way: filter, expand all, version index ────────────── */
+/* .rel and .ch are grids, which would otherwise beat the hidden attribute. */
+.rel[hidden], .ch[hidden], .log-empty[hidden] { display: none; }
+/* Adds to the 88px of scroll-padding in world.css: a linked item lands 96px down. */
+.rel, .stage, .stage-fold { scroll-margin-top: 8px; }
+.rel-count { margin-top: 8px; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.log-empty { margin: 8px 0 32px; color: var(--text-2); }
+
+/* Controls that only work with script stay out of sight without it. */
+.log-tools { display: none; }
+.js .log-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 30px; }
+.seg {
+  position: relative; display: flex; gap: 2px; padding: 4px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border);
+}
+.seg button {
+  position: relative; z-index: 1; min-height: 36px; padding: 0 14px; border-radius: 999px;
+  font-size: 13px; font-weight: 500; color: var(--text-2); transition: color var(--dur-ui) ease;
+}
+.seg button[aria-pressed="true"] { color: var(--text-strong); }
+.seg .hl { background: #2b3039; }
+.log-all { min-height: 40px; padding: 0 4px; font-size: 13px; font-weight: 500; color: var(--text-3); }
+@media (hover: hover) and (pointer: fine) {
+  .seg button:hover, .log-all:hover { color: var(--text-strong); }
+}
+
+.rel-anchor { display: inline-block; margin-top: 4px; padding: 6px 0; font-size: 12px; color: var(--text-3); }
+@media (hover: hover) and (pointer: fine) { .rel-anchor:hover { color: var(--accent-text); } }
+
+.log-index { font-size: 13px; margin-bottom: 20px; }
+.jump > summary {
+  list-style: none; cursor: pointer; display: inline-flex; align-items: center; min-height: 40px;
+  padding: 0 14px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-2);
+}
+.jump > summary::-webkit-details-marker { display: none; }
+.log-list { position: relative; }
+.jump[open] > .log-list {
+  margin-top: 10px; max-height: 55vh; overflow: auto; padding: 4px 12px 12px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+}
+.log-list ol, .log-list ul { list-style: none; }
+.log-list b { display: block; margin: 12px 0 4px; font: 600 11px/1 var(--font-ui); letter-spacing: .08em; color: var(--text-3); }
+.log-list ul { display: flex; flex-wrap: wrap; gap: 2px; }
+.log-list a {
+  position: relative; z-index: 1; display: block; padding: 6px 10px; border-radius: 8px;
+  font: 500 13px/1.4 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-2);
+}
+.log-list a[aria-current="true"] { color: var(--text-strong); }
+.log-list .hl { border-radius: 8px; }
+
+/* Wide: the index is a rail beside the list, and follows you down. pages.js
+   holds the <details> open here. */
+@media (min-width: 1101px) {
+  .js .log-layout { display: grid; grid-template-columns: minmax(0, 1fr) 156px; gap: 44px; align-items: start; }
+  .js .log-main { grid-column: 1; grid-row: 1; min-width: 0; }
+  .js .log-index {
+    grid-column: 2; grid-row: 1; margin: 0; position: sticky; top: 92px;
+    max-height: calc(100vh - 116px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  }
+  .js .jump > summary { display: none; }
+  .js .jump[open] > .log-list { margin: 0; max-height: none; overflow: visible; padding: 0; border: 0; background: none; }
+  .js .log-list b { margin-top: 16px; padding-left: 10px; }
+  .js .log-list li:first-child > b { margin-top: 2px; }
+  .js .log-list ul { display: block; }
+}
+
+/* ── Roadmap stages ─────────────────────────────────────────────────── */
+.stage-chips { position: relative; display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: clamp(28px, 4vw, 40px); }
+.chip {
+  position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 8px; min-height: 40px;
+  padding: 0 14px; border-radius: 999px; border: 1px solid var(--border);
+  font-size: 14px; font-weight: 500; color: var(--text-2); transition: color var(--dur-ui) ease;
+}
+.chip .n { font: 500 12px/1 var(--font-mono); color: var(--text-3); }
+.chip[aria-current="true"] { color: var(--text-strong); }
+.stage-chips .hl { background: var(--panel); }
+@media (hover: hover) and (pointer: fine) { .chip:hover { color: var(--text-strong); } }
+
+/* "Live now" is the long one, so it stays folded until asked. */
+.stage-fold { margin-bottom: clamp(36px, 4.5vw, 56px); }
+.stage-fold > summary { list-style: none; cursor: pointer; min-height: 44px; margin-bottom: 8px; }
+.stage-fold > summary::-webkit-details-marker { display: none; }
+.stage-title .n { order: 2; font: 500 12px/1 var(--font-mono); letter-spacing: 0; color: var(--text-3); }
+.stage-title .n::after {
+  content: ''; display: inline-block; width: 7px; height: 7px; margin-left: 12px;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: translateY(-2px) rotate(45deg); transition: transform var(--dur-ui) var(--ease-out);
+}
+.stage-fold > summary::after { order: 1; }
+.stage-fold[open] .stage-title .n::after { transform: translateY(1px) rotate(225deg); }
 
 /* ── Browser surfaces ──────────────────────────────────────────────────
    The parts nobody draws. Left at their defaults they belong to no
@@ -194,6 +305,9 @@
 .page-changelog ::-webkit-scrollbar-thumb:hover { background: #2a2e36; background-clip: padding-box; }
 
 @media (max-width: 720px) {
+  .hero-row { flex-direction: column-reverse; align-items: flex-start; gap: 14px; }
+  .hero-mark { width: 60px; height: 60px; }
+  .rel-anchor { margin: 0 0 0 auto; padding: 0; }
   /* The spine earns its space at desktop width and stops earning it on a
      phone, where a 132px column is a third of the screen. */
   .rel { grid-template-columns: minmax(0, 1fr); gap: 0; padding-bottom: 30px; }
@@ -211,5 +325,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rm-card, .rel-toggle, .rel-toggle svg, .changes-wrap { transition: none; }
+  .rel-toggle, .rel-toggle svg, .changes-wrap, .changes-wrap > div, .stage-title .n::after,
+  .rel[data-open] .changes-wrap { transition: none; }
 }

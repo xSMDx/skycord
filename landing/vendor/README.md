@@ -13,13 +13,12 @@ persona engine is imported by `home.js` and handles reduced motion itself.
 The full Motion and Anime.js builds weigh 59 KB and 41 KB gzipped. These carry
 only what the page uses.
 
-**Who does what.** Anime.js handles anything sequenced: the hero's opening
-timeline (headline words, then the lede and buttons, then the monitor and
-phone, then the crew popping in) and the install command typing itself. Motion
-handles scroll and springs: the working app standing up as it scrolls in, and
-each panel springing in. The persona engine drives the characters: idling,
-blinking, looking at the pointer, and reacting to hover, click, hold and
-spam-clicking.
+**Who does what.** Motion handles springs and scroll: the hero's opening
+(headline words, then the lede and buttons, then the monitor and phone, then
+the crew popping in), each panel springing in, and the working app standing up
+as it scrolls in. Anime.js now only types the install command. The persona
+engine drives the characters: idling, blinking, looking at the pointer, and
+reacting to hover, click, hold and spam-clicking.
 
 **Caching.** The version is in the file name, so a file never changes at its
 URL. That is why `stamp-assets.mjs` leaves these files alone: a `?v=` would

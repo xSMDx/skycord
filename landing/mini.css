@@ -394,7 +394,6 @@
   .m-switch:hover i { filter: brightness(1.08); }
 
   /* Page buttons: keys lift a little off their edge. */
-  .btn { transition: transform var(--dur-press) var(--ease-out), box-shadow var(--dur-press) var(--ease-out), background-color var(--dur-ui) ease, border-color var(--dur-ui) ease, color var(--dur-ui) ease; }
   .btn:hover { transform: translateY(-2px); box-shadow: 0 6px 0 var(--edge); }
   .btn:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--edge); transition-duration: 0ms; }
   .term-copy:hover { transform: translateY(-1px); }

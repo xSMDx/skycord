@@ -1,43 +1,16 @@
 /* ── The home page: the sky world ──────────────────────────────────────
-   Home page only. The changelog and roadmap keep the dark look in site.css.
+   Home page only. The night sky, the top bar, the phone menu and the button
+   release are shared with the other pages and live in world.css.
 
    The sky and the panels use fixed colours, never --accent: the themes demo
    rewrites the accent, and the sky must not change colour when someone tries
-   it. The accent button, the nav underline and the install prompt do follow. Every text-on-
-   colour pair here was computed: white body text (88%) on the lightest
+   it. The accent button and the install prompt do follow. Every text-on-colour
+   pair here was computed: white body text (88%) on the lightest
    stop of each panel gradient is at least 4.5:1. */
-:root {
-  --w1: #0a1a45; --w2: #12307f; --w3: #1b46a8;
-  --on-world: #ffffff; --on-world-2: rgba(255, 255, 255, .88);
-  --ground: #2f5fcf;
-}
 .c-world {
   position: relative; overflow: clip; color: var(--on-world);
   background: linear-gradient(180deg, var(--w1) 0%, var(--w2) 22%, var(--w3) 48%, var(--w3) 70%, var(--w2) 90%, var(--w1) 100%);
 }
-/* Stars: one static tile of dots. Nothing twinkles. */
-.c-world::before {
-  content: ''; position: absolute; inset: 0 0 auto 0; height: 2200px; pointer-events: none;
-  background-image:
-    radial-gradient(1.5px 1.5px at 20px 30px, rgba(255,255,255,.9), transparent 60%),
-    radial-gradient(1px 1px at 140px 90px, rgba(255,255,255,.7), transparent 60%),
-    radial-gradient(1.5px 1.5px at 260px 160px, rgba(255,255,255,.8), transparent 60%),
-    radial-gradient(1px 1px at 80px 220px, rgba(255,255,255,.6), transparent 60%),
-    radial-gradient(2px 2px at 330px 40px, rgba(190,220,255,.9), transparent 60%),
-    radial-gradient(1px 1px at 200px 280px, rgba(255,255,255,.55), transparent 60%);
-  background-size: 360px 300px;
-  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 50%, transparent 100%);
-          mask-image: linear-gradient(180deg, #000 0%, #000 50%, transparent 100%);
-  opacity: .8;
-}
-/* The top bar is fixed: anything focused or jumped to clears it. */
-html { scroll-padding-top: 88px; }
-
-/* The top bar floats over the sky, and takes a body once you leave the top. */
-.c-world .topbar { position: fixed; left: 0; right: 0; background: transparent; backdrop-filter: none; border-bottom-color: transparent; }
-.c-world .topbar.stuck { background: rgba(10, 26, 69, .82); backdrop-filter: blur(14px) saturate(140%); border-bottom-color: rgba(255,255,255,.12); }
-.c-world .links { color: var(--on-world-2); }
-.c-world .brand-mark { color: #fff; }
 
 /* Buttons in the world: a white key, and a key in the accent. The accent one
    follows the themes demo, as its caption promises: pick Ember and it turns
@@ -127,24 +100,56 @@ html { scroll-padding-top: 88px; }
 /* ── One idea per screen: a panel ──────────────────────────────────── */
 .c-panels { position: relative; z-index: 1; padding: 24px 0 28px; }
 .c-panels > .shell { display: grid; gap: 28px; }
+/* After the two wide ones: a pair, then a square of four. */
+.c-pair, .c-quad { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
 .c-panel {
-  --pa: #2a5bd6; --pb: #1c3d9c;
+  --pa: #244fbd; --pb: #1c3d9c;
   position: relative; display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: center; gap: 56px;
   padding: 64px; border-radius: 44px;
   background: linear-gradient(160deg, var(--pa), var(--pb));
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.12), 0 40px 80px -40px rgba(0,0,0,.6);
 }
-.c-panel[data-tone="violet"]  { --pa: #5a3fd2; --pb: #3a249a; }
-.c-panel[data-tone="green"]   { --pa: #0c7050; --pb: #084a36; }
-.c-panel[data-tone="magenta"] { --pa: #a3236a; --pb: #70124a; }
+.c-panel[data-tone="violet"]  { --pa: #4e37b8; --pb: #3a249a; }
+.c-panel[data-tone="green"]   { --pa: #0a6044; --pb: #084a36; }
+.c-panel[data-tone="magenta"] { --pa: #8d1e5b; --pb: #70124a; }
 .c-panel[data-flip] { grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); }
 .c-panel[data-flip] .c-panel-copy { order: 2; }
 .c-panel .c-h2 { font-size: clamp(30px, 3.6vw, 50px); text-align: left; }
-.c-panel p { margin-top: 18px; font-size: 18px; line-height: 1.55; color: var(--on-world-2); max-width: 36ch; }
+.c-panel-copy p { margin-top: 18px; font-size: 18px; line-height: 1.55; color: var(--on-world-2); max-width: 36ch; }
 .c-panel .cta-row { margin-top: 28px; }
 .c-panel-demo .demo { min-height: 340px; display: flex; flex-direction: column; }
 .c-panel-demo .demo-body { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
 .c-panel-peek { --pc-w: 120px; left: 12px; top: -78px; z-index: 0; }
+
+/* The demo is the thing to look at: a lighter ring and a deeper shadow lift it off the slab. */
+.c-panel .demo, .c-panel .term { border-color: rgba(255,255,255,.18); box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 36px 70px -26px rgba(0,0,0,.85); }
+
+/* A half panel: copy above, demo below. Subgrid starts a row's two demos on the
+   same line and gives them one height, however long the copy above each is. */
+.c-panel[data-size="half"] {
+  grid-template-columns: minmax(0, 1fr); grid-row: span 2; grid-template-rows: subgrid;
+  align-items: stretch; row-gap: 28px; padding: 44px clamp(20px, 3.2vw - 6px, 40px);
+}
+.c-panel[data-size="half"] .c-h2 { font-size: clamp(26px, 2.5vw, 36px); }
+.c-panel[data-size="half"] .c-panel-copy p { font-size: 17px; }
+.c-panel[data-size="half"] .c-panel-demo { display: flex; flex-direction: column; min-width: 0; }
+.c-panel[data-size="half"] .demo { flex: 1; min-height: 0; }
+
+/* Two halves side by side leave little room: the demos give up some of their own margin. */
+@media (max-width: 1100px) and (min-width: 761px) { .c-panel[data-size="half"] .demo-body { padding: 16px 12px; } }
+.c-panel[data-size="half"] .mu-row { flex-wrap: wrap; row-gap: 8px; }
+.c-panel[data-size="half"] :is(.mu-time, .mu-skip) { white-space: nowrap; }
+
+/* A half panel is tall beside the player: the waveform takes the room. */
+@media (min-width: 761px) { .c-panel[data-size="half"] .wave canvas { height: 220px; } }
+
+/* Calls lead: the first panel is taller, and its phone bigger. */
+@media (min-width: 901px) {
+  .c-panels > .shell > .c-panel:first-child { padding: 80px 72px; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); }
+  .c-panels > .shell > .c-panel:first-child .c-h2 { font-size: clamp(36px, 4.4vw, 60px); }
+  .c-panels > .shell > .c-panel:first-child .ph { width: 272px; }
+  .c-panels > .shell > .c-panel:first-child .ph-screen { height: 492px; }
+}
 
 /* The self-host panel's terminal */
 .term { position: relative; border: 1px solid var(--border); border-radius: 18px; overflow: hidden; background: var(--sunk); box-shadow: 0 40px 80px -36px rgba(0,0,0,.9); }
@@ -164,9 +169,9 @@ html { scroll-padding-top: 88px; }
   height: 44px; padding: 0 16px; border-radius: 999px;
   background: var(--panel); border: 1px solid var(--border);
   font: 600 13px/1 var(--font-ui); color: var(--text-2);
-  transition: background-color var(--dur-ui) ease, color var(--dur-ui) ease, transform var(--dur-press) var(--ease-out);
+  transition: background-color var(--dur-ui) ease, color var(--dur-ui) ease, transform var(--spring-press-dur) var(--spring-press);
 }
-.term-copy:active { transform: scale(0.97); }
+.term-copy:active { transform: scale(0.97); transition: none; }
 .term-copy.done { color: var(--green); }
 @media (hover: hover) and (pointer: fine) { .term-copy:hover { background: var(--raised); color: var(--text-strong); transform: translateY(-1px); } }
 
@@ -211,7 +216,10 @@ html { scroll-padding-top: 88px; }
 @media (max-width: 760px) {
   .c-hero { padding-top: 84px; }
   .c-hero-in { grid-template-columns: minmax(0, 1fr); gap: 8px; min-height: 0; }
-  .c-scene { order: -1; aspect-ratio: 1.55; }   /* the picture first, as it is on a phone */
+  .c-scene { order: -1; aspect-ratio: 1.78; }   /* the picture first, as it is on a phone */
+  /* Shorter, with three of the crew, so the headline starts higher. */
+  .c-scene .pc-chat, .c-scene .pc-star, .c-scene .pc-heart { display: none; }
+  .c-mon { left: 15%; width: 68%; }
   /* Headline, then the buttons, then the explanation: the two things a
      visitor needs stay above the fold on a 640px-tall phone. */
   .c-copy { display: flex; flex-direction: column; align-items: center; text-align: center; }
@@ -220,13 +228,13 @@ html { scroll-padding-top: 88px; }
   .c-meta { order: 4; }
   .c-h1, .c-lede, .c-meta { margin-left: auto; margin-right: auto; }
   .c-hero .cta-row { justify-content: center; width: 100%; }
-  .pc-chat { --pc-w: 17%; left: 1%; }
   .pc-ghost { --pc-w: 26%; top: -15%; }
 }
 @media (max-width: 900px) {
   .c-panel, .c-panel[data-flip] { grid-template-columns: minmax(0, 1fr); padding: 36px 22px; gap: 28px; border-radius: 32px; }
   .c-panel[data-flip] .c-panel-copy { order: 0; }
-  .c-panel .c-h2, .c-panel p { text-align: center; margin-left: auto; margin-right: auto; }
+  .c-panel[data-size="half"] { padding: 32px 16px; }
+  .c-panel .c-h2, .c-panel-copy p { text-align: center; margin-left: auto; margin-right: auto; }
   .c-panel .cta-row { justify-content: center; }
   .c-panel-peek { --pc-w: 96px; left: 50%; translate: -50% 0; top: -66px; }
   .c-crowd { height: 170px; }
@@ -235,6 +243,7 @@ html { scroll-padding-top: 88px; }
   .c-crowd .pc:nth-child(1), .c-crowd .pc:nth-child(5) { display: none; }
   .c-cloud { height: 56px; }
 }
+@media (max-width: 760px) { .c-pair, .c-quad { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) {
   .c-panel-demo .demo { min-height: 0; }
   .term-body { padding: 18px 16px 20px; }
@@ -244,7 +253,7 @@ html { scroll-padding-top: 88px; }
 /* ── Print ─────────────────────────────────────────────────────────── */
 /* Nothing waits on a scroll that paper will never do. */
 @media print {
-  [data-held], .anim .c-h1, .anim .c-lede, .anim .c-hero .cta-row, .anim .c-meta, .anim .c-mon, .anim .c-phone-in, .anim .c-scene .pc, .anim .c-panel { opacity: 1 !important; transform: none !important; }
+  [data-held], .anim .c-h1, .anim .c-lede, .anim .c-hero .cta-row, .anim .c-meta, .anim .c-mon, .anim .c-phone-in, .anim .c-scene .pc, .anim .c-panel { opacity: 1 !important; transform: none !important; filter: none !important; }
   .caret { display: none; }
 }
 
@@ -254,4 +263,5 @@ html { scroll-padding-top: 88px; }
 @media (prefers-reduced-motion: reduce) {
   .anim .c-h1, .anim .c-lede, .anim .c-hero .cta-row, .anim .c-meta, .anim .c-mon, .anim .c-phone-in, .anim .c-scene .pc, .anim .c-panel { opacity: 1; }
   .caret { animation: none; }
+  .term-copy { transition: background-color var(--dur-ui) ease, color var(--dur-ui) ease; }
 }

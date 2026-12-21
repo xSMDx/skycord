@@ -68,7 +68,8 @@ const page = (file, active, feedId, feed, extra = (h) => h) => {
 }
 
 page('changelog/index.html', 'changelog', 'changelog-feed', R.changelog(releases),
-  (h) => h.replace(/(id="changelog-lede">)[^<]*(<\/p>)/, (_, a, b) => a + R.changelogLede(releases) + b))
+  (h) => h.replace(/(id="changelog-lede">)[^<]*(<\/p>)/, (_, a, b) => a + R.changelogLede(releases) + b)
+    .replace(/(id="changelog-glance">)[^<]*(<\/p>)/, (_, a, b) => a + R.glance(releases) + b))
 page('roadmap/index.html', 'roadmap', 'roadmap-feed', R.roadmap(roadmap))
 
 // ── sitemap.xml ────────────────────────────────────────────────────────
@@ -82,8 +83,8 @@ const lastCommit = (...paths) => {
 }
 const made = {
   'https://skycord.xyz/': lastCommit('.', ':(exclude)sitemap.xml', ':(exclude)llms.txt', ':(exclude)robots.txt'),
-  'https://skycord.xyz/changelog/': lastCommit('content.js', 'render.js', 'pages.js', 'pages.css', 'changelog/index.html'),
-  'https://skycord.xyz/roadmap/': lastCommit('content.js', 'render.js', 'pages.js', 'pages.css', 'roadmap/index.html'),
+  'https://skycord.xyz/changelog/': lastCommit('content.js', 'render.js', 'pages.js', 'pages.css', 'world.css', 'world.js', 'changelog/index.html'),
+  'https://skycord.xyz/roadmap/': lastCommit('content.js', 'render.js', 'pages.js', 'pages.css', 'world.css', 'world.js', 'roadmap/index.html'),
 }
 const smPath = join(root, 'sitemap.xml')
 let xml = readFileSync(smPath, 'utf8')
