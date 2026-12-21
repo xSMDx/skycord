@@ -11,7 +11,9 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <link rel="canonical" href="https://skycord.xyz/roadmap/" />
 <link rel="stylesheet" href="/site.css" />
+<link rel="stylesheet" href="/world.css" />
 <link rel="stylesheet" href="/pages.css" />
+<link rel="stylesheet" href="/vendor/persona-icons-0.1.css" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -109,14 +111,18 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="topbar" id="topbar"><!--ssr--></header>
+<header class="topbar on-night" id="topbar"><!--ssr--></header>
 
 <main id="main">
-  <section class="page-hero">
-    <div class="shell">
-      <h1>Roadmap</h1>
-      <p>What's being built, roughly in order. No dates — it ships when it's good.</p>
+  <section class="page-hero c-night">
+    <div class="shell hero-row">
+      <div class="hero-text">
+        <h1>Roadmap</h1>
+        <p>What's being built, roughly in order. No dates — it ships when it's good.</p>
+      </div>
+      <span class="hero-mark" data-persona="skycord" data-personality="curious" data-size="112" data-stroke="1.5"><svg viewBox="0 0 256 256" aria-hidden="true"><mask id="hero-eyes" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g class="eyes"><circle class="eye" cx="104" cy="156" r="14"/><circle class="eye" cx="152" cy="156" r="14"/></g></mask><path fill="currentColor" mask="url(#hero-eyes)" d="M56,150A72,72 0 0 1 200,150V170A48,48 0 0 1 152,218H104A48,48 0 0 1 56,170ZM12,170V130A17,17 0 0 1 26.47,113.19A108,108 0 0 1 229.53,113.19A17,17 0 0 1 244,130V170A17,17 0 0 1 210,170V130A17,17 0 0 1 212.99,120.38A90,90 0 0 0 43.01,120.38A17,17 0 0 1 46,130V170A17,17 0 0 1 12,170Z"/></svg></span>
     </div>
+    <div class="c-cloud-edge" aria-hidden="true"></div>
   </section>
   <div class="page-body">
     <div class="shell" id="roadmap-feed"><!--ssr--></div>
@@ -127,6 +133,7 @@
 
 <script src="/content.js"></script>
 <script src="/render.js"></script>
+<script src="/world.js"></script>
 <script src="/pages.js"></script>
 <script src="/site.js"></script>
 </body>

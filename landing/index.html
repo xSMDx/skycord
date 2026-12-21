@@ -29,6 +29,7 @@
 <meta name="twitter:description" content="Text and voice channels, DMs, video calls and screen share, for people who already know each other. On our server, or on one you run yourself." />
 
 <link rel="stylesheet" href="site.css" />
+<link rel="stylesheet" href="world.css" />
 <link rel="stylesheet" href="demos.css" />
 <link rel="stylesheet" href="mini.css" />
 <link rel="stylesheet" href="vendor/persona-icons-0.1.css" />
@@ -166,6 +167,15 @@
       <a href="https://github.com/xSMDx/skycord" rel="noopener">Source</a>
     </nav>
     <a class="btn pill" href="https://app.skycord.xyz">Open Skycord</a>
+    <details class="menu"><summary class="menu-btn" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 8h16M4 16h16"/></svg></summary>
+      <div class="menu-sheet"><nav aria-label="Menu links">
+        <a href="#features">Features</a>
+        <a href="#selfhost">Self-host</a>
+        <a href="/roadmap/">Roadmap</a>
+        <a href="/changelog/">Changelog</a>
+        <a href="https://github.com/xSMDx/skycord" rel="noopener">Source</a>
+      </nav></div>
+    </details>
   </div>
 </header>
 
@@ -377,7 +387,7 @@
 <section class="c-panels" id="features" aria-label="Features">
   <div class="shell">
 
-    <article class="c-panel" data-tone="blue">
+    <article class="c-panel" data-tone="blue" data-size="wide">
       <span class="pc c-panel-peek" data-persona="bot" data-personality="curious" data-size="120" data-stroke="1.5" data-toy style="color:#7fd3f8" aria-hidden="true"></span>
       <div class="c-panel-copy">
         <h2 class="c-h2">Pick up when the crew calls</h2>
@@ -449,7 +459,7 @@
         </div></div>
     </article>
 
-    <article class="c-panel" data-tone="violet" data-flip>
+    <article class="c-panel" data-tone="violet" data-flip data-size="wide">
       <div class="c-panel-copy">
         <h2 class="c-h2">Show them, don't describe it</h2>
         <p>Share a window or a whole screen, with sound, at the quality you choose. Nobody downloads a stream until they join it to watch.</p>
@@ -490,163 +500,167 @@
         </div></div>
     </article>
 
-    <article class="c-panel" data-tone="green">
-      <div class="c-panel-copy">
-        <h2 class="c-h2">Sound like you're in the room</h2>
-        <p>Four levels of noise filtering, including DeepFilterNet&nbsp;3 (in beta), for clattery keyboards and echoey rooms.</p>
-      </div>
-      <div class="c-panel-demo"><div class="demo" data-demo="voice">
-          <div class="demo-head"><span class="ic"><svg><use href="#i-mic"/></svg></span><b>Noise filtering</b><span class="hint">yours — try it</span></div>
-          <div class="demo-body">
-            <div class="wave" aria-hidden="true"><canvas id="wave-c" width="520" height="90"></canvas></div>
-            <div class="seg" role="group" aria-label="Noise filter">
-              <button class="seg-b" type="button" data-nf="off">Off</button>
-              <button class="seg-b on" type="button" data-nf="rnn">RNNoise</button>
-              <button class="seg-b" type="button" data-nf="dfn">DeepFilterNet 3<span class="seg-beta">Beta</span></button>
+    <div class="c-pair">
+      <article class="c-panel" data-tone="green" data-size="half">
+        <div class="c-panel-copy">
+          <h2 class="c-h2">Sound like you're in the room</h2>
+          <p>Four levels of noise filtering, including DeepFilterNet&nbsp;3 (in beta), for clattery keyboards and echoey rooms.</p>
+        </div>
+        <div class="c-panel-demo"><div class="demo" data-demo="voice">
+            <div class="demo-head"><span class="ic"><svg><use href="#i-mic"/></svg></span><b>Noise filtering</b><span class="hint">yours — try it</span></div>
+            <div class="demo-body">
+              <div class="wave" aria-hidden="true"><canvas id="wave-c" width="520" height="90"></canvas></div>
+              <div class="seg" role="group" aria-label="Noise filter">
+                <button class="seg-b" type="button" data-nf="off">Off</button>
+                <button class="seg-b on" type="button" data-nf="rnn">RNNoise</button>
+                <button class="seg-b" type="button" data-nf="dfn">DeepFilterNet 3<span class="seg-beta">Beta</span></button>
+              </div>
+              <div class="nf-note">Background: <b id="nf-level">some clatter</b></div>
             </div>
-            <div class="nf-note">Background: <b id="nf-level">some clatter</b></div>
-          </div>
-        </div></div>
-    </article>
+          </div></div>
+      </article>
 
-    <article class="c-panel" data-tone="magenta" data-flip>
-      <div class="c-panel-copy">
-        <h2 class="c-h2">Press play for the whole call</h2>
-        <p>Open a music channel in any voice call and everyone in it can tune in. The server plays it, so nobody has to share their screen.</p>
-      </div>
-      <div class="c-panel-demo"><div class="demo" data-demo="music">
-          <div class="demo-head"><span class="ic"><svg><use href="#i-music"/></svg></span><b>Listen together</b><span class="hint">yours — try it</span></div>
-          <div class="demo-body">
-            <div class="mu-card">
-              <div class="mu-now">
-                <span class="mu-cover" aria-hidden="true"><i></i><i></i><i></i></span>
-                <div class="mu-meta">
-                  <span class="mu-chan">In this call</span>
-                  <b class="mu-title">Night Drive</b>
-                  <span class="mu-artist">Lumen</span>
+      <article class="c-panel" data-tone="magenta" data-size="half">
+        <div class="c-panel-copy">
+          <h2 class="c-h2">Press play for the whole call</h2>
+          <p>Open a music channel in any voice call and everyone in it can tune in. The server plays it, so nobody has to share their screen.</p>
+        </div>
+        <div class="c-panel-demo"><div class="demo" data-demo="music">
+            <div class="demo-head"><span class="ic"><svg><use href="#i-music"/></svg></span><b>Listen together</b><span class="hint">yours — try it</span></div>
+            <div class="demo-body">
+              <div class="mu-card">
+                <div class="mu-now">
+                  <span class="mu-cover" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <div class="mu-meta">
+                    <span class="mu-chan">In this call</span>
+                    <b class="mu-title">Night Drive</b>
+                    <span class="mu-artist">Lumen</span>
+                  </div>
+                  <button class="mu-tune" type="button" data-mu="tune" aria-pressed="false">Tune in</button>
                 </div>
-                <button class="mu-tune" type="button" data-mu="tune" aria-pressed="false">Tune in</button>
+                <div class="mu-seek" role="slider" tabindex="0" aria-label="Seek, for everyone" aria-valuemin="0" aria-valuemax="198" aria-valuenow="42"><i class="mu-fill"></i></div>
+                <div class="mu-row">
+                  <span class="mu-time"><span class="mu-cur">0:42</span> / <span class="mu-dur">3:18</span></span>
+                  <span class="mu-btns">
+                    <button class="mu-b" type="button" data-mu="prev" aria-label="Previous song"><svg><use href="#i-prev"/></svg></button>
+                    <button class="mu-b" type="button" data-mu="pause" aria-label="Pause for everyone"><svg><use href="#i-pause"/></svg></button>
+                    <button class="mu-b mu-skip" type="button" data-mu="skip"><svg><use href="#i-next"/></svg>Skip for everyone</button>
+                  </span>
+                </div>
+                <div class="mu-who">
+                  <span class="mu-avs" aria-hidden="true"><span class="av mu-you">Y</span><span class="av" style="--c:#23a55a">M</span><span class="av" style="--c:#c26a2e">K</span></span>
+                  <span class="mu-who-t">Max and Kai are listening</span>
+                </div>
               </div>
-              <div class="mu-seek" role="slider" tabindex="0" aria-label="Seek, for everyone" aria-valuemin="0" aria-valuemax="198" aria-valuenow="42"><i class="mu-fill"></i></div>
-              <div class="mu-row">
-                <span class="mu-time"><span class="mu-cur">0:42</span> / <span class="mu-dur">3:18</span></span>
-                <span class="mu-btns">
-                  <button class="mu-b" type="button" data-mu="prev" aria-label="Previous song"><svg><use href="#i-prev"/></svg></button>
-                  <button class="mu-b" type="button" data-mu="pause" aria-label="Pause for everyone"><svg><use href="#i-pause"/></svg></button>
-                  <button class="mu-b mu-skip" type="button" data-mu="skip"><svg><use href="#i-next"/></svg>Skip for everyone</button>
-                </span>
+              <div class="mu-next">
+                <div class="mu-next-head" id="mu-next-h">Up next</div>
+                <ol class="mu-queue" aria-labelledby="mu-next-h"></ol>
               </div>
-              <div class="mu-who">
-                <span class="mu-avs" aria-hidden="true"><span class="av mu-you">Y</span><span class="av" style="--c:#23a55a">M</span><span class="av" style="--c:#c26a2e">K</span></span>
-                <span class="mu-who-t">Max and Kai are listening</span>
-              </div>
+              <p class="mu-note" role="status"></p>
+              <form class="mu-chat" autocomplete="off">
+                <input class="mu-input" type="text" name="msg" maxlength="60" spellcheck="false"
+                  placeholder="Message #general — try /play" aria-label="Message #general. Try /play and a song, or /pause" />
+              </form>
             </div>
-            <div class="mu-next">
-              <div class="mu-next-head" id="mu-next-h">Up next</div>
-              <ol class="mu-queue" aria-labelledby="mu-next-h"></ol>
-            </div>
-            <p class="mu-note" role="status"></p>
-            <form class="mu-chat" autocomplete="off">
-              <input class="mu-input" type="text" name="msg" maxlength="60" spellcheck="false"
-                placeholder="Message #general — try /play" aria-label="Message #general. Try /play and a song, or /pause" />
-            </form>
-          </div>
-        </div></div>
-    </article>
+          </div></div>
+      </article>
+    </div>
 
-    <article class="c-panel" data-tone="blue">
-      <div class="c-panel-copy">
-        <h2 class="c-h2">Make it look like yours</h2>
-        <p>Pick an accent and the whole app follows. Not a preview tile, the actual interface.</p>
-      </div>
-      <div class="c-panel-demo"><div class="demo" data-demo="themes">
-          <div class="demo-head"><span class="ic"><svg><use href="#i-mark-s"/></svg></span><b>Accent</b><span class="hint">this page too — click one</span></div>
-          <div class="demo-body">
-            <div class="swatches" role="group" aria-label="Accent colour"></div>
-            <div class="sw-name">Accent: <b id="sw-current">Sky</b></div>
-            <div class="theme-proof">
-              <span class="btn-proof">Open Skycord</span>
-              <span class="link-proof">every button, link and ring on this page</span>
-            </div>
-          </div>
-        </div></div>
-    </article>
-
-    <article class="c-panel" data-tone="violet" data-flip>
-      <div class="c-panel-copy">
-        <h2 class="c-h2">Kind to an older PC</h2>
-        <p>Light mode measured 41% less memory than Max on the machine it was built on. It turns off the graphics card, which is most of the saving.</p>
-      </div>
-      <div class="c-panel-demo"><div class="demo" data-demo="perf">
-          <div class="demo-head"><span class="ic"><svg><use href="#i-bolt"/></svg></span><b>Performance mode</b><span class="hint">yours — try it</span></div>
-          <div class="demo-body">
-            <div class="seg" role="group" aria-label="Performance mode">
-              <button class="seg-b" type="button" data-perf="light">Light</button>
-              <button class="seg-b" type="button" data-perf="balanced">Balanced</button>
-              <button class="seg-b on" type="button" data-perf="max">Max</button>
-            </div>
-            <div class="gauge">
-              <div class="gauge-row"><span>Memory</span><span class="gauge-v"><b id="mem-n">612</b> MB</span></div>
-              <div class="gauge-bar"><i id="mem-bar" style="width:100%"></i></div>
-              <div class="gauge-row"><span>Camera tiles</span><span class="gauge-v" id="perf-tiles">9 at 720p</span></div>
-              <div class="gauge-row"><span>Graphics card</span><span class="gauge-v" id="perf-gpu">on</span></div>
-            </div>
-          </div>
-        </div></div>
-    </article>
-
-    <article class="c-panel" data-tone="green">
-      <div class="c-panel-copy">
-        <h2 class="c-h2">Answer without typing a word</h2>
-        <p>Reactions, custom stickers and emoji, GIF search, files, and rich text when you do have something to say.</p>
-      </div>
-      <div class="c-panel-demo"><div class="demo" data-demo="reactions">
-          <div class="demo-head"><span class="ic"><svg><use href="#i-smile"/></svg></span><b>Reactions</b><span class="hint">yours — try it</span></div>
-          <div class="demo-body">
-            <div class="rx-msg">
-              <span class="av" style="background:#23a55a">M</span>
-              <div>
-                <div><span class="author">Max</span><time>Today at 21:04</time></div>
-                <p>lounge in 10? kai says he is actually free this time</p>
-                <div class="rx-list"></div>
-              </div>
-              <div class="rx-actions">
-                <button class="rx-act" type="button" data-emoji="😄">😄</button>
-                <button class="rx-act" type="button" data-emoji="🔥">🔥</button>
-                <button class="rx-act" type="button" data-emoji="👍">👍</button>
+    <div class="c-quad">
+      <article class="c-panel" data-tone="blue" data-size="half">
+        <div class="c-panel-copy">
+          <h2 class="c-h2">Make it look like yours</h2>
+          <p>Pick an accent and the whole app follows. Not a preview tile, the actual interface.</p>
+        </div>
+        <div class="c-panel-demo"><div class="demo" data-demo="themes">
+            <div class="demo-head"><span class="ic"><svg><use href="#i-mark-s"/></svg></span><b>Accent</b><span class="hint">this page too — click one</span></div>
+            <div class="demo-body">
+              <div class="swatches" role="group" aria-label="Accent colour"></div>
+              <div class="sw-name">Accent: <b id="sw-current">Sky</b></div>
+              <div class="theme-proof">
+                <span class="btn-proof">Open Skycord</span>
+                <span class="link-proof">every button, link and ring on this page</span>
               </div>
             </div>
-          </div>
-        </div></div>
-    </article>
+          </div></div>
+      </article>
 
-    <article class="c-panel" data-tone="magenta" data-flip>
-      <div class="c-panel-copy">
-        <h2 class="c-h2">Know why it's being weird</h2>
-        <p>A live ping graph, packet loss, codec and bitrate, so "it's laggy" becomes a number you can act on.</p>
-      </div>
-      <div class="c-panel-demo"><div class="demo" data-demo="net">
-          <div class="demo-head"><span class="ic"><svg><use href="#i-gauge"/></svg></span><b>Connection</b><span class="hint">yours — try it</span></div>
-          <div class="demo-body">
-            <div class="net-top">
-              <span class="net-pill" id="net-pill">good</span>
-              <span class="net-stat"><b id="net-ping">24</b> ms</span>
-              <span class="net-stat"><b id="net-loss">0.0</b>% loss</span>
+      <article class="c-panel" data-tone="violet" data-size="half">
+        <div class="c-panel-copy">
+          <h2 class="c-h2">Kind to an older PC</h2>
+          <p>Light mode measured 41% less memory than Max on the machine it was built on. It turns off the graphics card, which is most of the saving.</p>
+        </div>
+        <div class="c-panel-demo"><div class="demo" data-demo="perf">
+            <div class="demo-head"><span class="ic"><svg><use href="#i-bolt"/></svg></span><b>Performance mode</b><span class="hint">yours — try it</span></div>
+            <div class="demo-body">
+              <div class="seg" role="group" aria-label="Performance mode">
+                <button class="seg-b" type="button" data-perf="light">Light</button>
+                <button class="seg-b" type="button" data-perf="balanced">Balanced</button>
+                <button class="seg-b on" type="button" data-perf="max">Max</button>
+              </div>
+              <div class="gauge">
+                <div class="gauge-row"><span>Memory</span><span class="gauge-v"><b id="mem-n">612</b> MB</span></div>
+                <div class="gauge-bar"><i id="mem-bar" style="width:100%"></i></div>
+                <div class="gauge-row"><span>Camera tiles</span><span class="gauge-v" id="perf-tiles">9 at 720p</span></div>
+                <div class="gauge-row"><span>Graphics card</span><span class="gauge-v" id="perf-gpu">on</span></div>
+              </div>
             </div>
-            <div class="net-graph"><canvas id="net-c" width="520" height="86"></canvas></div>
-            <button class="net-btn" type="button" data-net="debug">Open debug panel</button>
-            <div class="net-debug" data-open="false">
-              <div><span>codec</span><b>Opus · 64 kbps</b></div>
-              <div><span>video</span><b>VP9 · 1080p60</b></div>
-              <div><span>jitter</span><b>3 ms</b></div>
-              <div><span>route</span><b>direct (P2P)</b></div>
+          </div></div>
+      </article>
+
+      <article class="c-panel" data-tone="green" data-size="half">
+        <div class="c-panel-copy">
+          <h2 class="c-h2">Answer without typing a word</h2>
+          <p>Reactions, custom stickers and emoji, GIF search, files, and rich text when you do have something to say.</p>
+        </div>
+        <div class="c-panel-demo"><div class="demo" data-demo="reactions">
+            <div class="demo-head"><span class="ic"><svg><use href="#i-smile"/></svg></span><b>Reactions</b><span class="hint">yours — try it</span></div>
+            <div class="demo-body">
+              <div class="rx-msg">
+                <span class="av" style="background:#23a55a">M</span>
+                <div>
+                  <div><span class="author">Max</span><time>Today at 21:04</time></div>
+                  <p>lounge in 10? kai says he is actually free this time</p>
+                  <div class="rx-list"></div>
+                </div>
+                <div class="rx-actions">
+                  <button class="rx-act" type="button" data-emoji="😄">😄</button>
+                  <button class="rx-act" type="button" data-emoji="🔥">🔥</button>
+                  <button class="rx-act" type="button" data-emoji="👍">👍</button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div></div>
-    </article>
+          </div></div>
+      </article>
+
+      <article class="c-panel" data-tone="magenta" data-size="half">
+        <div class="c-panel-copy">
+          <h2 class="c-h2">Know why it's being weird</h2>
+          <p>A live ping graph, packet loss, codec and bitrate, so "it's laggy" becomes a number you can act on.</p>
+        </div>
+        <div class="c-panel-demo"><div class="demo" data-demo="net">
+            <div class="demo-head"><span class="ic"><svg><use href="#i-gauge"/></svg></span><b>Connection</b><span class="hint">yours — try it</span></div>
+            <div class="demo-body">
+              <div class="net-top">
+                <span class="net-pill" id="net-pill">good</span>
+                <span class="net-stat"><b id="net-ping">24</b> ms</span>
+                <span class="net-stat"><b id="net-loss">0.0</b>% loss</span>
+              </div>
+              <div class="net-graph"><canvas id="net-c" width="520" height="86"></canvas></div>
+              <button class="net-btn" type="button" data-net="debug">Open debug panel</button>
+              <div class="net-debug" data-open="false">
+                <div><span>codec</span><b>Opus · 64 kbps</b></div>
+                <div><span>video</span><b>VP9 · 1080p60</b></div>
+                <div><span>jitter</span><b>3 ms</b></div>
+                <div><span>route</span><b>direct (P2P)</b></div>
+              </div>
+            </div>
+          </div></div>
+      </article>
+    </div>
 
     <!-- Self-host ------------------------------------------------------------>
-    <article class="c-panel" id="selfhost" data-tone="blue">
+    <article class="c-panel" id="selfhost" data-tone="blue" data-size="wide">
       <div class="c-panel-copy">
         <h2 class="c-h2">Or run the whole thing yourself</h2>
         <p>One command on a fresh Linux server and you have your own Skycord on HTTPS. Your hardware, your data, no company in the middle. Open source, AGPL.</p>
@@ -708,6 +722,7 @@
 </div>
 
 <script src="site.js"></script>
+<script src="world.js"></script>
 <script src="demos.js"></script>
 <script src="app-demo.js"></script>
 <script type="module" src="site-motion.js"></script>

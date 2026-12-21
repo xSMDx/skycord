@@ -108,7 +108,7 @@ describe('pre-rendered changelog and roadmap', () => {
 
   it('the first release is open, as the browser renders it', () => {
     const html = read('changelog/index.html', out)
-    expect(html).toMatch(/<li class="rel" data-open>/)
+    expect(html).toMatch(/<li class="rel"[^>]*data-open>/)
     expect(html.match(/data-open/g)!.length).toBe(1)
   })
 })
