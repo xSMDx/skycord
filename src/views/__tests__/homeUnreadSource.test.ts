@@ -42,6 +42,11 @@ describe('the rail: where the unread chats sit', () => {
     expect(rail).toMatch(/<UnreadBadge class="ri-badge-pos" :count="u\.unread[^"]*" :cap="BADGE_CAP"/)
   })
 
+  it('says the same "99+" on the sidebar row of the same chat (the server stops counting at 100)', () => {
+    expect(chatApp).toMatch(/<UnreadBadge :count="c\.dm\.unread \?\? 0" :cap="BADGE_CAP"/)
+    expect(chatApp).toMatch(/<UnreadBadge :count="c\.group\.unread \?\? 0" :cap="BADGE_CAP"/)
+  })
+
   it('opens the conversation on click, Enter and Space, like every other rail button', () => {
     expect(rail).toMatch(/role="button" tabindex="0"[\s\S]{0,400}openHomeUnread\(u\)/)
     expect(rail).toMatch(/@keydown\.self\.enter\.prevent="openHomeUnread\(u\)"/)

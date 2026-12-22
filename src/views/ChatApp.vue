@@ -5741,7 +5741,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             @keydown.self.enter.prevent="openHomeUnread(u)" @keydown.self.space.prevent="openHomeUnread(u)"
             @click.stop="openHomeUnread(u)">
             <div class="ri-pip" />
-            <div class="ri-icon">
+            <div class="ri-icon" :class="{ 'grp-av': u.kind === 'group' && !u.avatar }">
               <Avatar v-if="u.avatar" :src="u.avatar" :alt="u.name" :crop="u.crop" />
               <UsersRound v-else :size="20" :stroke-width="2" />
             </div>
@@ -5867,7 +5867,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <span v-if="isPinned(c.dm.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
               <span v-if="isConvMuted(c.dm.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
               <span v-if="convHasCall('dm', c.dm.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <UnreadBadge :count="c.dm.unread ?? 0" :muted="isConvMuted(c.dm.id)" />
+              <UnreadBadge :count="c.dm.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.dm.id)" />
               <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
                 <X :size="14" :stroke-width="1.5" />
               </button>
@@ -5890,7 +5890,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <span v-if="isPinned(c.group.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
               <span v-if="isConvMuted(c.group.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
               <span v-if="convHasCall('group', c.group.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <UnreadBadge :count="c.group.unread ?? 0" :muted="isConvMuted(c.group.id)" />
+              <UnreadBadge :count="c.group.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.group.id)" />
               <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
                 <X :size="14" :stroke-width="1.5" />
               </button>
@@ -6985,6 +6985,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    right corner. A group without a picture shows the group glyph; "+N" is the
    overflow button. */
 .ri-dm .ri-icon{color:var(--text-2)}
+/* A group with no picture is the same gradient circle as its sidebar row: it
+   takes .grp-av (declared further down) and only its size is set here. */
+.ri-dm .ri-icon.grp-av{width:44px;height:44px}
 .ri-more .ri-icon{color:var(--text-2);font-size:12px;font-weight:800;font-variant-numeric:tabular-nums}
 .ri-more:hover .ri-icon{background:var(--bg-chat);color:var(--text-1)}
 /* Voice-activity mark. Opposite corner from .ri-badge-pos above, so a server that
