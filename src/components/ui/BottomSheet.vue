@@ -24,10 +24,16 @@ const props = withDefaults(defineProps<{
    * that a fixed height would leave half empty.
    */
   height?: number | 'fit'
+  /** Asked first when Escape (Android's Back sends it) arrives. True means the content used it and the sheet stays. */
+  escapeGuard?: () => boolean
+  /** No heading row, for content that brings its own. `title` stays the sheet's name. */
+  headless?: boolean
 }>(), { title: '', height: 0.72 })
 
 defineSlots<{
   default?(): unknown
+  /** Drawn behind everything in the sheet, clipped to its corners. */
+  backdrop?(): unknown
   /** The heading row, in place of the title's text. */
   head?(): unknown
 }>()
@@ -93,7 +99,7 @@ const scrimStyle = computed(() => {
   return { opacity: String(1 - p * 0.85), transition:dragging.value ? 'none' : undefined }
 })
 
-const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && props.open) emit('close') }
+const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && props.open) { if (props.escapeGuard?.()) return; emit('close') } }
 watch(() => props.open, o => {
   if (o) window.addEventListener('keydown', onKey)
   else window.removeEventListener('keydown', onKey)
@@ -110,13 +116,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <div class="bs-scrim" :style="scrimStyle" @click="emit('close')" />
 
         <div
-          ref="sheet" class="bs" :class="{ fit: height === 'fit' }" :style="style"
+          ref="sheet" class="bs" :class="{ fit: height === 'fit', washed: !!$slots.backdrop }" :style="style"
           role="dialog" aria-modal="true" :aria-label="title"
           @pointerdown="onDown" @pointermove="onMove"
           @pointerup="onUp" @pointercancel="onUp"
         >
+          <div v-if="$slots.backdrop" class="bs-backdrop"><slot name="backdrop" /></div>
           <div class="bs-grab"><span /></div>
-          <div v-if="title || $slots.head" class="bs-head"><slot name="head">{{ title }}</slot></div>
+          <div v-if="!headless && (title || $slots.head)" class="bs-head"><slot name="head">{{ title }}</slot></div>
           <div ref="body" class="bs-body"><slot /></div>
         </div>
       </div>
@@ -148,6 +155,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
    lets it shrink. */
 .bs.fit { max-height: calc(100% - 48px); }
 .bs.fit .bs-body { flex: 0 1 auto; }
+
+/* A backdrop sits under the sheet's content and over its own fill: the sheet
+   is isolated so that z-index -1 stops there. Longhands for Chromium 86. */
+.bs.washed { isolation: isolate; }
+.bs-backdrop { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; }
 
 .bs-grab { display: flex; justify-content: center; padding: 8px 0 4px; flex-shrink: 0 }
 .bs-grab span { width: 36px; height: 4px; border-radius: 2px; background: var(--grabber) }

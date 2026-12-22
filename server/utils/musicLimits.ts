@@ -34,6 +34,8 @@ export interface MusicCaps {
   maxDurationSec: number
   /** Largest download, in bytes. Enforced while streaming, never from a header. */
   maxBytes: number
+  /** Members playing a private music db song on their own at once. Each is a stream through this server. */
+  personalStreams: number
 }
 
 /**
@@ -49,6 +51,7 @@ export const DEFAULT_CAPS: MusicCaps = {
   actionsPerMinute: 10,
   maxDurationSec: 30 * 60,
   maxBytes: 100 * 1024 * 1024,
+  personalStreams: 20,
 }
 
 export const capsFromEnv = (env: NodeJS.ProcessEnv = process.env): MusicCaps => {
@@ -67,6 +70,7 @@ export const capsFromEnv = (env: NodeJS.ProcessEnv = process.env): MusicCaps => 
     actionsPerMinute:    n('MUSIC_ACTIONS_PER_MINUTE', DEFAULT_CAPS.actionsPerMinute),
     maxDurationSec:      n('MUSIC_MAX_DURATION_SEC', DEFAULT_CAPS.maxDurationSec),
     maxBytes:            n('MUSIC_MAX_BYTES', DEFAULT_CAPS.maxBytes),
+    personalStreams:     n('MUSIC_PERSONAL_STREAMS', DEFAULT_CAPS.personalStreams),
   }
 }
 

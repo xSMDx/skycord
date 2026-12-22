@@ -46,3 +46,51 @@ describe('the Your music rail: locked rows', () => {
     expect(tagWith(tpl, '@click="listenToMusic(music.listeningTo === c.id ? null : c.id)"')).toContain('class="cr-tune"')
   })
 })
+
+describe('the Your music rail: a search hit can be the current song', () => {
+  const script = /<script setup[^>]*>([\s\S]*?)<\/script>/.exec(rail)?.[1] ?? ''
+
+  it('sends a hit as its private music db source and a library song as its trackId', () => {
+    expect(script).toMatch(/const sourceOf = \(t: LibTrack\): MusicSource =>\s*t\.hit \? \{ source: \{ kind: 'catalog', id: t\.id \} \} : \{ trackId: t\.id \}/)
+    expect(script).toMatch(/queueMusic\(channelId, sourceOf\(props\.selected\)\)/)
+    expect(script).toMatch(/createMusicChannel\(n, sourceOf\(props\.selected\)\)/)
+  })
+  it('never sends the id of a hit as a library trackId', () => {
+    expect(script).not.toMatch(/trackId: props\.selected\.id/)
+    expect(script).not.toMatch(/shareToChannel\(channelId, props\.selected\.id\)/)
+  })
+  it('still moves your ear to the channel first, as sharing does', () => {
+    expect(script).toMatch(/if \(music\.listeningTo !== channelId\) listenToMusic\(channelId\)/)
+  })
+  it('long titles and artists use PingPongText, and the card is the row that plays it', () => {
+    expect(rail).toMatch(/import PingPongText from '@\/components\/ui\/PingPongText\.vue'/)
+    expect(tagWith(tpl, '@click="listenToMusic(music.listeningTo === c.id ? null : c.id)"')).toContain('data-pingpong')
+    expect(tpl).toMatch(/<PingPongText[^>]*:text="songLine\(c\.now\)"/)
+    expect(tagWith(tpl, 'class="cr-nextrow"')).toContain('data-pingpong')
+    expect(tpl).toMatch(/<PingPongText class="cr-nexttitle" :text="titleOf\(e\)"/)
+  })
+})
+
+describe('the Your music rail: a slot under the channel rows', () => {
+  it('has a default slot after the channel list, for the line the modal puts there', () => {
+    expect(tpl).toMatch(/<slot \/>/)
+    expect(tpl.indexOf('<slot />')).toBeGreaterThan(tpl.indexOf('class="cr-list"'))
+    expect(tpl.indexOf('<slot />')).toBeLessThan(tpl.indexOf('class="cr-new"'))
+  })
+})
+
+describe('the Your music rail: the playing song\'s cover', () => {
+  it('draws it through SongCover, so a private music db song has one too', () => {
+    expect(rail).toMatch(/import SongCover from '\.\/SongCover\.vue'/)
+    const art = tagWith(tpl, 'class="cr-art"')
+    expect(art).toMatch(/^<SongCover/)
+    expect(art).toContain(':cover="c.now?.cover ?? null"')
+    expect(art).toContain(':path="c.now?.coverPath ?? null"')
+    expect(art).toContain(':size="40"')
+    expect(tpl).not.toMatch(/<img v-if="c\.now\?\.cover"/)
+  })
+  it('keeps the rail\'s own look, the empty state included', () => {
+    expect(rail).toMatch(/\.cr-art \{[^}]*width: 40px; height: 40px; border-radius: var\(--edge-sm\)/)
+    expect(rail).toMatch(/\.cr-card\.on \.cr-art:not\(\.art\) \{ color: var\(--accent-text\); \}/)
+  })
+})

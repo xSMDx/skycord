@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useAuth, type PublicUser } from '../useAuth'
-import { library, deleteTrack, removeFromPlaylist, type LibTrack, type LibPlaylist } from '../useMusicLibrary'
+import { library, deleteTrack, removeFromPlaylist, loadLibrary, libraryEvents, type LibTrack, type LibPlaylist } from '../useMusicLibrary'
 
 /**
  * Deleting a song, and taking one out of a playlist, as the bulk run calls
@@ -91,5 +91,28 @@ describe('removeFromPlaylist', () => {
     const failed = await removeFromPlaylist('p1', 0, { quiet: true, reload: false })
     expect(failed).toMatchObject({ status: 429, message: 'Too many requests' })
     expect(failed?.headers['retry-after']).toBe('7')
+  })
+})
+
+describe('what the hearts are told', () => {
+  afterEach(() => { libraryEvents.deleted.clear(); libraryEvents.asked.clear() })
+
+  it('a delete says which id went, and only once it has', async () => {
+    const gone: string[] = []
+    libraryEvents.deleted.add(id => gone.push(id))
+    globalThis.fetch = vi.fn(async () => limited()) as typeof fetch
+    await deleteTrack('a', { quiet: true })
+    expect(gone).toEqual([])
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) as typeof fetch
+    await deleteTrack('a')
+    expect(gone).toEqual(['a'])
+  })
+  it('a load says what was asked for, and then what came back', async () => {
+    const seen: [string, string[]][] = []
+    libraryEvents.asked.add(q => tracks => seen.push([q, tracks.map(t => t.id)]))
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ tracks: [track('b')], usage: { tracks: 1, bytes: 1 }, caps: {} }), { status: 200 })) as typeof fetch
+    await loadLibrary('zz')
+    await loadLibrary()
+    expect(seen).toEqual([['zz', ['b']], ['', ['b']]])
   })
 })

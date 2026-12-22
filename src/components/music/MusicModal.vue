@@ -18,18 +18,25 @@ import SpringSlider from '@/components/ui/SpringSlider.vue'
  * the room is a separate, deliberate action, because "everyone can hear
  * this" should never be the side effect of pressing play.
  */
-import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, inject, nextTick } from 'vue'
+import {
+  ref, reactive, computed, watch, onMounted, onBeforeUnmount, inject, nextTick, defineComponent, h, type PropType,
+} from 'vue'
 import {
   Music2, Search, Plus, Play, Pause, SkipBack, SkipForward, Shuffle,
   Upload, Link2, Trash2, X, ListMusic, Radio, Loader2, ShieldAlert, ShieldCheck,
   Volume1, Volume2, VolumeX, Shuffle as ShuffleIcon, Repeat, Repeat1, ListVideo,
-  ListPlus, ListStart, ListEnd, LogOut, Ellipsis, GripVertical, ListChecks, Check,
+  ListPlus, ListStart, ListEnd, LogOut, Ellipsis, GripVertical, ListChecks, Check, Heart,
 } from 'lucide-vue-next'
 import ModalBase from '@/components/modals/ModalBase.vue'
 import ConfirmModal from '@/components/modals/ConfirmModal.vue'
 import MusicCallRail from './MusicCallRail.vue'
+import MusicSearch from './MusicSearch.vue'
+import HeartButton from './HeartButton.vue'
+import PingPongText from '@/components/ui/PingPongText.vue'
 import type { VoiceRoomChoice } from './rooms'
 import { useAuth } from '@/composables/useAuth'
+import { useAuthedImage } from '@/composables/useAuthedImage'
+import { pushToast } from '@/composables/useToasts'
 import { coverTheme, type CoverTheme } from '@/composables/coverTheme'
 import { appearance } from '@/composables/useAppearance'
 import {
@@ -48,11 +55,17 @@ import {
 import {
   library, loadLibrary, loadPlaylists, openPlaylist, enqueueUploads, importTrack,
   deleteTrack, createPlaylist, deletePlaylist, addToPlaylist, removeFromPlaylist,
-  shownTracks, clearLibraryError, clock, totalTime, megabytes,
+  shownTracks, likedTracks, likeTrack, clearLibraryError, clock, lengthText, totalTime, megabytes,
   type LibTrack, type Quiet,
 } from '@/composables/useMusicLibrary'
 import * as Sel from '@/composables/selectionModel'
 import { spokenClock } from '@/motion/slider'
+import { pageIn, pageOut } from '@/motion'
+import { useViewport } from '@/composables/useViewport'
+import { roomEscapeStep, pageSwitchPlan, pinStyle, queueClick, scrollMemory, libraryReturn } from './searchPageLogic'
+import { createLibraryScope } from './musicSearchLogic'
+import { useMusicRights } from '@/composables/useMusicRights'
+import { canControlMusic } from '@/composables/musicControl'
 import { noPushToTalkKey } from '@/composables/useVoiceSettings'
 import { AUDIO_ACCEPT } from '@/composables/uploadScheduler'
 import { runBulk, type Refused } from '@/composables/bulkRun'
@@ -63,6 +76,7 @@ import LibrarySelectionBar from './LibrarySelectionBar.vue'
 defineProps<{ rooms?: VoiceRoomChoice[] }>()
 const emit = defineEmits<{ close: []; join: [channelId: string] }>()
 const { user } = useAuth()
+const { me, manageMusic } = useMusicRights()
 
 // The shell's own dismissal, so the leave transition plays. Emitting close
 // upward instead unmounts us on the same tick and the animation never runs.
@@ -114,10 +128,219 @@ const {
 })
 
 const search = ref('')
+
+/*
+ * Liked songs: a filter over your library, not a playlist. `likedTracks` is
+ * only as complete as the list that is loaded, and a search narrows that list,
+ * so opening this clears the search and loads the whole library first. Until
+ * that answer is in, the page is not drawn, rather than drawn short.
+ */
+/*
+ * The Search page: a page of its own beside the library, on the rail's first
+ * item. It is MusicSearch in library mode; Add goes to the channel you are
+ * listening to when you may control it, else a hit plays for you.
+ */
+const searching = ref(false)
+const searchChannelId = computed<string | null>(() =>
+  live.value && canControlMusic(live.value, me.value, manageMusic.value) ? live.value.id : null)
+/** The channel Add sends to, for the note under This call. */
+const searchChannel = computed(() => (searchChannelId.value ? live.value : null))
+const searchEl = ref<{ hasText?: () => boolean; clear?: () => void } | null>(null)
+const { isMobile } = useViewport()
+const libraryAt = scrollMemory()
+const openSearch = (): void => {
+  // With the drawer open the pane is at 0 and the library's place is the drawer's to give back.
+  if (!searching.value) libraryAt.save(showQueue.value ? libraryScroll : mainEl.value?.scrollTop ?? 0)
+  showQueue.value = false
+  if (!bulk.total) leaveSelection()
+  searching.value = true
+}
+// Back from Search the library is a new element: put it where it was.
+watch(searching, (on) => {
+  if (on) return
+  void nextTick(() => {
+    const pane = mainEl.value
+    if (!pane || !libraryAt.pending()) return
+    // Queue from Search: the drawer is in the pane already, so the pane stays at its top and the place waits.
+    const back = libraryReturn(libraryAt.take(), showQueue.value)
+    pane.scrollTop = back.scrollTop
+    if (back.drawerKeeps !== null) libraryScroll = back.drawerKeeps
+  })
+})
+/** Queue from the Search page leaves it for the drawer, which is what the button said it would show. */
+const toggleQueue = (): void => {
+  const next = queueClick({ searching: searching.value, showQueue: showQueue.value })
+  searching.value = next.searching
+  showQueue.value = next.showQueue
+}
+
+/** The room's page switch (as the settings pages): the old page blurs out, the new one slides in 12px from the direction of travel. */
+const pageLeave = (el: Element, done: () => void): void => {
+  const page = el as HTMLElement
+  if (pageSwitchPlan({ phone: isMobile.value, toSearch: searching.value }) === null) { done(); return }
+  // It leaves the flow at the box it had, with the scroll it had: left alone it would take
+  // its full scroll height, jump to the top and cover the player bar while it fades.
+  const { offsetHeight, scrollTop } = page
+  const anim = pageOut(page)
+  Object.assign(page.style, pinStyle(offsetHeight))
+  page.scrollTop = scrollTop
+  anim.finished.then(done, done)
+}
+const pageEnter = (el: Element, done: () => void): void => {
+  const dir = pageSwitchPlan({ phone: isMobile.value, toSearch: searching.value })
+  if (dir === null) { done(); return }
+  pageIn(el as HTMLElement, dir).finished.then(done, done)
+}
+
+const liked = ref(false)
+const likedReady = ref(false)
+/** The whole library could not be had: say so, rather than "nothing liked yet". */
+const likedFailed = ref(false)
+/** The list in memory is the whole library, not a search's answer: nothing to fetch to be complete. */
+const libraryWhole = ref(false)
+/** Load the library for a query, and note whether what is held is now the whole of it. */
+const scope = createLibraryScope(loadLibrary)
+const loadFor = async (q: string): Promise<boolean> => {
+  if (q.trim()) libraryWhole.value = false
+  const fresh = await scope.load(q)
+  // true: this load is what the list shows (the newest request wins, and it did not fail).
+  if (fresh === true) libraryWhole.value = !q.trim()
+  return fresh === true
+}
+const showLiked = async (): Promise<void> => {
+  searching.value = false
+  if (searchTimer) { clearTimeout(searchTimer); searchTimer = null }
+  search.value = ''
+  liked.value = true
+  likedFailed.value = false
+  await openPlaylist(null)
+  // Already the whole library: no blank page and no second fetch.
+  if (libraryWhole.value) { likedReady.value = true; return }
+  likedReady.value = false
+  // How it ends is read below, from the load itself.
+  void loadFor('')
+}
+/*
+ * Liked shows whatever the newest load brought, whoever started it: its own, or
+ * the library read again after an upload nobody confirmed. A load a newer one
+ * replaced ends nothing (the library is still loading), and the watcher goes
+ * with the room.
+ */
+watch(() => library.loading, loading => {
+  if (loading || !liked.value) return
+  if (library.error) { if (!likedReady.value) likedFailed.value = true; return }
+  libraryWhole.value = true
+  likedFailed.value = false
+  likedReady.value = true
+})
+const showAll = (): void => {
+  searching.value = false
+  liked.value = false
+  likedFailed.value = false
+  void openPlaylist(null)
+  // An empty field promises the whole library; after a failed load the list may still be an earlier search's.
+  if (!libraryWhole.value && !library.loading && !search.value.trim()) void loadFor('')
+}
+watch(() => library.open, o => { if (o) liked.value = false })
+
+/** A playlist from the rail. Leaves search first: the page is not a list. */
+const openList = (id: string): void => {
+  searching.value = false
+  void openPlaylist(id)
+}
+
+/**
+ * A song's picture. A cover that came with the song is drawn as it is; a saved
+ * private music db song's is behind the sign-in, so it is fetched, and only while
+ * its row is on screen: the app allows 300 requests a minute. No picture at all
+ * is the usual fallback art.
+ */
+const TrackThumb = defineComponent({
+  name: 'TrackThumb',
+  props: {
+    track: { type: Object as PropType<{ cover?: string | null; coverPath?: string | null }>, required: true },
+    /** The wrapper's class, and the fallback icon's size. */
+    cls: { type: String, default: 'mm-thumb' },
+    size: { type: Number, default: 13 },
+    stroke: { type: Number, default: 2 },
+    /** Only the picture (or the icon), for a box that is already there. Always on screen. */
+    bare: { type: Boolean, default: false },
+  },
+  setup(props) {
+    const el = ref<HTMLElement | null>(null)
+    const onScreen = ref(props.bare)
+    let watcher: IntersectionObserver | null = null
+    onMounted(() => {
+      if (props.bare || typeof IntersectionObserver === 'undefined') { onScreen.value = true; return }
+      watcher = new IntersectionObserver(
+        entries => { onScreen.value = entries.some(e => e.isIntersecting) },
+        { rootMargin: '160px' },
+      )
+      if (el.value) watcher.observe(el.value)
+    })
+    onBeforeUnmount(() => watcher?.disconnect())
+    const authed = useAuthedImage(() => (onScreen.value ? props.track.coverPath : null))
+    return () => {
+      const src = props.track.cover ?? authed.src.value
+      const art = src ? h('img', { src, alt: '' }) : h(Music2, { size: props.size, strokeWidth: props.stroke })
+      return props.bare ? art : h('span', { ref: el, class: [props.cls, { empty: !src }] }, [art])
+    }
+  },
+})
+
+/**
+ * A heart, shown at once and taken back if the server refuses. `wanted` is what
+ * each song is being given while its request is out; the song's own likedAt is
+ * what it really is.
+ */
+const wanted = reactive(new Map<string, boolean>())
+const likedNow = (t: LibTrack): boolean => wanted.get(t.id) ?? !!t.likedAt
+/**
+ * Clicks while a request is out are not lost: the last wish is remembered and
+ * sent when the answer is in (and not at all if it is what the song already is).
+ */
+const toggleHeart = async (t: LibTrack): Promise<void> => {
+  const id = t.id
+  const asking = wanted.has(id)
+  wanted.set(id, !likedNow(t))
+  if (asking) return
+  let last = !!t.likedAt
+  try {
+    for (let want = wanted.get(id); want !== undefined && want !== last; want = wanted.get(id)) {
+      await likeTrack(id, want)
+      last = want
+    }
+  } catch (e) {
+    pushToast((e as { message?: string } | null)?.message || 'Couldn’t change that heart. Try again.', { tone: 'warn' })
+  } finally {
+    wanted.delete(id)
+  }
+}
+
+/** What the centre pane lists: your liked songs, a playlist's, or the library. */
+const shown = computed<LibTrack[]>(() =>
+  liked.value ? (likedReady.value ? likedTracks.value : []) : shownTracks.value)
 const adding = ref<'' | 'link'>('')
 const linkUrl = ref('')
 const newListName = ref('')
 const namingList = ref(false)
+
+/*
+ * On a phone New playlist and its form stand outside the strip that scrolls, so
+ * they are drawn in a second place there (and only one of the two at a time).
+ */
+const narrowQuery = window.matchMedia('(max-width: 680px)')
+const narrow = ref(narrowQuery.matches)
+const onNarrow = (): void => { narrow.value = narrowQuery.matches }
+narrowQuery.addEventListener('change', onNarrow)
+onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrow))
+const nameEl = ref<HTMLInputElement | null>(null)
+/** autofocus does nothing on a field put in later, so the tap focuses it. */
+const startNaming = async (): Promise<void> => {
+  namingList.value = true
+  await nextTick()
+  nameEl.value?.focus()
+}
 const fileInput = ref<HTMLInputElement | null>(null)
 
 // ── local preview ───────────────────────────────────────────────────────────
@@ -161,6 +384,7 @@ const onRowClick = (e: MouseEvent, i: number): void => {
  * "up next" silently replaced the queue with the search results.
  */
 const viewContext = computed<QueueContext>(() => {
+  if (liked.value) return { key: 'liked', label: 'Liked songs' }
   if (library.open) return { key: `playlist:${library.open.id}`, label: library.open.name }
   const q = search.value.trim()
   if (q) return { key: `search:${q}`, label: `“${q}”` }
@@ -177,9 +401,11 @@ const viewContext = computed<QueueContext>(() => {
  * on the row's menu, and it asks first.
  */
 const playRow = (i: number): Promise<void> => {
-  const t = shownTracks.value[i]
+  const t = shown.value[i]
   if (live.value && t) { addToChannel(t); return Promise.resolve() }
-  return playFrom(shownTracks.value, i, viewContext.value)
+  // The song that is playing is a play/pause, not a new start: the row is lit by song, and playFrom toggles by place.
+  if (t && isPlayingRow(t, i)) { void toggle(); return Promise.resolve() }
+  return playFrom(shown.value, i, viewContext.value)
 }
 
 /**
@@ -191,6 +417,8 @@ const playRow = (i: number): Promise<void> => {
  */
 const isPlayingRow = (t: LibTrack, i: number): boolean => {
   if (queue.current?.id !== t.id) return false
+  // Anywhere but a playlist a song is one row, and the list can change under it (a heart taken off in Liked): it is the song that is playing, not a place.
+  if (!library.open) return true
   if (queue.context?.key === viewContext.value.key && !queue.fromManual) {
     return queue.order[queue.pos] === i
   }
@@ -217,7 +445,9 @@ const playlistMenu = (e: MouseEvent, t: LibTrack): void => openMenu(menuAnchor(e
 
 /** The end of every row menu: playlists, then removal. */
 const menuTail = (t: LibTrack, i: number): MenuItem[] => {
-  const items: MenuItem[] = []
+  const items: MenuItem[] = [
+    { label: likedNow(t) ? 'Remove from Liked songs' : 'Add to Liked songs', icon: Heart, onSelect: () => { void toggleHeart(t) } },
+  ]
   if (library.playlists.length && !library.open) {
     items.push({ sep: true }, {
       label: 'Add to playlist',
@@ -266,7 +496,7 @@ const rowMenu = (e: MouseEvent, t: LibTrack, i: number): void => {
     }
     items.push(
       { sep: true },
-      { label: 'Play just for me', icon: Play, onSelect: () => { void playFrom(shownTracks.value, i, viewContext.value) } },
+      { label: 'Play just for me', icon: Play, onSelect: () => { void playFrom(shown.value, i, viewContext.value) } },
       { label: 'Add to your own queue', icon: ListEnd, onSelect: () => addToQueue(t) },
       ...menuTail(t, i),
     )
@@ -372,12 +602,27 @@ const theme = ref<CoverTheme | null>(null)
 /** Up to four different covers from the list, in list order. */
 const listArts = computed<string[]>(() => {
   const seen = new Set<string>()
-  for (const t of shownTracks.value) {
+  for (const t of shown.value) {
     if (t.cover && !seen.has(t.cover)) seen.add(t.cover)
     if (seen.size === 4) break
   }
   return [...seen]
 })
+/** Up to four songs with a picture, for the header: a saved private music db song's is fetched, so it is the song that is passed, not an address. */
+const artTracks = computed<LibTrack[]>(() => {
+  const seen = new Set<string>()
+  const out: LibTrack[] = []
+  for (const t of shown.value) {
+    const key = t.cover ?? t.coverPath
+    if (!key || seen.has(key)) continue
+    seen.add(key); out.push(t)
+    if (out.length === 4) break
+  }
+  return out
+})
+/** The line under the song in the queue drawer's Now playing. */
+const fromLine = (artist: string | null | undefined): string =>
+  `${artist || 'Unknown artist'} · ${queue.fromManual ? 'from your queue' : `from ${queue.context?.label ?? 'your music'}`}`
 const themeArt = computed<string | null>(() =>
   live.value?.now?.cover ?? player.current?.cover ?? listArts.value[0] ?? null)
 watch(themeArt, async (src) => { theme.value = await coverTheme(src) }, { immediate: true })
@@ -428,9 +673,9 @@ const listPlaying = computed(() => thisListLoaded.value && !player.paused)
 const playThisList = (): void => {
   // Already this list: the button is play/pause for it.
   if (thisListLoaded.value) { void toggle(); return }
-  const n = shownTracks.value.length
+  const n = shown.value.length
   if (!n) return
-  void playFrom(shownTracks.value, player.shuffle ? Math.floor(Math.random() * n) : 0, viewContext.value)
+  void playFrom(shown.value, player.shuffle ? Math.floor(Math.random() * n) : 0, viewContext.value)
 }
 
 /**
@@ -441,22 +686,26 @@ const playThisList = (): void => {
  * exactly once.
  */
 const shufflePlay = async (): Promise<void> => {
-  const n = shownTracks.value.length
+  const n = shown.value.length
   if (!n) return
   // Asked before shuffle is switched on, so "Stay" leaves that alone too.
   // A yes leaves the channel, and playFrom then has nothing to ask.
   if (!(await okToPlaySolo(heading.value))) return
   setShuffleOn()
-  void playFrom(shownTracks.value, Math.floor(Math.random() * n), viewContext.value)
+  void playFrom(shown.value, Math.floor(Math.random() * n), viewContext.value)
 }
 
 // ── the centre pane's identity ──────────────────────────────────────────────
-const heading = computed(() => library.open?.name ?? 'All tracks')
+const heading = computed(() => liked.value ? 'Liked songs' : (library.open?.name ?? 'All tracks'))
 const kindLabel = computed(() => library.open ? 'Playlist' : 'Library')
 const subtitle = computed(() => {
-  const list = shownTracks.value
-  if (!list.length) return library.open ? 'Nothing in here yet' : 'Nothing yet'
-  return `${list.length} ${list.length === 1 ? 'track' : 'tracks'} · ${totalTime(list)}`
+  const list = shown.value
+  if (liked.value && !likedReady.value) return ''
+  if (!list.length) return library.open ? 'Nothing in here yet' : liked.value ? 'Nothing liked yet' : 'Nothing yet'
+  // A song that never said how long it is adds nothing: the total is of the ones that did.
+  const known = list.filter(t => !!lengthText(t.durationSec))
+  const total = known.length ? ` · ${totalTime(known)}` : ''
+  return `${list.length} ${list.length === 1 ? 'track' : 'tracks'}${total}`
 })
 
 // ── actions ─────────────────────────────────────────────────────────────────
@@ -493,9 +742,9 @@ const submitList = async (): Promise<void> => {
 /** Debounced, because this is a server query on every keystroke otherwise. */
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 watch(search, (q) => {
-  if (library.open) return          // search is over the library, not a list
+  if (library.open || liked.value) return   // search is over the library, not a list
   if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => void loadLibrary(q), 220)
+  searchTimer = setTimeout(() => void loadFor(q), 220)
 })
 
 /**
@@ -545,12 +794,34 @@ const sel = ref<Sel.Selection>(Sel.createSelection())
  * and is dropped rather than mistaken for whatever moved into its place.
  */
 const rowKey = (t: LibTrack, i: number): string => library.open ? `${i}:${t.id}` : t.id
-const rowKeys = computed(() => shownTracks.value.map(rowKey))
+const rowKeys = computed(() => shown.value.map(rowKey))
+
+/**
+ * A row that leaves the list (a heart taken off in Liked) takes the keyboard
+ * with it: focus goes to the same control on the row that took its place.
+ */
+watch(() => shown.value.map(rowKey), (now, before) => {
+  const focused = document.activeElement as HTMLElement | null
+  const row = focused?.closest<HTMLElement>('.mm-row')
+  if (!row || !row.contains(focused)) return
+  const at = [...row.parentElement!.querySelectorAll('.mm-row')].indexOf(row)
+  const key = before[at]
+  if (key === undefined || now.includes(key)) return
+  const control = focused!.closest('.mm-heart') ? '.mm-heart' : focused!.closest('.mm-num, .mm-check') ? '.mm-num, .mm-check' : 'button'
+  const nextKey = now[Math.min(at, now.length - 1)]
+  void nextTick(() => {
+    const rows = [...(mainEl.value?.querySelectorAll<HTMLElement>('.mm-row') ?? [])]
+    const target = rows[Math.min(at, rows.length - 1)] ?? null
+    const el = target?.querySelector<HTMLElement>(control) ?? target
+    if (nextKey !== undefined && el) el.focus()
+    else (mainEl.value?.closest('[role="dialog"]') as HTMLElement | null)?.focus()
+  })
+})
 const isPicked = (t: LibTrack, i: number): boolean => sel.value.ids.has(rowKey(t, i))
 
 /** The picked rows, in the order the list shows them: the order they are queued in. */
 const picked = computed(() =>
-  shownTracks.value
+  shown.value
     .map((t, i) => ({ t, i, key: rowKey(t, i) }))
     .filter(r => sel.value.ids.has(r.key)))
 type PickedRow = (typeof picked.value)[number]
@@ -608,7 +879,7 @@ const toggleSelecting = (): void => {
 
 /** A click, or Space on a row's checkbox. Shift spans from the last row clicked. */
 const pickRow = (e: MouseEvent, i: number): void => {
-  const t = shownTracks.value[i]
+  const t = shown.value[i]
   if (!t || bulk.total) return
   const key = rowKey(t, i)
   selecting.value = true
@@ -619,7 +890,7 @@ const pickRow = (e: MouseEvent, i: number): void => {
 
 /** A long press on a phone: "this one", into the selection, which it turns on. */
 const holdToSelect = (i: number): void => {
-  const t = shownTracks.value[i]
+  const t = shown.value[i]
   if (!t || bulk.total) return
   selecting.value = true
   sel.value = Sel.select(sel.value, rowKey(t, i))
@@ -639,6 +910,15 @@ const onRowContext = (e: MouseEvent, t: LibTrack, i: number): void => {
 }
 
 /**
+ * ModalBase asks its guard with no event, so whether Escape is a held key is
+ * noted here, on the way down and before the dialog hears it.
+ */
+let escapeRepeat = false
+const noteEscape = (e: KeyboardEvent): void => { if (e.key === 'Escape') escapeRepeat = e.repeat }
+onMounted(() => window.addEventListener('keydown', noteEscape, true))
+onBeforeUnmount(() => window.removeEventListener('keydown', noteEscape, true))
+
+/**
  * Escape while picking steps out of picking and leaves the room open.
  *
  * ModalBase answers Escape for the whole dialog, and a click on a row leaves
@@ -647,6 +927,15 @@ const onRowContext = (e: MouseEvent, t: LibTrack, i: number): void => {
  * open confirmation or row menu keeps its own Escape.
  */
 const escapeSelection = (): boolean => {
+  const repeat = escapeRepeat
+  escapeRepeat = false
+  // The Search page answers first: text in its field clears, and the next Escape is the room's.
+  if (!confirming.value && !menu.open) {
+    const step = roomEscapeStep({ searching: searching.value, hasText: searchEl.value?.hasText?.() ?? false, repeat, running: !!bulk.total })
+    if (step === 'hold') return true
+    if (step === 'clear') { searchEl.value?.clear?.(); return true }
+    if (step === 'back') { searching.value = false; void nextTick(() => selBar.value?.focusCancel()); return true }
+  }
   if (!selecting.value || confirming.value || menu.open) return false
   // A run already told to stop: the next Escape (Android's back sends them
   // until the room is gone) is for the room.
@@ -656,8 +945,11 @@ const escapeSelection = (): boolean => {
 }
 
 watch(rowKeys, (keys) => { if (!bulk.total) sel.value = Sel.retainVisible(sel.value, keys) })
+/** Which list is on screen. A selection belongs to one of them, and a delete cannot be undone. */
+const viewKey = computed(() =>
+  searching.value ? 'search' : liked.value ? 'liked' : library.open ? `playlist:${library.open.id}` : 'library')
 // Another list is another selection. Mid-run the bar stays, to finish saying how it went.
-watch(() => library.open?.id, () => { if (!bulk.total) leaveSelection() })
+watch(viewKey, () => { if (!bulk.total) leaveSelection() })
 
 const songs = (n: number): string => `${n} ${n === 1 ? 'song' : 'songs'}`
 
@@ -716,6 +1008,7 @@ const removePicked = async (): Promise<void> => {
   const rows = picked.value
   if (!rows.length || bulk.total) return
   const list = library.open
+  const startedIn = viewKey.value
   failures.value = new Map()
   failNote.value = ''
   Object.assign(bulk, { verb: list ? 'Removing' : 'Deleting', done: 0, total: rows.length, stop: false, waiting: false })
@@ -751,7 +1044,7 @@ const removePicked = async (): Promise<void> => {
   Object.assign(bulk, { done: 0, total: 0, stop: false, waiting: false })
 
   // Somewhere else by now: nothing here is what was picked.
-  if (library.open?.id !== list?.id) { leaveSelection(); return }
+  if (viewKey.value !== startedIn) { leaveSelection(); return }
 
   const verbed = list ? 'Removed' : 'Deleted'
   if (!kept.length) {
@@ -811,7 +1104,7 @@ onMounted(async () => {
     listsWatch.observe(listsEl.value)
   }
   void nextTick(measureEdges)
-  await Promise.all([loadLibrary(), loadPlaylists()])
+  await Promise.all([loadFor(''), loadPlaylists()])
 })
 // The player keeps going when this closes — that is the point of it living
 // elsewhere — so only this component's own timer, observer and window
@@ -821,6 +1114,8 @@ onBeforeUnmount(() => {
   bulk.stop = true
   bulkStop?.abort()
   if (searchTimer) clearTimeout(searchTimer)
+  // A search's answer must not stay behind as "the library": the card reads hearts from it.
+  scope.leave()
   listsWatch?.disconnect()
   unguardDrops?.()
   unguardDrops = null
@@ -846,32 +1141,70 @@ const pct = (at: number, dur: number | null | undefined): number =>
     >
       <!-- ── left: what you own ──────────────────────────────────────── -->
       <aside class="mm-rail">
-        <div class="mm-search">
+        <div class="mm-search" :class="{ off: searching }">
           <Search :size="14" :stroke-width="2.25" />
           <input
             v-model="search" class="mm-search-in" type="search"
             placeholder="Search your music" aria-label="Search your music"
-            :disabled="!!library.open"
+            :disabled="!!library.open || liked"
           />
         </div>
 
-        <button class="mm-nav" :class="{ on: !library.open }" @click="openPlaylist(null)">
-          <ListMusic :size="15" :stroke-width="2.25" />
-          <span>All tracks</span>
-          <span class="mm-count">{{ library.usage.tracks }}</span>
-        </button>
-
-        <div class="mm-railhead">
+        <div ref="listsEl" class="mm-strip" :class="{ 'fade-l': edge.l, 'fade-r': edge.r }" @scroll.passive="measureEdges">
+        <div class="mm-views">
+          <!-- Search for songs to add: the catalogue and your own, on a page of its own. -->
+          <button class="mm-nav" :class="{ on: searching }" :aria-current="searching ? 'true' : undefined" @click="openSearch">
+            <Search :size="15" :stroke-width="2.25" />
+            <span>Search</span>
+          </button>
+          <button class="mm-nav" :class="{ on: !library.open && !liked && !searching }" @click="showAll">
+            <ListMusic :size="15" :stroke-width="2.25" />
+            <span>All tracks</span>
+            <span class="mm-count">{{ library.usage.tracks }}</span>
+          </button>
+          <!-- A filter over your library, not a playlist: the songs with a heart, the last one given first. -->
+          <button class="mm-nav" :class="{ on: liked && !searching }" :aria-current="liked && !searching ? 'true' : undefined" @click="showLiked">
+            <Heart :size="15" :stroke-width="2.25" />
+            <span>Liked songs</span>
+          </button>
+        </div>
+        <div v-if="!narrow" class="mm-railhead">
           <span>Playlists</span>
-          <button class="mm-mini" aria-label="New playlist" @click="namingList = true">
+          <button type="button" class="mm-mini" aria-label="New playlist" @click="startNaming">
             <Plus :size="13" :stroke-width="2.5" />
           </button>
         </div>
-
-        <form v-if="namingList" class="mm-newlist" @submit.prevent="submitList">
+        <form v-if="namingList && !narrow" class="mm-newlist" @submit.prevent="submitList">
           <input
-            v-model="newListName" class="mm-in" maxlength="64"
-            placeholder="Playlist name" aria-label="Playlist name" autofocus
+            ref="nameEl" v-model="newListName" class="mm-in" maxlength="64"
+            placeholder="Playlist name" aria-label="Playlist name"
+          />
+          <div class="mm-newlist-acts">
+            <button type="button" class="mm-flat" @click="namingList = false; newListName = ''">Cancel</button>
+            <button type="submit" class="mm-go" :disabled="!newListName.trim()">Create</button>
+          </div>
+        </form>
+        <ul class="mm-lists">
+          <li v-for="p in library.playlists" :key="p.id">
+            <button class="mm-nav" :class="{ on: library.open?.id === p.id && !searching }" @click="openList(p.id)">
+              <Music2 :size="15" :stroke-width="2.25" />
+              <span class="mm-ellip">{{ p.name }}</span>
+              <span class="mm-count">{{ p.count }}</span>
+            </button>
+          </li>
+        </ul>
+        </div>
+        <!-- Phone only: beside the strip, not in it, so it cannot scroll away. -->
+        <button
+          v-if="narrow" type="button" class="mm-mini mm-newpin" aria-label="New playlist"
+          @click="startNaming"
+        >
+          <Plus :size="13" :stroke-width="2.5" />
+        </button>
+        <form v-if="namingList && narrow" class="mm-newlist" @submit.prevent="submitList">
+          <input
+            ref="nameEl" v-model="newListName" class="mm-in" maxlength="64"
+            placeholder="Playlist name" aria-label="Playlist name"
           />
           <div class="mm-newlist-acts">
             <button type="button" class="mm-flat" @click="namingList = false; newListName = ''">Cancel</button>
@@ -879,18 +1212,6 @@ const pct = (at: number, dur: number | null | undefined): number =>
           </div>
         </form>
 
-        <ul
-          ref="listsEl" class="mm-lists" :class="{ 'fade-l': edge.l, 'fade-r': edge.r }"
-          @scroll.passive="measureEdges"
-        >
-          <li v-for="p in library.playlists" :key="p.id">
-            <button class="mm-nav" :class="{ on: library.open?.id === p.id }" @click="openPlaylist(p.id)">
-              <Music2 :size="15" :stroke-width="2.25" />
-              <span class="mm-ellip">{{ p.name }}</span>
-              <span class="mm-count">{{ p.count }}</span>
-            </button>
-          </li>
-        </ul>
         <p v-if="!library.playlists.length && !namingList" class="mm-railempty">
           No playlists yet. Make one to group tracks for a mood or a night.
         </p>
@@ -907,7 +1228,14 @@ const pct = (at: number, dur: number | null | undefined): number =>
       </aside>
 
       <!-- ── centre: the record you are looking at ───────────────────── -->
-      <section ref="mainEl" class="mm-main" :class="{ 'queue-open': showQueue, dropping }">
+      <Transition :css="false" @enter="pageEnter" @leave="pageLeave">
+      <section v-if="searching" key="search" class="mm-main mm-searchpage" aria-label="Search">
+        <MusicSearch
+          ref="searchEl" mode="library" :channel-id="searchChannelId" autofocus
+          @close="searching = false"
+        />
+      </section>
+      <section v-else key="library" ref="mainEl" class="mm-main" :class="{ 'queue-open': showQueue, dropping }">
         <!-- The queue, over the centre pane rather than beside it: three
              columns is already the most this modal can hold, and what plays
              next is a question you ask occasionally, not a thing to watch. -->
@@ -925,18 +1253,12 @@ const pct = (at: number, dur: number | null | undefined): number =>
 
           <template v-if="queue.current">
             <span class="mm-qlabel">Now playing</span>
-            <div class="mm-qrow now">
+            <div class="mm-qrow now" data-pingpong>
               <span class="mm-qjump" role="presentation">
-                <span class="mm-thumb" :class="{ empty: !queue.current.cover }">
-                  <img v-if="queue.current.cover" :src="queue.current.cover" alt="" />
-                  <Music2 v-else :size="13" :stroke-width="2" />
-                </span>
+                <TrackThumb :track="queue.current" />
                 <span class="mm-names">
-                  <span class="mm-name mm-ellip">{{ queue.current.title }}</span>
-                  <span class="mm-artist mm-ellip">
-                    {{ queue.current.artist || 'Unknown artist' }} ·
-                    {{ queue.fromManual ? 'from your queue' : `from ${queue.context?.label ?? 'your music'}` }}
-                  </span>
+                  <PingPongText class="mm-name" :text="queue.current.title" />
+                  <PingPongText class="mm-artist" :text="fromLine(queue.current.artist)" />
                 </span>
               </span>
             </div>
@@ -955,7 +1277,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
             <span v-if="queueView.manual.length > 1" id="mm-qgrip-how" class="mm-sr">Drag, or press the up and down arrow keys, to change when it plays.</span>
             <ol ref="qList" class="mm-qlist" :class="{ sorting: !!qHeld, settling: qHeld?.phase === 'settle' }">
               <li
-                v-for="(t, i) in queueView.manual" :key="qKeys[i]" class="mm-qrow"
+                v-for="(t, i) in queueView.manual" :key="qKeys[i]" class="mm-qrow" data-pingpong
                 :class="{ held: qHeld?.index === i, lifted: qHeld?.index === i && qHeld?.phase === 'drag' }"
               >
                 <button
@@ -970,15 +1292,12 @@ const pct = (at: number, dur: number | null | undefined): number =>
                   <GripVertical :size="14" :stroke-width="2.25" aria-hidden="true" />
                 </button>
                 <button class="mm-qjump" :aria-label="'Play ' + t.title" @click="jumpTo({ kind: 'manual', index: i })">
-                  <span class="mm-thumb" :class="{ empty: !t.cover }">
-                    <img v-if="t.cover" :src="t.cover" alt="" />
-                    <Music2 v-else :size="13" :stroke-width="2" />
-                  </span>
+                  <TrackThumb :track="t" />
                   <span class="mm-names">
-                    <span class="mm-name mm-ellip">{{ t.title }}</span>
-                    <span class="mm-artist mm-ellip">{{ t.artist || 'Unknown artist' }}</span>
+                    <PingPongText class="mm-name" :text="t.title" />
+                    <PingPongText class="mm-artist" :text="t.artist || 'Unknown artist'" />
                   </span>
-                  <span class="mm-dim">{{ clock(t.durationSec) }}</span>
+                  <span class="mm-dim">{{ lengthText(t.durationSec) }}</span>
                 </button>
                 <button class="mm-icon" :aria-label="'Remove ' + t.title + ' from the queue'" @click="removeFromQueue(i)">
                   <X :size="13" :stroke-width="2.25" />
@@ -994,17 +1313,14 @@ const pct = (at: number, dur: number | null | undefined): number =>
               Next from {{ queue.context?.label ?? 'your music' }}<template v-if="player.shuffle"> · shuffled</template>
             </span>
             <ol class="mm-qlist">
-              <li v-for="row in queueView.context" :key="'c' + row.orderIndex" class="mm-qrow">
+              <li v-for="row in queueView.context" :key="'c' + row.orderIndex" class="mm-qrow" data-pingpong>
                 <button class="mm-qjump" :aria-label="'Play ' + row.track.title" @click="jumpTo({ kind: 'context', orderIndex: row.orderIndex })">
-                  <span class="mm-thumb" :class="{ empty: !row.track.cover }">
-                    <img v-if="row.track.cover" :src="row.track.cover" alt="" />
-                    <Music2 v-else :size="13" :stroke-width="2" />
-                  </span>
+                  <TrackThumb :track="row.track" />
                   <span class="mm-names">
-                    <span class="mm-name mm-ellip">{{ row.track.title }}</span>
-                    <span class="mm-artist mm-ellip">{{ row.track.artist || 'Unknown artist' }}</span>
+                    <PingPongText class="mm-name" :text="row.track.title" />
+                    <PingPongText class="mm-artist" :text="row.track.artist || 'Unknown artist'" />
                   </span>
-                  <span class="mm-dim">{{ clock(row.track.durationSec) }}</span>
+                  <span class="mm-dim">{{ lengthText(row.track.durationSec) }}</span>
                 </button>
               </li>
             </ol>
@@ -1034,11 +1350,10 @@ const pct = (at: number, dur: number | null | undefined): number =>
           <!-- Four covers make a mosaic, the way a list looks like a list
                rather than like one of its albums. Fewer than four, and the
                first one stands for it. -->
-          <div class="mm-art" :class="{ empty: !listArts.length, mosaic: listArts.length === 4 }">
-            <template v-if="listArts.length === 4">
-              <img v-for="(src, i) in listArts" :key="i" :src="src" alt="" />
+          <div class="mm-art" :class="{ empty: !artTracks.length, mosaic: artTracks.length === 4 }">
+            <template v-if="artTracks.length">
+              <TrackThumb v-for="t in artTracks.length === 4 ? artTracks : artTracks.slice(0, 1)" :key="t.id" bare :size="38" :stroke="1.5" :track="t" />
             </template>
-            <img v-else-if="listArts.length" :src="listArts[0]" alt="" />
             <Music2 v-else :size="38" :stroke-width="1.5" />
           </div>
           <div class="mm-headtext">
@@ -1047,14 +1362,14 @@ const pct = (at: number, dur: number | null | undefined): number =>
             <span class="mm-sub">{{ subtitle }}</span>
             <div class="mm-headacts">
               <button
-                class="mm-play" :disabled="!shownTracks.length"
+                class="mm-play" :disabled="!shown.length"
                 :aria-label="listPlaying ? 'Pause' : 'Play'" @click="playThisList"
               >
                 <component :is="listPlaying ? Pause : Play" :size="16" :stroke-width="2.5" />
                 <span>{{ listPlaying ? 'Pause' : 'Play' }}</span>
               </button>
               <button
-                class="mm-ghost" :disabled="shownTracks.length < 2" v-tip="'Shuffle'"
+                class="mm-ghost" :disabled="shown.length < 2" v-tip="'Shuffle'"
                 aria-label="Shuffle"
                 @click="shufflePlay"
               >
@@ -1073,7 +1388,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
                    while it is on, and pressing it again leaves it, as Cancel
                    on the bar does. -->
               <button
-                v-if="shownTracks.length" ref="selectBtn" type="button" class="mm-select" :class="{ on: selecting }"
+                v-if="shown.length" ref="selectBtn" type="button" class="mm-select" :class="{ on: selecting }"
                 :aria-pressed="selecting" @click="toggleSelecting"
               >
                 <ListChecks :size="15" :stroke-width="2.25" aria-hidden="true" />
@@ -1107,14 +1422,14 @@ const pct = (at: number, dur: number | null | undefined): number =>
 
         <UploadList />
 
-        <p v-if="library.error" class="mm-err" role="alert">
+        <p v-if="library.error && !(liked && likedFailed)" class="mm-err" role="alert">
           {{ library.error }}
           <button class="mm-dismiss" aria-label="Dismiss" @click="clearLibraryError"><X :size="12" /></button>
         </p>
 
         <!-- The table. Columns earn their place: album is the only one that
              is ever the reason you recognise a track you cannot name. -->
-        <div v-if="shownTracks.length" class="mm-table" :class="{ selecting }" role="table">
+        <div v-if="shown.length" class="mm-table" :class="{ selecting }" role="table">
           <div class="mm-tr mm-th" role="row">
             <span role="columnheader">#</span>
             <span role="columnheader">Title</span>
@@ -1123,8 +1438,8 @@ const pct = (at: number, dur: number | null | undefined): number =>
             <span role="columnheader" class="mm-sr">Actions</span>
           </div>
           <div
-            v-for="(t, i) in shownTracks" :key="`${t.id}-${i}`"
-            class="mm-tr mm-row" :class="{ on: !live && isPlayingRow(t, i), picked: isPicked(t, i) }" role="row"
+            v-for="(t, i) in shown" :key="rowKey(t, i)"
+            class="mm-tr mm-row" :class="{ on: !live && isPlayingRow(t, i), picked: isPicked(t, i) }" role="row" data-pingpong
             @click="onRowClick($event, i)" @mousedown.shift.prevent
             @contextmenu.prevent="onRowContext($event, t, i)"
           >
@@ -1155,15 +1470,12 @@ const pct = (at: number, dur: number | null | undefined): number =>
             </button>
 
             <span class="mm-cell" role="cell">
-              <span class="mm-thumb" :class="{ empty: !t.cover }">
-                <img v-if="t.cover" :src="t.cover" alt="" />
-                <Music2 v-else :size="13" :stroke-width="2" />
-              </span>
+              <TrackThumb :track="t" />
               <span class="mm-names">
-                <span class="mm-name mm-ellip">{{ t.title }}</span>
+                <PingPongText class="mm-name" :text="t.title" />
                 <!-- A song a bulk act could not remove says why, where its artist was. -->
                 <span v-if="failures.get(rowKey(t, i))" class="mm-rowerr mm-ellip">{{ failures.get(rowKey(t, i)) }}</span>
-                <span v-else class="mm-artist mm-ellip">{{ t.artist || 'Unknown artist' }}</span>
+                <PingPongText v-else class="mm-artist" :text="t.artist || 'Unknown artist'" />
               </span>
               <!-- What the scan said, in one fixed column. Checked files get a
                    quiet green shield, so "scanned" is something you can see
@@ -1174,15 +1486,21 @@ const pct = (at: number, dur: number | null | undefined): number =>
                 v-tip="'Scanned for viruses — clean'"
               />
               <ShieldAlert
-                v-else-if="t.scan === 'skipped'" class="mm-unscanned" :size="13" :stroke-width="2.25"
+                v-else-if="t.scan === 'skipped' && t.source !== 'catalog'" class="mm-unscanned" :size="13" :stroke-width="2.25"
                 v-tip="'This server has no virus scanner, so this file was converted but not scanned'"
               />
             </span>
 
             <span class="mm-colalbum mm-ellip mm-dim" role="cell">{{ t.album || '—' }}</span>
-            <span class="mm-coltime mm-dim" role="cell">{{ clock(t.durationSec) }}</span>
+            <span class="mm-coltime mm-dim" role="cell">{{ lengthText(t.durationSec) }}</span>
 
             <span class="mm-acts" role="cell">
+              <!-- With the row's actions: on hover and focus, and always when liked. On a phone only when liked: the row menu has the rest. -->
+              <HeartButton
+                class="mm-heart" :class="{ liked: likedNow(t) }" :liked="likedNow(t)"
+                :label="likedNow(t) ? `Remove ${t.title} from Liked songs` : `Add ${t.title} to Liked songs`"
+                @toggle="toggleHeart(t)"
+              />
               <button
                 class="mm-icon" :aria-label="`Add ${t.title} to the queue`"
                 v-tip="'Add to queue'" @click="addToQueue(t)"
@@ -1215,17 +1533,24 @@ const pct = (at: number, dur: number | null | undefined): number =>
           </div>
         </div>
 
-        <div v-else-if="!library.loading" class="mm-empty">
+        <div v-else-if="liked && likedFailed" class="mm-empty" role="alert">
+          <Heart :size="30" :stroke-width="1.5" />
+          <p>Couldn’t load your liked songs.</p>
+          <button class="mm-play" @click="showLiked"><span>Try again</span></button>
+        </div>
+
+        <div v-else-if="liked ? likedReady : !library.loading" class="mm-empty">
           <Music2 :size="30" :stroke-width="1.5" />
           <p v-if="library.open">
             This playlist is empty. Open <strong>All tracks</strong> and add something to it.
           </p>
+          <p v-else-if="liked">Songs you like show up here.</p>
           <p v-else-if="search">Nothing matches “{{ search }}”.</p>
           <p v-else>
             Your library is empty. Upload a file, or add one from a link — then play it
             into a call so everyone can hear it.
           </p>
-          <button v-if="!library.open && !search" class="mm-play" @click="pickFile">
+          <button v-if="!library.open && !liked && !search" class="mm-play" @click="pickFile">
             <Upload :size="16" :stroke-width="2.5" /><span>Upload a track</span>
           </button>
         </div>
@@ -1241,9 +1566,15 @@ const pct = (at: number, dur: number | null | undefined): number =>
         <!-- How a bulk act ended, once the bar that counted it has gone. -->
         <p class="mm-sr" role="status" aria-live="polite">{{ libSaid }}</p>
       </section>
+      </Transition>
 
       <!-- ── right: the room ─────────────────────────────────────────── -->
-      <MusicCallRail :selected="playing" :rooms="rooms ?? []" @join="emit('join', $event)" />
+      <MusicCallRail :selected="playing" :rooms="rooms ?? []" @join="emit('join', $event)">
+          <!-- Said under the room's channels, because the room is where Add lands. -->
+          <p v-if="searching && searchChannel" class="mm-roomnote">
+            Add sends songs to <span class="mm-notename">{{ searchChannel.name }}</span>, the channel you are listening to.
+          </p>
+      </MusicCallRail>
     </div>
 
     <!-- ── transport ──────────────────────────────────────────────────── -->
@@ -1259,27 +1590,20 @@ const pct = (at: number, dur: number | null | undefined): number =>
       whole reason every player worth using is laid out this way.
     -->
     <footer class="mm-foot">
-      <div class="mm-now">
+      <div class="mm-now" data-pingpong>
         <template v-if="live">
-          <span class="mm-nowart" :class="{ empty: !live.now?.cover }">
-            <img v-if="live.now?.cover" :src="live.now.cover" alt="" />
-            <Radio v-else :size="20" :stroke-width="1.75" />
-          </span>
+          <TrackThumb v-if="live.now" cls="mm-nowart" :size="20" :track="live.now" />
+          <span v-else class="mm-nowart empty"><Radio :size="20" :stroke-width="1.75" /></span>
           <span class="mm-nownames">
-            <span class="mm-nowtitle mm-ellip">
-              {{ live.now ? (live.now.title ?? 'A linked track') : 'Nothing playing' }}
-            </span>
-            <span class="mm-artist mm-ellip">{{ isPaused(live) ? 'Paused · ' : '' }}{{ live.now?.artist || (live.now ? 'Unknown artist' : 'Queue something from your library') }}</span>
+            <PingPongText class="mm-nowtitle" :text="live.now ? (live.now.title ?? 'A linked track') : 'Nothing playing'" />
+            <PingPongText class="mm-artist" :text="(isPaused(live) ? 'Paused · ' : '') + (live.now?.artist || (live.now ? 'Unknown artist' : 'Queue something from your library'))" />
           </span>
         </template>
         <template v-else-if="playing">
-          <span class="mm-nowart" :class="{ empty: !playing.cover }">
-            <img v-if="playing.cover" :src="playing.cover" alt="" />
-            <Music2 v-else :size="20" :stroke-width="1.75" />
-          </span>
+          <TrackThumb cls="mm-nowart" :size="20" :track="playing" />
           <span class="mm-nownames">
-            <span class="mm-nowtitle mm-ellip">{{ playing.title }}</span>
-            <span class="mm-artist mm-ellip">{{ playing.artist || 'Unknown artist' }}</span>
+            <PingPongText class="mm-nowtitle" :text="playing.title" />
+            <PingPongText class="mm-artist" :text="playing.artist || 'Unknown artist'" />
           </span>
         </template>
         <!-- Phone only: the bar keeps its height with nothing playing, and
@@ -1348,7 +1672,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
             @input="liveDrag = Number(($event.target as HTMLInputElement).value)"
             @change="commitLiveSeek"
           />
-          <span class="mm-time">{{ live.now?.durationSec ? clock(live.now.durationSec) : '' }}</span>
+          <span class="mm-time">{{ lengthText(live.now?.durationSec) }}</span>
         </div>
       </div>
 
@@ -1392,7 +1716,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
             :style="{ '--p': pct(at, playing?.durationSec) + '%' }"
             step="1" aria-label="Seek" :disabled="!playing" @input="onSeek"
           />
-          <span class="mm-time">{{ clock(playing?.durationSec ?? 0) }}</span>
+          <span class="mm-time">{{ lengthText(playing?.durationSec) }}</span>
         </div>
       </div>
 
@@ -1402,7 +1726,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
         <button
           class="mm-icon" :class="{ lit: showQueue }"
           :aria-pressed="showQueue" aria-label="Queue" v-tip="'What plays next'"
-          @click="showQueue = !showQueue"
+          @click="toggleQueue"
         >
           <ListVideo :size="16" :stroke-width="2.25" />
           <!-- How many songs you lined up, so "Add to queue" visibly did
@@ -1478,6 +1802,11 @@ const pct = (at: number, dur: number | null | undefined): number =>
   gap: 8px; padding: 8px 8px 0;
   min-height: 0; flex: 1;
 }
+.mm-roomnote { flex: none; min-width: 0; max-width: 100%; margin: 0; padding: 0 0 12px; font-size: 13px; line-height: 18px; color: var(--text-2); }
+.mm-notename { display: inline-block; max-width: 100%; vertical-align: bottom; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-searchpage { padding: 14px 16px; }
+/* Between 681 and 900px the room is a strip under the pages and the Close sits over the top right of this one. */
+@media (max-width: 900px) and (min-width: 681px) { .mm-searchpage { padding-right: 56px; } }
 .mm-x {
   position: absolute; top: 12px; right: 12px; z-index: 2;
   width: 30px; height: 30px; border-radius: 50%; border: none;
@@ -1513,6 +1842,8 @@ const pct = (at: number, dur: number | null | undefined): number =>
   color: var(--text-1); font-size: 13px; font-family: inherit; outline: none;
 }
 .mm-search-in:disabled { opacity: .5; }
+/* Hidden in its place: with its row gone the list below moves up, and All tracks comes under the pointer that just pressed Search. On a phone the Close sits in this row too. */
+.mm-search.off { visibility: hidden; }
 .mm-search-in::-webkit-search-cancel-button { filter: invert(.6); }
 
 .mm-nav {
@@ -1529,6 +1860,9 @@ const pct = (at: number, dur: number | null | undefined): number =>
   background: var(--active-bg); color: var(--text-1);
   box-shadow: inset 0 0 0 1px var(--active-ring);
 }
+/* One strip, so a phone can scroll the chips and the playlists together; on a wide screen it is not a box, and the rail's own order is kept. */
+.mm-strip { display: contents; }
+.mm-views { display: flex; flex-direction: column; gap: 2px; }
 .mm-nav > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mm-count { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 
@@ -1601,6 +1935,8 @@ const pct = (at: number, dur: number | null | undefined): number =>
 }
 .mm-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .mm-art.mosaic { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; place-items: stretch; }
+/* A cell whose cover is loading or failed: the placeholder in its middle, as the single cover's is. */
+.mm-art.mosaic > :deep(svg) { place-self: center; }
 
 .mm-headtext { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; min-width: 0; }
 .mm-kind { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--text-2); }
@@ -1691,7 +2027,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
      taking a fixed slab: a fixed 170px album column was leaving the title
      176px in a 624px pane, so every name truncated while the album sat in
      space it did not need. The name is the thing people read. */
-  grid-template-columns: 36px minmax(0, 1.8fr) minmax(0, 1fr) 52px 64px;
+  grid-template-columns: 36px minmax(0, 1.8fr) minmax(0, 1fr) 52px 112px;
   align-items: center; gap: 12px; padding: 0 10px; border-radius: var(--edge-md);
 }
 .mm-th {
@@ -1726,6 +2062,8 @@ const pct = (at: number, dur: number | null | undefined): number =>
   display: grid; place-items: center; color: var(--text-3);
 }
 .mm-thumb.lg { width: 38px; height: 38px; border-radius: var(--edge-md); }
+.mm-nowart :deep(img), .mm-nowart img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mm-thumb :deep(img) { width: 100%; height: 100%; object-fit: cover; display: block; }
 .mm-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 /* flex: 1 so the title block takes the cell and the scan mark after it lands
    at the same x on every row, rather than wherever each title ends. */
@@ -1736,8 +2074,10 @@ const pct = (at: number, dur: number | null | undefined): number =>
 .mm-scanned { flex-shrink: 0; color: var(--green-text); opacity: .8; }
 
 .mm-coltime { text-align: right; font-variant-numeric: tabular-nums; }
-.mm-acts { display: flex; align-items: center; justify-content: flex-end; gap: 2px; opacity: 0; }
-.mm-row:hover .mm-acts, .mm-row:focus-within .mm-acts { opacity: 1; }
+.mm-acts { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+/* The actions show on hover and focus; a liked heart stays. */
+.mm-acts > * { opacity: 0; }
+.mm-row:hover .mm-acts > *, .mm-row:focus-within .mm-acts > *, .mm-acts > .mm-heart.liked { opacity: 1; }
 .mm-icon {
   display: grid; place-items: center; width: 26px; height: 26px;
   border: none; background: none; cursor: pointer; color: var(--text-3);
@@ -1749,7 +2089,9 @@ const pct = (at: number, dur: number | null | undefined): number =>
   .mm-icon.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger-text); }
 }
 /* Off, as a row's ✕ is while a bulk removal runs: dimmed, and deaf to hover. */
-.mm-acts .mm-icon:disabled { opacity: .4; cursor: default; }
+/* Off, but only as visible as the actions are: not on every row during a run. */
+.mm-acts .mm-icon:disabled { cursor: default; }
+.mm-row:hover .mm-acts > .mm-icon:disabled, .mm-row:focus-within .mm-acts > .mm-icon:disabled { opacity: .4; }
 .mm-add {
   width: 26px; height: 26px; border: none; border-radius: var(--edge-sm);
   background: none; color: var(--text-3); cursor: pointer;
@@ -2060,7 +2402,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
      track you can already see the name of. */
   .mm { grid-template-columns: 200px minmax(0, 1fr); }
   .mm-colalbum { display: none; }
-  .mm-tr { grid-template-columns: 36px minmax(0, 1fr) 52px 64px; }
+  .mm-tr { grid-template-columns: 36px minmax(0, 1fr) 52px 112px; }
 }
 
 /*
@@ -2074,7 +2416,10 @@ const pct = (at: number, dur: number | null | undefined): number =>
  * capability, so it is asked about directly rather than inferred from width.
  */
 @media (hover: none) {
-  .mm-acts { opacity: 1; }
+  .mm-acts > * { opacity: 1; }
+  .mm-acts > .mm-icon:disabled { opacity: .4; }
+  /* No hover to reveal it: a heart shows only once liked, and the row menu has the action. */
+  .mm-acts > .mm-heart:not(.liked) { display: none; }
   /* Same reasoning: the play affordance lives under the row number and
      appears on hover. Without a pointer the number is all you ever see. */
   .mm-numico { display: block; }
@@ -2096,12 +2441,34 @@ const pct = (at: number, dur: number | null | undefined): number =>
   .mm-pp { width: 44px; height: 44px; }
   .mm-row { height: 62px; }
   /* Two 40px controls need the room, and the time column can give it. */
-  .mm-tr { grid-template-columns: 40px minmax(0, 1fr) 48px 86px; }
+  .mm-tr { grid-template-columns: 40px minmax(0, 1fr) 48px 130px; }
   .mm-bandleave { height: 40px; }
 }
 
 /* Phone-only furniture: absent from the desktop layout. */
 .mm-idle, .mm-more { display: none; }
+
+/*
+ * A screen without hover, whatever its width, and any narrow window: the row's
+ * actions are one 44px menu button (it opens what a long press opens, and has
+ * Like), and a liked heart. The column holds only what a row shows.
+ */
+@media (hover: none), (max-width: 680px) {
+  .mm-acts > .mm-icon, .mm-acts > .mm-add { display: none; }
+  .mm-acts > .mm-heart { width: 44px; height: 44px; }
+  .mm-more {
+    display: grid; place-items: center; width: 44px; height: 44px;
+    border: none; background: none; cursor: pointer; border-radius: 50%;
+    color: var(--text-2);
+  }
+  .mm-num, .mm-check { width: 44px; height: 44px; }
+}
+@media (hover: none) {
+  .mm-tr { grid-template-columns: 44px minmax(0, 1fr) 48px auto; }
+}
+@media (hover: none) and (min-width: 901px) {
+  .mm-tr { grid-template-columns: 44px minmax(0, 1.8fr) minmax(0, 1fr) 52px auto; }
+}
 
 /*
  * Phone.
@@ -2146,30 +2513,35 @@ const pct = (at: number, dur: number | null | undefined): number =>
   .mm-search { grid-column: 1 / -1; grid-row: 1; margin: 0 52px 0 0; }
   .mm-x { top: 16px; right: 16px; width: 44px; height: 44px; }
 
-  .mm-rail > .mm-nav { grid-column: 1; grid-row: 2; }
-  .mm-nav {
-    width: auto; flex: 0 0 auto; border-radius: var(--edge-pill);
-    background: var(--bg-input); padding: 8px 12px; min-height: 44px;
-  }
-  .mm-lists {
-    grid-column: 2; grid-row: 2; min-width: 0;
-    flex-direction: row; gap: 6px; overflow-x: auto; overflow-y: hidden;
+  /* The view chips and the playlists are ONE strip: chips first, the edge fade says there is more. */
+  .mm-strip {
+    display: flex; flex-direction: row; align-items: center; gap: 6px; grid-column: 1 / 3; grid-row: 2; min-width: 0;
+    overflow-x: auto; overflow-y: hidden;
     scrollbar-width: none; overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
     --fade-l: 0px; --fade-r: 0px;
     -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--fade-l), black calc(100% - var(--fade-r)), transparent 100%);
     mask-image: linear-gradient(to right, transparent 0, black var(--fade-l), black calc(100% - var(--fade-r)), transparent 100%);
   }
-  .mm-lists.fade-l { --fade-l: 28px; }
-  .mm-lists.fade-r { --fade-r: 28px; }
-  .mm-lists::-webkit-scrollbar { display: none; }
+  .mm-strip.fade-l { --fade-l: 28px; }
+  .mm-strip.fade-r { --fade-r: 28px; }
+  .mm-strip::-webkit-scrollbar { display: none; }
+  .mm-views { flex: 0 0 auto; flex-direction: row; gap: 6px; }
+  .mm-nav {
+    width: auto; flex: 0 0 auto; border-radius: var(--edge-pill);
+    background: var(--bg-input); padding: 8px 12px; min-height: 44px;
+  }
+  .mm-lists { flex: 0 0 auto; flex-direction: row; gap: 6px; }
   .mm-lists > li { flex: 0 0 auto; max-width: 220px; display: flex; }
   .mm-lists .mm-nav { width: 100%; }
-  .mm-railhead { grid-column: 3; grid-row: 2; padding: 0; }
-  .mm-railhead > span { display: none; }
-  .mm-railhead .mm-mini { width: 44px; height: 44px; border-radius: 50%; background: var(--bg-input); }
+  /* New playlist keeps the strip's right end: the chips and their fade stop before it. */
+  .mm-mini.mm-newpin {
+    display: grid; place-items: center; grid-column: 3; grid-row: 2;
+    width: 44px; height: 44px; border-radius: 50%; background: var(--bg-input);
+  }
+  /* Naming a playlist takes its own line under the strip, which goes on scrolling. */
   .mm-newlist { grid-column: 1 / -1; grid-row: 3; flex-direction: row; align-items: center; gap: 6px; padding: 0; }
-  .mm-newlist .mm-in { min-height: 44px; }
+  .mm-newlist .mm-in { min-height: 44px; min-width: 0; }
   .mm-newlist-acts { flex-shrink: 0; }
   /* The meter and the empty note are what a phone can do without. */
   .mm-railempty, .mm-space { display: none; }
@@ -2199,16 +2571,10 @@ const pct = (at: number, dur: number | null | undefined): number =>
   /* Names were truncating to four characters. The row is play, the name, the
      time and ONE menu button: every action a row has in a single 44px target
      (it opens what a long press opens), instead of three squeezed to 21px. */
-  .mm-tr { grid-template-columns: 44px minmax(0, 1fr) 40px 44px; gap: 6px; padding: 0 4px; }
+  .mm-tr { grid-template-columns: 44px minmax(0, 1fr) 40px auto; gap: 6px; padding: 0 4px; }
   .mm-row { height: 64px; }
   .mm-thumb { width: 32px; height: 32px; }
   .mm-cell { gap: 8px; }
-  .mm-acts > .mm-icon, .mm-acts > .mm-add { display: none; }
-  .mm-more {
-    display: grid; place-items: center; width: 44px; height: 44px;
-    border: none; background: none; cursor: pointer; border-radius: 50%;
-    color: var(--text-2);
-  }
   .mm-link, .mm-err { margin-inline: 16px; padding-inline: 16px; }
   .mm-in { min-height: 44px; }
   .mm-go, .mm-flat { min-height: 44px; padding-inline: 16px; }

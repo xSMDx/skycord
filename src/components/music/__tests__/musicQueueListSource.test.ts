@@ -80,10 +80,12 @@ describe('MusicQueueList: actions', () => {
     expect(script).toMatch(/playNextIndex\(/)
     expect(script).not.toMatch(/queueMusic\(/)
   })
-  it('offers Move up and Move down, with no drag handle', () => {
+  it('keeps Move up and Move down as the keyboard and touch path beside the mouse drag handle', () => {
     expect(script).toContain('Move up')
     expect(script).toContain('Move down')
-    expect(list).not.toMatch(/grip|draggable|queueDrag/i)
+    // The handle is mouse only, and only for someone who may control the channel.
+    expect(list).toMatch(/v-if="dragOk"/)
+    expect(list).not.toMatch(/draggable/i)
   })
   it('hides control actions without control, keeping Remove on my own songs', () => {
     expect(script).toMatch(/props\.canControl\s*\|\|\s*\w+\.addedBy\s*===\s*props\.me/)

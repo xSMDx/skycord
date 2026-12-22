@@ -8,3 +8,4 @@ export { springAnimate, tweenAnimate, staggerIn, growFrom, glideHeight, glideWid
 export { useSharedHighlight, nextHighlightAction, relativeRect, type HighlightAction } from './useSharedHighlight'
 export { pageOut, pageIn, travelDirection, PAGE_OUT, PAGE_IN } from './pages'
 export { shouldType, typeSchedule, typeDelays, revealSteps, graphemes, TYPE_MS_PER_CHAR, TYPE_MAX_MS } from './typing'
+export { overflowOf, travelMs, roundTrip, roundTripFrames, shiftPx, spreadOffset, tuningFrom, createRounds, watchBox, sharedRounds, travelAllowed, playsOn, edgeFades, easeBackFades, watchMotion, SPEED as PINGPONG_SPEED, HOLD_MS as PINGPONG_HOLD_MS, FADE_PX as PINGPONG_FADE_PX, PERIOD_MS as PINGPONG_PERIOD_MS } from './pingPong'

@@ -22,10 +22,17 @@ export const recordPlayed = async (room: string, t: Track): Promise<void> => {
     if (!Types.ObjectId.isValid(channelId)) return
     const channel = await Channel.findById(channelId).select('server')
     if (!channel) return
-    // A link's address is never stored; the entry only says that it played.
+    // Every field is named: a catalog song's `data` must never reach a
+    // document. A link's address is never stored either; its entry only says
+    // that it played.
     const entry: IHistoryEntry = t.kind === 'library'
       ? {
           kind: 'library', ref: t.trackId, title: t.title, artist: t.artist, durationSec: t.durationSec,
+          addedBy: new Types.ObjectId(t.addedBy), playedAt: new Date(),
+        }
+      : t.kind === 'catalog'
+      ? {
+          kind: 'catalog', ref: t.id, title: t.title, artist: t.artist, durationSec: t.durationSec,
           addedBy: new Types.ObjectId(t.addedBy), playedAt: new Date(),
         }
       : {

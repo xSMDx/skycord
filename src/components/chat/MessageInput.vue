@@ -9,6 +9,7 @@ import TimeTokenPicker from './TimeTokenPicker.vue'
 import AttachmentTray from './AttachmentTray.vue'
 import { useAttachmentTray } from '@/composables/useAttachmentTray'
 import { matchCommands, resolveSlash, type SlashCommand } from '@/composables/useChatCommands'
+import { createRefusalWindow } from './commandNoteRules'
 import { suggestTracks } from '@/composables/musicCommands'
 import { music, clearMusicError, PAUSE_SETTLE_MS } from '@/composables/useMusic'
 import { useApi } from '@/composables/useApi'
@@ -417,30 +418,58 @@ const cooldownText = computed(() => {
  */
 const note = ref('')
 let noteT: ReturnType<typeof setTimeout> | null = null
-/** When the last music command was sent, so a refusal can replace its note. */
-let sentAt = 0
 /**
- * How long after it a refusal still answers it. Most refusals come back at
- * once; a pause or resume waits on the music service first, up to the
- * server's five seconds, so its refusal can land long after a quick one.
+ * When a refusal still answers the last command (see commandNoteRules). Most
+ * come back at once; a pause or resume waits on the music service first, up
+ * to the server's five seconds, so its refusal can land long after a quick one.
  */
-let refuseWithin = 2500
+const refusals = createRefusalWindow()
+/** Which command's answer may still be shown: a newer command or a channel change takes it. */
+let asked = 0
+const clearNote = (): void => {
+  note.value = ''
+  if (noteT) { clearTimeout(noteT); noteT = null }
+}
+/**
+ * A one-line note goes after 8 s. A list (more than one line, as /search
+ * answers) stays until the next command, until it is dismissed, or until
+ * you leave the channel: there is no telling how long a list takes to read.
+ */
 const showNote = (text: string, ms = 8000): void => {
   note.value = text
   if (noteT) clearTimeout(noteT)
+  noteT = null
+  const lines = text.trim().split('\n').length
+  if (lines > 1) return
   noteT = setTimeout(() => { note.value = '' }, ms)
+}
+// Another channel is another conversation: its note, and an answer still on
+// the way, belong to the one you left.
+watch(() => props.convKey, () => {
+  asked++
+  refusals.close()
+  clearNote()
+})
+/** Dismissing by keyboard would otherwise take the keyboard's place with it. */
+const dismissNote = (e: MouseEvent): void => {
+  clearNote()
+  // Only when it was the keyboard (a click with no pointer): a tap on a phone must not raise the keyboard.
+  if (e.detail === 0) inputEl.value?.focus()
 }
 const runAct = (cmd: SlashCommand, arg: string): void => {
   emit('update:modelValue', '')
   clearMusicError()
-  sentAt = Date.now()
-  refuseWithin = cmd.name === 'pause' || cmd.name === 'resume' ? PAUSE_SETTLE_MS : 2500
-  cmd.act!(arg).then(t => showNote(t), () => showNote('That did not work.'))
+  refusals.open(cmd.name === 'pause' || cmd.name === 'resume' ? PAUSE_SETTLE_MS : undefined)
+  // The answer replaces the note whenever it arrives, unless a newer command
+  // or a channel change was made first.
+  const mine = ++asked
+  if (note.value.includes('\n')) clearNote()   // a list belongs to the command before this one
+  cmd.act!(arg).then(t => { if (mine === asked) { refusals.answered(); showNote(t) } }, () => { if (mine === asked) { refusals.answered(); showNote('That did not work.') } })
 }
 // The server refuses some things only once it has heard them — too fast,
 // a channel that just closed. Its reason replaces the note it contradicts.
 watch(() => music.error, e => {
-  if (e && Date.now() - sentAt < refuseWithin) showNote(e)
+  if (e && refusals.accepts()) showNote(e)
 })
 onBeforeUnmount(() => { if (noteT) clearTimeout(noteT) })
 
@@ -516,8 +545,8 @@ onMounted(autoGrow)
     <!-- A command's private answer. Above the box, where the eye already is. -->
     <div v-if="note && !(ac && acItems.length)" class="cmd-note" role="status">
       <span class="cmd-note-who">Only you can see this</span>
-      <p class="cmd-note-text">{{ note }}</p>
-      <button class="cmd-note-x" aria-label="Dismiss" @click="note = ''">
+      <p class="cmd-note-text" tabindex="0">{{ note }}</p>
+      <button class="cmd-note-x" aria-label="Dismiss" @click="dismissNote">
         <X :size="13" :stroke-width="2.5" />
       </button>
     </div>
@@ -666,7 +695,11 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
   text-transform: uppercase; color: var(--text-3);
 }
 /* pre-line: /queue answers in lines. */
-.cmd-note-text { grid-column: 1; font-size: 13.5px; line-height: 1.45; color: var(--text-1); white-space: pre-line; }
+.cmd-note-text {
+  grid-column: 1; font-size: 13.5px; line-height: 1.45; color: var(--text-1); white-space: pre-line;
+  /* A /search list can be long: it scrolls inside the note, and a long title wraps instead of widening it. */
+  max-height: min(40vh, 18rem); overflow-y: auto; overflow-wrap: anywhere; overscroll-behavior: contain;
+}
 .cmd-note-x {
   grid-column: 2; grid-row: 1 / span 2; align-self: start;
   display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--edge-sm);

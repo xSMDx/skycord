@@ -13,7 +13,7 @@ import {
   listenToMusic, skipMusic, previousMusic, closeMusicChannel, seekMusic, pauseMusic, resumeMusic,
 } from './useMusic'
 import {
-  player, queueView, playFrom, next, previous, toggle, pause, stop, seek, setVolume,
+  player, queueView, playSong, playNext, next, previous, toggle, pause, stop, seek, setVolume,
   toggleShuffle, cycleRepeat,
 } from './useMusicPlayer'
 import { voice } from './useVoice'
@@ -30,6 +30,7 @@ const wholeLibrary = async (): Promise<LibTrack[]> => (await useApi().listMusicT
 
 export const musicWorld = (): CommandWorld => {
   const { user } = useAuth()
+  let mine: Promise<LibTrack[]> | null = null
   return {
     inCall: voice.connected && !!voice.activeConvId,
     available: musicAvailable.value,
@@ -39,8 +40,9 @@ export const musicWorld = (): CommandWorld => {
     nameOf: id => id === user.value?.id
       ? 'you'
       : voice.participants.find(p => p.id === id)?.name ?? 'someone',
-    me: { name: user.value?.displayName || user.value?.username || 'Shared' },
-    library: wholeLibrary,
+    me: { id: user.value?.id, name: user.value?.displayName || user.value?.username || 'Shared' },
+    library: () => (mine ??= wholeLibrary()),
+    search: q => useApi().searchMusic(q),
     solo: {
       current: player.current,
       paused: player.paused,
@@ -52,6 +54,7 @@ export const musicWorld = (): CommandWorld => {
     },
     act: {
       queue: queueMusic,
+      queueAt: queueMusic,
       create: (name, src) => createMusicChannel(name, src),
       listen: listenToMusic,
       skip: skipMusic,
@@ -63,7 +66,13 @@ export const musicWorld = (): CommandWorld => {
       setChannelVolume: v => { music.volume = v },
       // The same context the room uses for the library, so the queue drawer
       // reads the same either way and a click in the room toggles this song.
-      playSolo: (tracks, index) => playFrom(tracks, index, { key: 'library', label: 'All tracks' }),
+      // A search hit is no part of the library, and needs a context of its
+      // own: the player tells songs apart by context and place, so a hit
+      // played as the library's first would be taken for the song that is.
+      playSolo: (tracks, index) => playSong(tracks, index, tracks[index]?.hit
+        ? { key: `catalog:${tracks[index].id}`, label: 'Private music db' }
+        : { key: 'library', label: 'All tracks' }),
+      soloPlayNext: playNext,
       soloNext: next,
       soloPrevious: previous,
       soloToggle: toggle,

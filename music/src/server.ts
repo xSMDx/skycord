@@ -1,10 +1,11 @@
 /**
  * The music service's own HTTP interface.
  *
- * Playback, and ingest. Spoken only by the API. Node's built-in `http` rather
- * than Express on purpose: this is the container that fetches URLs a member
- * typed, and every dependency added to it is more code running next to that
- * capability. A handful of routes do not need a router.
+ * Playback, ingest, and (when a provider module is loaded) a catalog. Spoken
+ * only by the API. Node's built-in `http` rather than Express on purpose: this
+ * is the container that fetches URLs a member typed, and every dependency
+ * added to it is more code running next to that capability. A handful of
+ * routes do not need a router.
  *
  * ## Who may call this
  *
@@ -23,9 +24,10 @@ import { ingest, type IngestLimits } from './ingest.js'
 import { IngestHold } from './ingestHold.js'
 import { startOffset } from './decode.js'
 import type { ClamConfig } from './clamav.js'
-import { Readable } from 'stream'
+import { Readable, pipeline } from 'stream'
 import { createReadStream } from 'fs'
 import { stat } from 'fs/promises'
+import type { MusicProvider, ProviderStatus, ProviderTrack } from './provider.js'
 
 export interface ServerConfig {
   port: number
@@ -38,6 +40,14 @@ export interface ServerConfig {
   ingestLimits?: IngestLimits
   /** Null when no scanner is configured; ingest then reports `skipped`. */
   clam?: ClamConfig | null
+  /**
+   * The catalog provider, when a module was loaded (see provider.ts). Null or
+   * absent: the catalog routes answer 404 `catalog-unavailable` and nothing
+   * else about the service changes.
+   */
+  provider?: MusicProvider | null
+  /** Overrides CATALOG_WAIT_MS, for a test that should not wait real seconds. */
+  catalogWaitMs?: Partial<CatalogWait>
   /**
    * Told when a track finishes, so the API can advance its queue. `failed` is
    * true when the song could not be played: the link or the track could not be
@@ -92,6 +102,114 @@ const readJson = (req: IncomingMessage, limit = 16 * 1024): Promise<unknown> =>
  */
 const readStart = (v: unknown): number | null =>
   v === undefined || v === 0 ? 0 : (startOffset(v) || null)
+
+// ── the catalog seam ────────────────────────────────────────────────────────
+// What comes back from a provider is a stranger's output, and what is sent to
+// one is the API's, so both sides are checked here rather than trusted.
+
+/** Largest cover passed on, in bytes. */
+const MAX_COVER_BYTES = 512 * 1024
+/** Largest `data` a provider may keep with a track, in bytes. */
+const MAX_TRACK_DATA = 2048
+const MAX_LOOKUP_IDS = 50
+const MAX_RESULTS = 50
+const DEFAULT_RESULTS = 20
+const MAX_QUERY = 200
+/** Ids, titles and artist names: far beyond any real one, short of a memory problem. */
+const MAX_TEXT = 300
+
+/**
+ * How long each kind of call into a provider may take, in milliseconds.
+ *
+ * Every call is bounded here, because nothing outside this service can bound
+ * them all: /play-track answers before it opens the song, so the API's own
+ * timeout never sees that call. A call that hangs would leave the channel
+ * "starting" for good (so /pause answers 409 for ever) and no end would ever
+ * be reported. A call that outlasts its limit is treated exactly like one that
+ * threw.
+ */
+export interface CatalogWait { status: number; search: number; resolve: number; cover: number; stream: number }
+export const CATALOG_WAIT_MS: CatalogWait = {
+  status: 5_000,
+  search: 10_000,
+  resolve: 10_000,
+  cover: 10_000,
+  stream: 15_000,
+}
+
+/**
+ * Wait for a provider's promise, but not for ever: rejects once `ms` has passed.
+ *
+ * The call itself cannot be cancelled, so if it settles late its result is
+ * handed to `late` (a body that must be let go, not left open and unread) and
+ * a late rejection is swallowed, not reported as unhandled and not logged.
+ */
+const within = <T>(ms: number, call: Promise<T> | T, late?: (v: T) => void): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    let over = false
+    const timer = setTimeout(() => { over = true; reject(new Error('timed out')) }, ms)
+    Promise.resolve(call).then(
+      v => { if (over) late?.(v); else { clearTimeout(timer); resolve(v) } },
+      e => { if (!over) { clearTimeout(timer); reject(e) } },
+    )
+  })
+
+/** An id as it is written to a log: printable, and short. It is never a message. */
+const shown = (id: string): string => id.replace(/[^\x20-\x7e]/g, '?').slice(0, 64)
+
+/** A bare `type/subtype`, or null. Parameters are dropped; nothing else is passed on. */
+const mime = (v: unknown): string | null => {
+  if (typeof v !== 'string') return null
+  const t = v.split(';')[0].trim().toLowerCase()
+  return /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/.test(t) ? t : null
+}
+
+/** At most MAX_TEXT units, which readSong insists on, never halving a surrogate pair. */
+const clip = (s: string): string => {
+  if (s.length <= MAX_TEXT) return s
+  const last = s.charCodeAt(MAX_TEXT - 1)
+  return s.slice(0, last >= 0xd800 && last <= 0xdbff ? MAX_TEXT - 1 : MAX_TEXT)
+}
+
+/** A track as the API gets it: the known fields only, or null for something that is not a track. */
+const cleanTrack = (v: unknown): ProviderTrack | null => {
+  if (typeof v !== 'object' || v === null) return null
+  const t = v as Record<string, unknown>
+  if (typeof t.id !== 'string' || !t.id || typeof t.title !== 'string' || typeof t.artist !== 'string') return null
+  const text = (x: unknown) => typeof x === 'string' ? x : null
+  const data = text(t.data)
+  return {
+    id: t.id,
+    title: clip(t.title),
+    artist: clip(t.artist),
+    artistId: text(t.artistId),
+    album: text(t.album),
+    durationSec: typeof t.durationSec === 'number' && Number.isFinite(t.durationSec) && t.durationSec >= 0 ? t.durationSec : null,
+    hasCover: t.hasCover === true,
+    data: data !== null && Buffer.byteLength(data) <= MAX_TRACK_DATA ? data : null,
+  }
+}
+
+interface Song { id: string; data: string | null; title: string; artist: string }
+
+/** The song a request names: an id, and what the provider needs to open it again. */
+const readSong = (v: unknown): Song | null => {
+  if (typeof v !== 'object' || v === null) return null
+  const s = v as Record<string, unknown>
+  const data = s.data ?? null
+  const title = s.title ?? ''
+  const artist = s.artist ?? ''
+  if (typeof s.id !== 'string' || !s.id || s.id.length > MAX_TEXT) return null
+  if (data !== null && (typeof data !== 'string' || Buffer.byteLength(data) > MAX_TRACK_DATA)) return null
+  if (typeof title !== 'string' || title.length > MAX_TEXT || typeof artist !== 'string' || artist.length > MAX_TEXT) return null
+  return { id: s.id, data, title, artist }
+}
+
+const hasBody = (v: unknown): v is { body: Readable; type: string; length: number | null } =>
+  typeof v === 'object' && v !== null && typeof (v as { body?: { pipe?: unknown } }).body?.pipe === 'function'
+
+/** For a result that arrived after nobody was waiting: let go of the body, if it has one. */
+const release = (v: unknown): void => { if (hasBody(v)) v.body.destroy() }
 
 export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Server => {
   const log = (m: string) => cfg.log?.(m)
@@ -307,6 +425,203 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
     }
   }
 
+  const provider = cfg.provider ?? null
+  const wait: CatalogWait = { ...CATALOG_WAIT_MS, ...cfg.catalogWaitMs }
+
+  /**
+   * Play a song out of the catalog.
+   *
+   * Opened through the provider, which is the one thing that differs from a
+   * library track; the rest is shared with it (playNow, the numbered play
+   * calls, finished). A song the provider cannot open ends as failed, the same
+   * report as a library track that cannot be read, so the API tells the room
+   * and never repeats it.
+   *
+   * What gets logged is fixed text and the song's id, never anything the
+   * provider threw: its message is not ours to know the contents of.
+   */
+  const startCatalog = async (
+    p: MusicProvider, room: string, channelId: string, song: Song, startSec: number,
+    started: () => void, current: () => boolean,
+  ): Promise<void> => {
+    const label = shown(song.id)
+    const read = async (): Promise<Readable | null> => {
+      try {
+        const s = await within(wait.stream, p.openStream(song.id, song.data, { title: song.title, artist: song.artist }), release)
+        if (hasBody(s)) return s.body
+        log(s === null
+          ? `${room}/${channelId}: catalog track ${label} could not be opened`
+          : `${room}/${channelId}: catalog open failed for ${label}`)
+        return null
+      } catch {
+        log(`${room}/${channelId}: catalog open failed for ${label}`)
+        return null
+      }
+    }
+    // The stored data may have gone stale or the stream's address may have
+    // expired while the song was held: open it again, from the top. The
+    // publisher decodes from where the listener is.
+    const reopen = async () => {
+      log(`${room}/${channelId}: catalog track ${label} closed early; opening it again`)
+      return read()
+    }
+    try {
+      const body = await read()
+      if (!current()) {
+        body?.destroy()
+        log(`${room}/${channelId}: a newer play arrived while catalog track ${label} was opened; dropped`)
+        return
+      }
+      if (!body) {
+        started()
+        cfg.onEnded?.(room, channelId, true)
+        return
+      }
+      if (startSec) log(`${room}/${channelId}: starting at ${startSec}s`)
+      const how = await playNow(room, channelId, body, startSec, reopen, started)
+      finished(room, channelId, how)
+    } finally {
+      started()
+    }
+  }
+
+  /**
+   * One call into the provider. Whatever it throws, or taking longer than
+   * `ms`, is answered and logged as `catalog <op> failed` (and the song's id,
+   * when there is one) and nothing more: the message of an error from outside
+   * this process can carry an address or a credential, and the log and the
+   * response both travel.
+   */
+  const via = async <T>(
+    op: string, id: string | null, ms: number, call: () => Promise<T>, late?: (v: T) => void,
+  ): Promise<{ ok: true; value: T } | { ok: false }> => {
+    try {
+      return { ok: true, value: await within(ms, call(), late) }
+    } catch {
+      log(`catalog ${op} failed${id === null ? '' : ` for ${shown(id)}`}`)
+      return { ok: false }
+    }
+  }
+
+  /** A list of tracks from the provider, cleaned; null when the call failed or was not a list. */
+  const trackList = async (op: string, ms: number, call: () => Promise<ProviderTrack[]>): Promise<ProviderTrack[] | null> => {
+    const r = await via(op, null, ms, call)
+    if (!r.ok) return null
+    if (!Array.isArray(r.value)) { log(`catalog ${op} failed`); return null }
+    return r.value.map(cleanTrack).filter((t): t is ProviderTrack => t !== null)
+  }
+
+  const catalogGone = (res: ServerResponse, status = 404) => fail(res, status, 'catalog-unavailable')
+
+  /** `ready` only when the provider says so; a provider that throws is not ready. */
+  const catalogStatus = async (): Promise<ProviderStatus | 'absent'> => {
+    if (!provider) return 'absent'
+    const r = await via('status', null, wait.status, () => provider.status())
+    return r.ok && r.value === 'ready' ? 'ready' : 'unavailable'
+  }
+
+  /**
+   * /catalog/*: search, lookup, a song's audio, a cover. Spoken only by the
+   * API, behind the secret like everything else. Without a provider every one
+   * of them says the catalog is unavailable, whatever was asked.
+   */
+  const catalog = async (req: IncomingMessage, res: ServerResponse, path: string): Promise<void> => {
+    if (!provider) return catalogGone(res)
+
+    if (req.method === 'POST' && path === '/catalog/search') {
+      const b = await readJson(req) as { q?: unknown; limit?: unknown }
+      const q = typeof b.q === 'string' ? b.q.trim() : ''
+      if (!q || q.length > MAX_QUERY) return fail(res, 400, `q must be 1 to ${MAX_QUERY} characters`)
+      const asked = b.limit ?? DEFAULT_RESULTS
+      if (typeof asked !== 'number' || !Number.isInteger(asked) || asked < 1) return fail(res, 400, 'limit must be a whole number above 0')
+      const limit = Math.min(asked, MAX_RESULTS)
+      const tracks = await trackList('search', wait.search, () => provider.search(q, 'songs', limit))
+      if (!tracks) return catalogGone(res, 502)
+      return ok(res, { ok: true, tracks: tracks.slice(0, limit) })
+    }
+
+    if (req.method === 'POST' && path === '/catalog/tracks') {
+      const b = await readJson(req) as { ids?: unknown }
+      const ids = b.ids
+      if (!Array.isArray(ids) || ids.length > MAX_LOOKUP_IDS
+        || !ids.every(i => typeof i === 'string' && i.length > 0 && i.length <= MAX_TEXT)) {
+        return fail(res, 400, `ids must be a list of at most ${MAX_LOOKUP_IDS} ids`)
+      }
+      if (!ids.length) return ok(res, { ok: true, tracks: [] })
+      const tracks = await trackList('tracks', wait.resolve, () => provider.resolve(ids as string[]))
+      if (!tracks) return catalogGone(res, 502)
+      return ok(res, { ok: true, tracks: tracks.slice(0, ids.length) })
+    }
+
+    if (req.method === 'POST' && path === '/catalog/stream') {
+      const song = readSong(await readJson(req))
+      if (!song) return fail(res, 400, 'id is required, and data, title and artist must fit')
+      const r = await via('stream', song.id, wait.stream, () => provider.openStream(song.id, song.data, { title: song.title, artist: song.artist }), release)
+      if (!r.ok) return catalogGone(res, 502)
+      if (r.value === null) return catalogGone(res)
+      if (!hasBody(r.value)) { log(`catalog stream failed for ${shown(song.id)}`); return catalogGone(res, 502) }
+      const { body, type, length } = r.value
+      res.writeHead(200, {
+        'content-type': mime(type) ?? 'application/octet-stream',
+        ...(typeof length === 'number' && Number.isInteger(length) && length >= 0 ? { 'content-length': String(length) } : {}),
+      })
+      // pipeline lets go of the provider's body when the caller goes away, and
+      // of the response when the body breaks: a stream cut off midway is an
+      // aborted response, which is all the caller needs to know. A caller
+      // leaving is ordinary and says nothing.
+      pipeline(body, res, err => {
+        if (err && (err as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+          log(`catalog stream failed for ${shown(song.id)}`)
+        }
+      })
+      return
+    }
+
+    const cover = req.method === 'GET' ? /^\/catalog\/cover\/([^/]+)$/.exec(path) : null
+    if (cover) {
+      const id = decodeURIComponent(cover[1])
+      if (id.length > MAX_TEXT) return fail(res, 400, 'that is not a cover id')
+      const r = await via('cover', id, wait.cover, () => provider.openCover(id), release)
+      if (!r.ok) return catalogGone(res, 502)
+      if (r.value === null) return catalogGone(res)
+      if (!hasBody(r.value)) { log(`catalog cover failed for ${shown(id)}`); return catalogGone(res, 502) }
+      const { body } = r.value
+      // An image and nothing else: the API may pass the type on to a browser.
+      const type = mime(r.value.type)
+      if (!type?.startsWith('image/')) {
+        body.destroy()
+        log(`catalog cover failed for ${shown(id)}`)
+        return catalogGone(res, 502)
+      }
+      // Read whole before any byte is sent: a cover over the cap has to end as
+      // an answer that says so, which a response already started cannot.
+      const chunks: Buffer[] = []
+      let size = 0
+      // The same limit covers reading it: a body that stalls is destroyed,
+      // which ends the loop below as a failed read.
+      const stalled = setTimeout(() => body.destroy(), wait.cover)
+      try {
+        for await (const c of body) {
+          const chunk = Buffer.isBuffer(c) ? c : Buffer.from(c as Uint8Array)
+          size += chunk.length
+          if (size > MAX_COVER_BYTES) { body.destroy(); log(`catalog cover failed for ${shown(id)}`); return catalogGone(res, 502) }
+          chunks.push(chunk)
+        }
+      } catch {
+        body.destroy()
+        log(`catalog cover failed for ${shown(id)}`)
+        return catalogGone(res, 502)
+      } finally {
+        clearTimeout(stalled)
+      }
+      res.writeHead(200, { 'content-type': type, 'content-length': String(size) })
+      res.end(Buffer.concat(chunks))
+      return
+    }
+
+    return fail(res, 404, 'no such endpoint')
+  }
+
   const server = createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? '/', 'http://music')
@@ -316,6 +631,8 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       if (!secretOk(req.headers['x-music-secret'], cfg.secret)) return fail(res, 401, 'not allowed')
 
       try {
+        if (url.pathname.startsWith('/catalog/')) return await catalog(req, res, url.pathname)
+
         if (req.method === 'POST' && url.pathname === '/play') {
           const b = await readJson(req) as { room?: string; channelId?: string; url?: string; startSec?: unknown }
           if (!b.room || !b.channelId || !b.url) return fail(res, 400, 'room, channelId and url are required')
@@ -333,7 +650,25 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
         }
 
         if (req.method === 'POST' && url.pathname === '/play-track') {
-          const b = await readJson(req) as { room?: string; channelId?: string; trackId?: string; startSec?: unknown }
+          const b = await readJson(req) as { room?: string; channelId?: string; trackId?: string; catalog?: unknown; startSec?: unknown }
+
+          // A catalog song, in place of a library track.
+          if (b.catalog !== undefined) {
+            if (!provider) return catalogGone(res)
+            if (!b.room || !b.channelId) return fail(res, 400, 'room and channelId are required')
+            if (b.trackId !== undefined) return fail(res, 400, 'send a trackId or a catalog song, not both')
+            const song = readSong(b.catalog)
+            if (!song) return fail(res, 400, 'catalog needs an id, and its data, title and artist must fit')
+            const startSec = readStart(b.startSec)
+            if (startSec === null) return fail(res, 400, 'startSec must be a whole number of seconds')
+            await pub.open(b.room, b.channelId)
+            const started = cue(b.room, b.channelId)
+            const current = claim(b.room, b.channelId)
+            ok(res)
+            void startCatalog(provider, b.room, b.channelId, song, startSec, started, current)
+            return
+          }
+
           if (!b.room || !b.channelId || !b.trackId) return fail(res, 400, 'room, channelId and trackId are required')
           const startSec = readStart(b.startSec)
           if (startSec === null) return fail(res, 400, 'startSec must be a whole number of seconds')
@@ -363,9 +698,15 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
          * A route rather than a version number: the API asks about the one
          * thing it needs. A service from before this existed answers 404,
          * and the API reads that as "cannot pause" and sends no `pausable`.
-         * Behind the secret like everything but /health.
+         * Also whether a catalog provider is loaded, and whether it can serve:
+         * `absent`, `ready` or `unavailable`. Behind the secret like
+         * everything but /health.
          */
-        if (req.method === 'GET' && url.pathname === '/capabilities') return ok(res, { ok: true, pause: true })
+        if (req.method === 'GET' && url.pathname === '/capabilities') {
+          // Always a 200: a provider that is down says so in `catalog` and
+          // does not make the service look like one that cannot pause.
+          return ok(res, { ok: true, pause: true, catalog: await catalogStatus() })
+        }
 
         // Hold or release the song on a channel. 200 once done; 409 when
         // there is no song there to act on — a service restarted during a

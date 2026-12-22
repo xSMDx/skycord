@@ -19,6 +19,7 @@ import { parseOverwrites } from '../permissions'
 import { emitChannelEvent, refreshChannelAccess } from '../sockets/visibility'
 import { loadHistoryWindow, type HistoryQuery } from '../utils/historyWindow'
 import { wellFormed } from '../utils/wellFormed'
+import { keyedLock } from '../utils/keyedLock'
 import { roleMentionNames } from '../utils/searchFields'
 import { resolveRoleMentions } from '../utils/roleMentions'
 
@@ -43,7 +44,7 @@ import { resolveRoleMentions } from '../utils/roleMentions'
  * rather than a second, uncoordinated one — two independent locks would not
  * serialize against each other and would defeat the point.
  *
- * PER-PROCESS ONLY: this Map lives in one Node process's memory and
+ * PER-PROCESS ONLY: the lock lives in one Node process's memory and
  * coordinates nothing beyond it. It is enough today because the API runs as
  * a single pm2 process and Mongo here is a standalone instance (no replica
  * set, so no multi-document transactions are available). If the API is ever
@@ -51,18 +52,7 @@ import { resolveRoleMentions } from '../utils/roleMentions'
  * invariant would need a distributed lock (e.g. Redis) or a replica-set
  * transaction to close the same race across processes.
  */
-const serverLocks = new Map<string, Promise<void>>()
-
-export function withServerLock<T>(serverId: string, fn: () => Promise<T>): Promise<T> {
-  const prev = serverLocks.get(serverId) ?? Promise.resolve()
-  const run = prev.then(fn)
-  // Settle the chain whether fn resolved or threw, so a failed delete can
-  // never wedge every future delete for this server.
-  const tail = run.then(() => undefined, () => undefined)
-  serverLocks.set(serverId, tail)
-  tail.finally(() => { if (serverLocks.get(serverId) === tail) serverLocks.delete(serverId) })
-  return run
-}
+export const withServerLock = keyedLock()
 
 /**
  * Resolve a channel, prove it belongs to the server in the path, and decide

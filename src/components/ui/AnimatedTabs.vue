@@ -7,14 +7,24 @@
  * height glides to the new panel's. Arrow keys, Home and End move between
  * tabs; disabled tabs are skipped.
  *
+ * A tab may carry a `count`, drawn after its label with rolling digits (owner's
+ * pick tabcount=A, 2026-12-20); the pill measures again when a tab's width
+ * changes.
+ *
  * `tabs` lists them, `v-model` is the selected id, and the `panel` slot draws
  * the panel for the id it is given. `list-class` / `panels-class` are hooks
  * for the parent's own layout (style them with :deep()).
  */
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useSharedHighlight, pageOut, pageIn, travelDirection, glideHeight, PALETTE } from '@/motion'
+import RollingNumber from './RollingNumber.vue'
+import { tabName, widthsChanged } from './tabCount'
 
-export type TabDef = { id: string; label: string; disabled?: boolean; title?: string }
+export type TabDef = {
+  id: string; label: string; disabled?: boolean; title?: string
+  /** Drawn after the label; nothing at 0. `countNoun` is what a screen reader hears after the number. */
+  count?: number; countNoun?: string
+}
 
 const props = defineProps<{ tabs: TabDef[]; modelValue: string; label?: string; listClass?: string; panelsClass?: string }>()
 const emit = defineEmits<{ 'update:modelValue': [id: string] }>()
@@ -33,6 +43,22 @@ const lightPill = () => {
   if (active) pill.to(active)
 }
 watch(list, () => nextTick(lightPill), { flush: 'post' })
+
+// A tab that gains or loses a digit changes width, and moves the ones after it.
+const widths = new Map<Element, number>()
+let sizes: ResizeObserver | null = null
+watch([list, () => props.tabs.map(t => t.id).join()], () => {
+  sizes?.disconnect()
+  sizes = null
+  widths.clear()
+  if (!list.value || typeof ResizeObserver === 'undefined') return
+  sizes = new ResizeObserver(entries => {
+    const now = entries.map(e => ({ target: e.target, width: (e.target as HTMLElement).offsetWidth }))
+    if (widthsChanged(widths, now)) pill.refresh()
+  })
+  list.value.querySelectorAll('[role="tab"]').forEach(t => sizes!.observe(t))
+}, { flush: 'post' })
+onBeforeUnmount(() => { sizes?.disconnect(); sizes = null })
 
 let from = props.modelValue
 let fromHeight = 0
@@ -77,9 +103,9 @@ const onKey = (e: KeyboardEvent) => {
         type="button" class="at-tab" role="tab"
         :aria-selected="t.id === modelValue" :aria-controls="`${uid}-panel`"
         :tabindex="t.id === modelValue ? 0 : -1"
-        :disabled="t.disabled" :title="t.title"
+        :disabled="t.disabled" :title="t.title" :aria-label="tabName(t.label, t.count, t.countNoun)"
         @click="select(t)"
-      >{{ t.label }}</button>
+      >{{ t.label }}<span v-if="t.count" class="at-count" aria-hidden="true"><RollingNumber :value="t.count" :spring="PALETTE.digit" /></span></button>
     </div>
     <div ref="panels" class="at-panels" :class="panelsClass">
       <Transition :css="false" @enter="onEnter" @leave="onLeave">
@@ -110,6 +136,7 @@ const onKey = (e: KeyboardEvent) => {
   transition: color var(--dur-1) var(--ease-out);
 }
 .at-tab[aria-selected="true"] { color: var(--text-strong); }
+.at-count { display: inline-flex; margin-left: 6px; color: var(--text-3); font-weight: 500; }
 .at-tab:focus { outline: none; }
 .at-tab:focus-visible { outline: 2px solid var(--active-ring); outline-offset: 2px; }
 /* Dimmed, not hidden: the shape of the bar is a promise about what is coming. */

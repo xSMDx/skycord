@@ -67,10 +67,21 @@ export const musicAvailable = ref(false)
 export interface MusicEntryView {
   /** Stable for as long as the entry is queued. What "play now" names. */
   id: string
-  kind: 'link' | 'library'
+  kind: 'link' | 'library' | 'catalog'
   title: string | null
   artist: string | null
   durationSec: number | null
+  /**
+   * Where a private music db song's cover is, behind the sign-in: load it with
+   * useAuthedImage. Null or absent for any other kind (an older server sends none).
+   */
+  coverPath?: string | null
+  /**
+   * What the entry is, to key on: the private music db id of a `catalog` song,
+   * the library track id of a `library` one, null for a link (its address is
+   * `now.url`). Absent from servers before it.
+   */
+  ref?: string | null
   addedBy: string
   /** Held in its place by a person: shuffle and turns leave it alone. */
   pinned: boolean
@@ -132,6 +143,8 @@ export const music = reactive({
   volume: 0.6,
   /** The last refusal, for showing next to the control that caused it. */
   error: '' as string,
+  /** Which channel the last refusal was about, when the server said. Null otherwise, and whenever `error` is cleared. */
+  errorChannelId: null as string | null,
   /** When the last state arrived, by this machine's clock. See channelElapsed. */
   receivedAt: 0,
 })
@@ -234,7 +247,7 @@ export const setMusicTarget = (t: typeof target, room: string | null = null): vo
   settleAllPauses()
   // Leaving a call leaves its music. The server forgets us too; this is the
   // half the client owns, so a stale panel never outlives the call.
-  if (!t) { music.channels = []; untune(); syncTick(); music.error = ''; return }
+  if (!t) { music.channels = []; untune(); syncTick(); music.error = ''; music.errorChannelId = null; return }
   if (room && byRoom.has(room)) {
     music.receivedAt = Date.now()
     music.channels = byRoom.get(room)!
@@ -247,6 +260,16 @@ const send = (event: string, extra: Record<string, unknown> = {}): void => {
   if (!target) return
   getSocket()?.emit(event, { ...target, ...extra })
 }
+
+/**
+ * What a channel can be asked to play. A private music db song is its id and
+ * nothing else: the server looks up what it is. It travels one level down,
+ * because `kind` beside the target is the kind of call.
+ */
+export type MusicSource =
+  | { trackId: string }
+  | { url: string }
+  | { source: { kind: 'catalog'; id: string } }
 
 /**
  * Start a channel from a library track, or from a pasted link.
@@ -267,7 +290,7 @@ let tuneIntoNext = false
 
 export const createMusicChannel = (
   name: string,
-  source: { trackId: string } | { url: string },
+  source: MusicSource,
   thenListen = true,
 ): void => {
   tuneIntoNext = thenListen
@@ -276,7 +299,7 @@ export const createMusicChannel = (
 
 export const queueMusic = (
   channelId: string,
-  source: { trackId: string } | { url: string },
+  source: MusicSource,
   at?: 'end' | 'next' | 'now',
 ): void =>
   send('music:queue', { channelId, ...source, ...(at ? { at } : {}) })
@@ -498,7 +521,9 @@ export const onMusicError = (payload: { reason: string; channelId?: string }): v
   const id = typeof payload?.channelId === 'string' ? payload.channelId : null
   if (id !== null) settlePause(id)
   else if (pauseWaits.size === 1) settleAllPauses()
+  // The channel first, so whoever watches `error` sees both.
+  music.errorChannelId = id
   music.error = payload?.reason ?? 'That did not work.'
 }
 
-export const clearMusicError = (): void => { music.error = '' }
+export const clearMusicError = (): void => { music.error = ''; music.errorChannelId = null }

@@ -6,7 +6,8 @@
  */
 import { graphemes } from './typing'
 
-export const SWAP = { duration: 290, gap: 58, easing: 'cubic-bezier(.4,0,.2,1)', blur: 4 } as const
+/** `maxStagger`: in a long song title the letters move closer together, so the last one starts no later than this. */
+export const SWAP = { duration: 290, gap: 58, maxStagger: 1200, easing: 'cubic-bezier(.4,0,.2,1)', blur: 4 } as const
 
 /** One letter position: what it shows before (a) and after (b). */
 export type SwapSlot = { a: string; b: string; changed: boolean; delay: number }
@@ -15,12 +16,13 @@ export type SwapSlot = { a: string; b: string; changed: boolean; delay: number }
 export const swapSlots = (from: string, to: string): SwapSlot[] => {
   const A = graphemes(from)
   const B = graphemes(to)
+  const pairs = Array.from({ length: Math.max(A.length, B.length) }, (_, i) => ({ a: A[i] ?? '', b: B[i] ?? '' }))
+  const moving = pairs.filter(p => p.a !== p.b).length
+  const gap = moving > 1 ? Math.min(SWAP.gap, SWAP.maxStagger / (moving - 1)) : SWAP.gap
   let k = 0
-  return Array.from({ length: Math.max(A.length, B.length) }, (_, i) => {
-    const a = A[i] ?? ''
-    const b = B[i] ?? ''
+  return pairs.map(({ a, b }) => {
     const changed = a !== b
-    return { a, b, changed, delay: changed ? k++ * SWAP.gap : 0 }
+    return { a, b, changed, delay: changed ? k++ * gap : 0 }
   })
 }
 

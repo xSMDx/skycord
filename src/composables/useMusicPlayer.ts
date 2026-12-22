@@ -31,6 +31,7 @@ import { onYield, takeAudio, release as releaseFocus } from './audioFocus'
 import * as Q from './musicQueue'
 import { musicChannel, listenToMusic } from './useMusic'
 import { askToLeave } from './leavePrompt'
+import { pushToast } from './useToasts'
 
 export type { RepeatMode, QueueContext, QueueTarget } from './musicQueue'
 
@@ -66,7 +67,8 @@ export const player = reactive({
 let el: HTMLAudioElement | null = null
 /** The object URL the element is playing. Never revoked while it is. */
 let elUrl: string | null = null
-/** A restored position, applied once the restored song actually loads. */
+/** A place to start at, applied once the song actually loads: where a restored
+ *  one was left, or where you dragged to. Always the current song's. */
 let pendingSeek: number | null = null
 /** Consecutive failures, so an unplayable list stops instead of spinning. */
 let failures = 0
@@ -93,7 +95,7 @@ const element = (): HTMLAudioElement => {
   el.addEventListener('error', () => {
     // Only a real decode failure of the song we chose. Clearing the source
     // on purpose fires this too, and that is not a failure.
-    if (el?.src && el.src === elUrl && queue.current) onFailure(queue.current)
+    if (el?.src && el.src === elUrl && queue.current) onFailure(queue.current, couldNotPlay(queue.current))
   })
   return el
 }
@@ -133,6 +135,23 @@ const remember = (id: string, url: string): void => {
 }
 
 /**
+ * A download that gave no song, and how: `taken` was answered 409, `cut` had
+ * begun and broke off, `failed` is everything else. See load() for why the
+ * first two matter. The message is what the server said to the person, if it
+ * said anything.
+ */
+class LoadError extends Error {
+  constructor(readonly how: 'taken' | 'cut' | 'failed', message = '') { super(message) }
+}
+
+/** A song that is gone and a server that is full are said in words worth showing. Other refusals are not for the person. */
+const saidBy = async (res: Response): Promise<string> => {
+  if (res.status !== 404 && res.status !== 503) return ''
+  const body = await res.json().catch(() => null) as { message?: unknown } | null
+  return typeof body?.message === 'string' ? body.message : ''
+}
+
+/**
  * One download per song, however many callers want it.
  *
  * The prefetch and a click usually ask for the same song at the same moment
@@ -148,13 +167,16 @@ const urlFor = (t: LibTrack): Promise<string> => {
   const ctrl = new AbortController()
   const promise = (async () => {
     const { accessToken } = useAuth()
-    const res = await fetch(trackAudioUrl(t.id), {
+    const res = await fetch(trackAudioUrl(t.id, { hit: t.hit }), {
       headers: accessToken.value ? { Authorization: `Bearer ${accessToken.value}` } : {},
       credentials: 'include',
       signal: ctrl.signal,
     })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const url = URL.createObjectURL(await res.blob())
+    if (!res.ok) throw new LoadError(res.status === 409 ? 'taken' : 'failed', await saidBy(res))
+    const song = await res.blob().catch((err: Error) => {
+      throw ctrl.signal.aborted ? err : new LoadError('cut')
+    })
+    const url = URL.createObjectURL(song)
     remember(t.id, url)
     return url
   })()
@@ -173,8 +195,19 @@ const sweep = (): void => {
   for (const [id, l] of loads) if (id !== wantPlay && id !== wantNext) l.ctrl.abort()
 }
 
-/** Start downloading whatever will play when this song ends. */
+/**
+ * Start downloading whatever will play when this song ends.
+ *
+ * Not while this song is itself on its way: a private music db song is
+ * streamed for one member at a time, so asking for the next one would cut the
+ * one they are waiting for. load() comes back here once it is in, and reads the
+ * queue as it is by then.
+ *
+ * Nor while nothing is loaded: a stopped player has no song about to end, and
+ * the stream may be another device's by now.
+ */
 const prefetch = (): void => {
+  if (!elUrl || (wantPlay !== null && loads.has(wantPlay))) return
   const n = Q.peek(queue)
   wantNext = n?.id ?? null
   sweep()
@@ -183,29 +216,72 @@ const prefetch = (): void => {
 
 // ── doing what the queue says ───────────────────────────────────────────────
 
-let seq = 0
+/**
+ * What became of one request to play, whatever the player went on to do.
+ *
+ *  playing   it is
+ *  already   it was playing already, and plays on: see playSong()
+ *  paused    it is loaded, or left as it was, and quiet
+ *  replaced  it never got to start: the player was closed, another song was
+ *            chosen, or you stayed in the channel you were asked about
+ *  taken     another of your devices has the private music db stream
+ *  cut       it began to arrive and broke off
+ *  failed    any other way of not playing
+ *
+ * Returned rather than read back from the player: by the time a failure is
+ * known the player may be on to the next song, with an error of its own.
+ */
+export type Played =
+  | { how: 'playing' | 'already' | 'paused' | 'replaced' }
+  | { how: 'taken' | 'cut' | 'failed'; why: string }
 
-const safePlay = async (): Promise<void> => {
-  if (!el?.src) return
+let seq = 0
+/** The newest load(), for an older one of the same song to answer with. */
+let latest: Promise<Played> = Promise.resolve({ how: 'paused' })
+/** The load() whose song failed last. The element can say so before play() does, and the player has moved on by then. */
+let failed: { call: number; why: string } | null = null
+
+/** Paused in the moment it was about to start, which play() reports as an error. */
+const dropped = (err: unknown): boolean => (err as Error)?.name === 'AbortError'
+
+const safePlay = async (): Promise<Played> => {
+  if (!el?.src || !queue.current) return { how: 'paused' }
+  const t = queue.current
   takeAudio('preview')
-  try { await el.play() } catch { player.paused = true }
+  try { await el.play(); return { how: 'playing' } } catch (err) {
+    player.paused = true
+    return dropped(err) ? { how: 'paused' } : { how: 'failed', why: couldNotPlay(t) }
+  }
 }
 
-const act = async (step: Q.Step<LibTrack>): Promise<void> => {
+const act = async (step: Q.Step<LibTrack>): Promise<Played> => {
+  const t = step.track
+  if (t && t.id !== queue.current?.id) pendingSeek = null
   apply(step.state)
   const a = element()
-  const t = step.track
 
-  if (step.action === 'stop' || !t) { a.pause(); persistSoon(); return }
-  if (step.action === 'restart') { a.currentTime = 0; await safePlay(); return }
+  if (step.action === 'stop' || !t) { a.pause(); persistSoon(); return { how: 'paused' } }
+  if (step.action === 'restart') { a.currentTime = 0; return safePlay() }
+  return latest = load(a, t, step.action)
+}
 
+/** Fetch a song and play it, or with `cue` only have it ready. */
+const load = async (a: HTMLAudioElement, t: LibTrack, action: 'play' | 'cue'): Promise<Played> => {
   const mine = ++seq
+  /** For when this is no longer the newest load(). */
+  const overtaken = (): Played | Promise<Played> =>
+    failed?.call === mine ? { how: 'failed', why: failed.why }
+    : wantPlay === t.id ? latest
+    : { how: 'replaced' }
+  const cached = cache.get(t.id)
   wantPlay = t.id
+  // The same rule the other way round: an early download still running gives
+  // way to the song you asked for, unless it is that song.
+  if (!cached) wantNext = null
   sweep()
-  if (step.action === 'play') takeAudio('preview')
+  if (action === 'play') takeAudio('preview')
   player.error = ''
 
-  const cached = cache.get(t.id)
   player.loadingId = cached ? null : t.id
   // A different song stops now rather than playing on under a spinner: you
   // asked for something else. A cached one swaps with no gap at all.
@@ -213,30 +289,68 @@ const act = async (step: Q.Step<LibTrack>): Promise<void> => {
 
   try {
     const url = await urlFor(t)
-    if (mine !== seq) return
-    if (elUrl !== url) { a.src = url; elUrl = url }
-    player.at = 0
-    player.duration = t.durationSec
+    if (mine !== seq) return overtaken()
+    // The length is set with the source, and corrected by the element once it
+    // has read the song. The same source again keeps what the element found:
+    // it does not read it twice, and not every song says how long it is.
+    if (elUrl !== url) { a.src = url; elUrl = url; player.duration = t.durationSec }
+    player.at = pendingSeek ?? 0
     mediaMeta(t)
-    if (step.action === 'play') await a.play()
+    if (action === 'play') await a.play()
     else a.currentTime = 0
+    if (mine !== seq) return overtaken()
     persistSoon()
     prefetch()
+    return { how: action === 'play' ? 'playing' : 'paused' }
   } catch (err) {
-    if (mine !== seq || (err as Error)?.name === 'AbortError') return
-    onFailure(t)
+    if (mine !== seq) return overtaken()
+    if (dropped(err)) return { how: 'paused' }
+    /*
+     * A private music db song plays on one of a member's devices at a time.
+     * Taken over by another, or cut off by it part way, this one stops: going
+     * on to the next song would cut the other device off in its turn, and the
+     * two would skip each other's songs for as long as both had any.
+     */
+    const how = t.source === 'catalog' && err instanceof LoadError ? err.how : 'failed'
+    const why = how === 'taken' ? 'Playing somewhere else now.'
+      : (err instanceof LoadError && err.message) || couldNotPlay(t)
+    if (how === 'failed') onFailure(t, why)
+    else halt(t, why)
+    return { how, why }
   } finally {
     if (mine === seq) player.loadingId = null
   }
 }
 
-const onFailure = (t: LibTrack): void => {
+const couldNotPlay = (t: LibTrack): string => `“${t.title}” could not be played.`
+
+/**
+ * Stop at this song and say why. It stays in the player with the queue as it
+ * was, so play asks for it again, from the same place if it had one. Unloaded
+ * rather than paused: the element still holds the song before it, and play
+ * would carry on with that one.
+ */
+const halt = (t: LibTrack, why: string): void => {
+  const place = pendingSeek
+  unload()
+  pendingSeek = place
+  player.at = place ?? 0
+  player.duration = t.durationSec
+  player.error = why
+  pushToast(why)
+  persistSoon()
+}
+
+const onFailure = (t: LibTrack, why: string): void => {
   failures++
-  player.error = `“${t.title}” could not be played.`
-  player.paused = true
+  failed = { call: seq, why }
   // Skip it, but not forever: if everything fails — the server is down, the
   // session expired — the list has to stop rather than spin through itself.
-  if (failures < 3 && queue.current?.id === t.id) void act(Q.next(queue, 'skip', rng))
+  // And never to the same song: a list of one would only ask for it again.
+  const step = failures < 3 ? Q.next(queue, 'skip', rng) : null
+  if (!step?.track || step.track.id === t.id) { halt(t, why); return }
+  player.paused = true
+  void act(step)
 }
 
 /** After anything that changes what comes next. */
@@ -244,12 +358,6 @@ const changed = (): void => { if (queue.current) prefetch(); persistSoon() }
 
 // ── controls ────────────────────────────────────────────────────────────────
 
-/**
- * Play a list from one of its tracks — a click in the library or a playlist.
- *
- * Clicking the song that is already loaded, from the same list, is a toggle
- * rather than a restart: that row is the pause button for what it plays.
- */
 /**
  * Before anything plays just for you: if you are in a channel, ask.
  *
@@ -270,26 +378,55 @@ export const okToPlaySolo = async (what: string): Promise<boolean> => {
   return true
 }
 
+/**
+ * Play a list from one of its tracks — a click in the library or a playlist.
+ *
+ * Clicking the song that is already loaded, from the same list, is a toggle
+ * rather than a restart: that row is the pause button for what it plays. The
+ * same song in the same place, both: a playlist can hold one song twice, and
+ * a list can change under the player (a heart taken off, an upload on top)
+ * and put another song where the playing one was.
+ */
 export const playFrom = async (tracks: LibTrack[], index: number, context: Q.QueueContext): Promise<void> => {
+  await startFrom(tracks, index, context)
+}
+
+/**
+ * Play this song, and never pause it: what a command means by it, where a click
+ * on its row is a toggle. The song you have on (the same one, from any list)
+ * plays on as it is; paused, stopped or still on its way, it carries on in the
+ * list it is in. Any other song starts its list, as a click does.
+ */
+export const playSong = async (tracks: LibTrack[], index: number, context: Q.QueueContext): Promise<Played> => {
+  const t = tracks[index]
+  if (!t || queue.current?.id !== t.id) return startFrom(tracks, index, context)
+  if (el?.src && !player.paused && player.loadingId !== t.id) return { how: 'already' }
+  if (!(await okToPlaySolo(t.title))) return { how: 'replaced' }
+  return act({ state: queue, track: queue.current, action: 'play' })
+}
+
+/** playFrom, for a caller that has to say what came of it. */
+export const startFrom = async (tracks: LibTrack[], index: number, context: Q.QueueContext): Promise<Played> => {
   const same = queue.context?.key === context.key
     && !queue.fromManual
     && queue.pos >= 0
     && queue.order[queue.pos] === index
+    && queue.current?.id === tracks[index]?.id
     && !!el?.src
   // Pausing what you are playing never needs asking.
   if (same && !player.paused) return toggle()
-  if (!(await okToPlaySolo(tracks[index]?.title ?? 'this song'))) return
+  if (!(await okToPlaySolo(tracks[index]?.title ?? 'this song'))) return { how: 'replaced' }
   if (same) return toggle()
   return act(Q.start(queue, tracks, context, index, rng))
 }
 
-export const toggle = async (): Promise<void> => {
-  if (!queue.current) return
-  if (el?.src && !player.paused) { el.pause(); return }
-  if (!(await okToPlaySolo(queue.current.title))) return
-  // Restored from a previous session and not loaded yet.
-  if (!el?.src) { await act({ state: queue, track: queue.current, action: 'play' }); return }
-  await safePlay()
+export const toggle = async (): Promise<Played> => {
+  if (!queue.current) return { how: 'paused' }
+  if (el?.src && !player.paused) { el.pause(); return { how: 'paused' } }
+  if (!(await okToPlaySolo(queue.current.title))) return { how: 'replaced' }
+  // Restored from a previous session and not loaded yet, or stopped by a failure.
+  if (!el?.src) return act({ state: queue, track: queue.current, action: 'play' })
+  return safePlay()
 }
 
 export const resume = async (): Promise<void> => { if (player.paused) await toggle() }
@@ -297,15 +434,15 @@ export const pause = (): void => { el?.pause() }
 
 export const next = async (): Promise<void> => {
   if (!(await okToPlaySolo('your own queue'))) return
-  return act(Q.next(queue, 'skip', rng))
+  await act(Q.next(queue, 'skip', rng))
 }
 export const previous = async (): Promise<void> => {
   if (!(await okToPlaySolo('your own queue'))) return
-  return act(Q.previous(queue, el?.currentTime ?? player.at))
+  await act(Q.previous(queue, el?.currentTime ?? player.at))
 }
 export const jumpTo = async (target: Q.QueueTarget): Promise<void> => {
   if (!(await okToPlaySolo('your own queue'))) return
-  return act(Q.jump(queue, target))
+  await act(Q.jump(queue, target))
 }
 
 export const seek = (sec: number): void => {
@@ -362,8 +499,16 @@ export const moveInQueue = (from: number, to: number): void => {
   changed()
 }
 
-/** Silence and unload, without touching the queue. */
+/**
+ * Silence and unload, without touching the queue. A song still on its way is
+ * let go of too: it would start by itself in a player that has been closed,
+ * and until then it holds the member's one private music db stream.
+ */
 const unload = (): void => {
+  seq++
+  wantPlay = wantNext = null
+  sweep()
+  player.loadingId = null
   if (el) { el.pause(); el.removeAttribute('src'); el.load() }
   elUrl = null
   pendingSeek = null

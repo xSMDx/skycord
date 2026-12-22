@@ -11,7 +11,7 @@
  * that arrives mid-swap jumps the running swap to its target first, so the
  * label never queues behind itself.
  */
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { SWAP, swapSlots, swapTotalMs } from '@/motion/swap'
 import { tweenAnimate, glideWidth } from '@/motion/dom'
 import { motionMode } from '@/motion/mode'
@@ -26,12 +26,18 @@ let running: Animation[] = []
 let timer: ReturnType<typeof setTimeout> | null = null
 
 /** Plain text and nothing moving: a swap's end, or one cut short. */
+const swapping = ref(false)
 const settle = (text: string) => {
   running.forEach(a => a.cancel())
   running = []
   if (timer) { clearTimeout(timer); timer = null }
   if (vis.value) vis.value.textContent = text
   shown = text
+  if (swapping.value) {
+    swapping.value = false
+    // A wrapper (PingPongText) measures the plain text again.
+    void nextTick(() => vis.value?.dispatchEvent(new CustomEvent('swt-settled', { bubbles: true })))
+  }
 }
 
 /** A letter's width in the label's own font. */
@@ -47,6 +53,7 @@ const widthOf = (host: HTMLElement, s: string): number => {
 
 const swap = (host: HTMLElement, from: string, to: string) => {
   const slots = swapSlots(from, to)
+  swapping.value = true
   host.textContent = ''
   for (const s of slots) {
     const slot = document.createElement('span')
@@ -91,14 +98,17 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <span class="swt"><span class="sr-only">{{ text }}</span><span ref="vis" class="swt-vis" aria-hidden="true" /></span>
+  <span class="swt" :class="{ swapping }"><span class="sr-only">{{ text }}</span><span ref="vis" class="swt-vis" aria-hidden="true" /></span>
 </template>
 
 <style scoped>
-.swt { position: relative; display: inline-block; min-width: 0; }
+.swt { position: relative; display: inline; min-width: 0; }
+/* At rest it is plain inline text, so an ellipsis can cut it; letters moving need a box. */
+.swt.swapping { display: inline-block; }
 /* Letters leave and arrive half a line up or down; clip them vertically only,
    so the 4px blur is not cut at the word's ends. */
-.swt-vis { display: inline-block; vertical-align: top; white-space: pre; overflow-x: visible; overflow-y: clip; }
+.swt-vis { display: inline; vertical-align: top; white-space: pre; overflow-x: visible; overflow-y: clip; }
 .swt-vis :deep(.swt-slot) { position: relative; display: inline-block; vertical-align: top; height: 1lh; white-space: pre; }
 .swt-vis :deep(.swt-slot > span) { position: absolute; left: 0; top: 0; }
+.swt.swapping .swt-vis { display: inline-block; }
 </style>

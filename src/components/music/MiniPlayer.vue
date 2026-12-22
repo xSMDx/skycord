@@ -24,6 +24,8 @@
  */
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { LogOut, Music2, Pause, Play, Radio, SkipForward, X } from 'lucide-vue-next'
+import PingPongText from '@/components/ui/PingPongText.vue'
+import SongCover from './SongCover.vue'
 import { player, toggle, next, stop } from '@/composables/useMusicPlayer'
 import {
   music, musicChannel, channelElapsed, musicNow, skipMusic, listenToMusic, clearMusicError,
@@ -135,19 +137,18 @@ const progress = computed(() =>
   <div v-if="live || nearby || local" class="mp" :class="{ live: !!live, nearby: !!nearby, playing: !!live || !player.paused }">
     <!-- ── a channel in the call ──────────────────────────────────────── -->
     <template v-if="live">
-      <button class="mp-open" :aria-label="`Open music — ${liveTitle} in ${live.name}`" @click="emit('open')">
-        <span class="mp-art" :class="{ empty: !live.now?.cover }">
-          <img v-if="live.now?.cover" :src="live.now.cover" alt="" />
-          <Radio v-else :size="13" :stroke-width="2" />
-        </span>
+      <button class="mp-open" data-pingpong :aria-label="`Open music — ${liveTitle} in ${live.name}`" @click="emit('open')">
+        <SongCover class="mp-art" :cover="live.now?.cover ?? null" :path="live.now?.coverPath ?? null" :size="28">
+          <Radio :size="13" :stroke-width="2" />
+        </SongCover>
         <span class="mp-text">
-          <span class="mp-title">{{ liveTitle }}</span>
+          <PingPongText class="mp-title" :text="liveTitle" />
           <!-- Live, and where: the one thing that tells you this is shared
                rather than yours. Held, the dot stops and the line says so,
                because the silence is the room's, not a fault in your ear. -->
           <span class="mp-artist">
             <span class="mp-pulse" :class="{ still: isPaused(live) }" aria-hidden="true" />
-            <span class="mp-where">{{ isPaused(live) ? `Paused · ${live.name}` : live.name }}</span>
+            <PingPongText class="mp-where" :text="isPaused(live) ? `Paused · ${live.name}` : live.name" />
           </span>
         </span>
       </button>
@@ -182,15 +183,14 @@ const progress = computed(() =>
 
     <!-- ── playing in the call, not for you ───────────────────────────── -->
     <template v-else-if="nearby">
-      <button class="mp-open" :aria-label="`Open music — ${nearbyTitle} is playing in ${nearby.name}`" @click="emit('open')">
-        <span class="mp-art" :class="{ empty: !nearby.now?.cover }">
-          <img v-if="nearby.now?.cover" :src="nearby.now.cover" alt="" />
-          <Radio v-else :size="13" :stroke-width="2" />
-        </span>
+      <button class="mp-open" data-pingpong :aria-label="`Open music — ${nearbyTitle} is playing in ${nearby.name}`" @click="emit('open')">
+        <SongCover class="mp-art" :cover="nearby.now?.cover ?? null" :path="nearby.now?.coverPath ?? null" :size="28">
+          <Radio :size="13" :stroke-width="2" />
+        </SongCover>
         <span class="mp-text">
-          <span class="mp-title">{{ nearbyTitle }}</span>
+          <PingPongText class="mp-title" :text="nearbyTitle" />
           <!-- No live dot: you are not hearing this. Where, and how many are. -->
-          <span class="mp-artist"><span class="mp-where">{{ isPaused(nearby) ? 'Paused' : 'Playing' }} in {{ nearby.name }}{{ nearbyWho }}</span></span>
+          <span class="mp-artist"><PingPongText class="mp-where" :text="`${isPaused(nearby) ? 'Paused' : 'Playing'} in ${nearby.name}${nearbyWho}`" /></span>
         </span>
       </button>
       <button class="mp-join" :aria-label="`Join ${nearby.name}`" @click="listenToMusic(nearby.id)">Join</button>
@@ -198,14 +198,13 @@ const progress = computed(() =>
 
     <!-- ── your own preview ───────────────────────────────────────────── -->
     <template v-else-if="local">
-      <button class="mp-open" :aria-label="`Open music — ${local.title}`" @click="emit('open')">
-        <span class="mp-art" :class="{ empty: !local.cover }">
-          <img v-if="local.cover" :src="local.cover" alt="" />
-          <Music2 v-else :size="13" :stroke-width="2" />
-        </span>
+      <button class="mp-open" data-pingpong :aria-label="`Open music — ${local.title}`" @click="emit('open')">
+        <SongCover class="mp-art" :cover="local.cover ?? null" :path="local.coverPath ?? null" :size="28">
+          <Music2 :size="13" :stroke-width="2" />
+        </SongCover>
         <span class="mp-text">
-          <span class="mp-title">{{ local.title }}</span>
-          <span class="mp-artist">{{ local.artist || 'Unknown artist' }}</span>
+          <PingPongText class="mp-title" :text="local.title" />
+          <span class="mp-artist"><PingPongText class="mp-where" :text="local.artist || 'Unknown artist'" /></span>
         </span>
       </button>
 
@@ -250,13 +249,8 @@ const progress = computed(() =>
   display: flex; align-items: center; gap: 8px;
   padding: 0; border: none; background: none; cursor: pointer; text-align: left;
 }
-.mp-art {
-  flex-shrink: 0; width: 28px; height: 28px; border-radius: var(--edge-sm);
-  overflow: hidden; background: var(--bg-panel);
-  display: grid; place-items: center; color: var(--text-3);
-}
-.mp.live .mp-art.empty { color: var(--accent-text); }
-.mp-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mp-art { border-radius: var(--edge-sm); background: var(--bg-panel); }
+.mp.live .mp-art:not(.art) { color: var(--accent-text); }
 
 .mp-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .mp-title {
@@ -271,7 +265,7 @@ const progress = computed(() =>
 .mp.live .mp-artist { color: var(--accent-text); }
 /* Its own box: a flex row will not put an ellipsis on a bare text node, so
    a long channel name ran off the edge instead of ending in "…". */
-.mp-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mp-where { flex: 1 1 auto; min-width: 0; }
 
 /* The live dot breathes. It is the only motion in the strip, and it is the
    thing that says "this is happening now, with other people". */
@@ -339,7 +333,7 @@ const progress = computed(() =>
 @media (max-width: 768px) {
   .mp-btn { width: 44px; height: 44px; }
   .mp-join { height: 40px; padding: 0 16px; }
-  .mp-art { width: 34px; height: 34px; }
+  .mp-art { --sc-size: 34px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

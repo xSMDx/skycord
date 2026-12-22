@@ -70,8 +70,7 @@ describe('Music page source', () => {
       'People listening to it', 'Everyone in the call', 'Vote to skip']) {
       expect(page).toContain(t)
     }
-    expect(page).toContain("Songs come from what people upload and from links they paste. The person who runs this Skycord chooses the sources; they can't be changed here.")
-  })
+      })
   it('uses the existing switch, radio roles and rolling number', () => {
     expect(page).toMatch(/<ToggleSwitch/)
     expect(page).toMatch(/role="radiogroup"/)
@@ -114,5 +113,24 @@ describe('Music page in the modal', () => {
   it('shows only with Manage Server and mounts the page', () => {
     expect(modal).toMatch(/canInServer\(props\.serverId, 'ManageServer'\)/)
     expect(modal).toMatch(/<MusicPage[^>]*v-else-if="page === 'music'/)
+  })
+})
+
+describe('the sources note', () => {
+  it('asks for the sources when the page opens', () => {
+    expect(page).toMatch(/loadMusicSources/)
+    expect(page).toMatch(/onMounted\(\(\) => \{ void loadMusicSources\(\) \}\)/)
+  })
+  it('says one sentence for each of ready, unavailable and none, and none when unknown', () => {
+    expect(page).toContain("Songs come from what people upload, links they paste and this server's private music db.")
+    expect(page).toContain("The private music db isn't available on this server right now.")
+    expect(page).toContain('Songs come from what people upload and links they paste.')
+    expect(page).toMatch(/musicSources\.value\?\.catalog/)
+    expect(page).toContain("'ready'")
+    expect(page).toContain("'unavailable'")
+  })
+  it('draws a warning icon for unavailable only and keeps the second sentence after it', () => {
+    expect(page).toMatch(/TriangleAlert|AlertTriangle/)
+    expect(page).toContain("The person who runs this Skycord chooses the sources; they can't be changed here.")
   })
 })
