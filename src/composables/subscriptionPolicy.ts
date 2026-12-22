@@ -9,10 +9,15 @@
  * by construction. Never asking is not.
  *
  * The price is that a voice is no longer automatic either: a mic nobody
- * subscribes is a person nobody can hear. So the rule for mic and camera is
- * the unconditional one, and useVoice applies the policy at every point a
+ * subscribes is a person nobody can hear. So mic and camera are asked for
+ * without any opting in, and useVoice applies the policy at every point a
  * publication can appear — connect, reconnect, a participant arriving, a
  * track being published — as well as whenever a choice changes.
+ *
+ * The one thing that takes a voice back is Deafen (your own, or a
+ * moderator's): deafened, nothing with sound is downloaded at all. Muting
+ * what had arrived left every copy of it as something that could still play,
+ * and twice some of it did. What never arrives cannot.
  *
  * Pure: no room state of its own. useVoice owns the room and the choices
  * (`music.listeningTo`, `joinedStreams`) and passes them in.
@@ -43,33 +48,39 @@ export const kindOf = (pub: { source: Track.Source; trackName?: string }, identi
   }
 }
 
-/** The member's choices: which music channel they are tuned into, and whose streams they joined. */
+/** The member's choices: which music channel they are tuned into, whose streams they joined, and whether they hear at all. */
 export interface SubscriptionChoices {
   listeningTo: string | null
   /** Identities whose screen share this member chose to watch (Join stream). */
   joinedStreams: ReadonlySet<string>
+  /** Deafened, by yourself or by a moderator. */
+  deafened: boolean
 }
 
 /**
  * Whether to download one publication.
  *
- * - mic and camera: always. A person in the call is heard and seen.
+ * - deafened: nothing that makes a sound — voices, music, a screen's audio.
+ *   The choices behind them are kept, so undeafening brings back the same
+ *   channel and the same streams. Pictures are not affected.
+ * - mic and camera: otherwise always. A person in the call is heard and seen.
  * - music: only the channel you are tuned into. A music track's name is its
  *   channel id. An empty name can never match, so "tuned into nothing" and
  *   "a track with no name" are not mistaken for each other.
  * - a screen and its audio: only after Join stream on that person's tile.
- *   They travel together; you join someone's stream, not half of it.
+ *   They travel together; you join someone's stream, not half of it (deafened,
+ *   you watch it without its sound).
  */
 export const shouldSubscribe = (
   kind: PubKind,
   ctx: SubscriptionChoices & { identity: string; trackName?: string },
 ): boolean => {
   switch (kind) {
-    case 'mic':
+    case 'mic':          return !ctx.deafened
     case 'camera':       return true
-    case 'music':        return !!ctx.listeningTo && ctx.trackName === ctx.listeningTo
-    case 'screen':
-    case 'screen-audio': return ctx.joinedStreams.has(ctx.identity)
+    case 'music':        return !ctx.deafened && !!ctx.listeningTo && ctx.trackName === ctx.listeningTo
+    case 'screen':       return ctx.joinedStreams.has(ctx.identity)
+    case 'screen-audio': return !ctx.deafened && ctx.joinedStreams.has(ctx.identity)
   }
 }
 

@@ -41,6 +41,8 @@ const h = vi.hoisted(() => ({
   rooms: [] as any[],
   /** Who is already in the room a connect reaches: identity -> microphone track sid. */
   seed: {} as Record<string, string>,
+  /** Set, the media server answers subscription requests (see serve). */
+  serve: null as null | ((room: any, update: any) => void),
   getVoiceToken: vi.fn(),
 }))
 
@@ -67,8 +69,10 @@ vi.mock('livekit-client', async (importOriginal) => {
         pendingReconnect: false,
         client: {
           isDisconnected: false,
+          // As the app connects: nothing arrives that it did not ask for.
+          connectOptions: { autoSubscribe: false },
           sendLeave: async () => {},
-          sendUpdateSubscription: () => {},
+          sendUpdateSubscription: (update: unknown) => { h.serve?.(this, update) },
           sendUpdateTrackSettings: () => {},
         },
         close: async () => {},
@@ -81,9 +85,24 @@ vi.mock('livekit-client', async (importOriginal) => {
   return { ...real, Room: NetlessRoom }
 })
 
+const SONG = 'chan-song'
+
+/** Someone starts sharing their screen, with sound, beside their microphone. */
+const publishShare = (room: any, identity: string, micSid: string, soundSid: string) => {
+  room.handleParticipantUpdates([new ParticipantInfo({
+    sid: `PA_${identity}`, identity, name: identity, state: ParticipantInfo_State.ACTIVE,
+    tracks: [
+      new TrackInfo({ sid: micSid, type: TrackType.AUDIO, source: TrackSource.MICROPHONE }),
+      new TrackInfo({ sid: 'TR_screen', type: TrackType.VIDEO, source: TrackSource.SCREEN_SHARE }),
+      new TrackInfo({ sid: soundSid, type: TrackType.AUDIO, source: TrackSource.SCREEN_SHARE_AUDIO }),
+    ],
+  })])
+}
+
 const infoOf = (identity: string, sid: string) => new ParticipantInfo({
   sid: `PA_${identity}`, identity, name: identity, state: ParticipantInfo_State.ACTIVE,
-  tracks: [new TrackInfo({ sid, type: TrackType.AUDIO, source: TrackSource.MICROPHONE })],
+  // A song is a microphone named after its channel.
+  tracks: [new TrackInfo({ sid, type: TrackType.AUDIO, source: TrackSource.MICROPHONE, name: identity === MUSIC_IDENTITY ? SONG : '' })],
 })
 
 // ── A browser, as far as playing a remote voice goes ────────────────────────
@@ -96,8 +115,11 @@ class FakeStream {
   getVideoTracks() { return this.tracks.filter(t => t.kind === 'video') }
   addTrack(t: any) { this.tracks.push(t) }
   removeTrack(t: any) { this.tracks = this.tracks.filter(x => x !== t) }
-  addEventListener() {}
-  removeEventListener() {}
+  private gone: Array<(e: { track: unknown }) => void> = []
+  addEventListener(type: string, fn: (e: { track: unknown }) => void) { if (type === 'removetrack') this.gone.push(fn) }
+  removeEventListener(_type: string, fn: (e: { track: unknown }) => void) { this.gone = this.gone.filter(f => f !== fn) }
+  /** As the browser, when the server takes a track out of the session. */
+  serverRemoves(t: any) { this.removeTrack(t); [...this.gone].forEach(fn => fn({ track: t })) }
 }
 
 const elements: FakeElement[] = []
@@ -142,7 +164,7 @@ const arrives = (room: any, identity: string, sid: string, media = mediaTrack(si
 }
 
 /** The gain stage a voice turned past 100 % is heard through, its element muted. */
-const gains: Array<{ connected: boolean; gain: { value: number } }> = []
+const gains: Array<{ connected: boolean; fed: boolean; gain: { value: number } }> = []
 class FakeAudioContext {
   state = 'running'
   currentTime = 0
@@ -150,10 +172,12 @@ class FakeAudioContext {
   onstatechange: (() => void) | null = null
   resume = async () => {}
   suspend = async () => {}
-  createMediaStreamSource = () => ({ connect: () => {}, disconnect: () => {} })
+  createMediaStreamSource = () => ({ connect: (node: { fed: boolean }) => { node.fed = true }, disconnect: () => {} })
   createGain = () => {
     const node = {
       connected: true,
+      /** Fed by someone's voice, and not one of the app's own sound effects. */
+      fed: false,
       connect: () => {},
       disconnect: () => { node.connected = false },
       gain: { value: 1, setTargetAtTime: (v: number) => { node.gain.value = v } },
@@ -163,13 +187,44 @@ class FakeAudioContext {
   }
 }
 /** The level of every stage still wired up and letting sound through. */
-const onStage = () => gains.filter(g => g.connected && g.gain.value > 0).map(g => g.gain.value)
+const onStage = () => gains.filter(g => g.fed && g.connected && g.gain.value > 0).map(g => g.gain.value)
+
+/**
+ * The media server's side of a subscription: the media arrives for what is
+ * asked for, and stops for what is no longer wanted.
+ */
+const serve = () => {
+  const sent = new Map<string, { media: any; stream: FakeStream }>()
+  return (room: any, update: any) => {
+    for (const sid of update.participantTracks.flatMap((p: any) => p.trackSids)) {
+      queueMicrotask(() => {
+        const person = [...room.remoteParticipants.values()].find((p: any) => p.trackPublications.has(sid)) as any
+        // Pictures are left out: nothing here listens to one.
+        if (!person || person.trackPublications.get(sid).kind !== 'audio') return
+        if (update.subscribe) {
+          const media = mediaTrack(sid), stream = new FakeStream([media])
+          sent.set(sid, { media, stream })
+          person.addSubscribedMediaTrack(media, sid, stream, { getStats: async () => new Map(), track: media })
+        } else {
+          const was = sent.get(sid)
+          sent.delete(sid)
+          was?.stream.serverRemoves(was.media)
+        }
+      })
+    }
+  }
+}
+
+/** Elements still holding a voice, heard or not. */
+const holding = () => elements.filter(el => el.parentElement !== null && (el.srcObject?.getAudioTracks().length ?? 0) > 0)
 
 const store = new Map<string, string>()
 const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
 let V: typeof import('../useVoice')
 let MUSIC_IDENTITY: string
 let moved: { value: unknown }
+let music: typeof import('../useMusic').music
+let listenToMusic: typeof import('../useMusic').listenToMusic
 
 beforeAll(async () => {
   globalThis.localStorage = {
@@ -208,15 +263,17 @@ beforeAll(async () => {
   })
   V = await import('../useVoice')
   moved = (await import('../useSocket') as any).callServerMoved
-  ;({ MUSIC_IDENTITY } = await import('../useMusic'))
+  ;({ MUSIC_IDENTITY, music, listenToMusic } = await import('../useMusic'))
 })
 
 beforeEach(() => {
   // What an earlier test left playing is not this one's. The elements stay:
   // LiveKit pools and reuses them.
   elements.forEach(el => { el.pause(); el.srcObject = null })
+  gains.length = 0
   h.rooms.length = 0
   h.seed = {}
+  h.serve = null
   store.clear()
   h.getVoiceToken.mockResolvedValue({ token: 't', url: 'wss://sfu.test', voiceServer: null, voiceActivity: true })
   vi.stubGlobal('requestAnimationFrame', () => 1)
@@ -230,6 +287,7 @@ beforeEach(() => {
 afterEach(async () => {
   if (V.voice.localDeafened) V.useVoice().toggleDeafen()
   await V.useVoice().leave()
+  music.listeningTo = null
   vi.unstubAllGlobals()
 })
 
@@ -241,6 +299,77 @@ const join = async (seed: Record<string, string>) => {
 }
 
 describe('deafened, nothing from the room is heard', () => {
+  it("asks for nobody's audio while deafened, and gets everyone back as they were set", async () => {
+    h.serve = serve()
+    V.setUserPref('u1', { volume: 40 })
+    V.setUserPref('u2', { muted: true })
+    try {
+      await join({ u1: 'TR_1', u2: 'TR_2' })
+      await vi.waitFor(() => expect(holding()).toHaveLength(2))
+      expect(heard()).toEqual(['TR_1'])
+
+      V.useVoice().toggleDeafen()
+      await vi.waitFor(() => expect(holding()).toEqual([]))
+
+      V.useVoice().toggleDeafen()
+      await vi.waitFor(() => expect(holding()).toHaveLength(2))
+      expect(heard()).toEqual(['TR_1'])
+      expect(audible()[0]!.volume).toBeCloseTo(0.4)
+    } finally {
+      V.setUserPref('u1', { volume: 100 })
+      V.setUserPref('u2', { muted: false })
+    }
+  })
+
+  it('brings music, a joined stream and a turned-up voice back as they were', async () => {
+    h.serve = serve()
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    V.setUserPref('u1', { volume: 150 })
+    try {
+      const room = await join({ u1: 'TR_1', [MUSIC_IDENTITY]: 'TR_song' })
+      publishShare(room, 'u1', 'TR_1', 'TR_sound')
+      listenToMusic(SONG)
+      V.joinedStreams.add('u1')
+      await vi.waitFor(() => expect(holding()).toHaveLength(3))
+      // What each element itself plays. A turned-up voice's is nothing: it is
+      // heard on the stage, whether its element reads muted or at zero.
+      const levels = () => holding().map(el => [el.srcObject!.getAudioTracks()[0]!.id, el.muted ? 0 : el.volume]).sort()
+      const before = levels()
+      expect(onStage()).toEqual([1.5])
+
+      V.useVoice().toggleDeafen()
+      await vi.waitFor(() => expect(holding()).toEqual([]))
+      // Only the downloads stopped: what you chose is still chosen.
+      expect(music.listeningTo).toBe(SONG)
+      expect([...V.joinedStreams]).toEqual(['u1'])
+      expect(onStage()).toEqual([])
+
+      V.useVoice().toggleDeafen()
+      await vi.waitFor(() => expect(holding()).toHaveLength(3))
+      expect(levels()).toEqual(before)
+      expect(onStage()).toEqual([1.5])
+    } finally {
+      V.setUserPref('u1', { volume: 100 })
+    }
+  })
+
+  it('asks for nothing on the server it is moved to while deafened', async () => {
+    h.serve = serve()
+    await join({ u1: 'TR_1' })
+    V.useVoice().toggleDeafen()
+    await vi.waitFor(() => expect(holding()).toEqual([]))
+
+    moved.value = { room: V.voiceRoomName('dm', 'c1', 'me') }
+    await vi.waitFor(() => expect(h.rooms).toHaveLength(2))
+    await vi.waitFor(() => expect(V.voice.connected).toBe(true))
+    await new Promise(r => setTimeout(r, 20))
+    expect(holding()).toEqual([])
+
+    V.useVoice().toggleDeafen()
+    await vi.waitFor(() => expect(holding()).toHaveLength(1))
+    expect(heard()).toEqual(['TR_1'])
+  })
+
   it('silences every voice there is, and startAudio does not bring one back', async () => {
     const room = await join({ u1: 'TR_1', u2: 'TR_2' })
     arrives(room, 'u1', 'TR_1')
