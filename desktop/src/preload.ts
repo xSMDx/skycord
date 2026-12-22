@@ -62,7 +62,8 @@ if (local && page === 'share.html') {
     changeInstance: () => ipcRenderer.invoke('desktop:changeInstance'),
     // Opens the share picker before the page captures. Resolves with the
     // stream settings chosen, or null if the member closed it.
-    pickShare: (hints?: { dark?: boolean }) => ipcRenderer.invoke('desktop:pickShare', { dark: hints?.dark !== false }),
+    pickShare: (hints?: { dark?: boolean; bitrate?: boolean }) =>
+      ipcRenderer.invoke('desktop:pickShare', { dark: hints?.dark !== false, bitrate: hints?.bitrate === true }),
     // Ends the native capture of a shared app's sound. Send, not invoke:
     // stopping is never refused and nothing waits on the answer.
     stopShareAudio: () => ipcRenderer.send('desktop:shareAudioStop'),

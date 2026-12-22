@@ -16,7 +16,7 @@ import { voiceSettings } from './useVoiceSettings'
 import { permits } from './voicePermits'
 import { useViewport } from './useViewport'
 import { appBridge } from './desktopBridge'
-import { shareOptions, pickerHints } from './shareOptions'
+import { shareOptions, pickerHints, raisedNotice } from './shareOptions'
 import { takeShareAudioTrack, stopShareAudioTrack } from './shareAudioTrack'
 
 export interface VideoTrackInfo {
@@ -206,11 +206,17 @@ export const toggleScreenShare = async (): Promise<string | null> => {
   // and could not. A pid with no audio is exactly that case, and the only
   // way the page learns of it.
   let audioRefused = false
+  // Set when the bitrate chosen was too low for the picture and was raised.
+  let raised = ''
   if (bridge?.pickShare) {
-    const choice = await bridge.pickShare(pickerHints())
+    // `bitrate` tells the app this page applies one, so it only shows the
+    // control to a page that will honour it.
+    const choice = await bridge.pickShare({ ...pickerHints(), bitrate: true })
     if (!choice) return null
     audioRefused = choice.kind === 'window' && typeof choice.pid === 'number' && !choice.audio
-    ;({ capture, publish } = shareOptions(choice))
+    const opts = shareOptions(choice)
+    ;({ capture, publish } = opts)
+    if (opts.raisedTo) raised = raisedNotice(opts.raisedTo, choice)
     hideOwn = choice.hidePreview === true
   }
   try {
@@ -229,8 +235,9 @@ export const toggleScreenShare = async (): Promise<string | null> => {
       appBridge()?.stopShareAudio?.()
     }
     // The share is never refused over sound. The video was the point.
-    if (audioRefused) return "Couldn't capture that app's sound — sharing video only"
-    return null
+    // Neither is a failure, so both can be said together.
+    const notes = [audioRefused ? "Couldn't capture that app's sound — sharing video only" : '', raised].filter(Boolean)
+    return notes.length ? notes.join('. ') : null
   } catch (e) {
     console.warn('[voice-media] screen share toggle cancelled/failed', e)
     await stopShareAudioTrack()

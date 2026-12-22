@@ -33,7 +33,7 @@ describe('toggleScreenShare', () => {
     const pickShare = vi.fn(async () => ({ kind: 'screen', resolution: 1080, frameRate: 60, audio: true }))
     g.skycordDesktop = { platform: 'win32', changeInstance: async () => {}, pickShare }
     await toggleScreenShare()
-    expect(pickShare).toHaveBeenCalledWith({ dark: false })
+    expect(pickShare).toHaveBeenCalledWith({ dark: false, bitrate: true })
     const [, capture, publish] = setScreenShareEnabled.mock.calls[0] as [boolean, Record<string, unknown>, Record<string, unknown>]
     expect(capture).toMatchObject({ audio: true, resolution: { width: 1920, height: 1080, frameRate: 60 } })
     expect(publish).toMatchObject({ screenShareEncoding: { maxFramerate: 60 } })
@@ -43,6 +43,20 @@ describe('toggleScreenShare', () => {
     g.skycordDesktop = { platform: 'win32', changeInstance: async () => {}, pickShare: async () => ({ kind: 'window', resolution: 720, frameRate: 60, audio: false, hidePreview: true }) }
     await toggleScreenShare()
     expect(media.hideOwnScreen).toBe(true)
+  })
+
+  it('publishes with the bitrate chosen in the picker', async () => {
+    g.skycordDesktop = { platform: 'win32', changeInstance: async () => {}, pickShare: async () => ({ kind: 'screen', resolution: 1080, frameRate: 30, audio: false, bitrate: 2500 }) }
+    expect(await toggleScreenShare()).toBeNull()
+    const [, , publish] = setScreenShareEnabled.mock.calls[0] as [boolean, unknown, Record<string, unknown>]
+    expect(publish).toMatchObject({ screenShareEncoding: { maxBitrate: 2_500_000, maxFramerate: 30 } })
+  })
+
+  it('says when it had to raise a bitrate that was too low for the picture', async () => {
+    g.skycordDesktop = { platform: 'win32', changeInstance: async () => {}, pickShare: async () => ({ kind: 'screen', resolution: 1080, frameRate: 60, audio: false, bitrate: 1000 }) }
+    expect(await toggleScreenShare()).toBe('Bitrate raised to 2.4 Mbps, the least that holds 1080p at 60 fps')
+    const [, , publish] = setScreenShareEnabled.mock.calls[0] as [boolean, unknown, Record<string, unknown>]
+    expect(publish).toMatchObject({ screenShareEncoding: { maxBitrate: 2_400_000 } })
   })
 
   it('shares nothing, and says nothing, when the app’s picker is closed', async () => {

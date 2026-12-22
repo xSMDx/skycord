@@ -9,6 +9,14 @@ export const FRAME_RATES = [15, 30, 60] as const
 export type Resolution = typeof RESOLUTIONS[number]
 export type FrameRate = typeof FRAME_RATES[number]
 
+/**
+ * The ceiling for the stream's bitrate, in kbps, or 'auto': the web client
+ * picks one from the resolution and frame rate, as it always has. It is a
+ * ceiling, not a target — the connection still decides what is actually sent.
+ */
+export const BITRATES = [1000, 2500, 4000, 6000, 8000, 12000] as const
+export type Bitrate = 'auto' | typeof BITRATES[number]
+
 export interface Quality { resolution: Resolution; frameRate: FrameRate }
 
 /** The two presets. Any other pair is Custom. Nothing is held back. */
@@ -20,6 +28,8 @@ export const PRESETS = {
 export const DEFAULT_QUALITY: Quality = PRESETS.gaming
 
 export interface ShareChoice extends Quality {
+  /** Not part of a preset: a preset is a size and a frame rate. */
+  bitrate: Bitrate
   sourceId: string
   name: string
   kind: 'screen' | 'window'
@@ -40,6 +50,7 @@ export interface ShareChoice extends Quality {
  * except Skycord, and it is reasonable to want the first and not the second.
  */
 export interface Remembered extends Quality {
+  bitrate: Bitrate
   windowAudio: boolean
   screenAudio: boolean
   hidePreview: boolean
@@ -47,6 +58,8 @@ export interface Remembered extends Quality {
 
 const resolutionOf = (v: unknown): Resolution => RESOLUTIONS.find(r => r === v) ?? DEFAULT_QUALITY.resolution
 const frameRateOf = (v: unknown): FrameRate => FRAME_RATES.find(f => f === v) ?? DEFAULT_QUALITY.frameRate
+/** Anything that is not one of the steps is Auto: a stale or odd value must never become a number. */
+const bitrateOf = (v: unknown): Bitrate => BITRATES.find(b => b === v) ?? 'auto'
 
 /**
  * What the picker says beneath "Share stream audio".
@@ -120,6 +133,7 @@ export const parseChoice = (value: unknown, shown: ReadonlyMap<string, string>):
     kind,
     resolution: resolutionOf(v.resolution),
     frameRate: frameRateOf(v.frameRate),
+    bitrate: bitrateOf(v.bitrate),
     audio: v.audio === true,
     pid: kind === 'window' ? pidOf(v.pid) : null,
     hidePreview: v.hidePreview === true,
@@ -140,8 +154,35 @@ export const readRemembered = (value: unknown): Remembered => {
   return {
     resolution: resolutionOf(v.resolution),
     frameRate: frameRateOf(v.frameRate),
+    bitrate: bitrateOf(v.bitrate),
     windowAudio: typeof v.windowAudio === 'boolean' ? v.windowAudio : true,
     screenAudio: typeof v.screenAudio === 'boolean' ? v.screenAudio : v.audio === true,
     hidePreview: v.hidePreview === true,
   }
 }
+
+/** What the picker showed, which decides what of its answer is worth keeping. */
+export interface Offered { quality: boolean; audio: boolean; bitrate: boolean }
+
+/**
+ * What the app keeps after a share. Only what the picker offered: a hidden
+ * control's value is not a choice, so it leaves what was kept as it was.
+ */
+export const rememberedAfter = (choice: ShareChoice, opts: Offered, last: Remembered): Remembered => ({
+  resolution: opts.quality ? choice.resolution : last.resolution,
+  frameRate: opts.quality ? choice.frameRate : last.frameRate,
+  bitrate: opts.quality && opts.bitrate ? choice.bitrate : last.bitrate,
+  windowAudio: opts.audio && choice.kind === 'window' ? choice.audio : last.windowAudio,
+  screenAudio: opts.audio && choice.kind === 'screen' ? choice.audio : last.screenAudio,
+  hidePreview: opts.quality ? choice.hidePreview : last.hidePreview,
+})
+
+/**
+ * The answer to the web page's pickShare. `captured` is whether a window's
+ * sound started; a screen's sound is not ours to confirm, so it passes through.
+ */
+export const pageAnswer = (choice: ShareChoice, captured: boolean) => ({
+  kind: choice.kind, resolution: choice.resolution, frameRate: choice.frameRate, bitrate: choice.bitrate,
+  audio: choice.kind === 'screen' ? choice.audio : captured,
+  pid: choice.pid, hidePreview: choice.hidePreview,
+})
