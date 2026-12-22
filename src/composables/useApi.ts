@@ -557,6 +557,14 @@ export const useApi = () => {
   const getMyDMs = () =>
     get<{ dms: ApiDM[] }>('/conversations/dms')
 
+  // Read markers: how far you have read a DM or a group chat. The server turns
+  // them into the unread counts that come back with the two lists above, so a
+  // reload shows the same badges.
+  const markDMRead = (partnerId: string) =>
+    put<{ ok: true }>(`/conversations/dms/${encodeURIComponent(partnerId)}/read`)
+  const markGroupRead = (groupId: string) =>
+    put<{ ok: true }>(`/conversations/groups/${encodeURIComponent(groupId)}/read`)
+
   // ── Logged-in devices ────────────────────────────────────────────────────
   // Every one of these depends on the refresh cookie to identify which row is
   // "this device", so they must be sent with credentials like the rest.
@@ -601,7 +609,7 @@ export const useApi = () => {
 
   return {
     listSessions, revokeSession, revokeOtherSessions,
-    searchGifs, trendingGifs, getMyDMs,
+    searchGifs, trendingGifs, getMyDMs, markDMRead, markGroupRead,
     searchUsers, getFriends, getPending,
     sendFriendRequest, acceptFriendRequest, declineFriendRequest, removeFriend, getUserProfile,
     getConvPrefs, setConvPref,
@@ -689,6 +697,8 @@ export interface ApiDM {
   lastMessageAt: string
   /** What the last message carried when it was files alone; null otherwise. */
   lastAttachments?: AttachmentSummary | null
+  /** Messages from them since you last read this chat (at most 100). Absent from an older server. */
+  unread?: number
 }
 
 /** One signed-in device on Settings → Devices. Note there is no sid: rows are

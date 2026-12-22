@@ -127,6 +127,9 @@ import {
   alertedChannels, noteAlert, clearAlert, desktopDelivers, windowInFront,
 } from '@/composables/useNotifications'
 import { soundMessage, soundNotification } from '@/composables/useSounds'
+import { homeUnread, countLabel, BADGE_CAP } from '@/composables/homeUnread'
+import { createReadSync } from '@/composables/readSync'
+import { createSeenIds } from '@/composables/seenIds'
 import { notificationPrefs } from '@/composables/notificationPrefs'
 import { stripMarkers } from '@/utils/richText'
 
@@ -2539,6 +2542,55 @@ const conversations = computed<Convo[]>(() => {
     (Number(isPinned(b.id)) - Number(isPinned(a.id))) || (b.ts - a.ts))
 })
 
+// ── Unread DMs and group chats ──────────────────────────────────────────────
+// The count on a DM or group row is only worth showing if it is still there
+// after a reload, so "read" is a marker the server keeps (readSync.ts) and the
+// counts come back with the two lists (loadFriends, loadMyGroups).
+const readSync = createReadSync((kind, id) => (kind === 'dm' ? api.markDMRead(id) : api.markGroupRead(id)))
+/** One message, one sound and one count, however often the wire hands it over. */
+const firstSight = createSeenIds()
+/**
+ * The only way a DM or group chat becomes read. Every place that used to clear
+ * the count by hand (opening it, the window coming back to it, "Mark as read"
+ * on a notice) comes through here, so none of them can forget the server.
+ */
+const readConversation = (kind: 'dm' | 'group', id: string): void => {
+  const row = kind === 'dm' ? dmsData.value.find(x => x.id === id) : groupsData.value.find(x => x.id === id)
+  if (row) row.unread = undefined
+  readSync.now(kind, id)
+}
+/** Whether the chat is the one on screen with the window in front: nothing arriving there is news. */
+const lookingAt = (kind: 'dm' | 'group', id: string): boolean =>
+  appFocused.value && (kind === 'dm'
+    ? view.value === 'dm' && activeDM.value?.id === id
+    : view.value === 'group' && activeGroup.value?.id === id)
+
+/**
+ * What the rail lists under the Skycord logo: the unread chats the sidebar
+ * lists (a closed one stays closed), muted ones left out, newest first.
+ */
+const homeUnreadView = computed(() => homeUnread(
+  conversations.value.map(c => c.kind === 'dm'
+    ? { kind: 'dm' as const, id: c.id, ts: c.ts, unread: c.dm.unread, name: c.dm.name, avatar: c.dm.avatar, crop: c.dm.avatarCrop ?? null }
+    : { kind: 'group' as const, id: c.id, ts: c.ts, unread: c.group.unread, name: groupDisplayName(c.group), avatar: c.group.avatar, crop: null }),
+  isConvMuted,
+))
+const openHomeUnread = (u: { kind: 'dm' | 'group'; id: string }): void => {
+  if (u.kind === 'dm') { const dm = dmsData.value.find(d => d.id === u.id); if (dm) void openDM(dm) }
+  else { const g = groupsData.value.find(x => x.id === u.id); if (g) void openGroup(g) }
+}
+// The badge's own motion (UnreadBadge): a flat pop on 520/46, a quicker shrink
+// out. Reduced motion drops the scale and keeps the fade (motion/dom.ts).
+const onHomeUnreadEnter = (el: Element, done: () => void) => {
+  springAnimate(el, [{ transform: 'scale(.5)', opacity: 0 }, { transform: 'none', opacity: 1 }], PALETTE.badge)
+    .finished.then(done, done)
+}
+const onHomeUnreadLeave = (el: Element, done: () => void) => {
+  tweenAnimate(el, [{ transform: 'none', opacity: 1 }, { transform: 'scale(.5)', opacity: 0 }],
+    { duration: 140, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
+    .finished.then(done, done)
+}
+
 /**
  * The message list currently on screen — the single answer to "which list?".
  *
@@ -2611,6 +2663,8 @@ const mergeDMs = (incoming: DM[]) => {
     cur.name   = next.name
     cur.avatar = next.avatar
     cur.status = next.status
+    // The server's count, once: never over a live one, never for the chat on screen.
+    if (next.unread && cur.unread === undefined && !lookingAt('dm', next.id)) cur.unread = next.unread
     if (next.lastMsg) cur.lastMsg = next.lastMsg
     if (next.lastActiveAt) cur.lastActiveAt = next.lastActiveAt
   }
@@ -2648,6 +2702,7 @@ const loadFriends = async () => {
         status:   d.status as any,
         lastMsg:  previewText({ content: d.lastMessage, summary: d.lastAttachments }),
         lastActiveAt: d.lastMessageAt ? +new Date(d.lastMessageAt) : 0,
+        unread:   d.unread && d.unread > 0 ? d.unread : undefined,
       }))))
       .catch(e => console.warn('[dms] history unavailable — showing friends only', e))
 
@@ -2710,7 +2765,12 @@ const toGroup = (g: any): Group => ({
 const loadMyGroups = async () => {
   try {
     const data = await getMyGroups()
-    groupsData.value = data.groups.map(toGroup)
+    // The count is added here and not in toGroup: a group:updated goes through
+    // toGroup too, and it carries no count, so it must not be able to erase one.
+    groupsData.value = data.groups.map(g => ({
+      ...toGroup(g),
+      ...(g.unread > 0 && !lookingAt('group', g.id) ? { unread: g.unread as number } : {}),
+    }))
   } catch (e) { console.error('[loadMyGroups]', e) }
 }
 
@@ -2823,8 +2883,7 @@ const openGroup = async (group: Group) => {
   // greeted you with the member list and an "Invite to Group DM" button
   // covering the messages you came to read.
   membersOpen.value = !isMobile.value
-  const g = groupsData.value.find(x => x.id === group.id)
-  if (g) g.unread = undefined
+  readConversation('group', group.id)
   await history.open({ kind: 'group', id: group.id })
 }
 
@@ -2998,6 +3057,13 @@ const doDeleteServer = (sid: string) => {
 const setupSocket = () => {
   // Incoming DM from another user
   socketOn('onMessage', (payload: any) => {
+    // The same message twice (a replay, an echo through a second room) must not
+    // count or sound twice.
+    if (!firstSight(payload._id ?? payload.id)) return
+    // A call line ("Call ended") is written into the thread but is not a message
+    // someone sent: it is never unread and never chimes. The server's own count
+    // leaves it out too, which is what keeps a reload showing the same badge.
+    const system = payload.kind === 'system'
     // Find partner: the side that is NOT us
     const parts = (payload.conversationId as string).split('_')
     const partnerId = parts.find(p => p !== authUser.value?.id) || payload.authorId
@@ -3029,8 +3095,11 @@ const setupSocket = () => {
     if (dm) {
       dm.lastMsg = previewText(payload)
       dm.lastActiveAt = Date.now()
-      if (!(view.value === 'dm' && activeDM.value?.id === partnerId && appFocused.value)) {
-        dm.unread = (dm.unread || 0) + 1
+      if (!system) {
+        // Away: it is news. Reading it as it lands: it is not, and the server's
+        // marker follows it, or a reload would bring it back as unread.
+        if (!lookingAt('dm', partnerId)) dm.unread = (dm.unread || 0) + 1
+        else readSync.soon('dm', partnerId)
       }
     } else {
       // New person messaged us — add to DM list
@@ -3041,11 +3110,11 @@ const setupSocket = () => {
         avatarCrop: payload.authorAvatarCrop ?? null,
         status:  'online' as any,
         lastMsg: previewText(payload),
-        unread:  1,
+        unread:  system ? undefined : 1,
         lastActiveAt: Date.now(),
       })
     }
-    consider({
+    if (!system) consider({
       type: 'dm', messageId: String(payload._id ?? payload.id ?? ''), partnerId,
       authorId: payload.authorId, authorName: payload.authorName ?? 'Someone', content: previewText(payload),
     }, payload.authorAvatar || avatarFor(payload.authorName ?? ''))
@@ -3120,6 +3189,9 @@ const setupSocket = () => {
     // Defense against echoes/reconnect replays — if we already have this DB id
     // (e.g. our own optimistic message that got stamped via the send ack), skip.
     if (payload._id && getGroupMsgs(groupId).some(m => (m as any).dbId === payload._id)) return
+    if (!firstSight(payload._id)) return
+    // A rename, an add or a call line is not a message: never unread, never a chime.
+    const system = payload.kind === 'system'
     const msg: Message = toClientMessage(payload, authUser.value?.id)
     // A REST group send is announced to every member, the sender included (a
     // phone answering a notification). Having got this far it is mine from
@@ -3131,9 +3203,12 @@ const setupSocket = () => {
     if (g) {
       g.lastMsg = previewText(payload)
       g.lastMessageAt = payload.createdAt || new Date().toISOString()
-      if (!mine && !(view.value === 'group' && activeGroup.value?.id === groupId && appFocused.value)) g.unread = (g.unread || 0) + 1
+      if (!mine && !system) {
+        if (!lookingAt('group', groupId)) g.unread = (g.unread || 0) + 1
+        else readSync.soon('group', groupId)
+      }
     }
-    consider({
+    if (!system) consider({
       type: 'group', messageId: String(payload._id ?? ''), groupId,
       groupName: g ? groupDisplayName(g) : 'a group',
       authorId: payload.authorId, authorName: payload.authorName ?? 'Someone', content: previewText(payload),
@@ -3391,9 +3466,7 @@ const openDM = async (dm: DM) => {
   activeDM.value = dm
   view.value = 'dm'
   mobileNav.openConversation()   // no-op on desktop; pushes the screen on a phone
-  // Clear unread
-  const d = dmsData.value.find(x => x.id === dm.id)
-  if (d) d.unread = undefined
+  readConversation('dm', dm.id)
   await history.open({ kind: 'dm', id: dm.id })
 }
 
@@ -5006,8 +5079,7 @@ const openConversationRef = async (c: ConvRef): Promise<boolean> => {
 
 const markConversationRead = (c: ConvRef | null): void => {
   if (!c) return
-  if (c.kind === 'dm') { const d = dmsData.value.find(x => x.id === c.id); if (d) d.unread = undefined }
-  else if (c.kind === 'group') { const g = groupsData.value.find(x => x.id === c.id); if (g) g.unread = undefined }
+  if (c.kind === 'dm' || c.kind === 'group') readConversation(c.kind, c.id)
   else { clearUnread(c.id); clearAlert(c.id) }
 }
 
@@ -5230,9 +5302,9 @@ watchEffect(() => setCallTray({ inCall: voice.connected, muted: !!micOff.value, 
 watch(appFocused, inFront => {
   if (!inFront) return
   if (view.value === 'dm' && activeDM.value) {
-    const d = dmsData.value.find(x => x.id === activeDM.value!.id); if (d) d.unread = undefined
+    readConversation('dm', activeDM.value.id)
   } else if (view.value === 'group' && activeGroup.value) {
-    const g = groupsData.value.find(x => x.id === activeGroup.value!.id); if (g) g.unread = undefined
+    readConversation('group', activeGroup.value.id)
   } else if (view.value === 'server' && activeChannelId.value && !voiceStageOpen.value) {
     clearUnread(activeChannelId.value); clearAlert(activeChannelId.value)
   }
@@ -5653,6 +5725,37 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <SkycordIcon mode="lucky" :color="homeActive ? accentHex : 'currentColor'" :size="26" />
           </div>
         </div>
+        <!--
+          Unread DMs and group chats, directly under the logo: one round avatar
+          each, newest first, with the same red count badge a server gets. A
+          click opens the chat, and it leaves the rail as soon as it is read.
+          Past a handful the rest fold into one "+N" that goes Home, so a flood
+          cannot push the servers off the rail. A TransitionGroup with no tag
+          renders no wrapper, so these stay plain children of the flex rail.
+        -->
+        <TransitionGroup :css="false" @enter="onHomeUnreadEnter" @leave="onHomeUnreadLeave">
+          <div v-for="u in homeUnreadView.shown" :key="u.kind + ':' + u.id" class="ri ri-dm"
+            role="button" tabindex="0"
+            :aria-label="`${u.name}, ${countLabel(u.unread ?? 0)} unread`"
+            v-tip:right="u.name"
+            @keydown.self.enter.prevent="openHomeUnread(u)" @keydown.self.space.prevent="openHomeUnread(u)"
+            @click.stop="openHomeUnread(u)">
+            <div class="ri-pip" />
+            <div class="ri-icon">
+              <Avatar v-if="u.avatar" :src="u.avatar" :alt="u.name" :crop="u.crop" />
+              <UsersRound v-else :size="20" :stroke-width="2" />
+            </div>
+            <UnreadBadge class="ri-badge-pos" :count="u.unread ?? 0" :cap="BADGE_CAP" ring="var(--bg-floor)" />
+          </div>
+          <div v-if="homeUnreadView.more" key="more" class="ri ri-more"
+            role="button" tabindex="0"
+            :aria-label="`${homeUnreadView.more} more unread chats`"
+            v-tip:right="'More unread chats'"
+            @keydown.self.enter.prevent="openFriends" @keydown.self.space.prevent="openFriends"
+            @click.stop="openFriends">
+            <div class="ri-icon">+{{ homeUnreadView.more }}</div>
+          </div>
+        </TransitionGroup>
         <div class="ri-divider" />
         <!-- Servers -->
         <!--
@@ -6877,6 +6980,13 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .ri.home:hover .ri-icon{background:var(--bg-panel)}
 .ri.home.active .ri-icon{background:rgba(var(--accent-rgb),.15)}
 .ri-badge-pos{position:absolute;bottom:4px;right:6px}
+/* Unread chats under the logo. The same 44px round button as a server: an
+   avatar where the server has its icon, and the count badge in the same lower
+   right corner. A group without a picture shows the group glyph; "+N" is the
+   overflow button. */
+.ri-dm .ri-icon{color:var(--text-2)}
+.ri-more .ri-icon{color:var(--text-2);font-size:12px;font-weight:800;font-variant-numeric:tabular-nums}
+.ri-more:hover .ri-icon{background:var(--bg-chat);color:var(--text-1)}
 /* Voice-activity mark. Opposite corner from .ri-badge-pos above, so a server that
    is both unread and occupied shows two marks that never touch: this one at
    x 10–28, that one at x 44–60, with the 4px pip at x 0–4 clear of both.
