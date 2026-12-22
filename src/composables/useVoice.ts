@@ -928,7 +928,7 @@ const forgetEndedShares = (r: Room) => {
 }
 
 /** The member's choices, as the subscription policy reads them. */
-const subscriptionChoices = () => ({ listeningTo: music.listeningTo, joinedStreams })
+const subscriptionChoices = () => ({ listeningTo: music.listeningTo, joinedStreams, deafened: isDeafened() })
 
 /**
  * Bring this member's view of the room up to date and download what the
@@ -944,14 +944,17 @@ const sweepRoom = (r: Room) => {
 }
 
 /*
- * A changed choice re-sweeps the room.
+ * A changed choice re-sweeps the room. Deafen is one, from any of its ways
+ * in (the button, a moderator, unmuting): deafened, every sound is dropped at
+ * the server, and undeafening asks for it again. The element rules still mute
+ * at once; this is what leaves them nothing to have missed.
  *
  * Tuning in is subscribing to one music track and dropping the rest, which
  * is why nobody downloads audio they are not listening to and why the cost
  * is per channel rather than per listener. Join stream works the same way
  * for a screen. The room events that sweep too are in wireRoom.
  */
-watch([() => music.listeningTo, () => [...joinedStreams]], () => {
+watch([() => music.listeningTo, () => [...joinedStreams], isDeafened], () => {
   const room = getRoom()
   if (room) sweepRoom(room)
 })

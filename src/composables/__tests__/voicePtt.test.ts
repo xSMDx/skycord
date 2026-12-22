@@ -125,7 +125,9 @@ type SetMic = (on: boolean, ...rest: unknown[]) => Promise<undefined>
 
 /** A room that is only a microphone: enough for press and release, which touch nothing else. */
 const micRoom = (setMicrophoneEnabled: Mock<SetMic> = vi.fn<SetMic>(async () => undefined)) => {
-  const room = { localParticipant: { setMicrophoneEnabled } }
+  // Nobody else in it. The list is there because a change of Deafen sweeps the
+  // room's people, and a real room always has one.
+  const room = { localParticipant: { setMicrophoneEnabled }, remoteParticipants: new Map() }
   setRoom(room as never)
   return setMicrophoneEnabled
 }

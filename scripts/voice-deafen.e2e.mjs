@@ -11,7 +11,9 @@
  * - A's ears, as A's page has them: every audio element and its gain stage,
  *   sampled every 100 ms from the moment of the drop until well after A is
  *   back. "Heard" is an element that is playing, not muted, above volume 0,
- *   or a stage above 0. A deafened A must hear nobody, at any sample.
+ *   or a stage above 0. A deafened A must hear nobody, at any sample, and
+ *   holds no voice at all: deafened, the app asks the media server for no
+ *   audio. That B is there to be heard is read from the call's people.
  *   Every <audio> the page ever made counts, not only those the app still
  *   lists: one it has lost track of is the one Deafen cannot reach.
  * - A's microphone, as the media server has it: whether A publishes an
@@ -39,7 +41,7 @@
  *   D12 A deafened; A's connection resumes while C joins. Also prints how many
  *       times each of C's tracks was set up on A's page: the SDK holds that
  *       event back during a resume, and two for one track is what left an
- *       element the app had lost track of.
+ *       element the app had lost track of. Deafened, it should be set up none.
  * D6 to D8 are voices that arrive, or come back, after A deafened, rather than
  * ones A had when deafening (reported 2026-12-13).
  * Each deafened scenario ends by checking the same ear can hear B once A
@@ -207,8 +209,9 @@ const api = async (pathname, { token, body, method = body ? 'POST' : 'GET' } = {
 /**
  * What A hears and says, from A's page. `heard` lists whose elements are
  * putting sound out: playing, not muted and above volume 0, or a gain stage
- * above 0. `voices` counts the elements at all, so "heard nobody" is only
- * worth something while there is somebody to hear.
+ * above 0. `voices` counts the elements at all, and `people` who else is in
+ * the call, so "heard nobody" is only worth something while there is somebody
+ * to hear.
  */
 const earOf = page => page.evaluate(async () => {
   const v = await import('/src/composables/useVoice.ts')
@@ -231,27 +234,28 @@ const earOf = page => page.evaluate(async () => {
     deafened: v.voice.localDeafened,
     muted: v.voice.localMuted,
     voices: d.audioElements.length,
+    people: v.voice.participants.filter(p => !p.local).map(p => p.id),
     heard,
     volumes: d.audioElements.map(e => ({ owner: e.owner, volume: e.liveElementVolume, muted: e.liveElementMuted })),
   }
 })
 
-/** Sample A's ears every 100 ms until `done()` and then `tailMs` more. Returns every owner ever heard. */
+/** Sample A's ears every 100 ms until `done()` and then `tailMs` more. Returns every owner ever heard, and the most voices held at once. */
 const watchEars = async (page, done, tailMs) => {
   const everHeard = new Set()
-  let samples = 0, sawVoice = false, until = Infinity
+  let samples = 0, mostVoices = 0, until = Infinity
   const limit = Date.now() + 60_000
   while (Date.now() < Math.min(until, limit)) {
     const e = await earOf(page).catch(() => null)
     if (e) {
       samples++
       e.heard.forEach(h => everHeard.add(h))
-      if (e.voices > 0) sawVoice = true
+      mostVoices = Math.max(mostVoices, e.voices)
       if (until === Infinity && await done(e)) until = Date.now() + tailMs
     }
     await sleep(100)
   }
-  return { everHeard: [...everHeard], samples, sawVoice, back: until !== Infinity }
+  return { everHeard: [...everHeard], samples, mostVoices, back: until !== Infinity }
 }
 
 /**
@@ -450,19 +454,23 @@ const main = async () => {
       let down = !isDown
       return async e => {
         if (isDown?.(e)) down = true
-        return down && e.inCall && e.socket && e.voices > 0
+        return down && e.inCall && e.socket && e.people.includes(B.id)
       }
     }
+
+    /** Nothing audible on A's page, and no voice there to be. */
+    const deafAndEmpty = async () => { const e = await earOf(pageA); return e.heard.length === 0 && e.voices === 0 }
 
     /** A deafened, `breakIt()` drops a connection; A must hear nobody, and send nothing, until well after it is back. */
     const deafThrough = async (label, breakIt, isDown, settleMs = 6_000) => {
       if (!(await earOf(pageA)).deafened) await press(pageA, 'deafen')
-      const quiet = await waitFor(async () => (await earOf(pageA)).heard.length === 0, 5_000)
-      check(`${label}: deafened before the drop, A hears nobody`, !!quiet)
+      const quiet = await waitFor(() => deafAndEmpty(), 5_000)
+      check(`${label}: deafened before the drop, A hears nobody and holds no voice`, !!quiet)
       await breakIt()
       const w = await watchEars(pageA, backAfter(isDown), settleMs)
       const after = await earOf(pageA)
-      check(`${label}: A is back in the call with B's voice`, w.back && w.sawVoice && after.inCall, `back: ${w.back}, voices seen: ${w.sawVoice}`)
+      check(`${label}: A is back in the call, with B in it`, w.back && after.inCall, `back: ${w.back}`)
+      check(`${label}: A was sent nobody's audio`, w.mostVoices === 0, `${w.mostVoices} voices held`)
       check(`${label}: A heard nobody, at any of ${w.samples} samples`, w.everHeard.length === 0,
         w.everHeard.length ? `heard: [${w.everHeard}]` : '')
       check(`${label}: A is still deafened`, after.deafened === true)
@@ -531,6 +539,7 @@ const main = async () => {
       await joining
       check('D5: the call after the reload starts deafened, and A heard nobody', w2.back && w2.everHeard.length === 0 && (await earOf(pageA)).deafened,
         `back: ${w2.back}, heard: [${w2.everHeard}]`)
+      check('D5: the call after the reload was sent nobody\'s audio', w2.mostVoices === 0, `${w2.mostVoices} voices held`)
       check('D5: the media server has no open microphone from A', !(await micSent(room, A.id)))
       await press(pageA, 'deafen')
       await hearsB('D5, undeafened')
@@ -540,17 +549,19 @@ const main = async () => {
 
     /**
      * A deafened, then `arrive()` brings a voice A did not have when it
-     * deafened. A must hear nobody from before it until `tailMs` after that
-     * voice's element is on A's page, and must hear it once undeafened.
+     * deafened. A must hear nobody, and be sent nothing, from before it until
+     * a while after that person is on A's list, and must hear them once
+     * undeafened.
      */
     const deafWhileArriving = async (label, who, arrive) => {
       if (!(await earOf(pageA)).deafened) await press(pageA, 'deafen')
-      const quiet = await waitFor(async () => (await earOf(pageA)).heard.length === 0, 5_000)
-      check(`${label}: deafened, A hears nobody`, !!quiet)
+      const quiet = await waitFor(() => deafAndEmpty(), 5_000)
+      check(`${label}: deafened, A hears nobody and holds no voice`, !!quiet)
       const arriving = arrive()
-      const w = await watchEars(pageA, async e => e.volumes.some(v => v.owner === who.id), 6_000)
+      const w = await watchEars(pageA, async e => e.people.includes(who.id), 6_000)
       await arriving
-      check(`${label}: ${who.letter.toUpperCase()}'s voice reached A's page`, w.back)
+      check(`${label}: ${who.letter.toUpperCase()} is in the call, as A sees it`, w.back)
+      check(`${label}: A was sent nobody's audio`, w.mostVoices === 0, `${w.mostVoices} voices held`)
       check(`${label}: A heard nobody, at any of ${w.samples} samples`, w.everHeard.length === 0,
         w.everHeard.length ? `heard: [${w.everHeard}]` : '')
       check(`${label}: A is still deafened`, (await earOf(pageA)).deafened === true)
@@ -570,7 +581,7 @@ const main = async () => {
       log('D7: A deafened; B leaves the call and joins it again')
       if (!(await earOf(pageA)).deafened) await press(pageA, 'deafen')
       await leave(pageB)
-      await waitFor(async () => !(await earOf(pageA)).volumes.some(v => v.owner === B.id), 15_000)
+      await waitFor(async () => !(await earOf(pageA)).people.includes(B.id), 15_000)
       await deafWhileArriving('D7', B, () => join(pageB, voiceId, 'channel', 'General'))
     }
     if (wanted('D8')) {
@@ -578,11 +589,12 @@ const main = async () => {
       await press(pageB, 'mute')
       await waitFor(async () => !(await micSent(room, B.id)), 10_000)
       if (!(await earOf(pageA)).deafened) await press(pageA, 'deafen')
-      const quiet = await waitFor(async () => (await earOf(pageA)).heard.length === 0, 5_000)
-      check('D8: deafened, A hears nobody', !!quiet)
+      const quiet = await waitFor(() => deafAndEmpty(), 5_000)
+      check('D8: deafened, A hears nobody and holds no voice', !!quiet)
       await press(pageB, 'mute')
       const w = await watchEars(pageA, () => micSent(room, B.id), 6_000)
       check("D8: B's microphone is open again", w.back)
+      check("D8: A was sent nobody's audio", w.mostVoices === 0, `${w.mostVoices} voices held`)
       check(`D8: A heard nobody, at any of ${w.samples} samples`, w.everHeard.length === 0,
         w.everHeard.length ? `heard: [${w.everHeard}]` : '')
       await press(pageA, 'deafen')
@@ -623,10 +635,11 @@ const main = async () => {
     }
     /** A server-deafened and settled: nobody is heard and nobody shows as talking. */
     const roomIsSilent = async label => {
-      await waitFor(async () => (await earOf(pageA)).heard.length === 0, 5_000)
+      await waitFor(() => deafAndEmpty(), 5_000)
       const w = await watchEars(pageA, async () => true, 3_000)
       check(`${label}: A hears nobody, at any of ${w.samples} samples`, w.everHeard.length === 0,
         w.everHeard.length ? `heard: [${w.everHeard}]` : '')
+      check(`${label}: A is sent nobody's audio`, w.mostVoices === 0, `${w.mostVoices} voices held`)
       const rings = await watchRings(pageA, 4_000)
       check(`${label}: nobody shows as talking`, rings.length === 0, rings.length ? `ringing: [${rings}]` : '')
     }
