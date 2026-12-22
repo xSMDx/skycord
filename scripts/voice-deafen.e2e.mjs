@@ -36,6 +36,10 @@
  *   D9  a moderator server-deafens A mid-call, then lifts it
  *   D10 A is server-deafened before joining, and is lifted during the call
  *   D11 A server-deafened; C joins and leaves: no chime for either
+ *   D12 A deafened; A's connection resumes while C joins. Also prints how many
+ *       times each of C's tracks was set up on A's page: the SDK holds that
+ *       event back during a resume, and two for one track is what left an
+ *       element the app had lost track of.
  * D6 to D8 are voices that arrive, or come back, after A deafened, rather than
  * ones A had when deafening (reported 2026-12-13).
  * Each deafened scenario ends by checking the same ear can hear B once A
@@ -216,7 +220,8 @@ const earOf = page => page.evaluate(async () => {
     .map(e => e.owner)
   // The app's list cannot show an element it has lost. Count what is audible
   // among every element the page made (see the init script), and say so when
-  // there are more than the list accounts for.
+  // there are more than the list accounts for. Music is not in that list, so a
+  // scenario that plays a song would have to count it here too.
   const audible = (window.__audioEls ?? []).filter(el => !el.paused && !el.muted && el.volume > 0
     && el.srcObject?.getAudioTracks?.().some(t => t.readyState === 'live')).length
   if (audible > d.audioElements.filter(byElement).length) heard.push('(an element the app lost)')
@@ -582,6 +587,24 @@ const main = async () => {
         w.everHeard.length ? `heard: [${w.everHeard}]` : '')
       await press(pageA, 'deafen')
       await hearsB('D8, undeafened')
+    }
+
+    if (wanted('D12')) {
+      log("D12: A deafened; A's connection resumes while C joins the call")
+      const ctxC = await contextFor(C)
+      const pageC = await ctxC.newPage()
+      await signIn(pageC, C)
+      await pageA.evaluate(async () => {
+        const r = (await import('/src/composables/voiceRoom.ts')).getRoom()
+        window.__setUps = {}
+        r.on('trackSubscribed', t => { window.__setUps[t.sid] = (window.__setUps[t.sid] ?? 0) + 1 })
+      })
+      await deafWhileArriving('D12', C, () => Promise.all([
+        simulate(pageA, 'resume-reconnect').catch(() => {}),
+        join(pageC, voiceId, 'channel', 'General'),
+      ]))
+      log(`D12: set-ups per track on A's page: ${JSON.stringify(await pageA.evaluate(() => window.__setUps))}`)
+      await leave(pageC).catch(() => {})
     }
 
     /*

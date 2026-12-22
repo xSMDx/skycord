@@ -141,6 +141,30 @@ const arrives = (room: any, identity: string, sid: string, media = mediaTrack(si
   return media
 }
 
+/** The gain stage a voice turned past 100 % is heard through, its element muted. */
+const gains: Array<{ connected: boolean; gain: { value: number } }> = []
+class FakeAudioContext {
+  state = 'running'
+  currentTime = 0
+  destination = {}
+  onstatechange: (() => void) | null = null
+  resume = async () => {}
+  suspend = async () => {}
+  createMediaStreamSource = () => ({ connect: () => {}, disconnect: () => {} })
+  createGain = () => {
+    const node = {
+      connected: true,
+      connect: () => {},
+      disconnect: () => { node.connected = false },
+      gain: { value: 1, setTargetAtTime: (v: number) => { node.gain.value = v } },
+    }
+    gains.push(node)
+    return node
+  }
+}
+/** The level of every stage still wired up and letting sound through. */
+const onStage = () => gains.filter(g => g.connected && g.gain.value > 0).map(g => g.gain.value)
+
 const store = new Map<string, string>()
 const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
 let V: typeof import('../useVoice')
@@ -245,6 +269,26 @@ describe('deafened, nothing from the room is heard', () => {
     expect(heard()).toEqual([])
     await room.startAudio()
     expect(heard()).toEqual([])
+  })
+
+  it('a voice turned past 100 % and set up twice is silent on the stage too', async () => {
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    V.setUserPref('u1', { volume: 150 })
+    try {
+      const room = await join({ u1: 'TR_1' })
+      ;(room as any).isResuming = true
+      const media = arrives(room, 'u1', 'TR_1')
+      arrives(room, 'u1', 'TR_1', media)
+      ;(room as any).isResuming = false
+      ;(room as any).emitBufferedEvents()
+      expect(onStage()).toEqual([1.5])
+
+      V.useVoice().toggleDeafen()
+      expect(onStage()).toEqual([])
+      expect(heard()).toEqual([])
+    } finally {
+      V.setUserPref('u1', { volume: 100 })
+    }
   })
 
   /**
