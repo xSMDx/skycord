@@ -91,7 +91,7 @@ export const createKeybindService(deps): {
   usesSideButton(dir: 'back' | 'forward'): boolean
 }
 ```
-`set(action, null)` clears. Win32 polls every 15 ms; other platforms register. Both only while
+`set(action, null)` clears. Win32 polls every 10 ms; other platforms register. Both only while
 listening, not recording, and a chord is stored.
 
 - [ ] Write tests with fake deps: no timer until a chord and `listen(true)`; timer stops on

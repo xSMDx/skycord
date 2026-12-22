@@ -54,11 +54,11 @@ describe('on Windows: when it listens', () => {
     expect(r.timers.size).toBe(0)
   })
 
-  it('polls every 15 ms once a chord is stored and the page is listening', () => {
+  it('asks every 10 ms once a chord is stored and the page is listening', () => {
     const r = rig({ stored: { toggleMute: F8 } })
     r.service.listen(true)
     expect(r.timers.size).toBe(1)
-    expect(r.periods).toEqual([15])
+    expect(r.periods).toEqual([10])
   })
 
   it.each([

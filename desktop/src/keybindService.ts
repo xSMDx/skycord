@@ -38,8 +38,10 @@ export interface ServiceDeps {
   fire(action: KeybindAction): void
 }
 
-/** Often enough to catch any press a finger makes; a few calls each time. */
-export const POLL_MS = 15
+/** Asked for every 10 ms; Windows' own timer step makes that about 16, often
+ *  enough for any press a finger makes. Asking for 15 lands near 19, and 30 at
+ *  the slow end. */
+export const POLL_MS = 10
 
 const CTRL = 0x11
 const ALT = 0x12

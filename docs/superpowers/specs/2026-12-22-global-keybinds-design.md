@@ -40,7 +40,7 @@ match one press, the one with more modifiers wins. A key already held when liste
 starts is ignored until released.
 
 **Windows.** The addon gains one call, `keysDown(vks)`, that reports facts. The shell
-calls it every 15 ms, only while a chord is stored, the server's page is listening and
+calls it every 10 ms (about 16 ms in practice, Windows' timer step), only while a chord is stored, the server's page is listening and
 no key is being recorded.
 
 **Linux.** `globalShortcut`. The key is taken from other apps, extra modifiers are not
@@ -68,7 +68,7 @@ out of one. Deafen's behaviour is not changed here.
 
 - Windows can hide key presses from Skycord while a window running as administrator is
   in front (UIPI, listed by Microsoft as a reason `GetAsyncKeyState` fails).
-- A press shorter than about 15 ms can be missed.
+- A press shorter than about 30 ms can be missed.
 - Anti-cheat: nothing is injected or hooked, but no game's policy can be promised.
 
 ## Non-goals
