@@ -5,6 +5,7 @@ import {
   SignalZero, SignalLow, SignalMedium, SignalHigh, Bug,
 } from 'lucide-vue-next'
 import { useVoice } from '@/composables/useVoice'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import { useVoiceMedia } from '@/composables/useVoiceMedia'
 import { voiceSettings } from '@/composables/useVoiceSettings'
 import Sparkline from '@/components/ui/Sparkline.vue'
@@ -103,9 +104,18 @@ const CLOSE_GRACE_MS = 260
 
 const clearPopTimer = () => { if (popTimer) { clearTimeout(popTimer); popTimer = null } }
 const openPop  = () => { clearPopTimer(); popOpen.value = true; void loadVoiceServers() }
+// The dropdown's list is outside the popover, so pointing at it "leaves" the
+// popover; while it is up the popover stays.
+const selectOpen = ref(false)
+const root = ref<HTMLElement | null>(null)
+const onSelectOpen = (open: boolean) => {
+  selectOpen.value = open
+  if (open) clearPopTimer()
+  else if (!root.value?.matches(':hover')) closePop()
+}
 const closePop = () => {
   clearPopTimer()
-  if (popPinned.value) return
+  if (popPinned.value || selectOpen.value) return
   popTimer = setTimeout(() => { popOpen.value = false; popTimer = null }, CLOSE_GRACE_MS)
 }
 // ── Which media server this call is on ───────────────────────────────────────
@@ -131,6 +141,10 @@ const canMove = computed(() => voice.activeKind === 'dm' || voice.activeKind ===
 // Hidden entirely when nothing is registered anywhere: there is exactly one
 // server the call could be on, and naming it tells nobody anything.
 const showVoiceServer = computed(() => myVoiceServers.value.length > 0)
+const serverOptions = computed(() => [
+  { value: '', label: 'Automatic' },
+  ...myVoiceServers.value.map(v => ({ value: v.id, label: `${v.name} — ${v.serverName}` })),
+])
 
 const moving = ref(false)
 const onMoveServer = async (id: string) => {
@@ -177,7 +191,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     v-if="voice.connected || voice.connecting || voice.connectStage === 'failed'"
-    class="vcp" :class="{ 'pop-open': popOpen }"
+    ref="root" class="vcp" :class="{ 'pop-open': popOpen }"
     @mouseenter="openPop" @mouseleave="closePop"
   >
     <!-- Connection readout, Discord-style. Hover to peek, click the strip to pin. -->
@@ -191,13 +205,9 @@ onBeforeUnmount(() => {
 
       <div v-if="showVoiceServer" class="vcp-pop-row vcp-pop-vs">
         <span>Voice server</span>
-        <select v-if="canMove" class="vcp-pop-select" :disabled="moving"
-                :value="voice.voiceServer?.id ?? ''"
-                @click.stop
-                @change="onMoveServer(($event.target as HTMLSelectElement).value)">
-          <option value="">Automatic</option>
-          <option v-for="v in myVoiceServers" :key="v.id" :value="v.id">{{ v.name }} — {{ v.serverName }}</option>
-        </select>
+        <AppSelect v-if="canMove" class="vcp-pop-select" aria-label="Voice server"
+          :options="serverOptions" :model-value="voice.voiceServer?.id ?? ''" :disabled="moving"
+          @click.stop @update:model-value="onMoveServer" @open-change="onSelectOpen" />
         <!-- A channel call names its server but does not offer to move it. -->
         <strong v-else>{{ voice.voiceServer?.name || '—' }}</strong>
       </div>
@@ -358,7 +368,7 @@ onBeforeUnmount(() => {
 .vcp-pop-row strong { color: var(--text-1); font-weight: 600; font-variant-numeric: tabular-nums; }
 .vcp-pop-row strong.bad { color: var(--danger-text); }
 .vcp-pop-vs { align-items: center; }
-.vcp-pop-select {
+.vcp .vcp-pop-select {
   flex: 1; min-width: 0; max-width: 60%;
   padding: 3px 6px; border-radius: var(--edge-sm);
   background: var(--bg-input); border: 1px solid var(--border);
@@ -366,9 +376,8 @@ onBeforeUnmount(() => {
   outline: none; cursor: pointer;
   text-overflow: ellipsis;
 }
-.vcp-pop-select:focus { border-color: var(--accent); }
-.vcp-pop-select:disabled { opacity: .6; cursor: default; }
-.vcp-pop-select option { background: var(--bg-panel); color: var(--text-1); }
+.vcp .vcp-pop-select:focus { border-color: var(--accent); }
+.vcp .vcp-pop-select:disabled { opacity: .6; cursor: default; }
 .vcp-pop-help { font-size: 11px; line-height: 1.45; color: var(--text-faint); margin: 10px 0 0; }
 .vcp-pop-btn {
   width: 100%; margin-top: 10px; height: 38px; border-radius: var(--edge-lg);
