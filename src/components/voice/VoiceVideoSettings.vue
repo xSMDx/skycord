@@ -381,6 +381,13 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
       </div>
     </label>
     <p class="vv-hint">The most a screen share sends. Lower it if people watching see it stutter on a slow connection. Takes effect the next time you share. The desktop app sets its own in its share window.</p>
+    <div class="vv-toggle-row">
+      <div class="vv-toggle-text">
+        <span class="vv-label">Let others see a preview of my screen</span>
+        <span class="vv-hint">People who hover you in the voice list see a small still picture of your screen, refreshed about every 20 seconds. Turn this off to share without it. People can still watch your share.</span>
+      </div>
+      <ToggleSwitch :model-value="voiceSettings.sharePreview" label="Let others see a preview of my screen" @update:model-value="setVoiceSettings({ sharePreview: !voiceSettings.sharePreview })" />
+    </div>
 
     <div class="vv-divider" />
     <div class="vv-toggle-row">

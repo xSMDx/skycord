@@ -49,6 +49,7 @@ export interface VoiceSettings {
   echoCancellation: boolean
   screenAudio:      boolean   // capture system/tab audio when screen sharing
   shareBitrate:     ShareBitrate // ceiling for a browser screen share; the app's picker has its own
+  sharePreview:     boolean   // let people who hover you in a voice channel see a small still of your screen
   callHeightPx:     number    // call bar height in px (drag-resizable)
   showOwnCamera:    boolean   // render your own camera tile in the grid
   showNonVideo:     boolean   // render avatar tiles for participants without video
@@ -95,6 +96,8 @@ const DEFAULTS: VoiceSettings = {
   inputMode: 'voice', pttKey: 'Space', sensitivity: 30,
   noiseMode: 'standard', echoCancellation: true,
   screenAudio: true, shareBitrate: 'auto', showOwnCamera: true, showNonVideo: true,
+  // On: what a screen share has always done. Off keeps the share but not the still.
+  sharePreview: true,
   callHeightPx: 220,
   // On by default: going live with a camera you haven't checked is the kind of
   // mistake that's embarrassing rather than merely annoying.

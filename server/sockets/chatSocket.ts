@@ -501,8 +501,13 @@ const broadcastMusic = (room: string): void => {
  *
  * Per ROOM, not per user: leaving a channel drops the entry, so nobody
  * carries a stale "sharing" flag into the next one they walk into.
+ *
+ * `preview` is the sharer's "Let others see a preview of my screen" switch:
+ * true unless the client says false, so one from before the switch (which sends
+ * nothing) is on. While it is false the server takes and serves no picture from
+ * that person (see isPreviewOffIn).
  */
-export interface VoiceMemberState { muted: boolean; deafened: boolean; sharing: boolean }
+export interface VoiceMemberState { muted: boolean; deafened: boolean; sharing: boolean; preview: boolean }
 const voiceStates = new Map<string, Map<string, VoiceMemberState>>()
 
 /**
@@ -520,6 +525,15 @@ const streamWatchers = new StreamWatchers()
  */
 export const isSharingIn = (room: string, userId: string): boolean =>
   voiceStates.get(room)?.get(userId)?.sharing === true
+
+/**
+ * Whether this person has turned their preview picture off (the switch in
+ * Settings › Voice & Video). Asked before a picture is taken and before one is
+ * served, so a picture can never be handed out after the switch went off even
+ * if some path failed to drop it.
+ */
+export const isPreviewOffIn = (room: string, userId: string): boolean =>
+  voiceStates.get(room)?.get(userId)?.preview === false
 
 /** The states for a room, shaped for the wire. Omitted entirely when empty so
  *  the common case adds nothing to every call:state payload. */
@@ -2151,6 +2165,8 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         muted:    !!r.muted,
         deafened: !!r.deafened,
         sharing:  !!r.sharing,
+        // On unless said otherwise: a client from before the switch sends nothing.
+        preview:  r.preview !== false,
       }
       let m = voiceStates.get(room)
       if (!m) { m = new Map(); voiceStates.set(room, m) }
@@ -2158,7 +2174,7 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       // A client that re-reports an unchanged state (a reconnect, a
       // redundant mute) must not fan a payload out to the whole channel.
       if (prev && prev.muted === next.muted && prev.deafened === next.deafened
-          && prev.sharing === next.sharing) return
+          && prev.sharing === next.sharing && prev.preview === next.preview) return
       m.set(userId, next)
       broadcastCall(room)
       // A share that ended takes its watchers with it: whoever starts the
@@ -2166,6 +2182,10 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       if (prev?.sharing && !next.sharing && streamWatchers.dropSharer(room, userId)) broadcastStreamWatchers(room)
       // ...and so does its picture, and the gap before the next one.
       if (prev?.sharing && !next.sharing) streamPreviews.drop(room, userId)
+      // Turning the preview off drops the picture held at once, mid-share too.
+      // (The PUT handler is synchronous from its check to its store, so a
+      // picture cannot slip in between this and the flag.)
+      if (!next.preview && prev?.preview !== false) streamPreviews.drop(room, userId)
     }))
 
     /**

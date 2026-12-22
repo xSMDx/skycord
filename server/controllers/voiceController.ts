@@ -10,7 +10,7 @@ import { Server } from '../models/Server'
 import { dmConvId, canDM } from './messagesController'
 import {
   getCallVoiceServer, fixCallVoiceServer, setCallVoiceServer, announceCallVoiceServer,
-  callOccupancy, isInCall, noteCallTokenIssued, voiceRoomOfUser, isSharingIn,
+  callOccupancy, isInCall, noteCallTokenIssued, voiceRoomOfUser, isSharingIn, isPreviewOffIn,
 } from '../sockets/chatSocket'
 import { streamPreviews, isJpeg, PREVIEW_MIN_GAP_MS } from '../utils/streamPreviews'
 import { Category } from '../models/Category'
@@ -368,6 +368,12 @@ export const putStreamPreview = (req: Request, res: Response): void => {
   if (!room || !isSharingIn(room, userId)) {
     res.status(403).json({ message: 'You are not sharing your screen in a call' }); return
   }
+  // "Let others see a preview of my screen" is off: take nothing. Checked in the
+  // same synchronous run as the store below, so a voice:state that turns it off
+  // either comes first (refused here) or after (and drops what was stored).
+  if (isPreviewOffIn(room, userId)) {
+    res.status(403).json({ message: 'Previews are turned off' }); return
+  }
   const body: unknown = req.body
   if (!Buffer.isBuffer(body) || !isJpeg(body)) {
     res.status(415).json({ message: 'A preview must be a JPEG' }); return
@@ -419,6 +425,8 @@ export const getStreamPreview = async (req: Request, res: Response, next: NextFu
     if (!await canViewVoiceChannel(channelId, req.user!.sub)) {
       res.status(404).json({ message: 'No preview' }); return
     }
+    // Never served while the sharer has it off, whatever the store holds.
+    if (isPreviewOffIn(`voice:${channelId}`, sharerId)) { res.status(404).json({ message: 'No preview' }); return }
     const preview = streamPreviews.get(`voice:${channelId}`, sharerId)
     if (!preview) { res.status(404).json({ message: 'No preview' }); return }
     res.set({

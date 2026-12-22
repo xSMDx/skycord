@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { createPreviewFetcher } from '../streamPreviewFetch'
+import { createPreviewFetcher, isPreviewOff } from '../streamPreviewFetch'
 
 /**
  * The LIVE card's picture: fetched once when the card opens, again every
@@ -175,5 +175,30 @@ describe('createPreviewFetcher', () => {
     await r.settle()
     r.f.open('c1', 'u2', () => {})
     expect(r.revoked).toEqual(['blob:1'])
+  })
+})
+
+/**
+ * A sharer who turned "Let others see a preview of my screen" off says so with
+ * their voice state; the LIVE card then shows a placeholder and asks for no
+ * picture. A state without the flag (an older server or client) is "on".
+ */
+describe('isPreviewOff', () => {
+  const states = {
+    'voice:c1': {
+      ana: { muted: false, deafened: false, sharing: true, preview: false },
+      bo:  { muted: false, deafened: false, sharing: true, preview: true },
+      cy:  { muted: false, deafened: false, sharing: true },
+    },
+  }
+  it('is off only for someone who said preview: false', () => {
+    expect(isPreviewOff(states, 'c1', 'ana')).toBe(true)
+  })
+  it('is on for preview: true, for no flag at all, and for someone we know nothing of', () => {
+    expect(isPreviewOff(states, 'c1', 'bo')).toBe(false)
+    expect(isPreviewOff(states, 'c1', 'cy')).toBe(false)
+    expect(isPreviewOff(states, 'c1', 'nobody')).toBe(false)
+    expect(isPreviewOff(states, 'c9', 'ana')).toBe(false)
+    expect(isPreviewOff({}, 'c1', 'ana')).toBe(false)
   })
 })

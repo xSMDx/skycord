@@ -266,14 +266,14 @@ describe('the stream\'s context menu', () => {
 describe('the Share button says what a channel share shows', () => {
   it('the call bar words it from the call kind, in a voice channel and not in a DM or group', () => {
     expect(bar).toMatch(/import \{ shareTip \} from '\.\/shareTip'/)
-    expect(bar).toMatch(/:\s*shareTip\(kind, media\.localScreenOn\)"/)
+    expect(bar).toMatch(/:\s*shareTip\(kind, media\.localScreenOn, voiceSettings\.sharePreview\)"/)
     expect(bar).not.toMatch(/'Stop sharing' : 'Share your screen'/)
   })
 
   it('the connected panel beside the channel list says the same', async () => {
     const panel = (await import('../VoiceConnectedPanel.vue?raw')).default
     expect(panel).toMatch(/import \{ shareTip \} from '\.\/shareTip'/)
-    expect(panel).toMatch(/v-tip="shareTip\(voice\.activeKind, media\.localScreenOn\)"/)
+    expect(panel).toMatch(/v-tip="shareTip\(voice\.activeKind, media\.localScreenOn, voiceSettings\.sharePreview\)"/)
     expect(panel).not.toMatch(/'Stop sharing' : 'Share your screen'/)
   })
 })

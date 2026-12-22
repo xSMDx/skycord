@@ -97,7 +97,7 @@ describe('voice:state', () => {
     const p = await seen
 
     expect(p.userIds).toEqual([a.id])
-    expect(p.states?.[a.id]).toEqual({ muted: true, deafened: false, sharing: true })
+    expect(p.states?.[a.id]).toEqual({ muted: true, deafened: false, sharing: true, preview: true })
   })
 
   it('speaks only for the sender — the payload carries no user id to spoof', async () => {
@@ -223,7 +223,7 @@ describe('voice:state', () => {
     aSock.emit('voice:state', { muted: true })
     const p = await seen
 
-    expect(p.states?.[a.id]).toEqual({ muted: true, deafened: false, sharing: false })
+    expect(p.states?.[a.id]).toEqual({ muted: true, deafened: false, sharing: false, preview: true })
   })
 
   it('is ignored from someone who is not in a call at all', async () => {
