@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
+import AppSelect from '@/components/ui/AppSelect.vue'
 /**
  * Settings › Performance. Three levels, the switches underneath for anyone who
  * wants them, and the real number.
@@ -9,6 +10,17 @@ import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
  */
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { ChevronRight } from 'lucide-vue-next'
+// What each dropdown offers. Values are strings; numbers are read back with Number().
+const pairs = (list: [string, string][]) => list.map(([value, label]) => ({ value, label }))
+const OPTIONS = {
+  keepConversations: pairs([['Infinity', 'Every one'], ['3', 'Three'], ['1', 'Just this one']]),
+  messagesPerConversation: pairs([['Infinity', 'All of them'], ['200', '200'], ['100', '100']]),
+  animatedMedia: pairs([['play', 'Play on their own'], ['tap', 'Wait for a tap']]),
+  maxCallTiles: pairs([['Infinity', 'All of them'], ['4', 'Four'], ['2', 'Two']]),
+  incomingVideo: pairs([['auto', 'Automatic'], ['720p', 'Up to 720p'], ['360p', 'Up to 360p']]),
+  motion: pairs([['full', 'Full'], ['reduced', 'Less'], ['off', 'None']]),
+  heapCapMb: pairs([['0', 'No cap'], ['256', '256 MB'], ['192', '192 MB']]),
+}
 import { appBridge, type DesktopBridge } from '@/composables/desktopBridge'
 import {
   perf, perfState, setPerfLevel, setPerfOverride, clearPerfOverrides,
@@ -113,9 +125,7 @@ const overridden = computed(() => Object.keys(perfState.overrides).length > 0)
         <span class="st-field-label">Conversations kept in memory</span>
         <span class="st-field-value prose">Measured, this saves nothing on a normal history — it is a limit, not a saving. Going back to one waits a moment while it loads again.</span>
       </div>
-      <select class="st-select" :value="String(perf.keepConversations)" @change="setPerfOverride('keepConversations', Number(($event.target as HTMLSelectElement).value))">
-        <option value="Infinity">Every one</option><option value="3">Three</option><option value="1">Just this one</option>
-      </select>
+      <AppSelect class="st-select" :options="OPTIONS.keepConversations" :model-value="String(perf.keepConversations)" @update:model-value="v => setPerfOverride('keepConversations', Number(v))" />
     </div>
 
     <div class="st-field">
@@ -123,9 +133,7 @@ const overridden = computed(() => Object.keys(perfState.overrides).length > 0)
         <span class="st-field-label">Messages kept per conversation</span>
         <span class="st-field-value prose">A limit rather than a saving, on the evidence so far. Scrolling up loads the rest again.</span>
       </div>
-      <select class="st-select" :value="String(perf.messagesPerConversation)" @change="setPerfOverride('messagesPerConversation', Number(($event.target as HTMLSelectElement).value))">
-        <option value="Infinity">All of them</option><option value="200">200</option><option value="100">100</option>
-      </select>
+      <AppSelect class="st-select" :options="OPTIONS.messagesPerConversation" :model-value="String(perf.messagesPerConversation)" @update:model-value="v => setPerfOverride('messagesPerConversation', Number(v))" />
     </div>
 
     <div class="st-field">
@@ -133,9 +141,7 @@ const overridden = computed(() => Object.keys(perfState.overrides).length > 0)
         <span class="st-field-label">Animated pictures</span>
         <span class="st-field-value prose">Waiting for a tap stops a wall of GIFs decoding at once.</span>
       </div>
-      <select class="st-select" :value="perf.animatedMedia" @change="setPerfOverride('animatedMedia', ($event.target as HTMLSelectElement).value as 'play' | 'tap')">
-        <option value="play">Play on their own</option><option value="tap">Wait for a tap</option>
-      </select>
+      <AppSelect class="st-select" :options="OPTIONS.animatedMedia" :model-value="perf.animatedMedia" @update:model-value="v => setPerfOverride('animatedMedia', v)" />
     </div>
 
     <div class="st-field">
@@ -143,9 +149,7 @@ const overridden = computed(() => Object.keys(perfState.overrides).length > 0)
         <span class="st-field-label">Cameras shown at once in a call</span>
         <span class="st-field-value prose">The rest become names. Everyone still hears everyone.</span>
       </div>
-      <select class="st-select" :value="String(perf.maxCallTiles)" @change="setPerfOverride('maxCallTiles', Number(($event.target as HTMLSelectElement).value))">
-        <option value="Infinity">All of them</option><option value="4">Four</option><option value="2">Two</option>
-      </select>
+      <AppSelect class="st-select" :options="OPTIONS.maxCallTiles" :model-value="String(perf.maxCallTiles)" @update:model-value="v => setPerfOverride('maxCallTiles', Number(v))" />
     </div>
 
     <div class="st-field">
@@ -153,9 +157,7 @@ const overridden = computed(() => Object.keys(perfState.overrides).length > 0)
         <span class="st-field-label">Incoming video quality</span>
         <span class="st-field-value prose">Lower is easier to decode on an old machine.</span>
       </div>
-      <select class="st-select" :value="perf.incomingVideo" @change="setPerfOverride('incomingVideo', ($event.target as HTMLSelectElement).value as 'auto' | '720p' | '360p')">
-        <option value="auto">Automatic</option><option value="720p">Up to 720p</option><option value="360p">Up to 360p</option>
-      </select>
+      <AppSelect class="st-select" :options="OPTIONS.incomingVideo" :model-value="perf.incomingVideo" @update:model-value="v => setPerfOverride('incomingVideo', v)" />
     </div>
 
     <div class="st-field">
@@ -171,9 +173,7 @@ const overridden = computed(() => Object.keys(perfState.overrides).length > 0)
         <span class="st-field-label">Motion</span>
         <span class="st-field-value prose">Your own reduce-motion setting always wins over this.</span>
       </div>
-      <select class="st-select" :value="perf.motion" @change="setPerfOverride('motion', ($event.target as HTMLSelectElement).value as 'full' | 'reduced' | 'off')">
-        <option value="full">Full</option><option value="reduced">Less</option><option value="off">None</option>
-      </select>
+      <AppSelect class="st-select" :options="OPTIONS.motion" :model-value="perf.motion" @update:model-value="v => setPerfOverride('motion', v)" />
     </div>
 
     <div class="st-field">
@@ -206,9 +206,7 @@ const overridden = computed(() => Object.keys(perfState.overrides).length > 0)
           <span class="st-field-label">Memory ceiling</span>
           <span class="st-field-value prose">A cap makes the app tidy up sooner instead of holding on. Takes effect on restart.</span>
         </div>
-        <select class="st-select" :value="String(perf.heapCapMb ?? 0)" @change="setPerfOverride('heapCapMb', Number(($event.target as HTMLSelectElement).value) || null)">
-          <option value="0">No cap</option><option value="256">256 MB</option><option value="192">192 MB</option>
-        </select>
+        <AppSelect class="st-select" :options="OPTIONS.heapCapMb" :model-value="String(perf.heapCapMb ?? 0)" @update:model-value="v => setPerfOverride('heapCapMb', Number(v) || null)" />
       </div>
     </template>
 
