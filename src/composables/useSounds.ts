@@ -36,6 +36,9 @@ const A = { attack: 0.012, release: 0.08 }
 let _ctx: AudioContext | null = null
 let _master: GainNode | null = null
 
+/** Everything the app plays goes through one gain at this level. */
+export const MASTER_GAIN = 0.9
+
 const ctx = (): AudioContext | null => {
   try {
     if (!_ctx) {
@@ -46,7 +49,7 @@ const ctx = (): AudioContext | null => {
       _ctx = (window as any).__skCtx ?? new AudioContext()
       ;(window as any).__skCtx = _ctx
       _master = _ctx!.createGain()
-      _master.gain.value = 0.9
+      _master.gain.value = MASTER_GAIN
       _master.connect(_ctx!.destination)
     }
     return _ctx
@@ -163,18 +166,24 @@ const F2 = 87.31,  F3 = 174.61, A3 = 220.00
 const C4 = 261.63, D4 = 293.66, F4 = 349.23, C5 = 523.25
 
 // ── Messages ────────────────────────────────────────────────────────────────
-// Quick rising fifth. Fires often, so it's the quietest and shortest cue here.
+// Quick rising fifth, the shortest cue here. It is also the one you have to
+// hear across a room or over a game, so it sits well above the call and
+// mute cues (which are about what you just did): about 2.5x their amplitude,
+// +8 dB. The motif and timbre are unchanged, only the level. The levels are
+// pinned by soundLevels.test.ts, including headroom: two voices overlap for
+// ~100 ms, and their sum times the body and the master gain must stay < 1.
 export const soundMessage = () => play([
-  { hz: F3, at: 0,    dur: 0.09, vol: 0.11 },
-  { hz: C4, at: 0.07, dur: 0.20, vol: 0.12 },
+  { hz: F3, at: 0,    dur: 0.09, vol: 0.26 },
+  { hz: C4, at: 0.07, dur: 0.20, vol: 0.30 },
 ])
 
 // @everyone / friend requests — same idea, one step higher and a third note, so
-// it reads as "louder news" without being a different language.
+// it reads as "louder news" without being a different language. It stays a
+// notch above soundMessage: a mention must never be quieter than a plain message.
 export const soundNotification = () => play([
-  { hz: A3, at: 0,    dur: 0.09, vol: 0.12 },
-  { hz: F4, at: 0.08, dur: 0.11, vol: 0.13 },
-  { hz: C5, at: 0.18, dur: 0.26, vol: 0.11 },
+  { hz: A3, at: 0,    dur: 0.09, vol: 0.28 },
+  { hz: F4, at: 0.08, dur: 0.11, vol: 0.32 },
+  { hz: C5, at: 0.18, dur: 0.26, vol: 0.28 },
 ])
 
 // ── Mute / deafen ───────────────────────────────────────────────────────────

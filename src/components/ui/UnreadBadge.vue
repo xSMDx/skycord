@@ -9,11 +9,14 @@
  * Render it unconditionally: it shows itself when count > 0, which is what
  * lets it animate in and out.
  */
+import { computed } from 'vue'
 import RollingNumber from './RollingNumber.vue'
 import { springAnimate, tweenAnimate } from '@/motion/dom'
 import { PALETTE } from '@/motion/springs'
 
-const props = defineProps<{ count: number; muted?: boolean; ring?: string; label?: string }>()
+const props = defineProps<{ count: number; muted?: boolean; ring?: string; label?: string; cap?: number }>()
+/** Past the cap the badge says "99+" and stops rolling digits. */
+const capped = computed(() => props.cap !== undefined && props.count > props.cap)
 
 const onEnter = (el: Element, done: () => void) => {
   springAnimate(el, [{ transform: 'scale(.5)', opacity: 0 }, { transform: 'none', opacity: 1 }], PALETTE.badge)
@@ -31,10 +34,10 @@ const onLeave = (el: Element, done: () => void) => {
     <span
       v-if="props.count > 0"
       class="ub blurs"
-      :class="{ muted: props.muted, wide: props.count > 9 }"
+      :class="{ muted: props.muted, wide: props.count > 9 || capped }"
       :style="props.ring ? { boxShadow: `0 0 0 2px ${props.ring}` } : undefined"
       :aria-label="props.label"
-    ><RollingNumber :value="props.count" /></span>
+    ><template v-if="capped">{{ props.cap }}+</template><RollingNumber v-else :value="props.count" /></span>
   </Transition>
 </template>
 
