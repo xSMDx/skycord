@@ -209,13 +209,19 @@ const inCallWithMusic = computed(() => voice.connected && !!voice.activeConvId &
 const defaultChannelName = (): string =>
   `${user.value?.displayName || user.value?.username || 'Shared'}'s music`.slice(0, 32)
 
+/** The playlists a song can go into, as menu rows. */
+const playlistRows = (t: LibTrack): MenuItem[] =>
+  library.playlists.map(pl => ({ label: pl.name, onSelect: () => addToPlaylist(pl.id, t.id) }))
+/** The row's "+": those playlists and nothing else. */
+const playlistMenu = (e: MouseEvent, t: LibTrack): void => openMenu(menuAnchor(e), playlistRows(t))
+
 /** The end of every row menu: playlists, then removal. */
 const menuTail = (t: LibTrack, i: number): MenuItem[] => {
   const items: MenuItem[] = []
   if (library.playlists.length && !library.open) {
     items.push({ sep: true }, {
       label: 'Add to playlist',
-      submenu: library.playlists.map(pl => ({ label: pl.name, onSelect: () => addToPlaylist(pl.id, t.id) })),
+      submenu: playlistRows(t),
     })
   }
   items.push({ sep: true }, library.open
@@ -1183,15 +1189,11 @@ const pct = (at: number, dur: number | null | undefined): number =>
               >
                 <ListPlus :size="14" :stroke-width="2.25" />
               </button>
-              <select
-                v-if="library.playlists.length && !library.open"
-                class="mm-add" :aria-label="`Add ${t.title} to a playlist`"
-                @change="addToPlaylist(($event.target as HTMLSelectElement).value, t.id);
-                         ($event.target as HTMLSelectElement).value = ''"
-              >
-                <option value="">+</option>
-                <option v-for="p in library.playlists" :key="p.id" :value="p.id">{{ p.name }}</option>
-              </select>
+              <button
+                v-if="library.playlists.length && !library.open" type="button"
+                class="mm-add" aria-haspopup="menu" :aria-label="`Add ${t.title} to a playlist`"
+                v-tip="'Add to playlist'" @click="playlistMenu($event, t)"
+              >+</button>
               <button
                 class="mm-icon" :class="{ danger: !library.open }"
                 :aria-label="library.open ? `Remove ${t.title} from this playlist` : `Delete ${t.title}`"
@@ -1755,7 +1757,6 @@ const pct = (at: number, dur: number | null | undefined): number =>
   appearance: none; -webkit-appearance: none;
 }
 @media (hover: hover) and (pointer: fine) { .mm-add:hover { background: var(--hover); color: var(--text-1); } }
-.mm-add option { background: var(--bg-panel); color: var(--text-1); }
 
 /* ── picking several ─────────────────────────────────────────────────── */
 /* Select: a word, not another round icon, because it changes what a click on
