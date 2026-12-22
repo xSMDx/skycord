@@ -103,6 +103,13 @@ and role chips, `@role` mentions. Voice (PR #49): who is watching a screen share
 hover previews. Search, playlists from other services and autoplay behaviour are later phases.
 Changelog: `docs/changelog/v0.24.0.md`.
 
+**v0.24.1 (drafted 2026-12-22):** two tags, `v0.24.1` (server and web client) and
+`desktop-v0.24.1` (the Windows and Linux apps, for the bitrate row in their share picker). A bitrate
+for screen shares (PR #52: the app's picker and Voice & Video settings, and browser shares no longer
+held to 15 fps), unread DM and group chats under the Skycord logo with a louder message chime
+(PR #53, with a server change: read markers), and a server deafen that silences the call sounds
+(PR #51). Changelog: `docs/changelog/v0.24.1.md`.
+
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
 (server `v0.20.99` and Windows `desktop-v0.20.99`): the phone call screen in the browser, hold
 to talk on phones, the new logo, the music and screen-share batch, and the phone UI fixes.
