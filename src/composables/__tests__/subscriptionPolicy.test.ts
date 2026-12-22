@@ -32,7 +32,7 @@ type Kind = ReturnType<typeof kindOf>
 const KINDS: Kind[] = ['mic', 'camera', 'screen', 'screen-audio', 'music']
 
 const ctx = (over: Partial<Parameters<typeof shouldSubscribe>[1]> = {}) => ({
-  identity: 'u1', trackName: undefined, listeningTo: null, joinedStreams: new Set<string>(), ...over,
+  identity: 'u1', trackName: undefined, listeningTo: null, joinedStreams: new Set<string>(), deafened: false, ...over,
 })
 
 /** Every combination of "tuned into something" and "joined someone's stream" worth telling apart. */
@@ -47,6 +47,15 @@ const CONTEXTS = [
 ]
 
 describe('shouldSubscribe', () => {
+  it('deafened, nothing with sound is asked for, whatever was chosen', () => {
+    for (const c of CONTEXTS) {
+      const deaf = { ...c, deafened: true }
+      for (const kind of ['mic', 'screen-audio', 'music'] as const) expect(shouldSubscribe(kind, deaf), kind).toBe(false)
+      // The pictures are not sound: as they were.
+      for (const kind of ['camera', 'screen'] as const) expect(shouldSubscribe(kind, deaf), kind).toBe(shouldSubscribe(kind, c))
+    }
+  })
+
   it('mic is always subscribed', () => {
     // Whatever you are tuned into and whatever stream you joined: a voice is
     // never something you opt into.

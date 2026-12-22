@@ -171,6 +171,7 @@ let voice: typeof import('../useVoice').voice
 let useVoice: typeof import('../useVoice').useVoice
 let joinedStreams: Set<string>
 let music: typeof import('../useMusic').music
+let selfAudio: typeof import('../useSelfAudio')
 let listenToMusic: typeof import('../useMusic').listenToMusic
 let createMusicChannel: typeof import('../useMusic').createMusicChannel
 let shareToChannel: typeof import('../useMusic').shareToChannel
@@ -199,6 +200,7 @@ beforeAll(async () => {
   joinedStreams = (v as unknown as { joinedStreams: Set<string> }).joinedStreams
   ;({ music, listenToMusic, createMusicChannel, shareToChannel, onMusicState, MUSIC_IDENTITY } = await import('../useMusic'))
   ;({ perf } = await import('../usePerformance'))
+  selfAudio = await import('../useSelfAudio')
 })
 
 let sid = 0
@@ -598,5 +600,144 @@ describe('the share-started sound', () => {
     room.emit(RoomEvent.Reconnected)
     room.emit(RoomEvent.TrackPublished, s, room.remoteParticipants.get('u1'))
     expect(h.shareStart).not.toHaveBeenCalled()
+  })
+})
+
+describe('deafened', () => {
+  // Your own Deafen is kept between calls, so it is put back after each case.
+  afterEach(() => {
+    if (voice.connected && voice.localDeafened) useVoice().toggleDeafen()
+    else if (selfAudio.useSelfAudio().deafened.value) selfAudio.useSelfAudio().toggleDeafen()
+  })
+
+  const deafen = async () => { useVoice().toggleDeafen(); await nextTick() }
+
+  /** As a moderator's server deafen, or its lifting, reaches the call. */
+  const serverDeafen = async (room: FakeRoomShape, on: boolean) => {
+    const lp = (room as unknown as { localParticipant: Record<string, unknown> }).localParticipant
+    lp.permissions = { canSubscribe: !on, canPublish: !on, canPublishSources: [] }
+    room.emit(RoomEvent.ParticipantPermissionsChanged, undefined, lp)
+    await nextTick()
+  }
+
+  /** Someone with a voice, a camera and a shared screen with sound, and a song on. */
+  const everything = () => {
+    const p = { m: mic(), c: camera(), v: screen(), a: screenAudio(), s: song('chanA') }
+    h.seed = () => ({ u1: [p.m, p.c, p.v, p.a], [MUSIC_IDENTITY]: [p.s] })
+    return p
+  }
+  const wanted = (p: ReturnType<typeof everything>) => ({
+    voice: p.m.isDesired, camera: p.c.isDesired, screen: p.v.isDesired, screenSound: p.a.isDesired, song: p.s.isDesired,
+  })
+  const ALL = { voice: true, camera: true, screen: true, screenSound: true, song: true }
+  const DEAF = { voice: false, camera: true, screen: true, screenSound: false, song: false }
+
+  const joinEverything = async () => {
+    const p = everything()
+    const room = await join()
+    joinedStreams.add('u1')
+    listenToMusic('chanA')
+    await nextTick()
+    return { p, room }
+  }
+
+  it('drops every sound and keeps the pictures, then takes it all back', async () => {
+    const { p } = await joinEverything()
+    expect(wanted(p)).toEqual(ALL)
+
+    await deafen()
+    expect(wanted(p)).toEqual(DEAF)
+    // The channel you tuned into is still your choice; only the download stops.
+    expect(music.listeningTo).toBe('chanA')
+
+    await deafen()
+    expect(wanted(p)).toEqual(ALL)
+  })
+
+  it('asks for nothing from someone who joins, publishes or republishes meanwhile', async () => {
+    h.seed = () => ({ u1: [mic()] })
+    const room = await join()
+    await deafen()
+
+    const joiner = mic()
+    room.arrive('u2', [joiner])
+    const again = mic(), sound = screenAudio(), cam = camera()
+    joinedStreams.add('u1')
+    await nextTick()
+    room.publish('u1', again)
+    room.publish('u1', sound)
+    room.publish('u1', cam)
+
+    expect([joiner, again, sound].map(asked)).toEqual([[], [], []])
+    expect(cam.isDesired).toBe(true)
+
+    await deafen()
+    expect([joiner.isDesired, again.isDesired, sound.isDesired]).toEqual([true, true, true])
+  })
+
+  it('a call joined already deafened never asks for a sound', async () => {
+    selfAudio.useSelfAudio().toggleDeafen()
+    const p = everything()
+    listenToMusic('chanA')
+    await join()
+    await nextTick()
+
+    expect([p.m, p.a, p.s].map(asked)).toEqual([[], [], []])
+    expect(p.c.isDesired).toBe(true)
+  })
+
+  it('stays that way through a dropped call that rejoins', async () => {
+    everything()
+    const first = await join()
+    await deafen()
+    const p = everything()
+
+    first.emit(RoomEvent.Disconnected)
+    await vi.waitFor(() => expect(h.rooms).toHaveLength(2))
+    await vi.waitFor(() => expect(voice.connected).toBe(true))
+
+    expect([p.m, p.a, p.s].map(asked)).toEqual([[], [], []])
+    expect(p.c.isDesired).toBe(true)
+  })
+
+  it("stays that way through LiveKit's own full reconnect", async () => {
+    h.seed = () => ({ u1: [mic()] })
+    const room = await join()
+    await deafen()
+    const m = mic(), c = camera()
+    room.remoteParticipants = new Map([['u1', h.person('u1', [m, c])]])
+
+    room.emit(RoomEvent.Reconnected)
+
+    expect([asked(m), c.isDesired]).toEqual([[], true])
+  })
+
+  it('a server deafen stops the sound too, and lifting it brings it back', async () => {
+    const { p, room } = await joinEverything()
+
+    await serverDeafen(room, true)
+    expect(wanted(p)).toEqual(DEAF)
+
+    await serverDeafen(room, false)
+    expect(wanted(p)).toEqual(ALL)
+  })
+
+  it('a call joined server-deafened asks for no sound', async () => {
+    const p = everything()
+    h.getVoiceToken.mockResolvedValue({ token: 't', url: 'wss://sfu.test', voiceServer: null, voiceActivity: true, serverDeafen: true })
+    await useVoice().connect('c1', 'channel', 'Lounge')
+    await vi.waitFor(() => expect(voice.connected).toBe(true))
+
+    expect([p.m, p.s].map(asked)).toEqual([[], []])
+    expect(p.c.isDesired).toBe(true)
+  })
+
+  it('your own Deafen still holds after a server deafen is lifted', async () => {
+    const { p, room } = await joinEverything()
+    await deafen()
+    await serverDeafen(room, true)
+    await serverDeafen(room, false)
+
+    expect(wanted(p)).toEqual(DEAF)
   })
 })
