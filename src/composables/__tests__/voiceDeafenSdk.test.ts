@@ -117,7 +117,7 @@ class FakeStream {
   removeTrack(t: any) { this.tracks = this.tracks.filter(x => x !== t) }
   private gone: Array<(e: { track: unknown }) => void> = []
   addEventListener(type: string, fn: (e: { track: unknown }) => void) { if (type === 'removetrack') this.gone.push(fn) }
-  removeEventListener(type: string, fn: (e: { track: unknown }) => void) { this.gone = this.gone.filter(f => f !== fn) }
+  removeEventListener(_type: string, fn: (e: { track: unknown }) => void) { this.gone = this.gone.filter(f => f !== fn) }
   /** As the browser, when the server takes a track out of the session. */
   serverRemoves(t: any) { this.removeTrack(t); [...this.gone].forEach(fn => fn({ track: t })) }
 }

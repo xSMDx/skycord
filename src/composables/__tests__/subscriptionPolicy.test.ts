@@ -151,7 +151,7 @@ describe('applySubscriptions', () => {
     const a = pub(Track.Source.Microphone, 'chanA'), b = pub(Track.Source.Microphone, 'chanB')
     const room = roomOf({ u1: [mic, cam, screen, screenAudio], u2: [otherScreen], [MUSIC_IDENTITY]: [a, b] })
 
-    applySubscriptions(room, { listeningTo: 'chanB', joinedStreams: new Set(['u1']) })
+    applySubscriptions(room, { listeningTo: 'chanB', joinedStreams: new Set(['u1']), deafened: false })
 
     expect([mic, cam, screen, screenAudio, b].map(p => p.isDesired)).toEqual([true, true, true, true, true])
     expect([otherScreen, a].map(p => p.isDesired)).toEqual([false, false])
@@ -163,7 +163,7 @@ describe('applySubscriptions', () => {
     // that was never asked for would be pointless traffic too.
     const mic = pub(Track.Source.Microphone), song = pub(Track.Source.Microphone, 'chanA')
     const room = roomOf({ u1: [mic], [MUSIC_IDENTITY]: [song] })
-    const none = { listeningTo: null, joinedStreams: new Set<string>() }
+    const none = { listeningTo: null, joinedStreams: new Set<string>(), deafened: false }
 
     applySubscriptions(room, none)
     applySubscriptions(room, none)
@@ -176,14 +176,14 @@ describe('applySubscriptions', () => {
     const song = pub(Track.Source.Microphone, 'chanA'), screen = pub(Track.Source.ScreenShare)
     const room = roomOf({ u1: [screen], [MUSIC_IDENTITY]: [song] })
 
-    applySubscriptions(room, { listeningTo: 'chanA', joinedStreams: new Set(['u1']) })
-    applySubscriptions(room, { listeningTo: null, joinedStreams: new Set() })
+    applySubscriptions(room, { listeningTo: 'chanA', joinedStreams: new Set(['u1']), deafened: false })
+    applySubscriptions(room, { listeningTo: null, joinedStreams: new Set(), deafened: false })
 
     expect(song.setSubscribed.mock.calls).toEqual([[true], [false]])
     expect(screen.setSubscribed.mock.calls).toEqual([[true], [false]])
   })
 
   it('an empty room is a no-op', () => {
-    expect(() => applySubscriptions(roomOf({}), { listeningTo: 'x', joinedStreams: new Set() })).not.toThrow()
+    expect(() => applySubscriptions(roomOf({}), { listeningTo: 'x', joinedStreams: new Set(), deafened: false })).not.toThrow()
   })
 })
