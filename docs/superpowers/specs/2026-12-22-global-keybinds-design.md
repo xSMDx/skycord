@@ -101,6 +101,7 @@ Names, the settings layout and motion (under the owner's measured motion taste).
 | Record button's label | Record ↔ Cancel ↔ Change | letters swap | `SwapText` | 4px | changes at once |
 | Value (prompt, keys, "Not set") | state change | new one comes into focus from opacity 0; old one leaves at once | `--dur-2`, `--ease-out` | `--blur-pop` | halved; off 1ms |
 | Refusal or status line | appears | comes into focus from opacity 0 | `--dur-2`, `--ease-out` | `--blur-pop` | the same |
+| Listening row's fill | recording starts or ends | tint fades in and out | `--dur-1`, `--ease-out` | none | halved; off 1ms |
 
 No travel anywhere: this surface is driven from the keyboard.
 
