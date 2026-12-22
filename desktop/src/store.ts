@@ -17,6 +17,8 @@ export interface Stored {
   keepInTray?: unknown
   /** The one-time "still running in the tray" toast has been shown. */
   trayHintShown?: unknown
+  /** The keys bound to actions (read back through parseKeybinds). */
+  keybinds?: unknown
 }
 
 const file = () => join(app.getPath('userData'), 'skycord.json')

@@ -148,3 +148,22 @@ jobs:
             desktop/release/latest-linux.yml
           retention-days: 7
           if-no-files-found: error
+
+  desktop-native:
+    name: Desktop native addon (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      # The C++ in desktop/native is compiled nowhere else but in the release's
+      # Windows job, so without this a compile error waits for the tag.
+      - name: Build the native addon
+        run: npm run build:native

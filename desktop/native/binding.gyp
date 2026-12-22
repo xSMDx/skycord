@@ -2,7 +2,7 @@
   "targets": [
     {
       "target_name": "skycord_audio_capture",
-      "sources": [ "src/capture.cc" ],
+      "sources": [ "src/capture.cc", "src/keys.cc" ],
       "include_dirs": [ "<!@(node -p \"require('node-addon-api').include\")" ],
       "defines": [ "NAPI_DISABLE_CPP_EXCEPTIONS", "NOMINMAX", "UNICODE", "_UNICODE" ],
       "conditions": [

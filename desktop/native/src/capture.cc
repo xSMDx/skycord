@@ -28,6 +28,8 @@ using Microsoft::WRL::RuntimeClassFlags;
 using Microsoft::WRL::ClassicCom;
 using Microsoft::WRL::FtmBase;
 
+void RegisterKeys(Napi::Env env, Napi::Object exports);   // keys.cc
+
 namespace {
 
 constexpr int kSampleRate = 48000;
@@ -245,6 +247,7 @@ Napi::Value Stop(const Napi::CallbackInfo& info) {
 }  // namespace
 
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
+  RegisterKeys(env, exports);   // keys.cc
   exports.Set("supported",    Napi::Function::New(env, Supported));
   exports.Set("pidForWindow", Napi::Function::New(env, PidForWindow));
   exports.Set("processTable", Napi::Function::New(env, ProcessTable));
