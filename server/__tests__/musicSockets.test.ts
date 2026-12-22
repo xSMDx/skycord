@@ -7,7 +7,7 @@
  * against `activeCalls` — and since v1 has no roles, that membership check is
  * the entire permission model, which makes it worth testing from the outside.
  */
-import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, afterAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import type { Socket as ClientSocket } from 'socket.io-client'
 import {
   app, connectDb, disconnectDb, resetDb, register, auth,
@@ -26,7 +26,10 @@ import { PERMISSIONS, serializeBits } from '../permissions'
 import { Track } from '../models/Track'
 import { trackStore } from '../utils/trackStore'
 import { config } from '../config/env'
-import { forgetMusicCapabilities } from '../utils/musicService'
+import * as musicService from '../utils/musicService'
+import { forgetMusicCapabilities, type ProviderTrack } from '../utils/musicService'
+import * as musicSearch from '../utils/musicSearch'
+import { MusicHistory } from '../models/MusicHistory'
 import { cancelAllCallEnds, dropFromCall, musicRooms, musicTrackEnded } from '../sockets/chatSocket'
 
 let sockets: { url: string; close: () => Promise<void> }
@@ -1795,5 +1798,442 @@ describe('channel history from a live call', () => {
       expect.objectContaining({ kind: 'link', ref: null, title: null, addedBy: a.id }),
     ])
     expect(JSON.stringify(entries)).not.toContain('cdn.example.com')
+  })
+})
+
+describe('private music db songs in a channel', () => {
+  // A song from the private music db is named by its id alone. The server asks
+  // the lookup layer for everything else, so nothing a client types about it
+  // reaches the room, and the provider's opaque `data` stays on the server.
+  // The lookup and the service client are stand-ins: what is checked is what
+  // the socket layer does with what they say.
+  const NOT_AVAILABLE = "That song isn't available."
+  const DOWN = "The private music db isn't available on this server right now."
+  const L1 = 'https://cdn.example.com/one.mp3'
+  const L2 = 'https://cdn.example.com/two.mp3'
+  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+  const song = (id: string, over: Partial<ProviderTrack> = {}): ProviderTrack => ({
+    id, title: `Title ${id}`, artist: 'Ebi', artistId: 'artist-1', album: 'Album',
+    durationSec: 200, hasCover: true, data: `https://cdn.example.test/raw?k=opaque-${id}`, ...over,
+  })
+
+  let known: Map<string, ProviderTrack>
+  let status: musicService.CatalogStatus
+  let lookup: ReturnType<typeof vi.spyOn>
+  let fresh: ReturnType<typeof vi.spyOn>
+  let play: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    known = new Map([['m1', song('m1', { title: 'Chera Rafti' })], ['m2', song('m2')], ['bare', song('bare', { hasCover: false, durationSec: null })]])
+    status = 'ready'
+    // A fresh copy per call, as a cache that is handed out to several members would not be.
+    lookup = vi.spyOn(musicSearch, 'lookupCatalog').mockImplementation(async (ids: string[]) =>
+      new Map(ids.filter(i => known.has(i)).map(i => [i, { ...known.get(i)! }] as const)))
+    fresh = vi.spyOn(musicService, 'catalogStatusFresh').mockImplementation(async () => status)
+    // Taken by the service unless a test says otherwise.
+    play = vi.spyOn(musicService, 'musicPlayCatalog').mockResolvedValue(true)
+  })
+  afterEach(() => { lookup.mockRestore(); fresh.mockRestore(); play.mockRestore() })
+
+  type Entry = { id: string; kind: string; title: string | null; artist: string | null; durationSec: number | null; coverPath: string | null; ref: string | null; addedBy: string }
+  type Ch = {
+    id: string; now: (Entry & { url: string | null; cover: string | null }) | null
+    queue: Entry[]; queued: number
+    lastChange: { why: string; failed: string | null } | null
+  }
+  const chans = (v: unknown) => (v as MusicView).channels as unknown as Ch[]
+
+  /** An owner (who holds Manage music) and `n` members, all in the call. `control: 'call'` lets the members act without listening. */
+  const crew = async (n: number, control?: 'call') => {
+    const owner = await register()
+    const people: TestUser[] = []
+    for (let i = 0; i < n; i++) people.push(await register())
+    const { server, channels } = await mkServer(owner)
+    await Server.updateOne({ _id: server.id }, { $push: { members: { $each: people.map(p => p.id) } } })
+    if (control) await Server.updateOne({ _id: server.id }, { $set: { music: { control } } })
+    const voice = channels.find((c: { type: string }) => c.type === 'voice')
+    const so = await inCall(owner, voice.id)
+    const sp: ClientSocket[] = []
+    for (const p of people) sp.push(await inCall(p, voice.id))
+    return { owner, people, server, voice, so, sp, room: `voice:${voice.id}` }
+  }
+  type Crew = Awaited<ReturnType<typeof crew>>
+  const at = (c: Crew, channelId: string) => ({ conversationId: c.voice.id, kind: 'channel', channelId })
+  const start = async (c: Crew, url = L1) => {
+    c.so.emit('music:create', { conversationId: c.voice.id, kind: 'channel', name: 'Chill', url })
+    return (await musicStateWhere(c.so, x => x.channels.length >= 1)).channels[0].id
+  }
+  const queued = (c: Crew, n: number) => musicStateWhere(c.so, x => chans(x)[0]?.queued === n)
+  const view = (c: Crew) => chans(musicRooms.view(c.room))[0]
+
+  it('queueing a catalog id takes the title from the server', async () => {
+    const c = await crew(0)
+    const ch = await start(c)
+    const seen = queued(c, 1)
+    // Everything but the id is the client's own say-so, and none of it counts.
+    c.so.emit('music:queue', {
+      ...at(c, ch),
+      source: { kind: 'catalog', id: 'm1', title: 'x', artist: 'y', durationSec: 1, hasCover: false, data: 'evil', url: 'https://evil.example/a.mp3' },
+    })
+    const state = await seen
+
+    expect(chans(state)[0].queue).toHaveLength(1)
+    expect(chans(state)[0].queue[0]).toMatchObject({
+      kind: 'catalog', title: 'Chera Rafti', artist: 'Ebi', durationSec: 200,
+      coverPath: '/music/cover/catalog/m1', ref: 'm1', addedBy: c.owner.id,
+    })
+    expect(lookup).toHaveBeenCalledWith(['m1'], c.owner.id)
+    // What the room was told carries no opaque value and no address.
+    const text = JSON.stringify(state)
+    expect(text).not.toMatch(/"data"/)
+    expect(text).not.toContain('opaque-m1')
+    expect(text).not.toContain('evil')
+  })
+
+  it('starting a channel from a catalog id plays it through the provider with what the server knows', async () => {
+    const c = await crew(0)
+    c.so.emit('music:create', { conversationId: c.voice.id, kind: 'channel', name: 'Chill', source: { kind: 'catalog', id: 'm1', title: 'x' } })
+    const state = await musicStateWhere(c.so, x => x.channels.length === 1)
+
+    expect(chans(state)[0].now).toMatchObject({ kind: 'catalog', title: 'Chera Rafti', ref: 'm1', url: null })
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(1))
+    // The opaque value goes to the service, which is the one place it is for.
+    expect(play).toHaveBeenCalledWith(c.room, chans(state)[0].id, {
+      id: 'm1', data: known.get('m1')!.data, title: 'Chera Rafti', artist: 'Ebi',
+    }, 0)
+  })
+
+  it('an unknown catalog id is refused', async () => {
+    const c = await crew(0)
+    const ch = await start(c)
+    const err = nextEvent(c.so, 'music:error')
+    c.so.emit('music:queue', { ...at(c, ch), source: { kind: 'catalog', id: 'nope' } })
+    expect(await err).toEqual({ reason: NOT_AVAILABLE, channelId: ch })
+    expect(view(c).queued).toBe(0)
+
+    // Starting a channel with it is refused the same way, and makes no channel.
+    const made = nextEvent(c.so, 'music:error')
+    c.so.emit('music:create', { conversationId: c.voice.id, kind: 'channel', name: 'Second', source: { kind: 'catalog', id: 'nope' } })
+    expect((await made).reason).toBe(NOT_AVAILABLE)
+    expect(musicRooms.channelsHere(c.room)).toBe(1)
+  })
+
+  it('a member who leaves while the song is looked up makes no channel', async () => {
+    const c = await crew(1)
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    lookup.mockImplementation(async (ids: string[]) => {
+      await gate
+      return new Map(ids.map(i => [i, song(i)] as const))
+    })
+    c.so.emit('music:create', { conversationId: c.voice.id, kind: 'channel', name: 'Late', source: { kind: 'catalog', id: 'm1' } })
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalled())
+
+    c.so.emit('call:leave', { conversationId: c.voice.id, kind: 'channel' })
+    await sleep(200)
+    release()
+    await sleep(300)
+
+    expect(musicRooms.channelsHere(c.room)).toBe(0)
+    expect(play).not.toHaveBeenCalled()
+  })
+
+  it('catalog unavailable refuses with the plain note', async () => {
+    const c = await crew(0)
+    const ch = await start(c)
+    for (const s of ['unavailable', 'absent'] as const) {
+      status = s
+      const err = nextEvent(c.so, 'music:error')
+      c.so.emit('music:queue', { ...at(c, ch), source: { kind: 'catalog', id: 'nope' } })
+      expect(await err, s).toEqual({ reason: DOWN, channelId: ch })
+    }
+    expect(view(c).queued).toBe(0)
+  })
+
+  it('a missing or non-string id is refused without asking the lookup or the service', async () => {
+    const c = await crew(0)
+    const ch = await start(c)
+    // Few enough, with the channel's own create, to stay inside the ten a minute.
+    const bad: unknown[] = [undefined, '', 5, {}, ['m1']]
+    for (const id of bad) {
+      const err = nextEvent(c.so, 'music:error')
+      c.so.emit('music:queue', { ...at(c, ch), source: { kind: 'catalog', id } })
+      expect((await err).reason, JSON.stringify(id)).toBe(NOT_AVAILABLE)
+    }
+    // Nothing that is not a source of ours is one: it is ignored, so the event has no song in it.
+    for (const source of ['m1', { kind: 'library', id: 'm1' }, { id: 'm1' }]) {
+      const err = nextEvent(c.so, 'music:error')
+      c.so.emit('music:queue', { ...at(c, ch), source })
+      expect((await err).reason, JSON.stringify(source)).not.toMatch(/too fast|available/i)
+    }
+    expect(lookup).not.toHaveBeenCalled()
+    // A status probe can wait eight seconds: it is not asked when there is nothing to look up.
+    expect(fresh).not.toHaveBeenCalled()
+    expect(view(c).queued).toBe(0)
+  })
+
+  /** L1 playing with `m1` and then L2 waiting. */
+  const withSongWaiting = async (members: number) => {
+    const c = await crew(members)
+    const ch = await start(c)
+    c.so.emit('music:queue', { ...at(c, ch), source: { kind: 'catalog', id: 'm1' } })
+    await queued(c, 1)
+    c.so.emit('music:queue', { ...at(c, ch), url: L2 })
+    await queued(c, 2)
+    return { c, ch }
+  }
+
+  it('a failed catalog song tells the call and moves on', async () => {
+    const { c, ch } = await withSongWaiting(1)
+    c.so.emit('music:skip', at(c, ch))
+    await musicStateWhere(c.sp[0], x => chans(x)[0]?.now?.ref === 'm1')
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(1))
+
+    // The service takes a song first and opens it after: one it cannot open is
+    // reported by its end report, the same one a library track that cannot be read gets.
+    const told = musicStateWhere(c.sp[0], x => chans(x)[0]?.lastChange?.why === 'failed')
+    musicTrackEnded(c.room, ch, true)
+    const after = chans(await told)[0]
+
+    // Every listener is told by the state itself, with the song's own name...
+    expect(after.lastChange).toMatchObject({ why: 'failed', failed: "Couldn't play Chera Rafti." })
+    // ...and the channel has moved on to what was waiting behind it.
+    expect(after.now?.url).toBe(L2)
+    expect(after.queued).toBe(0)
+  })
+
+  // A false from the start call means refused, unreachable or too slow to answer.
+  // It is not a report that the song cannot be played, so it ends nothing.
+  it('a start the service does not take leaves a new catalog song where it is', async () => {
+    const { c, ch } = await withSongWaiting(0)
+    play.mockResolvedValue(false)
+    c.so.emit('music:skip', at(c, ch))
+    await musicStateWhere(c.so, x => chans(x)[0]?.now?.ref === 'm1')
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(1))
+    await sleep(300)
+
+    expect(view(c).now?.ref).toBe('m1')
+    expect(view(c).queued).toBe(1)                     // L2 still waits its turn
+    expect(view(c).lastChange).toMatchObject({ why: 'skip', failed: null })
+    expect(play).toHaveBeenCalledTimes(1)
+  })
+
+  it('a start the service does not take on a seek, a restart or a repeat leaves the song playing', async () => {
+    const { c, ch } = await withSongWaiting(0)
+    c.so.emit('music:skip', at(c, ch))
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(1))
+    c.so.emit('music:loop', { ...at(c, ch), mode: 'song' })
+    await musicStateWhere(c.so, x => (chans(x)[0] as unknown as { loop: string })?.loop === 'song')
+    play.mockResolvedValue(false)
+
+    c.so.emit('music:seek', { ...at(c, ch), sec: 60 })
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(2))
+    await sleep(200)
+    expect(view(c).now?.ref).toBe('m1')
+
+    c.so.emit('music:previous', at(c, ch))             // a minute in: from the top
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(3))
+    await sleep(200)
+    expect(view(c).now?.ref).toBe('m1')
+
+    musicTrackEnded(c.room, ch)                        // played out, and on repeat
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(4))
+    await sleep(200)
+
+    expect(view(c).now?.ref).toBe('m1')
+    expect(view(c).queued).toBe(1)
+    expect(view(c).lastChange?.failed).toBeNull()
+  })
+
+  it('a late false from an older attempt cannot end a newer one', async () => {
+    const { c, ch } = await withSongWaiting(0)
+    let giveUp: (ok: boolean) => void = () => {}
+    play.mockImplementationOnce(() => new Promise<boolean>(r => { giveUp = r }))
+    c.so.emit('music:skip', at(c, ch))
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(1))
+    c.so.emit('music:seek', { ...at(c, ch), sec: 60 }) // a second attempt at the same song
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(2))
+
+    giveUp(false)
+    await sleep(300)
+    expect(view(c).now?.ref).toBe('m1')
+  })
+
+  it('the rate limit still applies to catalog adds', async () => {
+    const c = await crew(0)
+    const ch = await start(c)
+    const errors: { reason: string }[] = []
+    c.so.on('music:error', e => errors.push(e))
+    // Ten in a minute are allowed (the channel's own create was one of them).
+    for (let i = 0; i < 12; i++) c.so.emit('music:queue', { ...at(c, ch), source: { kind: 'catalog', id: `nope-${i}` } })
+    await vi.waitFor(() => expect(errors).toHaveLength(12))
+    const tooFast = errors.filter(e => /too fast/i.test(e.reason))
+    expect(tooFast.length).toBeGreaterThanOrEqual(2)
+    // The ones over the limit never reached the lookup.
+    expect(lookup.mock.calls.length).toBe(12 - tooFast.length)
+  })
+
+  it('two members adding the same catalog id both resolve, each with a copy of its own', async () => {
+    const c = await crew(1, 'call')
+    const ch = await start(c)
+    let n = 0
+    // A lookup that hands each caller a different opaque value for the same id.
+    lookup.mockImplementation(async (ids: string[]) => new Map(ids.map(i => [i, song(i, { data: `tok-${++n}` })] as const)))
+    c.so.emit('music:queue', { ...at(c, ch), source: { kind: 'catalog', id: 'm1' } })
+    await queued(c, 1)
+    c.sp[0].emit('music:queue', { ...at(c, ch), source: { kind: 'catalog', id: 'm1' } })
+    const state = await queued(c, 2)
+
+    // Both are there. Whose turn is first is the turn order's business, so they are read by adder.
+    expect(chans(state)[0].queue.map(e => e.ref)).toEqual(['m1', 'm1'])
+    expect(chans(state)[0].queue.map(e => e.addedBy).sort()).toEqual([c.owner.id, c.people[0].id].sort())
+    const held = musicRooms.get(c.room, ch)!.queue
+    const dataOf = (who: string) => held.map(t => (t.kind === 'catalog' && t.addedBy === who ? t.data : null)).find(d => d !== null)
+    expect(dataOf(c.owner.id)).toBe('tok-1')
+    expect(dataOf(c.people[0].id)).toBe('tok-2')
+    // Each is its own object: changing one cannot change the other.
+    expect(held[0]).not.toBe(held[1])
+    expect(JSON.stringify(state)).not.toContain('tok-')
+
+    // And each plays with its own.
+    c.so.emit('music:skip', at(c, ch))
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(1))
+    c.so.emit('music:skip', at(c, ch))
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(2))
+    expect(play.mock.calls.map((call: unknown[]) => (call[2] as { data: string }).data).sort()).toEqual(['tok-1', 'tok-2'])
+  })
+
+  it('opens the song again through the provider on a seek and on previous, without a new lookup', async () => {
+    const c = await crew(0)
+    const ch = await start(c)
+    c.so.emit('music:queue', { ...at(c, ch), source: { kind: 'catalog', id: 'm1' } })
+    await queued(c, 1)
+    c.so.emit('music:skip', at(c, ch))
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(1))
+    expect(lookup).toHaveBeenCalledTimes(1)
+    const asked = { id: 'm1', data: known.get('m1')!.data, title: 'Chera Rafti', artist: 'Ebi' }
+    expect(play).toHaveBeenLastCalledWith(c.room, ch, asked, 0)
+
+    // The same entry, from a later point: the same call a library track makes.
+    c.so.emit('music:seek', { ...at(c, ch), sec: 60 })
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(2))
+    expect(play).toHaveBeenLastCalledWith(c.room, ch, asked, 60)
+
+    // Out to the link and back: the song before it, from the top.
+    c.so.emit('music:skip', at(c, ch))                 // nothing queued: the channel goes quiet
+    await musicStateWhere(c.so, x => chans(x)[0]?.now === null)
+    c.so.emit('music:previous', at(c, ch))
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(3))
+    expect(play).toHaveBeenLastCalledWith(c.room, ch, asked, 0)
+    expect(lookup).toHaveBeenCalledTimes(1)
+  })
+
+  /** A catalog song in `owner`'s library, with a name of its own so it can be told from the lookup's. */
+  const saveSong = (owner: TestUser, id: string, durationSec = 180) =>
+    Track.create({
+      ownerId: new Types.ObjectId(owner.id), title: 'Saved Title', artist: 'Saved Artist', album: '',
+      durationSec, bytes: 0, store: { kind: 'catalog', id }, source: 'catalog', scan: 'skipped',
+    })
+
+  it('a saved catalog song from the library plays through the provider', async () => {
+    const c = await crew(0)
+    const saved = await saveSong(c.owner, 'm1')
+    c.so.emit('music:create', { conversationId: c.voice.id, kind: 'channel', name: 'Chill', trackId: String(saved._id) })
+    const state = await musicStateWhere(c.so, x => x.channels.length === 1)
+
+    // Its name and length are the reference's; the cover and the opaque value are the lookup's.
+    expect(chans(state)[0].now).toMatchObject({
+      kind: 'catalog', title: 'Saved Title', artist: 'Saved Artist', durationSec: 180,
+      ref: 'm1', coverPath: '/music/cover/catalog/m1', url: null,
+    })
+    expect(lookup).toHaveBeenCalledWith(['m1'], c.owner.id)
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(1))
+    expect(play).toHaveBeenCalledWith(c.room, chans(state)[0].id, {
+      id: 'm1', data: known.get('m1')!.data, title: 'Saved Title', artist: 'Saved Artist',
+    }, 0)
+    expect(JSON.stringify(state)).not.toContain('opaque-m1')
+  })
+
+  it('a saved song the lookup cannot find still plays, without data', async () => {
+    const c = await crew(0)
+    const ch = await start(c)
+    const saved = await saveSong(c.owner, 'gone', 0)
+    c.so.emit('music:queue', { ...at(c, ch), trackId: String(saved._id) })
+    const state = await queued(c, 1)
+
+    // A length nobody knew is unknown, not zero.
+    expect(chans(state)[0].queue[0]).toMatchObject({ kind: 'catalog', title: 'Saved Title', durationSec: null, coverPath: null })
+    c.so.emit('music:skip', at(c, ch))
+    await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(1))
+    expect(play).toHaveBeenCalledWith(c.room, ch, { id: 'gone', data: null, title: 'Saved Title', artist: 'Saved Artist' }, 0)
+  })
+
+  it('a saved song is refused with the plain note, as a catalog id is, while the private music db is down', async () => {
+    const c = await crew(0)
+    const ch = await start(c)
+    const saved = await saveSong(c.owner, 'gone')
+    for (const s of ['unavailable', 'absent'] as const) {
+      status = s
+      const err = nextEvent(c.so, 'music:error')
+      c.so.emit('music:queue', { ...at(c, ch), trackId: String(saved._id) })
+      expect(await err, s).toEqual({ reason: DOWN, channelId: ch })
+    }
+    expect(view(c).queued).toBe(0)
+
+    // Starting a channel with it is refused the same way, and makes no channel.
+    const made = nextEvent(c.so, 'music:error')
+    c.so.emit('music:create', { conversationId: c.voice.id, kind: 'channel', name: 'Second', trackId: String(saved._id) })
+    expect((await made).reason).toBe(DOWN)
+    expect(musicRooms.channelsHere(c.room)).toBe(1)
+  })
+
+  it('a stored file of the library is queued whatever the private music db is doing', async () => {
+    const c = await crew(0)
+    const ch = await start(c)
+    status = 'absent'
+    const own = await Track.create({
+      ownerId: new Types.ObjectId(c.owner.id), title: 'Own File', durationSec: 60, bytes: 1,
+      store: { kind: 'gridfs', id: new Types.ObjectId() }, source: 'upload', scan: 'skipped',
+    })
+    c.so.emit('music:queue', { ...at(c, ch), trackId: String(own._id) })
+    const state = await queued(c, 1)
+
+    expect(chans(state)[0].queue[0]).toMatchObject({ kind: 'library', title: 'Own File' })
+    expect(lookup).not.toHaveBeenCalled()
+    expect(fresh).not.toHaveBeenCalled()
+  })
+
+  it("another member's saved song is refused like any other track of theirs", async () => {
+    const c = await crew(1, 'call')
+    const ch = await start(c)
+    const saved = await saveSong(c.owner, 'm1')
+    const err = nextEvent(c.sp[0], 'music:error')
+    c.sp[0].emit('music:queue', { ...at(c, ch), trackId: String(saved._id) })
+
+    expect((await err).reason).toBe('No such track.')
+    expect(lookup).not.toHaveBeenCalled()
+  })
+
+  it('records a catalog play in the history by its id and name, never the opaque value or an address', async () => {
+    const c = await crew(0)
+    c.so.emit('music:create', { conversationId: c.voice.id, kind: 'channel', name: 'Chill', source: { kind: 'catalog', id: 'm1' } })
+    await musicStateWhere(c.so, x => x.channels.length === 1)
+    let entries: unknown[] = []
+    for (let i = 0; i < 40 && entries.length === 0; i++) {
+      await sleep(50)
+      entries = (await app().get(`/music/history/${c.voice.id}`).set(auth(c.owner))).body.entries
+    }
+    expect(entries).toEqual([{
+      kind: 'catalog', ref: 'm1', title: 'Chera Rafti', artist: 'Ebi', durationSec: 200,
+      addedBy: c.owner.id, playedAt: expect.any(String),
+      // The lookup is a stand-in here, so no cover is known.
+      cover: null, coverPath: null,
+    }])
+    const stored = JSON.stringify(await MusicHistory.find().lean())
+    expect(stored).not.toContain('"data"')
+    for (const text of [JSON.stringify(entries), stored]) {
+      expect(text).not.toContain('opaque-m1')
+      expect(text).not.toContain('cdn.example.test')
+    }
   })
 })

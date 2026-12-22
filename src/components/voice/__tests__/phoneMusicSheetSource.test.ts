@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import sheet from '../phone/PhoneMusicSheet.vue?raw'
 import flyout from '../MusicFlyout.vue?raw'
+import logic from '../musicPanelLogic.ts?raw'
 import push from '@/composables/useChannelPush.ts?raw'
 
 /**
@@ -108,9 +109,8 @@ describe('the phone music sheet', () => {
   it('acts on a channel: listen or stop, skip, add a track, close', () => {
     expect(openingTag(elementWith(tpl, '@click="toggleListen(c.id)"'))).toContain(':aria-pressed="music.listeningTo === c.id"')
     expect(tpl).toContain('@click="skipTrack(c.id)"')
-    expect(tpl).toContain('@click="toggleQueue(c.id)"')
+    expect(tpl).toContain('@click="startSearch(c, $event.currentTarget as HTMLElement)"')
     expect(tpl).toContain('@click="closeChannel(c.id)"')
-    expect(openingTag(elementWith(tpl, '@submit.prevent="submitQueue(c.id)"'))).toContain('v-if="queueFor === c.id && canControlMusic(c, me, manageMusic)"')
     expect(tpl).toContain('@submit.prevent="submitNew"')
   })
 
@@ -143,7 +143,6 @@ describe('the phone music sheet', () => {
 
   it('puts the cursor in a form as it opens, so it scrolls into view and the keyboard comes up', () => {
     expect(sheet).toContain('const vFocus = { mounted: (el: HTMLElement) => el.focus() }')
-    expect(tagWith(tpl, 'v-model="queueUrl"')).toContain('v-focus')
     expect(tagWith(tpl, 'v-model="name"')).toContain('v-focus')
   })
 
@@ -155,13 +154,13 @@ describe('the phone music sheet', () => {
     // A channel's action: the card keyed by the channel the action came from.
     const card = elementWith(tpl, 'class="pms-ch"')
     const inCard = tagWith(card, 'refusedAt === c.id')
-    expect(inCard).toContain('v-if="music.error && refusedAt === c.id"')
+    expect(inCard).toContain('v-if="listError && refusedAt === c.id"')
     expect(inCard).toContain('role="alert"')
     expect(card).toContain('{{ music.error }}')
     // A create: the new-channel card.
     const group = elementWith(tpl, 'class="pms-card"')
     const inGroup = tagWith(group, "refusedAt === 'new'")
-    expect(inGroup).toContain('v-if="music.error && refusedAt === \'new\'"')
+    expect(inGroup).toContain('v-if="listError && refusedAt === \'new\'"')
     expect(inGroup).toContain('role="alert"')
     expect(group).toContain('{{ music.error }}')
     // Both read callMusic's record of where the last action started.
@@ -259,20 +258,21 @@ describe('the phone music sheet', () => {
       '`Skip the track in ${c.name}`',
       '`Add a track to ${c.name}`',
       '`Close ${c.name} for everyone`',
-      '`Link to add to ${c.name}`',
-      "'A linked track'",
-      "'Nothing playing'",
       "'Listening'",
       "'Join'",
       'New music channel',
       'Link to an audio file',
       'Music volume',
-      'https://…/next.mp3',
       'https://…/track.mp3',
       'placeholder="Chill"',
       'maxlength="32"',
     ]) {
       expect(flyout, `flyout: ${copy}`).toContain(copy)
+      expect(sheet, `sheet: ${copy}`).toContain(copy)
+    }
+    // The line under the name: the flyout's words now live in its logic file.
+    for (const copy of ["'A linked track'", "'Nothing playing'"]) {
+      expect(logic, `logic: ${copy}`).toContain(copy)
       expect(sheet, `sheet: ${copy}`).toContain(copy)
     }
   })
@@ -282,7 +282,7 @@ describe('the desktop flyout', () => {
   const tpl = templateOf(flyout)
 
   it('still sits in a CallFlyout, with the same rows and the same library line', () => {
-    expect(tpl).toMatch(/<CallFlyout :dir="dir" @close="emit\('close'\)">/)
+    expect(tpl).toMatch(/<CallFlyout :dir="dir" :width="372" layered-escape @close="emit\('close'\)"[^>]*>/)
     expect(flyout).toMatch(/defineEmits<\{ close: \[\]; openLibrary: \[\] \}>\(\)/)
     expect(tpl).toContain('Music in this call')
     expect(tpl).toContain('Your music')
@@ -311,14 +311,14 @@ describe('the phone sheet: Add follows the control rule', () => {
   const tpl = templateOf(sheet)
 
   it('disables the add button without control, like Pause beside it', () => {
-    const add = tagWith(tpl, '@click="toggleQueue(c.id)"')
+    const add = tagWith(tpl, '@click="startSearch(c, $event.currentTarget as HTMLElement)"')
     expect(add).toContain('`Add a track to ${c.name}`')
     expect(add).toContain(':disabled="!canControlMusic(c, me, manageMusic)"')
   })
 
-  it('cannot show the add row for a channel you may not control', () => {
-    const form = openingTag(elementWith(tpl, '@submit.prevent="submitQueue(c.id)"'))
-    expect(form).toContain('v-if="queueFor === c.id && canControlMusic(c, me, manageMusic)"')
+  it('cannot show the search pane for a channel you may not control', () => {
+    expect(sheet).toMatch(/return c && canControlMusic\(c, me\.value, manageMusic\.value\) \? c : null/)
+    expect(tagWith(tpl, ':ref="setSearchPane"')).toContain('v-if="searchId && searchChannel"')
   })
 })
 
@@ -331,7 +331,7 @@ describe('the phone sheet: the channel card', () => {
     expect(tagWith(tpl, 'ref="cardEl"')).toContain('v-if="openId"')
     expect(card).toContain(':channel-id="openId"')
     expect(card).toContain(':people="voice.participants"')
-    expect(card).toContain('@back="back"')
+    expect(card).toContain('@back="backCard"')
   })
 
   it("pushes it with the flyout's own motion, not a second copy", () => {
@@ -343,7 +343,7 @@ describe('the phone sheet: the channel card', () => {
 
   it('opens from a row button, keeps the list inert while the card is up, and keeps its own sheet motion', () => {
     expect(tagWith(tpl, '@click="openCard(c.id, $event.currentTarget as HTMLElement)"')).toContain('class="pms-open"')
-    expect(tagWith(tpl, 'ref="listEl"')).toContain(`:inert="inertList || undefined"`)
+    expect(tagWith(tpl, ':ref="setListEl"')).toContain('inertList || searchPush.inertList.value || undefined')
     expect(openingTag(elementWith(tpl, '<BottomSheet'))).toContain(':height=')
   })
 

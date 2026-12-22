@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import SpringSlider from '@/components/ui/SpringSlider.vue'
+import PingPongText from '@/components/ui/PingPongText.vue'
+import SongCover from '@/components/music/SongCover.vue'
+import ConfirmModal from '@/components/modals/ConfirmModal.vue'
+import { openMenu, menu } from '@/composables/useContextMenu'
+import { createPushPark, nowLine, channelMenuItems, closeCopy, menuAnchorFor, opensRowMenu, openLinkForm, rowMenuShows, pauseDue, type LinkFormDeps, type OwnMenu } from './musicPanelLogic'
 /**
  * Music channels, from the call bar.
  *
@@ -14,11 +19,13 @@ import SpringSlider from '@/components/ui/SpringSlider.vue'
  * sidebar, where it sat while this was being built and where it was a
  * second place to look during a call.
  */
-import { Music2, Pause, Play, Plus, SkipForward, X, Library, ChevronRight } from 'lucide-vue-next'
+import { ref, shallowRef, nextTick } from 'vue'
+import { Pause, Play, Plus, SkipForward, X, Library, ChevronRight, Ellipsis, Music2 } from 'lucide-vue-next'
 import CallFlyout from './CallFlyout.vue'
 import MusicChannelCard from '@/components/music/MusicChannelCard.vue'
+import CoverWash from '@/components/music/CoverWash.vue'
 import { voice } from '@/composables/useVoice'
-import { music, skipMusic, closeMusicChannel, isPaused, canPauseOrResume, isPausePending } from '@/composables/useMusic'
+import { music, skipMusic, closeMusicChannel, pauseMusic, resumeMusic, clearMusicError, isPaused, canPauseOrResume, isPausePending, type MusicChannelView } from '@/composables/useMusic'
 import { useCallMusic } from '@/composables/callMusic'
 import { useMusicRights } from '@/composables/useMusicRights'
 import { useChannelPush } from '@/composables/useChannelPush'
@@ -40,36 +47,100 @@ const {
 // also read it, and the card's push in and back.
 const { me, manageMusic } = useMusicRights()
 const { openId, inertList, listEl, cardEl, open, back } = useChannelPush()
+
+/** The open card's search has text or results: the panel holds one height, so its field stays put. */
+const searching = ref(false)
+
+// The open card's colour, drawn behind the whole panel.
+const wash = shallowRef<{ image: string | null; end: HTMLElement | null }>({ image: null, end: null })
+
+// The list parked beside an open card is hidden once the push has finished,
+// and shown before any move (the rule is in musicPanelLogic.ts).
+const parked = ref(false)
+const { openCard, goBack } = createPushPark({
+  open, back,
+  settled: async () => { await Promise.allSettled((listEl.value?.getAnimations() ?? []).map(a => a.finished)) },
+  openId: () => openId.value,
+  setParked: v => { parked.value = v },
+})
+
+/**
+ * The row's actions as a menu, for a mouse (touch keeps its own icons): opened by
+ * right-click and by the row's ⋯. Close only asks; the confirm closes.
+ */
+const closeAsk = ref<MusicChannelView | null>(null)
+/** The add-a-link form, as the menu's item opens it. */
+const linkForm: LinkFormDeps = {
+  openFor: () => queueFor.value,
+  open: id => { queueUrl.value = ''; queueFor.value = id },
+  tick: () => nextTick(),
+  focus: () => { listEl.value?.querySelector<HTMLInputElement>('.mf-inline .mf-input')?.focus() },
+}
+/** The row whose menu is showing keeps its ⋯. */
+const ownMenu = shallowRef<OwnMenu | null>(null)
+const channelMenu = (c: MusicChannelView) => {
+  const ctl = canControlMusic(c, me.value, manageMusic.value)
+  return channelMenuItems({
+    name: c.name, paused: isPaused(c), pausable: canPauseOrResume(c), pausePending: isPausePending(c),
+    canControl: ctl, canSkip: canSkipMusic(c, me.value, ctl), canClose: canCloseMusic(c, me.value, ctl),
+  }, {
+    pause: () => { if (!pauseDue(music.channels, c.id, true)) return; clearMusicError(); pauseMusic(c.id) },
+    resume: () => { if (!pauseDue(music.channels, c.id, false)) return; clearMusicError(); resumeMusic(c.id) },
+    skip: () => skipMusic(c.id, c.now?.id),
+    add: () => { void openLinkForm(linkForm, c.id) },
+    close: () => { closeAsk.value = c },
+  })
+}
+const rowMenu = (ev: MouseEvent, c: MusicChannelView): void => {
+  const items = channelMenu(c)
+  if (!items.length) return
+  openMenu(menuAnchorFor(ev), items)
+  ownMenu.value = { id: c.id, items: menu.items }
+}
+const rowContext = (ev: MouseEvent, c: MusicChannelView): void => {
+  if (opensRowMenu(matchMedia('(pointer: coarse)').matches, !!(ev.target as Element).closest('.mf-inline'))) rowMenu(ev, c)
+}
+const doClose = (): void => {
+  const c = closeAsk.value
+  closeAsk.value = null
+  if (c) closeMusicChannel(c.id)
+}
+
+/** The row's second line: "<title> · <artist>", Paused in front while held. */
+const rowLine = (c: MusicChannelView): string => nowLine(c.now, isPaused(c))
 </script>
 
 <template>
-  <CallFlyout :dir="dir" @close="emit('close')">
+  <CallFlyout :dir="dir" :width="372" layered-escape @close="emit('close')" :hold="openId !== null && searching">
+    <template #backdrop>
+      <CoverWash hosted :image="openId ? wash.image : null" :end="wash.end" />
+    </template>
     <div class="mf-stage" :class="{ pushed: openId !== null }">
     <div
-      ref="listEl" class="mf-pane"
+      ref="listEl" class="mf-pane" :class="{ parked: parked }"
       :inert="inertList || undefined" :aria-hidden="inertList ? 'true' : undefined"
     >
     <span class="fr-label">Music in this call</span>
 
     <ul v-if="music.channels.length" class="mf-list">
-      <li v-for="c in music.channels" :key="c.id" class="mf-row" :class="{ on: music.listeningTo === c.id }">
+      <li v-for="c in music.channels" :key="c.id" class="mf-row" data-pingpong :class="{ on: music.listeningTo === c.id, 'menu-open': rowMenuShows(ownMenu, menu, c.id) }"
+          @contextmenu="rowContext($event, c)">
         <div class="mf-tune">
         <!-- The row opens the channel's card; the pill beside it tunes you in. -->
-        <button class="mf-open" :aria-label="`Open ${c.name}`" @click="open(c.id, $event.currentTarget as HTMLElement)">
-          <!-- The song's cover where it has one; the glyph only for a link,
-               which arrives with no art to show. -->
-          <span class="mf-badge" :class="{ live: music.listeningTo === c.id, art: !!c.now?.cover }">
-            <img v-if="c.now?.cover" :src="c.now.cover" alt="" />
-            <Music2 v-else :size="14" :stroke-width="2.25" />
-          </span>
+        <button class="mf-open" :aria-label="`Open ${c.name}`" @click="openCard(c.id, $event.currentTarget as HTMLElement)">
+          <!-- The song's cover where it has one; the glyph for a link, which
+               arrives with no art to show. -->
+          <SongCover
+            class="mf-badge" :cover="c.now?.cover ?? null" :path="c.now?.coverPath ?? null"
+            :size="32" :live="music.listeningTo === c.id"
+          ><Music2 :size="14" :stroke-width="2.25" /></SongCover>
           <span class="mf-lines">
-            <span class="mf-name">{{ c.name }}</span>
+            <PingPongText class="mf-name" :text="c.name" />
             <!-- What is actually playing, which the row never used to say.
-                 A library track carries its title; a pasted link has none,
-                 so that case says so rather than showing a URL. -->
-            <span class="mf-now">
-              {{ isPaused(c) ? 'Paused · ' : '' }}{{ c.now?.title || (c.now ? 'A linked track' : 'Nothing playing') }}
-            </span>
+                 A library or private music db song carries its title and
+                 artist; a pasted link has none, so that case says so rather
+                 than showing a URL. -->
+            <PingPongText class="mf-now" :text="rowLine(c)" />
             <span class="mf-who">
               {{ listeners(c.listeners) }}<template v-if="c.queued"> · {{ c.queued }} queued</template>
             </span>
@@ -81,7 +152,16 @@ const { openId, inertList, listEl, cardEl, open, back } = useChannelPush()
           :aria-label="music.listeningTo === c.id ? `Stop listening to ${c.name}` : `Listen to ${c.name}`"
           @click="toggleListen(c.id)"
         >{{ music.listeningTo === c.id ? 'Listening' : 'Join' }}</button>
-        <ChevronRight class="mf-chev" :size="14" :stroke-width="2.25" aria-hidden="true" />
+        <!-- A mouse sees the chevron at rest and a ⋯ in its place while the row is
+             hovered, holds keyboard focus or has its menu open; nothing here
+             sits over the pill. -->
+        <span class="mf-end">
+          <ChevronRight class="mf-chev" :size="14" :stroke-width="2.25" aria-hidden="true" />
+          <button
+            v-if="channelMenu(c).length" class="mf-more" :aria-label="`More actions for ${c.name}`"
+            aria-haspopup="menu" @click="rowMenu($event, c)"
+          ><Ellipsis :size="16" :stroke-width="2.25" /></button>
+        </span>
         </div>
 
         <div class="mf-acts">
@@ -172,27 +252,31 @@ const { openId, inertList, listEl, cardEl, open, back } = useChannelPush()
     <!-- The opened channel. In flow while open, so the flyout is as tall as the
          card; the list is parked beside it. -->
     <div v-if="openId" ref="cardEl" class="mf-card">
-      <MusicChannelCard :channel-id="openId" :people="voice.participants" @back="back" />
+      <MusicChannelCard :channel-id="openId" :people="voice.participants" wash-hosted @wash="wash = $event" @searching="searching = $event" @back="goBack" />
     </div>
     </div>
+    <ConfirmModal
+      v-if="closeAsk" :z="9000"
+      :title="closeCopy(closeAsk.name).title" :message="closeCopy(closeAsk.name).message"
+      :confirm-label="closeCopy(closeAsk.name).confirm" danger
+      @confirm="doClose" @close="closeAsk = null"
+    />
   </CallFlyout>
 </template>
 
 <style scoped>
-/* Wider than the mic and camera menus, because this one carries three
-   lines per row and a verb — at 236px the name, the track and the listeners
-   all truncated to nothing. 284px held them beside three glyphs; Pause makes
-   it four, and the extra 28 keep the lines the room they had. Set on the
-   CONTENT, not on .fly: that element belongs to CallFlyout, so a scoped rule
-   here never matches it. */
+/* One width, 372 px for the whole panel (asked of CallFlyout), list and card
+   alike and the same when a channel opens. */
 .mf-list { list-style: none; display: flex; flex-direction: column; gap: 4px; }
 
 /* The list and an opened card side by side in one clipped stage. While a card is
    open the list is parked out of flow beside it, so the stage takes the card's
    height at once: nothing glides a height or a width. */
-.mf-stage { position: relative; overflow: hidden; min-width: 312px; }
+.mf-stage { position: relative; overflow: hidden; }
 .mf-stage.pushed .mf-pane { position: absolute; top: 0; left: 0; width: 100%; transform: translateX(-100%); }
 .mf-card { min-width: 0; }
+/* Out of sight once the push is done; see openCard. */
+.mf-pane.parked { visibility: hidden; }
 
 .mf-row {
   display: flex; align-items: center; flex-wrap: wrap;
@@ -214,21 +298,8 @@ const { openId, inertList, listEl, cardEl, open, back } = useChannelPush()
   background: none; border: none; cursor: pointer;
   border-radius: var(--edge-md);
 }
-.mf-chev { flex: none; color: var(--text-3); }
+.mf-chev { flex: none; pointer-events: none; color: var(--text-3); transition: opacity var(--dur-2) var(--ease-out); }
 .mf-lines { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
-
-/* A filled square rather than a bare glyph: at three lines the row needs an
-   anchor on the left, and it doubles as where "this one is live" is said. */
-.mf-badge {
-  flex-shrink: 0; display: grid; place-items: center;
-  width: 32px; height: 32px; border-radius: var(--edge-sm);
-  background: var(--bg-panel); color: var(--text-3);
-}
-.mf-badge.live { background: rgba(var(--accent-rgb), .18); color: var(--accent-text); }
-/* With art the tint has nothing to show through, so "live" becomes a ring. */
-.mf-badge.art { overflow: hidden; }
-.mf-badge.art.live { box-shadow: 0 0 0 2px var(--active-ring); }
-.mf-badge img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .mf-now {
   font-size: 11.5px; color: var(--text-2);
@@ -257,16 +328,32 @@ const { openId, inertList, listEl, cardEl, open, back } = useChannelPush()
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-/* At rest the row reads name / track / listeners ... JOIN. The glyphs
-   (three, four with Pause) arriving on hover keeps the verb from being one symbol among four,
-   which is how it read when they all sat together. Space is reserved, so
-   nothing jumps. Touch has no hover, so there they simply stay. */
-.mf-acts {
-  display: flex; align-items: center; gap: 1px; padding-right: 4px;
-  opacity: 0; transition: opacity var(--dur-2) var(--ease-out);
+/* At rest the row reads cover / name / track / listeners ... JOIN, chevron,
+   and the text has the width up to the pill. A mouse sees no action icons: they
+   are in the row's menu (right-click, or the ⋯ that takes the chevron's place
+   on hover, keyboard focus or while that menu is open). Without hover (touch) they keep a line of their own, as
+   the coarse block says. */
+.mf-acts { display: flex; align-items: center; gap: 1px; padding-right: 4px; }
+.mf-end { flex: none; display: grid; place-items: center; width: 14px; }
+.mf-end > * { grid-area: 1 / 1; }
+.mf-more { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .mf-acts { display: none; }
+  .mf-end { width: 26px; }
+  .mf-more {
+    display: grid; place-items: center; width: 26px; height: 26px;
+    border: none; background: none; cursor: pointer; color: var(--text-2); border-radius: var(--edge-sm);
+    opacity: 0; transition: opacity var(--dur-2) var(--ease-out), background var(--dur-2) var(--ease-out);
+  }
+  .mf-more:hover { background: var(--hover); color: var(--text-1); }
+  .mf-more:active { transform: scale(0.94); }
+  /* Keyboard focus, not :focus-within, which a click also matches. Only the top
+     line is asked: a text field always counts as focus-visible, so the link
+     form would hold the ⋯ lit. A row with no ⋯ keeps its chevron. */
+  .mf-row:hover .mf-more, .mf-tune:has(:focus-visible) .mf-more, .mf-row.menu-open .mf-more { opacity: 1; }
+  .mf-row:hover .mf-end:has(.mf-more) .mf-chev, .mf-tune:has(:focus-visible) .mf-end:has(.mf-more) .mf-chev,
+  .mf-row.menu-open .mf-chev { opacity: 0; }
 }
-.mf-row:hover .mf-acts, .mf-row:focus-within .mf-acts { opacity: 1; }
-@media (hover: none) { .mf-acts { opacity: 1; } }
 .mf-icon {
   display: grid; place-items: center; width: 26px; height: 26px;
   border: none; background: none; cursor: pointer; color: var(--text-3);
@@ -329,7 +416,7 @@ const { openId, inertList, listEl, cardEl, open, back } = useChannelPush()
 .mf-go:active:not(:disabled), .mf-cancel:active { transform: scale(0.97); }
 
 .mf-add, .mf-lib { color: var(--text-2); }
-.mf-empty { padding: 2px 10px 8px; line-height: 1.5; width: 264px; }
+.mf-empty { padding: 2px 10px 8px; line-height: 1.5; }
 .mf-err { margin: 2px 10px 6px; font-size: 12px; line-height: 1.45; color: var(--danger-text); }
 
 /* The slider needs the row's full width, which the flex row does not give it. */
@@ -337,6 +424,6 @@ const { openId, inertList, listEl, cardEl, open, back } = useChannelPush()
 .mf-vol-input { min-width: 0; }
 
 @media (prefers-reduced-motion: reduce) {
-  .mf-icon, .mf-go, .mf-cancel, .mf-input { transition: none; }
+  .mf-icon, .mf-go, .mf-cancel, .mf-input, .mf-more, .mf-chev { transition: none; }
 }
 </style>

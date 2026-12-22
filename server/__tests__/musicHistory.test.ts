@@ -22,6 +22,12 @@ const link = (url: string): Track => ({
   kind: 'link', url, entryId: 'L', addedBy: adder, addedAt: 0, pinned: false,
 })
 
+const catalog = (id: string, durationSec: number | null = 200): Track => ({
+  kind: 'catalog', id, title: `Song ${id}`, artist: 'Ebi', durationSec, hasCover: true,
+  data: 'https://cdn.example.test/raw?k=opaque-token',
+  entryId: `e-${id}`, addedBy: adder, addedAt: 0, pinned: false,
+})
+
 const mk = async () => {
   const owner = await register()
   const sid = (await app().post('/servers').set(auth(owner)).send({ name: 'H' })).body.server.id
@@ -57,6 +63,30 @@ describe('recordPlayed', () => {
   })
 })
 
+describe('a private music db song in the history', () => {
+  it('is recorded by its id, name and length, and never its opaque data', async () => {
+    const { owner, room, chan } = await mk()
+    await recordPlayed(room, catalog('m1'))
+    await recordPlayed(room, catalog('m2', null))
+
+    const doc = await MusicHistory.findOne({ voiceChannelId: chan._id })
+    // The model knows the kind: a document holding one is a valid document.
+    await doc!.validate()
+    const stored = JSON.stringify(doc!.toObject())
+    expect(stored).not.toContain('"data"')
+    expect(stored).not.toContain('opaque-token')
+    expect(stored).not.toContain('cdn.example.test')
+
+    const res = await app().get(`/music/history/${chan._id}`).set(auth(owner))
+    expect(res.status).toBe(200)
+    const when = expect.stringMatching(/^\d{4}-\d\d-\d\dT/)
+    expect(res.body.entries).toEqual([
+      { kind: 'catalog', ref: 'm2', title: 'Song m2', artist: 'Ebi', durationSec: null, addedBy: adder, playedAt: when, cover: null, coverPath: null },
+      { kind: 'catalog', ref: 'm1', title: 'Song m1', artist: 'Ebi', durationSec: 200, addedBy: adder, playedAt: when, cover: null, coverPath: null },
+    ])
+  })
+})
+
 describe('GET /music/history/:voiceChannelId', () => {
   it('returns newest first', async () => {
     const { owner, room, chan } = await mk()
@@ -66,7 +96,7 @@ describe('GET /music/history/:voiceChannelId', () => {
     expect(res.body.entries.map((e: { title: string }) => e.title)).toEqual(['Song 3', 'Song 2', 'Song 1'])
     expect(res.body.entries[0]).toEqual({
       kind: 'library', ref: 't3', title: 'Song 3', artist: 'Band', durationSec: 103,
-      addedBy: adder, playedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+      addedBy: adder, playedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/), cover: null, coverPath: null,
     })
   })
 

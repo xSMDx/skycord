@@ -9,12 +9,13 @@
  *
  * Autoplay is shown and saved now; it takes effect in a later phase.
  */
-import { reactive, ref, onBeforeUnmount } from 'vue'
-import { Minus, Plus, Info } from 'lucide-vue-next'
+import { reactive, ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { Minus, Plus, Info, TriangleAlert } from 'lucide-vue-next'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import RollingNumber from '@/components/ui/RollingNumber.vue'
 import { useApi, type WireServer, type WireMusicSettings } from '@/composables/useApi'
 import { useServers } from '@/composables/useServers'
+import { musicSources, loadMusicSources } from '@/composables/useMusicLibrary'
 import { useSharedHighlight } from '@/motion'
 import {
   PER_PERSON_MIN, PER_PERSON_MAX, stepPerPerson, musicPatchBody, createDeferredSave,
@@ -60,6 +61,21 @@ const change = (patch: Partial<WireMusicSettings>, delay = 0) => {
 // One surface glides to the radio under the pointer (mouse only).
 const radiosEl = ref<HTMLElement | null>(null)
 useSharedHighlight(radiosEl, '.mp-radio')
+
+/**
+ * Where songs come from, as the instance says it. Not knowing (a server too old
+ * to say, or a request that failed) reads as the plain one: no private music db.
+ */
+onMounted(() => { void loadMusicSources() })
+const sourcesState = computed<'ready' | 'unavailable' | 'none'>(() => {
+  const c = musicSources.value?.catalog
+  return c === 'ready' ? 'ready' : c === 'unavailable' ? 'unavailable' : 'none'
+})
+const SOURCES_SAY = {
+  ready: "Songs come from what people upload, links they paste and this server's private music db.",
+  unavailable: "The private music db isn't available on this server right now.",
+  none: 'Songs come from what people upload and links they paste.',
+}
 
 const stepper = (dir: 1 | -1) => change({ perPerson: stepPerPerson(form.perPerson, dir) }, 400)
 const onKey = (e: KeyboardEvent) => {
@@ -144,8 +160,9 @@ const CONTROL: { id: WireMusicSettings['control']; label: string }[] = [
 
     <h2 class="st-section">Where songs come from</h2>
     <div class="mp-note">
-      <Info :size="15" :stroke-width="2" class="mp-note-ic" />
-      <span>Songs come from what people upload and from links they paste. The person who runs this Skycord chooses the sources; they can't be changed here.</span>
+      <TriangleAlert v-if="sourcesState === 'unavailable'" :size="15" :stroke-width="2" class="mp-note-ic warn" />
+      <Info v-else :size="15" :stroke-width="2" class="mp-note-ic" />
+      <span>{{ SOURCES_SAY[sourcesState] }} The person who runs this Skycord chooses the sources; they can't be changed here.</span>
     </div>
   </div>
 </template>
@@ -195,6 +212,7 @@ const CONTROL: { id: WireMusicSettings['control']; label: string }[] = [
   font-size: 14px; line-height: 1.5; color: var(--text-2);
 }
 .mp-note-ic { flex: none; margin-top: 3px; color: var(--accent); }
+.mp-note-ic.warn { color: var(--warning-text); }
 @media (prefers-reduced-motion: reduce) {
   .mp-step-btn, .mp-radio, .mp-radio-dot { transition: none; }
 }

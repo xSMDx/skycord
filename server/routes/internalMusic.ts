@@ -91,13 +91,15 @@ export const internalMusicRouter = (opts: { secret?: string } = {}): Router => {
       if (!Types.ObjectId.isValid(id)) { res.status(404).json({ message: 'No such track' }); return }
 
       const doc = await Track.findById(id)
-      if (!doc) { res.status(404).json({ message: 'No such track' }); return }
+      // A reference has no audio here to send: channels play one through the catalog.
+      const ref = doc?.store
+      if (!doc || ref?.kind !== 'gridfs') { res.status(404).json({ message: 'No such track' }); return }
 
       res.status(200).set({
         'content-type': 'audio/webm',
         'content-length': String(doc.bytes),
       })
-      trackStore.open(doc.store as { kind: 'gridfs'; id: Types.ObjectId }).pipe(res)
+      trackStore.open(ref).pipe(res)
     })().catch(() => { if (!res.headersSent) res.status(500).json({ message: 'Could not read that track' }) })
   })
 

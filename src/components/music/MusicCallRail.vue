@@ -14,16 +14,19 @@
  * front of everyone. That button is the whole bridge between "my music" and
  * "our music", which is why it says what it will do rather than just "play".
  */
+import { refusals } from './musicSearchWiring'
 import { computed, ref } from 'vue'
 import { Music2, Pause, Play, Plus, Radio, Send, SkipForward, Volume2, X } from 'lucide-vue-next'
 import { voice } from '@/composables/useVoice'
 import { useAuth } from '@/composables/useAuth'
 import {
-  music, createMusicChannel, shareToChannel, listenToMusic, closeMusicChannel, skipMusic, playNowMusic,
+  music, createMusicChannel, queueMusic, listenToMusic, closeMusicChannel, skipMusic, playNowMusic,
   channelElapsed, musicNow, togglePauseMusic, isPaused, canPauseOrResume, isPausePending,
-  type MusicChannelView, type MusicEntryView,
+  type MusicChannelView, type MusicEntryView, type MusicSource,
 } from '@/composables/useMusic'
 import { clock, type LibTrack } from '@/composables/useMusicLibrary'
+import PingPongText from '@/components/ui/PingPongText.vue'
+import SongCover from './SongCover.vue'
 import { useMusicRights } from '@/composables/useMusicRights'
 import { canControlMusic, canSkipMusic, canCloseMusic } from '@/composables/musicControl'
 import type { VoiceRoomChoice } from './rooms'
@@ -102,10 +105,24 @@ const listeners = (ids: string[], known?: { id: string; name: string }[]): strin
   return `${names[0]}, ${names[1]} and ${names.length - 2} more`
 }
 
+/**
+ * What the server is told the song is. A search hit nobody has saved is the
+ * private music db's, by its own id: sent as a library trackId the server
+ * refuses it. A library song travels as its library id.
+ */
+const sourceOf = (t: LibTrack): MusicSource =>
+  t.hit ? { source: { kind: 'catalog', id: t.id } } : { trackId: t.id }
+
 /** Send the selected track to a channel, and move your ear there with it. */
 const pushTo = (channelId: string): void => {
-  if (props.selected) shareToChannel(channelId, props.selected.id)
+  if (!props.selected) return
+  // Listen first, as sharing always does: the server judges a queue by who is listening.
+  if (music.listeningTo !== channelId) listenToMusic(channelId)
+  queueMusic(channelId, sourceOf(props.selected))
 }
+
+/** "Title · Artist" for the song a card is playing, "Paused · " first when it is held. */
+const songLine = (e: MusicEntryView): string => titleOf(e) + (e.artist ? ` · ${e.artist}` : '')
 
 const startWith = (): void => {
   const n = newName.value.trim()
@@ -113,7 +130,7 @@ const startWith = (): void => {
   // A new channel wants something to play. With a track selected it starts
   // on that; without one there is nothing to open a decode for, so the
   // button is disabled rather than creating a silent channel.
-  if (props.selected) createMusicChannel(n, { trackId: props.selected.id })
+  if (props.selected) createMusicChannel(n, sourceOf(props.selected))
   newName.value = ''
   naming.value = false
 }
@@ -176,22 +193,22 @@ const startWith = (): void => {
         >
           <div class="cr-top">
             <button
-              class="cr-tune"
+              class="cr-tune" data-pingpong
               :aria-pressed="music.listeningTo === c.id"
               :aria-label="music.listeningTo === c.id ? `Stop listening to ${c.name}` : `Listen to ${c.name}`"
               @click="listenToMusic(music.listeningTo === c.id ? null : c.id)"
             >
               <!-- The song's own cover where it has one: a channel is what
                    it is playing, and the art is the fastest way to say so. -->
-              <span class="cr-art" :class="{ empty: !c.now?.cover }">
-                <img v-if="c.now?.cover" :src="c.now.cover" alt="" />
-                <Music2 v-else :size="15" :stroke-width="2.25" />
-              </span>
+              <SongCover class="cr-art" :cover="c.now?.cover ?? null" :path="c.now?.coverPath ?? null" :size="40">
+                <Music2 :size="15" :stroke-width="2.25" />
+              </SongCover>
               <span class="cr-names">
                 <span class="cr-name">{{ c.name }}</span>
                 <!-- Held says so first: it is why the bar below has stopped. -->
                 <span v-if="c.now" class="cr-song">
-                  <template v-if="isPaused(c)">Paused · </template>{{ titleOf(c.now) }}<template v-if="c.now.artist"> · {{ c.now.artist }}</template>
+                  <template v-if="isPaused(c)">Paused · </template>
+                  <PingPongText class="cr-songtext" :text="songLine(c.now)" />
                 </span>
                 <span v-else class="cr-song quiet">Nothing playing</span>
               </span>
@@ -267,7 +284,7 @@ const startWith = (): void => {
             <ol class="cr-nextlist">
               <!-- Keyed by entry id: the same song can be queued twice, and a
                    row must keep meaning that entry as the list shifts. -->
-              <li v-for="e in shownQueue(c)" :key="e.id" class="cr-nextrow">
+              <li v-for="e in shownQueue(c)" :key="e.id" class="cr-nextrow" data-pingpong>
                 <button
                   class="cr-playnow" :aria-label="`Play ${titleOf(e)} now, for everyone in ${c.name}`"
                   :disabled="!canControlMusic(c, me, manageMusic)"
@@ -276,7 +293,7 @@ const startWith = (): void => {
                 >
                   <Play :size="11" :stroke-width="2.5" />
                 </button>
-                <span class="cr-nexttitle">{{ titleOf(e) }}</span>
+                <PingPongText class="cr-nexttitle" :text="titleOf(e)" />
                 <span class="cr-nextby">{{ addedBy(e.addedBy) }}</span>
               </li>
             </ol>
@@ -295,6 +312,9 @@ const startWith = (): void => {
         here can tune in, or not.
       </p>
 
+      <!-- Whatever the room's host has to say about these channels, right under them. -->
+      <slot />
+
       <form v-if="naming" class="cr-new" @submit.prevent="startWith">
         <input
           v-model="newName" class="cr-in" maxlength="32"
@@ -311,7 +331,7 @@ const startWith = (): void => {
         <Plus :size="13" :stroke-width="2.5" />
       </button>
 
-      <p v-if="music.error" class="cr-err" role="alert">{{ music.error }}</p>
+      <p v-if="music.error && !refusals.ownedBySearch()" class="cr-err" role="alert">{{ music.error }}</p>
     </template>
   </aside>
 </template>
@@ -387,13 +407,14 @@ const startWith = (): void => {
   overflow: hidden; background: var(--bg-panel);
   display: grid; place-items: center; color: var(--text-3);
 }
-.cr-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.cr-card.on .cr-art.empty { color: var(--accent-text); }
+.cr-card.on .cr-art:not(.art) { color: var(--accent-text); }
 
 .cr-song {
+  display: flex; min-width: 0; white-space: pre;
   font-size: 12px; color: var(--text-2);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
 }
+.cr-songtext { flex: 1; min-width: 0; }
 .cr-song.quiet { color: var(--text-3); }
 
 /* The verb, at rest. Same reasoning as the room cards: the card exists to
@@ -435,7 +456,7 @@ const startWith = (): void => {
 }
 .cr-nextlist { list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .cr-nextrow { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; }
-.cr-nexttitle { flex: 1; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cr-nexttitle { flex: 1; color: var(--text-2); min-width: 0; }
 /* Present but quiet until the row is pointed at: a play button on every
    queued song at full strength would make the list read as buttons. */
 .cr-playnow {
@@ -532,8 +553,8 @@ const startWith = (): void => {
     /* No longer the top-right corner, so no longer under the close button. */
     padding: 12px 10px;
   }
-  .cr-list { flex-direction: row; flex-wrap: wrap; }
-  .cr-card { min-width: 180px; }
+  .cr-list { flex-direction: row; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+  .cr-card { min-width: min(180px, 100%); max-width: 100%; }
   .cr-add { width: auto; }
 }
 

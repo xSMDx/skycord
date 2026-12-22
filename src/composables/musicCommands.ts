@@ -5,7 +5,8 @@
  * a music channel, it is that channel, for everyone in it. Otherwise it is
  * your own player. /play is the one that adds rather than controls — it puts
  * a song on the channel you hear, or on the call's music, or plays it just
- * for you when there is no call.
+ * for you when there is no call. /pick does the same with a song from the
+ * list your last /search showed.
  *
  * Every effect comes in through CommandWorld, so this file holds the rules
  * and nothing else, and the tests can check every one of them without a
@@ -13,11 +14,13 @@
  * person who typed it — a private note in the composer, never a message
  * posted to the channel.
  */
-import type { MusicChannelView } from './useMusic'
+import type { Hit } from './useApi'
+import type { MusicChannelView, MusicSource } from './useMusic'
+import type { Played } from './useMusicPlayer'
 import { isPaused, canPause } from './musicPause'
-import { clock, type LibTrack } from './useMusicLibrary'
-
-type Source = { trackId: string } | { url: string }
+import { classifyInput, clock, hitSource, hitToLibTrack, lengthText, type LibTrack } from './useMusicLibrary'
+import { fold } from './memberFilter'
+import { searchWords } from './searchWords'
 
 export interface CommandWorld {
   inCall: boolean
@@ -30,9 +33,11 @@ export interface CommandWorld {
   elapsed: (c: MusicChannelView) => number | null
   /** A user id as a name; "you" for your own. */
   nameOf: (id: string) => string
-  me: { name: string }
+  me: { id?: string; name: string }
   /** Your whole library. Loaded on first use. */
   library: () => Promise<LibTrack[]>
+  /** Your library and the private music db. `catalogStatus` says why the second is empty. */
+  search: (q: string) => Promise<{ library: Hit[]; catalog: Hit[]; catalogStatus?: string }>
   solo: {
     current: LibTrack | null
     paused: boolean
@@ -43,8 +48,9 @@ export interface CommandWorld {
     repeat: 'off' | 'all' | 'one'
   }
   act: {
-    queue: (channelId: string, src: Source) => void
-    create: (name: string, src: Source) => void
+    queue: (channelId: string, src: MusicSource) => void
+    queueAt: (channelId: string, src: MusicSource, at: 'end' | 'next' | 'now') => void
+    create: (name: string, src: MusicSource) => void
     listen: (channelId: string | null) => void
     skip: (channelId: string) => void
     previous: (channelId: string) => void
@@ -53,10 +59,11 @@ export interface CommandWorld {
     pause: (channelId: string) => void
     resume: (channelId: string) => void
     setChannelVolume: (v: number) => void
-    playSolo: (tracks: LibTrack[], index: number) => Promise<void>
+    playSolo: (tracks: LibTrack[], index: number) => Promise<Played>
+    soloPlayNext: (track: LibTrack) => void
     soloNext: () => Promise<void>
     soloPrevious: () => Promise<void>
-    soloToggle: () => Promise<void>
+    soloToggle: () => Promise<Played>
     soloPause: () => void
     soloStop: () => void
     soloSeek: (sec: number) => void
@@ -69,6 +76,9 @@ export interface CommandWorld {
 /** What the "/" list shows. Aliases work when typed but are not listed. */
 export const MUSIC_COMMANDS: { name: string; aliases: string[]; usage: string; description: string }[] = [
   { name: 'play',    aliases: ['p'],                  usage: '/play <song or link>', description: 'Play a song, or add it to the call’s music' },
+  { name: 'search',  aliases: [],                     usage: '/search <words>',      description: 'Find songs to play' },
+  { name: 'pick',    aliases: [],                     usage: '/pick <n>',            description: 'Play a song from your last search' },
+  { name: 'picknext', aliases: [],                    usage: '/picknext <n>',        description: 'Play a song from your last search next' },
   { name: 'skip',    aliases: ['s'],                  usage: '/skip',                description: 'Skip to the next song' },
   { name: 'next',    aliases: [],                     usage: '/next',                description: 'Skip to the next song' },
   { name: 'prev',    aliases: ['previous', 'back'],   usage: '/prev',                description: 'Go back a song, or to the start of this one' },
@@ -104,6 +114,15 @@ export const parseTime = (s: string): number | null => {
 }
 
 /**
+ * How a typed word and a song's own words are compared, everywhere here: case
+ * and accents folded, and the Arabic yeh and kaf as the Persian ones, since
+ * which of the two you type depends on the keyboard. After fold, which takes a
+ * yeh with hamza apart into a plain one.
+ */
+const low = (s: string | null | undefined): string =>
+  fold(s ?? '').replace(/\u064A/g, '\u06CC').replace(/\u0643/g, '\u06A9')
+
+/**
  * The library song a few typed words mean.
  *
  * An exact id first (a picked suggestion), then an exact title, then a title that starts with it, then one that
@@ -112,9 +131,8 @@ export const parseTime = (s: string): number | null => {
  * have clicked.
  */
 export const findTrack = (q: string, tracks: LibTrack[]): LibTrack | null => {
-  const n = q.trim().toLowerCase()
+  const n = low(q.trim())
   if (!n) return null
-  const low = (s: string | null | undefined) => (s ?? '').toLowerCase()
   // An exact id is what a picked suggestion sends: titles can repeat.
   return tracks.find(t => t.id === q.trim())
     ?? tracks.find(t => low(t.title) === n)
@@ -126,8 +144,7 @@ export const findTrack = (q: string, tracks: LibTrack[]): LibTrack | null => {
 
 /** Library songs for the "/play …" suggestions: the same order as findTrack. */
 export const suggestTracks = (q: string, tracks: LibTrack[], limit = 6): LibTrack[] => {
-  const n = q.trim().toLowerCase()
-  const low = (s: string | null | undefined) => (s ?? '').toLowerCase()
+  const n = low(q.trim())
   if (!n) return tracks.slice(0, limit)
   const rank = (t: LibTrack): number =>
     low(t.title) === n ? 0
@@ -147,7 +164,27 @@ export const suggestTracks = (q: string, tracks: LibTrack[], limit = 6): LibTrac
 
 const titleOf = (c: MusicChannelView): string => c.now?.title ?? 'the linked track'
 const quoted = (s: string) => `“${s}”`
-const isLink = (s: string) => /^https?:\/\//i.test(s)
+
+/** The note for a song asked for just for you: what became of it, not what was asked. */
+const outcome = (p: Played, label: string, playing: string): string => {
+  switch (p.how) {
+    case 'playing':  return playing
+    case 'already':  return `${label} is already playing.`
+    // Paused in the moment it was starting: /play never pauses, so it is not "Paused".
+    case 'paused':
+    case 'replaced': return `${label} did not start.`
+    case 'taken':
+    case 'cut':
+    case 'failed':   return p.why
+  }
+}
+
+const GONE = "That song isn't available."
+/** Why the private music db had nothing to say. Not having one here is no news. */
+const CATALOG_SAYS: Record<string, string | undefined> = {
+  unavailable: "The private music db isn't available on this server right now",
+  'rate-limited': 'Searching too fast, try again in a moment.',
+}
 
 /**
  * When a command needs something playing and nothing is, say where music is —
@@ -171,41 +208,87 @@ const REPEAT_WORDS: Record<CommandWorld['solo']['repeat'], string> = {
 const play = async (arg: string, w: CommandWorld): Promise<string> => {
   if (!arg) {
     if (w.tuned) return `Say what to play: /play <song name>, and it goes on ${w.tuned.name}.`
-    if (w.solo.current && w.solo.paused) {
-      await w.act.soloToggle()
-      return `Playing ${quoted(w.solo.current.title)}.`
-    }
+    if (w.solo.current && w.solo.paused) return resumeSolo(w.solo.current, w)
     return 'Say what to play: /play <song name or link>.'
   }
 
-  const link = isLink(arg)
-  let track: LibTrack | null = null
-  let tracks: LibTrack[] = []
-  if (!link) {
-    tracks = await w.library()
-    track = findTrack(arg, tracks)
-    if (!track) return `Nothing in your library matches ${quoted(arg)}.`
+  const input = classifyInput(arg)
+  if (input.kind === 'link') return put({ source: { url: input.url }, label: 'that link', track: null }, 'play', w)
+
+  /*
+   * Which song the words mean. Yours first, but not at any price: a library
+   * match can be parts of words ("the end" is in "Breathe Endlessly"), and
+   * then the private music db's "The End" is nearer to what was typed. So whole
+   * words count before parts of words, and in each of the two yours first.
+   */
+  const mine = await w.library()
+  // A picked suggestion sends its id.
+  const picked = mine.find(t => t.id === input.q)
+  if (picked) return put(ownSong(picked), 'play', w)
+
+  const holds = holdsEvery(input.q)
+  const whole = mine.filter(holds)
+  // The words can be split over title and artist, which findTrack does not read together.
+  const own = findTrack(input.q, whole) ?? whole[0]
+  if (own) return put(ownSong(own), 'play', w)
+
+  const near = findTrack(input.q, mine)
+  const found = await find(input.q, w).catch((err: unknown) => {
+    if (near) return NOT_ASKED
+    throw err
+  })
+  const [best] = found.catalog
+  if (near && !(best && holds(best))) return put(ownSong(near), 'play', w)
+  // Yours found by any one word come last: "blinding lights" is not your "City Lights".
+  const hit = best ?? found.library[0]
+  return hit ? put(songOf(hit), 'play', w) : found.note!
+}
+
+/** Whether a song has every one of these words, whole, in its title and artist together. No words: no song has them. */
+const holdsEvery = (q: string) => {
+  const typed = searchWords(low(q))
+  return (s: { title: string | null; artist: string | null }): boolean => {
+    if (!typed.length) return false
+    const has = new Set(searchWords(`${low(s.title)} ${low(s.artist)}`))
+    return typed.every(x => has.has(x))
   }
-  const source: Source = track ? { trackId: track.id } : { url: arg }
-  const label = track ? quoted(track.title) : 'that link'
+}
+
+/** Something to put on: what the server is asked for, what the note calls it, and the song itself (a link has none). */
+interface Song { source: MusicSource; label: string; track: LibTrack | null }
+
+const ownSong = (t: LibTrack): Song => ({ source: { trackId: t.id }, label: quoted(t.title), track: t })
+
+const songOf = (h: Hit): Song => {
+  const track = hitToLibTrack(h)
+  return { source: hitSource(h), label: quoted(track.title), track }
+}
+
+/** Put a song where a command puts songs. /picknext puts it before what is queued; the other two after. */
+const put = async ({ source, label, track }: Song, cmd: 'play' | 'pick' | 'picknext', w: CommandWorld): Promise<string> => {
+  const next = cmd === 'picknext'
+  const queueOn = (c: MusicChannelView): string => {
+    if (next) w.act.queueAt(c.id, source, 'next')
+    else w.act.queue(c.id, source)
+    return next ? `${label} plays next in ${c.name}` : `Added ${label} to ${c.name}`
+  }
 
   // Tuned in: it goes on the channel you hear, and you stay.
   if (w.tuned) {
-    w.act.queue(w.tuned.id, source)
-    return w.tuned.now ? `Added ${label} to ${w.tuned.name}.` : `Playing ${label} in ${w.tuned.name}.`
+    const said = queueOn(w.tuned)
+    return w.tuned.now ? `${said}.` : `Playing ${label} in ${w.tuned.name}.`
   }
 
   // In a call: it goes on the call's music, which you then hear.
   if (w.inCall) {
     if (w.channels.length === 1) {
-      const c = w.channels[0]
-      w.act.queue(c.id, source)
-      w.act.listen(c.id)
-      return `Added ${label} to ${c.name} — you’re listening.`
+      // Listen first: the server judges a queue by who is listening.
+      w.act.listen(w.channels[0].id)
+      return `${queueOn(w.channels[0])} — you’re listening.`
     }
     if (w.channels.length > 1) {
       return `This call has ${w.channels.length} music channels: ${w.channels.map(c => c.name).join(', ')}. `
-        + 'Pick one with /join <name>, then /play again.'
+        + `Pick one with /join <name>, then /${cmd} again.`
     }
     const name = `${w.me.name}'s music`.slice(0, 32)
     w.act.create(name, source)
@@ -214,8 +297,67 @@ const play = async (arg: string, w: CommandWorld): Promise<string> => {
 
   // No call: just for you. A link has nowhere to play.
   if (!track) return 'Links play in a call’s music. Join a voice channel, or import the link in the music room to keep it.'
-  await w.act.playSolo(tracks, tracks.indexOf(track))
-  return `Playing ${quoted(track.title)} just for you.`
+  // A song of yours plays from your library, so the songs after it follow.
+  const tracks = track.hit ? [track] : await w.library()
+  const index = tracks.findIndex(t => t.id === track.id)
+  if (index < 0) return GONE
+  if (next && w.solo.current) {
+    w.act.soloPlayNext(tracks[index])
+    return `${label} plays next, just for you.`
+  }
+  return outcome(await w.act.playSolo(tracks, index), label, `Playing ${label} just for you.`)
+}
+
+/**
+ * What a search found. `note` is what there is to say besides: why nothing
+ * came back, or that only your own songs were looked at. `none` is a search
+ * that looked everywhere and found nothing, and not one that could not look.
+ */
+interface Found { library: Hit[]; catalog: Hit[]; note?: string; none: boolean }
+const NOT_ASKED: Found = { library: [], catalog: [], none: false }
+
+const find = async (q: string, w: CommandWorld): Promise<Found> => {
+  let r: Awaited<ReturnType<CommandWorld['search']>>
+  try { r = await w.search(q) } catch (err) {
+    // The server refuses in words worth showing ("That search is too long…").
+    // A request that never got there has none.
+    const e = err as { status?: number; message?: string } | null
+    if (e?.status && e.message) return { ...NOT_ASKED, note: e.message }
+    throw err
+  }
+  const why = CATALOG_SAYS[r.catalogStatus ?? '']
+  const none = !why && !r.library.length && !r.catalog.length
+  return { library: r.library, catalog: r.catalog, note: none ? `Nothing found for '${q}'` : why, none }
+}
+
+/** How long /pick can still choose from a search. */
+const SEARCH_KEPT_MS = 30 * 60_000
+/** The list the last /search showed, and whom it was shown to. */
+let lastSearch: { who: string | undefined; at: number; hits: Hit[] } | null = null
+
+const search = async (arg: string, w: CommandWorld): Promise<string> => {
+  if (!arg) return 'Say what to find: /search <words>.'
+  const input = classifyInput(arg)
+  if (input.kind === 'link') return 'That is a link. /play <link> plays it.'
+  const { library, catalog, note, none } = await find(input.q, w)
+  // Yours first, but not ten of yours over the song you searched for: half the
+  // list is the private music db's, when it has that many.
+  const own = library.slice(0, Math.max(SHOWN / 2, SHOWN - catalog.length))
+  const hits = [...own, ...catalog].slice(0, SHOWN)
+  if (hits.length) lastSearch = { who: w.me.id, at: Date.now(), hits }
+  // A search that could not be made says nothing about the list you still see.
+  else if (none) lastSearch = null
+  if (!hits.length) return note!
+  const lines = hits.map((h, i) =>
+    `${i + 1}. ${[h.title ?? 'Untitled', h.artist, lengthText(h.durationSec)].filter(Boolean).join(' · ')}`)
+  return [`Results for '${input.q}':`, ...lines, ...(note ? [note] : [])].join('\n')
+}
+
+const pick = async (arg: string, cmd: 'pick' | 'picknext', w: CommandWorld): Promise<string> => {
+  const s = lastSearch
+  if (!s || s.who !== w.me.id || Date.now() - s.at >= SEARCH_KEPT_MS) return 'Search first: /search <words>.'
+  const hit = /^\d+$/.test(arg) ? s.hits[Number(arg) - 1] : undefined
+  return hit ? put(songOf(hit), cmd, w) : `Pick a number from 1 to ${s.hits.length}.`
 }
 
 /** Said when the server, or its music service, is too old to pause. /leave is what still works. */
@@ -254,9 +396,11 @@ const pauseOrResume = async (want: 'pause' | 'resume', w: CommandWorld): Promise
     return `Paused ${quoted(t.title)}.`
   }
   if (!w.solo.paused) return `${quoted(t.title)} is already playing.`
-  await w.act.soloToggle()
-  return `Playing ${quoted(t.title)}.`
+  return resumeSolo(t, w)
 }
+
+const resumeSolo = async (t: LibTrack, w: CommandWorld): Promise<string> =>
+  outcome(await w.act.soloToggle(), quoted(t.title), `Playing ${quoted(t.title)}.`)
 
 const skip = async (w: CommandWorld): Promise<string> => {
   if (w.tuned) {
@@ -327,7 +471,8 @@ const nowPlaying = (w: CommandWorld): string => {
   const t = w.solo.current
   if (!t) return nothingForYou(w)
   const by = t.artist ? ` by ${t.artist}` : ''
-  return `${quoted(t.title)}${by} — ${clock(w.solo.at)} / ${clock(w.solo.duration || t.durationSec)}${w.solo.paused ? ', paused' : ''}.`
+  const length = lengthText(w.solo.duration || t.durationSec)
+  return `${quoted(t.title)}${by} — ${clock(w.solo.at)}${length ? ` / ${length}` : ''}${w.solo.paused ? ', paused' : ''}.`
 }
 
 const SHOWN = 10
@@ -390,6 +535,9 @@ export const runMusicCommand = async (typed: string, arg: string, w: CommandWorl
   const a = arg.trim()
   switch (name) {
     case 'play':    return play(a, w)
+    case 'search':  return search(a, w)
+    case 'pick':
+    case 'picknext': return pick(a, name, w)
     case 'pause':   return pauseOrResume('pause', w)
     case 'resume':  return pauseOrResume('resume', w)
     case 'skip':

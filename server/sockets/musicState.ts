@@ -26,16 +26,18 @@ import type { LoopMode, MusicSettings } from './musicRules'
  * is obvious, because the branch that decides how playback starts used to
  * exist in three copies and they would have drifted.
  *
- * The difference between the two that exist is who chose the address. A
- * pasted link is text a member typed, and every control in
- * music/src/urlGuard.ts exists for it. A library track is an id the API
- * resolves against a collection it owns, and the address is composed by the
- * service from its own configuration, so no member-supplied text reaches
- * the fetcher at all.
+ * The difference between them is who chose the address. A pasted link is
+ * text a member typed, and every control in music/src/urlGuard.ts exists for
+ * it. A library track is an id the API resolves against a collection it
+ * owns, and the address is composed by the service from its own
+ * configuration, so no member-supplied text reaches the fetcher at all. A
+ * private music db song is an id the API looked up for itself: what a
+ * member sent is the id and nothing else, and the rest comes from the
+ * lookup.
  *
- * A third kind would not necessarily reach the service — see
- * docs/music-providers.md, which is about why Spotify cannot be one of
- * these in the way people expect.
+ * A further kind would not necessarily reach the service — see
+ * docs/music-providers.md, which is about why a streaming service cannot be
+ * one of these in the way people expect.
  */
 export type Source =
   | { kind: 'link'; url: string }
@@ -50,6 +52,22 @@ export type Source =
        * ever sent — see view() — and resolveSource drops anything large.
        */
       cover: string | null
+    }
+  | {
+      kind: 'catalog'
+      id: string
+      title: string
+      artist: string
+      durationSec: number | null
+      /** Whether the cover route will serve one: the view gives a path, never the picture. */
+      hasCover: boolean
+      /**
+       * The provider's own token for the song, opaque to everything here. It
+       * is kept only so the song can be opened again (a seek, a step back, a
+       * loop) and goes to the music service and nowhere else: never into a
+       * view, a broadcast, a log line or a database document.
+       */
+      data: string | null
     }
 
 export type Track = Source & {
@@ -114,10 +132,22 @@ export interface MusicChannel {
 export interface MusicEntryView {
   /** Stable for as long as the entry exists. What "play now" names. */
   id: string
-  kind: 'link' | 'library'
+  kind: 'link' | 'library' | 'catalog'
   title: string | null
   artist: string | null
   durationSec: number | null
+  /**
+   * Where a catalog song's cover is fetched from (through this API, with the
+   * member's own token), or null: no cover, or a kind with no path to one.
+   * A library track's cover is still the inline `cover` of `now`.
+   */
+  coverPath: string | null
+  /**
+   * What the entry is, for the client to key on: the catalog id for a catalog
+   * song, the library track id for a library track, null for a link (whose
+   * address is already in `now.url`).
+   */
+  ref: string | null
   addedBy: string
   pinned: boolean
 }
@@ -128,7 +158,7 @@ export interface MusicChannelView {
   /** Who opened it, so the client can offer them Close. */
   createdBy: string
   now: (MusicEntryView & {
-    /** The link itself, for a pasted link; null for a library track. */
+    /** The link itself, for a pasted link; null for anything else. */
     url: string | null
     cover: string | null
     /**
@@ -141,7 +171,11 @@ export interface MusicChannelView {
      */
     elapsedMs: number | null
   }) | null
-  /** What plays after it, in order. Covers are left out: only `now` shows one. */
+  /**
+   * What plays after it, in order. Inline covers are left out: only `now`
+   * shows one. A catalog cover is a path, which costs nothing to send, so
+   * queue entries keep theirs.
+   */
   queue: MusicEntryView[]
   queued: number
   listeners: string[]
@@ -184,12 +218,26 @@ export const HISTORY = 25
 /** Past this far in, "previous" restarts the song — the same rule as your own player. */
 export const RESTART_AFTER_MS = 3_000
 
+/**
+ * Where the cover route serves a catalog song's picture from. Only given for a
+ * song whose cover the route will serve: resolveSource decides that, with the
+ * same test the search results use, and the id has passed it by now.
+ */
+const catalogCoverPath = (id: string): string => `/music/cover/catalog/${encodeURIComponent(id)}`
+
+/**
+ * One entry as a listener sees it. Every field is named: nothing is spread
+ * from the track, so a field a source gains one day (the catalog's opaque
+ * `data` is the one that must never travel) cannot ride along.
+ */
 const entry = (t: Track): MusicEntryView => ({
   id: t.entryId,
   kind: t.kind,
-  title: t.kind === 'library' ? t.title : null,
-  artist: t.kind === 'library' ? (t.artist || null) : null,
-  durationSec: t.kind === 'library' ? t.durationSec : null,
+  title: t.kind === 'link' ? null : t.title,
+  artist: t.kind === 'link' ? null : (t.artist || null),
+  durationSec: t.kind === 'link' ? null : t.durationSec,
+  coverPath: t.kind === 'catalog' && t.hasCover ? catalogCoverPath(t.id) : null,
+  ref: t.kind === 'catalog' ? t.id : t.kind === 'library' ? t.trackId : null,
   addedBy: t.addedBy,
   pinned: t.pinned,
 })
@@ -646,7 +694,8 @@ export class MusicRooms {
     if (typeof sec !== 'number' || !Number.isFinite(sec) || sec < 0 || sec > MAX_SEEK_SEC) {
       return no('That is not a point in the song.')
     }
-    const d = channel.now.kind === 'library' ? channel.now.durationSec : null
+    // A link has no length to stop short of, and a catalog song may not have one either.
+    const d = channel.now.kind === 'link' ? null : channel.now.durationSec
     const at = Math.floor(d ? Math.min(sec, Math.max(0, d - 1)) : sec)
     if (channel.pausedAt !== null) {
       /*

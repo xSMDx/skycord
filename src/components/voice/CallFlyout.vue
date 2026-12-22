@@ -9,10 +9,20 @@
  * instead of floating above it. Fixed escapes the clip, at the cost of having
  * to compute coordinates and re-measure on resize.
  */
-import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useDismissal } from '@/composables/useDismissal'
+import { createEscapeGate, layerShowing, pressInLayer } from './callFlyoutEscape'
+import { heldHeight } from './callFlyoutHold'
 
-const props = withDefaults(defineProps<{ dir?: 'down' | 'up' }>(), { dir: 'down' })
+const props = withDefaults(defineProps<{
+  dir?: 'down' | 'up'
+  /** The panel's whole width in px. It shrinks to fit inside the 8 px edge. Without it the panel follows its content. */
+  width?: number
+  /** Escape closes the innermost menu or dialog opened from the panel first, and the panel only when none is open. Off: every Escape closes it. */
+  layeredEscape?: boolean
+  /** Keep one height, the cap, while the panel sits above its anchor, so nothing in it moves as its content changes (callFlyoutHold.ts). */
+  hold?: boolean
+}>(), { dir: 'down', width: undefined, layeredEscape: false, hold: false })
 const emit = defineEmits<{ close: [] }>()
 
 // Close is two steps so the leave transition survives the parent unmounting
@@ -27,6 +37,10 @@ let ro: ResizeObserver | null = null
 const GAP = 12
 const EDGE = 8   // keep this clear of the viewport
 
+const sizeStyle = computed(() => props.width
+  ? { width: `min(${props.width}px, 100vw - ${EDGE * 2}px)`, minWidth: '0' }
+  : {})
+
 const place = async () => {
   await nextTick()
   // The anchor is this component's own placeholder — its parent is the
@@ -36,6 +50,9 @@ const place = async () => {
   if (!anchor || !p) return
 
   const a = anchor.getBoundingClientRect()
+  // Set here and not through the style binding, so it is in place before the panel is measured.
+  const held = heldHeight({ hold: props.hold, dir: props.dir, anchorTop: a.top, cap: parseFloat(getComputedStyle(p).maxHeight), gap: GAP, edge: EDGE })
+  p.style.height = held === null ? '' : `${held}px`
   const w = p.offsetWidth, h = p.offsetHeight
 
   let left = a.left + a.width / 2 - w / 2
@@ -63,7 +80,14 @@ const watchSize = () => {
   ro.observe(panel.value)
 }
 
-const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') requestClose() }
+// Flush post: the content that asked for the change is already drawn, and both show in one frame.
+watch(() => props.hold, () => { void place() }, { flush: 'post' })
+
+// Escape closes the innermost small layer first: a menu or dialog opened from
+// the panel (its row menu, a confirm), or anything that already handled the
+// key. See callFlyoutEscape.ts. Menus inside the panel itself are its own.
+const escapeGate = createEscapeGate(() => layerShowing(document, panel.value), () => props.layeredEscape)
+const onKey = (e: KeyboardEvent) => { if (escapeGate.shouldClose(e)) requestClose() }
 const onResize = () => { void place() }
 
 // Click-away without a backdrop element, for the same reason the context menu
@@ -75,24 +99,27 @@ const onResize = () => { void place() }
 // A menu or a dialog opened from inside the panel (a row's right-click menu, a
 // confirm) lives outside it, at the app root or teleported to <body>. A press
 // on one of its items is not a click-away: closing here would unmount the
-// confirm before the click lands, and Clear would silently do nothing.
+// confirm before the click lands, and Clear would silently do nothing. Nor is
+// one on that confirm's backdrop: it closes the confirm only.
 const onDocPointerDown = (e: PointerEvent) => {
   const t = e.target as Node
   if (panel.value?.contains(t)) return
   if (root.value?.parentElement?.contains(t)) return
-  if (e.target instanceof Element && e.target.closest('[role="menu"], [role="dialog"]')) return
+  if (e.target instanceof Element && pressInLayer(e.target, props.layeredEscape)) return
   requestClose()
 }
 
 onMounted(async () => {
   await place()
   watchSize()
+  window.addEventListener('keydown', escapeGate.capture, true)
   window.addEventListener('keydown', onKey)
   window.addEventListener('resize', onResize)
   document.addEventListener('pointerdown', onDocPointerDown, true)
 })
 onBeforeUnmount(() => {
   ro?.disconnect()
+  window.removeEventListener('keydown', escapeGate.capture, true)
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('resize', onResize)
   document.removeEventListener('pointerdown', onDocPointerDown, true)
@@ -109,9 +136,11 @@ onBeforeUnmount(() => {
         class="fly"
         data-overlay
         :class="`fly-${dir}`"
-        :style="pos ? { left: pos.left + 'px', top: pos.top + 'px' } : { opacity: 0 }"
+        :style="[sizeStyle, pos ? { left: pos.left + 'px', top: pos.top + 'px' } : { opacity: 0 }]"
         @click.stop
       >
+        <!-- Behind the content, moving with it; the panel's own corners clip it. -->
+        <div v-if="$slots.backdrop" class="fly-backdrop"><slot name="backdrop" /></div>
         <slot />
       </div>
       </Transition>
@@ -132,6 +161,7 @@ onBeforeUnmount(() => {
   border-radius: var(--edge-lg); padding: 6px;
   box-shadow: var(--shadow-md);
 }
+.fly-backdrop { position: absolute; top: 0; right: 0; left: 0; height: 0; pointer-events: none; }
 /* Grows from the control that opened it rather than from its own middle —
    a menu that expands out of its button reads as belonging to it. */
 .fly-down { transform-origin: top center; }

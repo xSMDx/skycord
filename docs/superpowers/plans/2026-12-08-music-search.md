@@ -50,7 +50,7 @@ The private plan's spike runs against the private music db and records four answ
 **Interfaces:**
 - Produces:
   ```ts
-  export type ProviderStatus = 'ready' | 'logged-out' | 'unreachable'
+  export type ProviderStatus = 'ready' | 'unavailable'
   export interface ProviderTrack {
     id: string; title: string; artist: string; artistId: string | null
     album: string | null; durationSec: number | null; hasCover: boolean
@@ -89,9 +89,9 @@ The private plan's spike runs against the private music db and records four answ
   - `a song the provider cannot open ends as failed` — `onEnded` called with `failed: true`.
   - `a cover over 512 KB is cut off and answered 502`
   - `loadProvider returns null for no path, and logs instead of throwing for a broken module`
-- [ ] **Step 2:** Run `cd music && npx vitest run __tests__/provider.test.ts`. Expected: FAIL.
+- [ ] **Step 2:** Run `npx vitest run music/__tests__/provider.test.ts`. Expected: FAIL.
 - [ ] **Step 3:** Implement. The private music db playback reuses `playNow` with a `reopen` that calls `openStream` again; a `null` stream follows the existing "nothing to play" path with `failed: true`.
-- [ ] **Step 4:** Run `cd music && npx vitest run`, then `bash deploy/tests/cli.test.sh` (it reads the music compose file). Expected: PASS (new and existing).
+- [ ] **Step 4:** Run `npx vitest run music/__tests__`, then `bash deploy/tests/cli.test.sh` (it reads the music compose file). Expected: PASS (new and existing).
 - [ ] **Step 5:** Commit: `feat(music-service): optional provider seam`.
 
 ---
@@ -105,7 +105,7 @@ The private plan's spike runs against the private music db and records four answ
 
 **Interfaces:**
 - Produces:
-  - `type CatalogStatus = 'ready' | 'logged-out' | 'unreachable' | 'absent'`
+  - `type CatalogStatus = 'ready' | 'unavailable' | 'absent'`
   - `catalogStatus(): CatalogStatus` — from the capabilities cache; refreshed when older than 60 s on read (my pick).
   - `catalogSearch(q: string, limit: number): Promise<ProviderTrack[] | null>` (null = unavailable)
   - `catalogTracks(ids: string[]): Promise<ProviderTrack[] | null>`
@@ -169,7 +169,7 @@ The private plan's spike runs against the private music db and records four answ
 - Consumes: Tasks 2–3 (`lookupCatalog`, `musicPlayCatalog`).
 - Produces:
   - `Source` gains `{ kind: 'catalog'; id: string; title: string; artist: string; durationSec: number | null; hasCover: boolean; data: string | null }`. The client sends `{ kind: 'catalog', id }`; anything else it sends is ignored.
-  - A library track whose `store.kind === 'catalog'` resolves to this source too, so saved songs play through the provider.
+  - (Resolving a saved library track whose `store.kind === 'catalog'` to this source moved to Task 5, where that store kind is introduced.)
   - `MusicEntryView.kind` gains `'catalog'`; entries (and `now`) gain `coverPath: string | null` and `ref: string | null` — the private music db id for `catalog`, the library track id for `library`, null for `link` (its address is already in `now.url`). The heart (Task 8) keys on `ref`. `data` never appears in a view.
   - A failed the private music db song uses the shared-controls plan's failed end, so the call hears "Couldn't play <title>." and the channel moves on.
 
@@ -177,7 +177,6 @@ The private plan's spike runs against the private music db and records four answ
   - `queueing a catalog id takes the title from the server` — client sends `{ kind: 'catalog', id: 'm1', title: 'x' }`; the view shows the fake lookup's title.
   - `an unknown catalog id is refused` — reason `"That song isn't available."`.
   - `catalog unavailable refuses with the plain note` — reason `"The private music db isn't available on this server right now."`.
-  - `a saved catalog song from the library plays through the provider`
   - `a failed catalog song tells the call and moves on`
   - `entries carry their ref: the catalog id, the library track id, or null for a link`
   - `the view never carries opaque data or an address` (musicState test on `view()`).
@@ -196,7 +195,8 @@ The private plan's spike runs against the private music db and records four answ
 - Modify: `server/routes/music.ts`
 - Modify: `server/routes/internalMusic.ts` (~L99: a reference has no stored file, so the internal audio route answers 404 for it; channels play references through the provider, Task 4)
 - Test: `server/__tests__/musicReferences.test.ts`
-- The four places that read `Track.store` today are `deleteTrack`, `streamTrack`, `internalMusic.ts` ~L99 and `resolveSource` (`chatSocket.ts` ~L135); each branches on `store.kind` after this task.
+- Modify: `server/sockets/chatSocket.ts` (`resolveSource`), test in `server/__tests__/musicSockets.test.ts`
+- The four places that read `Track.store` today are `deleteTrack`, `streamTrack`, `internalMusic.ts` ~L99 and `resolveSource` (`chatSocket.ts` ~L135); each branches on `store.kind` after this task. `streamTrack` and the internal audio route answer 404 for a reference (it is never opened as a stored file); Task 6 replaces that `streamTrack` branch with the provider stream. `resolveSource` turns a library track whose `store.kind === 'catalog'` into the catalog `Source` from Task 4 (id, title, artist, duration and `data` from the stored reference), so saved songs play through the provider.
 
 **Interfaces:**
 - Produces:
@@ -206,7 +206,7 @@ The private plan's spike runs against the private music db and records four answ
   - `PATCH /music/tracks/:trackId { liked: boolean }` → `{ track: TrackCard }` (my call: the spec's table lacks it, and the heart on your own song needs it).
   - `TrackCard` gains `likedAt: string | null` and `coverPath: string | null`; `store.data` never leaves the server.
 
-- [ ] **Step 1: Write the failing tests:** `saving the same song twice at once keeps one reference` (two parallel POSTs → one document); `a reference costs no bytes and counts as a track`; `a reference past tracksPerMember is refused with today's limit text`; `liking and unliking sets and clears likedAt`; `deleting a reference opens no stored file`; `an unknown id is refused`; `the track card never carries opaque data`.
+- [ ] **Step 1: Write the failing tests:** `saving the same song twice at once keeps one reference` (two parallel POSTs → one document); `a reference costs no bytes and counts as a track`; `a reference past tracksPerMember is refused with today's limit text`; `liking and unliking sets and clears likedAt`; `deleting a reference opens no stored file`; `an unknown id is refused`; `the track card never carries opaque data`; `a saved catalog song from the library plays through the provider` (musicSockets); `streaming a reference answers 404 until Task 6`. Database changes only add: existing stored-file tracks must load, list and play unchanged (a test reads one written the old way).
 - [ ] **Step 2:** Run `npx vitest run server/__tests__/musicReferences.test.ts server/__tests__/musicLibrary.test.ts`. Expected: new tests FAIL.
 - [ ] **Step 3:** Implement. Run the `mongoose-model-reviewer` agent on `Track.ts` and the upsert; fix what it reports.
 - [ ] **Step 4:** Run both files. Expected: PASS.
@@ -270,7 +270,7 @@ The private plan's spike runs against the private music db and records four answ
 
 **Files:**
 - Create: `src/components/music/MusicSearch.vue`
-- Modify: `src/components/music/MusicChannelCard.vue` (search mode, heart), `src/components/music/MusicModal.vue` (search at the top of the library rail, "Liked songs" rail item), `src/components/voice/phone/PhoneMusicSheet.vue`, `src/components/settings/server/MusicPage.vue` (the sources note lists `musicSources` and adds "The private music db isn't available on this server right now" when its status is `logged-out` or `unreachable`)
+- Modify: `src/components/music/MusicChannelCard.vue` (search mode, heart), `src/components/music/MusicModal.vue` (search at the top of the library rail, "Liked songs" rail item), `src/components/voice/phone/PhoneMusicSheet.vue`, `src/components/settings/server/MusicPage.vue` (the sources note lists `musicSources` and adds "The private music db isn't available on this server right now" when its status is `unavailable`)
 - Test: `src/components/music/__tests__/musicSearchSource.test.ts`, `src/components/music/__tests__/musicHeartSource.test.ts`
 
 **Interfaces:**
@@ -310,7 +310,7 @@ The private plan's spike runs against the private music db and records four answ
 
 ### Task 10: Whole-feature check
 
-- [ ] **Step 1:** Run the full suite in the background (`npm test`, ~20 min) and `cd music && npx vitest run`. Expected: PASS except the known non-regressions in the local-dev notes.
+- [ ] **Step 1:** Run the full suite in the background (`npm test`, ~20 min) and `npx vitest run music/__tests__`. Expected: PASS except the known non-regressions in the local-dev notes.
 - [ ] **Step 2:** Run `npx vue-tsc --noEmit` and `npm run lint`. Expected: no new errors.
 - [ ] **Step 3:** Run the `socket-event-auditor` agent on the music events.
 - [ ] **Step 4:** Headless browser check on a local stack with the music service started under `tsx` and `MUSIC_PROVIDER_MODULE` pointing at `music/__tests__/fixtures/fakeProvider.ts`: screens C, F, L, M and the heart; then once with no provider, confirming the placeholder and that no the private music db group or chip shows. Save screenshots to `H:\projects\skycord-music-bot-design\shots\built\`.

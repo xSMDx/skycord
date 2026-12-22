@@ -1219,3 +1219,131 @@ describe('recording plays (onStarted)', () => {
     expect(started).toEqual(['one', 'two'])
   })
 })
+
+describe('private music db songs in the shared queue', () => {
+  // A song from the private music db is queued by id and described by the
+  // server. Its opaque `data` rides along in memory so the song can be opened
+  // again (a skip back, a seek, a loop), and goes nowhere else: a view is sent
+  // to everyone in the call.
+  const TOKEN = 'opaque-token-m1'
+  const cat = (id: string, over: Partial<{ title: string; artist: string; durationSec: number | null; hasCover: boolean; data: string | null }> = {}) => ({
+    kind: 'catalog' as const, id,
+    title: over.title ?? `Song ${id}`, artist: over.artist ?? 'Ebi',
+    durationSec: over.durationSec === undefined ? 200 : over.durationSec,
+    hasCover: over.hasCover ?? true,
+    data: over.data === undefined ? `https://cdn.example.test/raw?k=${TOKEN}-${id}` : over.data,
+  })
+  const lib = (title: string, trackId = 'a'.repeat(24)) => ({
+    kind: 'library' as const, trackId, title, artist: 'X', durationSec: 200, cover: null,
+  })
+  const roomy = () => new MusicRooms(
+    { ...DEFAULT_CAPS, channelsPerCall: 3, channelsPerInstance: 4, queuePerChannel: 20 },
+    () => {}, Date.now, () => false,
+    { settings: () => ({ ...DEFAULT_MUSIC_SETTINGS, takeTurns: false }) },
+  )
+
+  it('shows a catalog song with its title, artist, length and cover path', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', cat('m1', { title: 'Chera Rafti', artist: 'Ebi' }), 'ana'))
+    const now = m.view(ROOM).channels.find(c => c.id === id)!.now!
+    expect(now).toMatchObject({
+      kind: 'catalog', title: 'Chera Rafti', artist: 'Ebi', durationSec: 200, addedBy: 'ana',
+      coverPath: '/music/cover/catalog/m1', ref: 'm1',
+      // Not a link, and not a library track: nothing inline to show.
+      url: null, cover: null,
+    })
+  })
+
+  it('shows queued catalog songs the same way, cover path included', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', lib('One'), 'ana'))
+    m.queue(ROOM, id, cat('m2', { title: 'Two' }), 'ben')
+    const q = m.view(ROOM).channels[0].queue[0]
+    expect(q).toMatchObject({ kind: 'catalog', title: 'Two', artist: 'Ebi', durationSec: 200, coverPath: '/music/cover/catalog/m2', ref: 'm2' })
+    expect(q).not.toHaveProperty('cover')
+  })
+
+  it('has no cover path for a song without a cover, and an unknown length stays null', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', cat('m1', { hasCover: false, durationSec: null }), 'ana'))
+    const now = m.view(ROOM).channels.find(c => c.id === id)!.now!
+    expect(now.coverPath).toBeNull()
+    expect(now.durationSec).toBeNull()
+  })
+
+  it('an empty artist reads as no artist, as it does for a library track', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', cat('m1', { artist: '' }), 'ana'))
+    expect(m.view(ROOM).channels.find(c => c.id === id)!.now!.artist).toBeNull()
+  })
+
+  it('entries carry their ref: the catalog id, the library track id, or null for a link', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', lib('Mine', 'b'.repeat(24)), 'ana'))
+    m.queue(ROOM, id, cat('m7'), 'ben')
+    m.queue(ROOM, id, { kind: 'link' as const, url: 'https://x/a.mp3' }, 'cy')
+    const v = m.view(ROOM).channels[0]
+    expect(v.now!.ref).toBe('b'.repeat(24))
+    expect(v.queue.map(e => [e.kind, e.ref])).toEqual([['catalog', 'm7'], ['link', null]])
+  })
+
+  it('library and link entries show what they showed before: no cover path', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', { ...lib('Mine'), cover: 'data:image/webp;base64,AAAA' }, 'ana'))
+    m.queue(ROOM, id, { kind: 'link' as const, url: 'https://x/a.mp3' }, 'cy')
+    const v = m.view(ROOM).channels[0]
+    expect(v.now).toMatchObject({ kind: 'library', cover: 'data:image/webp;base64,AAAA', coverPath: null })
+    expect(v.queue[0]).toMatchObject({ kind: 'link', coverPath: null, ref: null })
+  })
+
+  it('the view never carries opaque data or an address', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', cat('m1'), 'ana'))
+    m.queue(ROOM, id, cat('m2'), 'ben')
+    m.queue(ROOM, id, cat('m3', { data: null }), 'cy')
+    m.skip(ROOM, id)                                  // the first goes to history, the second is playing
+    m.queue(ROOM, id, cat('m4'), 'ana', 'next')
+    const text = JSON.stringify(m.view(ROOM))
+    // The key, as a key: a library cover is a `data:` URI and must not trip this.
+    expect(text).not.toMatch(/"data"/)
+    expect(text).not.toContain(TOKEN)
+    expect(text).not.toContain('http')
+    expect(text).not.toContain('cdn.example.test')
+    // The songs are in it, so the checks above had something to find.
+    expect(text).toContain('Song m2')
+    expect(text).toContain('/music/cover/catalog/m4')
+  })
+
+  it('a failed catalog song is named in lastChange.failed, like a library one', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'C', cat('m1', { title: 'Chera Rafti' }), 'u1'))
+    m.queue(ROOM, id, cat('m2', { title: 'Two' }), 'u1')
+    m.ended(ROOM, id, { failed: true })
+    expect(m.get(ROOM, id)!.lastChange).toEqual({ why: 'failed', votes: 0, listeners: 0, failed: "Couldn't play Chera Rafti." })
+    expect(m.view(ROOM).channels[0].now!.title).toBe('Two')
+  })
+
+  it('a seek past the end of a catalog song stops short of it, and an unknown length is not clamped', () => {
+    const m = roomy()
+    const a = idOf(m.create(ROOM, 'A', cat('m1', { durationSec: 200 }), 'ana'))
+    expect(m.seek(ROOM, a, 5_000)).toMatchObject({ ok: true, sec: 199 })
+    const b = idOf(m.create(ROOM, 'B', cat('m2', { durationSec: null }), 'ana'))
+    expect(m.seek(ROOM, b, 5_000)).toMatchObject({ ok: true, sec: 5_000 })
+  })
+
+  it('keeps what is needed to open the song again: through previous and through a loop of the queue', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'C', cat('m1'), 'ana'))
+    m.queue(ROOM, id, cat('m2'), 'ben')
+    m.skip(ROOM, id)
+    // Previous hands back the very song, `data` and all, for the caller to open.
+    const back = m.previous(ROOM, id)
+    expect(back).toMatchObject({ ok: true, now: { kind: 'catalog', id: 'm1', data: expect.stringContaining(TOKEN) } })
+
+    m.setLoop(ROOM, id, 'queue')
+    m.ended(ROOM, id)                                  // m1 played out; m2 (put back by previous) plays next
+    const lasts = m.get(ROOM, id)!.queue
+    expect(lasts).toHaveLength(1)
+    expect(lasts[0]).toMatchObject({ kind: 'catalog', id: 'm1', data: expect.stringContaining(TOKEN) })
+  })
+})

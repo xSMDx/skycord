@@ -22,9 +22,10 @@ import { hasManageMusic } from '../utils/musicAccess'
 import { recordPlayed } from '../utils/musicHistory'
 import { ActionRate, capsFromEnv, checkChannelName, checkUrlShape } from '../utils/musicLimits'
 import {
-  musicPlay, musicPlayTrack, musicClose, musicPause, musicResume,
-  musicCanPause, onMusicCapabilitiesChange,
+  musicPlay, musicPlayTrack, musicPlayCatalog, musicClose, musicPause, musicResume,
+  musicCanPause, onMusicCapabilitiesChange, catalogStatusFresh,
 } from '../utils/musicService'
+import { lookupCatalog, catalogHit, UNKNOWN_SONG } from '../utils/musicSearch'
 import { Track as LibraryTrack } from '../models/Track'
 import type { Source as MusicSource } from './musicState'
 import { listRoomIdentities } from '../utils/callRoster'
@@ -133,23 +134,72 @@ onMusicCapabilitiesChange(() => {
  * a URL that has to survive the SSRF guard. Everywhere that advances a queue
  * needs the same branch, so it lives here rather than three times.
  */
+/** Said when the private music db cannot be asked at all, whatever the reason. */
+const CATALOG_DOWN = "The private music db isn't available on this server right now."
+
+/**
+ * A private music db song from what the client sent: `source: { kind:
+ * 'catalog', id }`, or null when this is not one.
+ *
+ * Nested, because the envelope's own `kind` is the call's kind. Only the id is
+ * taken from it, as sent and not yet checked: any other field in it is the
+ * client's own say-so about a song and nothing here reads it.
+ */
+const catalogRequest = (source: unknown): { id: unknown } | null => {
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) return null
+  const s = source as { kind?: unknown; id?: unknown }
+  return s.kind === 'catalog' ? { id: s.id } : null
+}
+
 /**
  * Work out what a member actually asked to play, and whether they may.
  *
- * Two shapes arrive on the same events. `trackId` names something in the
- * caller's own library: it is checked against their ownership here, and the
- * audio is then read by the service from an address the service composes —
- * nothing the member typed reaches the fetcher. `url` is a pasted link, so
- * it gets the cheap text pass and then the real guard inside the service.
+ * Three shapes arrive on the same events. `source: { kind: 'catalog', id }`
+ * names a song in the private music db: the id is looked up here, and the
+ * title, artist, length and cover all come from that lookup, never from the
+ * member, so nothing they typed about a song reaches the room. The lookup is
+ * counted against the search limits when it has to reach the service, like
+ * any other search. `trackId` names something in the caller's own library: it
+ * is checked against their ownership here, and the audio is then read by the
+ * service from an address the service composes — nothing the member typed
+ * reaches the fetcher. `url` is a pasted link, so it gets the cheap text pass
+ * and then the real guard inside the service.
  *
- * The ownership check is the important half. Without it a member could name
- * any track id and have the room play a stranger's file, which is both a
- * privacy leak and a way to read a library you cannot otherwise see.
+ * The ownership check is the important half of the library branch. Without
+ * it a member could name any track id and have the room play a stranger's
+ * file, which is both a privacy leak and a way to read a library you cannot
+ * otherwise see.
  */
 const resolveSource = async (
-  data: { url?: string; trackId?: string },
+  data: { url?: string; trackId?: string; source?: unknown },
   userId: string,
 ): Promise<{ ok: true; value: MusicSource } | { ok: false; reason: string }> => {
+  const asked = catalogRequest(data?.source)
+  if (asked) {
+    // No id, or something that is not text: nothing to look up, and no reason
+    // to ask the service whether it is up (a probe can wait several seconds).
+    if (typeof asked.id !== 'string' || !asked.id) return { ok: false, reason: UNKNOWN_SONG }
+    const song = (await lookupCatalog([asked.id], userId)).get(asked.id)
+    if (!song) {
+      // The lookup says nothing about why. A catalog that is up and does not
+      // know the id is an unknown song; one that is down (or was never there)
+      // is said plainly. A member over the search limit reads as the first.
+      return { ok: false, reason: (await catalogStatusFresh()) === 'ready' ? UNKNOWN_SONG : CATALOG_DOWN }
+    }
+    // Built field by field: a spread would hand this entry the cache's own
+    // object, shared with every other member who adds the same song.
+    return {
+      ok: true,
+      value: {
+        kind: 'catalog', id: song.id, title: song.title, artist: song.artist,
+        durationSec: song.durationSec,
+        // The same test the search results use for offering a cover path.
+        hasCover: catalogHit(song).coverPath !== null,
+        data: song.data,
+      },
+    }
+  }
+
   const trackId = String(data?.trackId ?? '').trim()
   if (trackId) {
     if (!/^[0-9a-f]{24}$/i.test(trackId)) return { ok: false, reason: 'No such track.' }
@@ -157,6 +207,25 @@ const resolveSource = async (
     // Same answer for "does not exist" and "is not yours", so this cannot be
     // used to find out which ids exist.
     if (!owned) return { ok: false, reason: 'No such track.' }
+    // A song saved from the private music db plays as one, under the name it was
+    // saved with. Its opaque value is not stored, so it is looked up now. It is
+    // refused like a catalog id while the catalog cannot be asked; when the
+    // catalog is up and the lookup still finds nothing, it plays without it.
+    if (owned.store.kind === 'catalog') {
+      const id = owned.store.id
+      const song = (await lookupCatalog([id], userId)).get(id)
+      if (!song && (await catalogStatusFresh()) !== 'ready') return { ok: false, reason: CATALOG_DOWN }
+      return {
+        ok: true,
+        value: {
+          kind: 'catalog', id, title: owned.title, artist: owned.artist,
+          // 0 is what a reference keeps for a length nobody gave.
+          durationSec: owned.durationSec || null,
+          hasCover: !!song && catalogHit(song).coverPath !== null,
+          data: song?.data ?? null,
+        },
+      }
+    }
     return {
       ok: true,
       value: {
@@ -186,6 +255,11 @@ const playFrom = (room: string, channelId: string, now: MusicSource, startSec = 
   switch (now.kind) {
     case 'library': return musicPlayTrack(room, channelId, now.trackId, startSec)
     case 'link':    return musicPlay(room, channelId, now.url, startSec)
+    // The token goes to the service, which is what it is for. Not a lookup:
+    // a reopen (a seek, a step back, a loop) must not spend a search.
+    case 'catalog': return musicPlayCatalog(
+      room, channelId, { id: now.id, data: now.data, title: now.title, artist: now.artist }, startSec,
+    )
     default: {
       // Exhaustiveness, and it has to be written down to be true: a switch
       // with no default compiles happily when a new kind appears and then
@@ -2455,7 +2529,7 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       if (r.ok && r.passed) startOrClose(room, channelId, r.now ?? null)
     }
 
-    socket.on('music:create', (data: { conversationId: string; kind: string; name: string; url?: string; trackId?: string }) => {
+    socket.on('music:create', (data: { conversationId: string; kind: string; name: string; url?: string; trackId?: string; source?: unknown }) => {
       runMusic(async () => {
         const gate = musicGate(data); if (!gate) return
         if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
@@ -2468,6 +2542,8 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         // Loaded before the channel exists, so its first broadcast already
         // carries the server's rules rather than the defaults.
         await loadMusicSettings(gate.room)
+        // The song lookup can take seconds: no channel for someone who left.
+        if (!stillHere(gate.room)) return
         const made = musicRooms.create(gate.room, String(data.name).trim(), source.value, userId)
         if (!made.ok) return musicRefuse(made.reason)
         broadcastMusic(gate.room)
@@ -2475,7 +2551,7 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       })
     })
 
-    socket.on('music:queue', (data: { conversationId: string; kind: string; channelId: string; url?: string; trackId?: string; at?: 'end' | 'next' | 'now' }) => {
+    socket.on('music:queue', (data: { conversationId: string; kind: string; channelId: string; url?: string; trackId?: string; source?: unknown; at?: 'end' | 'next' | 'now' }) => {
       runMusic(async () => {
         const gate = musicGate(data); if (!gate) return
 

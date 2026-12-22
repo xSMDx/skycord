@@ -22,8 +22,9 @@ describe('card: props, back and tabs', () => {
   it('takes a channel id and the people, and emits back', () => {
     expect(script).toMatch(/channelId:\s*string/)
     expect(script).toMatch(/people:\s*readonly CallPerson\[\]|people:\s*CallPerson\[\]/)
-    expect(script).toMatch(/defineEmits<\{\s*back:\s*\[\]\s*\}>/)
-    expect(tpl).toMatch(/@click="emit\('back'\)"/)
+    expect(script).toMatch(/defineEmits<\{\s*back:\s*\[\]/)
+    expect(tpl).toMatch(/@click="goBack"/)
+    expect(script).toMatch(/const goBack = \(\): void => \{[^}]*emit\('back'\)/)
   })
   it('draws Up next and History through AnimatedTabs', () => {
     expect(tpl).toContain('<AnimatedTabs')
@@ -35,8 +36,8 @@ describe('card: props, back and tabs', () => {
     expect(tpl).toMatch(/v-if="hasHistory"/)
     expect(tpl).toMatch(/v-else/)
   })
-  it('does not draw the heart yet', () => {
-    expect(script + tpl).not.toMatch(/Heart/)
+  it('draws the heart through HeartButton, and the heart logic is musicHeartSource\'s to test', () => {
+    expect(tpl).toMatch(/<HeartButton/)
   })
 })
 
@@ -98,7 +99,7 @@ describe('card: skip and the vote', () => {
   it('shows the banner through voteText with a Skip too button, only by showVoteBanner', () => {
     expect(script).toMatch(/voteText\(chan\.value,\s*props\.people\)/)
     expect(script).toMatch(/showVoteBanner\(chan\.value,\s*me\.value,\s*canControl\.value\)/)
-    expect(tpl).toMatch(/v-if="banner"/)
+    expect(tpl).toMatch(/v-if="banner && !searching"/)
     expect(tpl).toContain('Skip too')
     expect(tpl).toMatch(/Skip too[\s\S]*<\/button>|@click="skip"[^>]*>Skip too/)
   })
@@ -172,14 +173,29 @@ describe('card: under the tab', () => {
   it('hides the list own Up next title, since the tab says it', () => {
     expect(tpl.match(/<MusicQueueList[^>]*hide-title/g)?.length).toBe(2)
   })
-  it('keeps the plain tab label: AnimatedTabs measures its pill only on mount and on select, so a count would misalign it', () => {
-    expect(script).toMatch(/label:\s*'Up next'/)
+  it('wraps the lists in search for someone who may control, and plain otherwise', () => {
+    expect(script).toMatch(/canControl\.value && !props\.phone \? MusicSearch : Bare/)
+    expect(script).toMatch(/mode: 'channel' as const, channelId: props\.channelId/)
+    expect(tpl).toMatch(/<component :is="searchHost" v-bind="searchProps">/)
+  })
+  it('counts the waiting songs in the Up next tab (owner\'s pick tabcount=A)', () => {
+    expect(script).toMatch(/label:\s*'Up next', count: queued\.value/)
+    expect(script).toMatch(/const queued = computed\(\(\) => chan\.value\?\.queue\.length \?\? 0\)/)
   })
 })
 
 describe('card: now playing', () => {
-  it('changes a title through a blur crossfade', () => {
-    expect(tpl).toMatch(/<Transition :css="false" mode="out-in" @enter="blurIn" @leave="blurOut">\s*<div :key="c\.now\?\.id/)
+  it('changes the cover through a blur crossfade', () => {
+    expect(tpl).toMatch(/<Transition :css="false" mode="out-in" @enter="blurIn" @leave="blurOut">\s*<SongCover\s*:key="c\.now\?\.id[^>]*class="mc-cover"/)
+  })
+  it('swaps the title and artist letter by letter, inside PingPongText so a long one moves on hover', () => {
+    expect(tpl).toMatch(/<PingPongText :text="titleText" class="mc-title"><SwapText :text="titleText" \/><\/PingPongText>/)
+    expect(tpl).toMatch(/<PingPongText v-if="artistText" :text="artistText" class="mc-artist"><SwapText :text="artistText" \/><\/PingPongText>/)
+    expect(tpl).toMatch(/class="mc-now" data-pingpong/)
+  })
+  it('shows a private music db song\'s cover through useAuthedImage, with today\'s art as the fallback', () => {
+    expect(script).toMatch(/useAuthedImage\(\(\) => \(chan\.value\?\.now\?\.kind === 'catalog'/)
+    expect(tpl).toMatch(/<Music :size="28"/)
   })
   it('draws the progress with a transform, never a width', () => {
     expect(tpl).toMatch(/scaleX\(/)
@@ -211,5 +227,52 @@ describe('card: reduced motion', () => {
     expect(script).toMatch(/tweenAnimate\(/)
     expect(script).not.toMatch(/\.animate\(/)
     expect(script).not.toMatch(/setTimeout|requestAnimationFrame/)
+  })
+})
+
+describe('card: a refused action says why', () => {
+  it('draws music.error itself, as an alert under the transport', () => {
+    expect(tpl).toMatch(/<p v-if="cardError" class="mc-err" role="alert">\{\{ music\.error \}\}<\/p>/)
+    expect(tpl.indexOf('class="mc-err"')).toBeGreaterThan(tpl.indexOf('class="mc-transport"'))
+    expect(style).toMatch(/\.mc-err \{[^}]*color: var\(--danger-text\)/)
+  })
+  it('clears it when the card opens and before each of its own actions', () => {
+    expect(script).toMatch(/onMounted\(\(\) => \{\s*clearMusicError\(\)/)
+    for (const name of ['toggleListen', 'togglePause', 'previous', 'toggleShuffle', 'cycleLoop', 'skip']) {
+      expect(script, name).toMatch(new RegExp(`const ${name} = \\(\\): void => \\{ clearMusicError\\(\\)`))
+    }
+  })
+  it('does not autofocus the search', () => {
+    expect(tpl + script).not.toMatch(/autofocus/)
+  })
+})
+
+describe('card: one refusal is shown once', () => {
+  it('draws it only when the search did not already show it', () => {
+    expect(tpl).toMatch(/<p v-if="cardError" class="mc-err"/)
+    expect(script).toMatch(/refusals\.sent\('card'\)/)
+  })
+})
+
+describe('card: search fills the card', () => {
+  it('hides the cover, titles, heart, bar, transport and lock line while the search has text, on the existing swap', () => {
+    expect(script).toMatch(/onActive: \(v: boolean\) => \{ searching\.value = v \}/)
+    expect(tpl).toMatch(/<Transition :css="false" @enter="bannerIn" @leave="bannerOut">\s*<div v-if="!searching" class="mc-top">/)
+    const top = /<div v-if="!searching" class="mc-top">([\s\S]*?)<\/div>\s*<\/Transition>/.exec(tpl)?.[1] ?? ''
+    for (const part of ['mc-now', 'mc-bar', 'mc-transport', 'mc-lock', 'HeartButton']) expect(top, part).toContain(part)
+    expect(tpl).toMatch(/v-if="banner && !searching"/)
+  })
+  it('keeps the header and the search', () => {
+    const before = tpl.slice(0, tpl.indexOf('class="mc-top"'))
+    expect(before).toContain('class="mc-head"')
+  })
+})
+
+describe('channel card: the alert is not inside the block that gives way', () => {
+  it('sits outside .mc-top, so a refused Join shows while searching', () => {
+    const tpl = card.slice(card.indexOf('<template>'))
+    const top = tpl.slice(tpl.indexOf('<div v-if="!searching" class="mc-top">'), tpl.indexOf('<div class="mc-main">'))
+    expect(top).toMatch(/<\/div>\s*<\/Transition>\s*<p v-if="cardError"/)
+    expect(card).toMatch(/cardShowsRefusal\(music\.error, music\.errorChannelId, props\.channelId, refusals\.owner\.value\)/)
   })
 })

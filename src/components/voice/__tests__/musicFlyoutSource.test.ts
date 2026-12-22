@@ -34,11 +34,11 @@ describe('flyout: the card for an opened channel', () => {
     expect(tagWith(tpl, 'ref="cardEl"')).toContain('v-if="openId"')
     expect(card).toContain(':channel-id="openId"')
     expect(card).toContain(':people="voice.participants"')
-    expect(card).toContain('@back="back"')
+    expect(card).toContain('@back="goBack"')
   })
 
   it('opens from the row button, handing over the element so focus can come back to it', () => {
-    expect(tagWith(tpl, '@click="open(c.id, $event.currentTarget as HTMLElement)"')).toContain('class="mf-open"')
+    expect(tagWith(tpl, '@click="openCard(c.id, $event.currentTarget as HTMLElement)"')).toContain('class="mf-open"')
   })
 
   it('keeps the list in the DOM, inert and hidden from assistive tech while the card is open', () => {
@@ -171,8 +171,9 @@ describe('the flyout stays open under the overlays it spawns', () => {
 
   it('returns early for a pointerdown inside a menu or a dialog, before it can close', () => {
     expect(handler.length, 'onDocPointerDown is found').toBeGreaterThan(40)
-    expect(handler).toMatch(/closest\(\s*'\[role="menu"\], \[role="dialog"\]'\s*\)\)\s*return/)
-    expect(handler.indexOf('closest(')).toBeLessThan(handler.indexOf('requestClose()'))
+    // pressInLayer asks closest(LAYER_SELECTOR) and, here, for a dialog's backdrop (callFlyoutEscape.ts).
+    expect(handler).toMatch(/pressInLayer\(e\.target, props\.layeredEscape\)\)\s*return/)
+    expect(handler.indexOf('pressInLayer(')).toBeLessThan(handler.indexOf('requestClose()'))
   })
 
   it('still closes for a click outside the panel, the anchor and those overlays', () => {

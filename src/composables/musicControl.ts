@@ -84,13 +84,17 @@ export const skipPassNote = (c: MusicChannelView): string | null => {
 
 /** One played song, as the History endpoint sends it. A link has no tags and no URL. */
 export interface HistoryEntry {
-  kind: 'library' | 'link'
+  kind: 'library' | 'catalog' | 'link'
   ref: string | null
   title: string | null
   artist: string | null
   durationSec: number | null
   addedBy: string
   playedAt: string
+  /** A library song's own small cover; null for anything else. */
+  cover?: string | null
+  /** A private music db song's cover, when the API knows it has one. */
+  coverPath?: string | null
 }
 
 /** "4 min ago", "Yesterday": how long ago a song played. Empty for a bad date. */

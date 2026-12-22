@@ -11,6 +11,7 @@
  * start sees a channel playing nothing, which the UI already has a shape
  * for; a member whose socket handler threw sees the whole app misbehave.
  */
+import { Readable } from 'stream'
 import { config } from '../config/env'
 
 export interface MusicServiceConfig {
@@ -22,6 +23,44 @@ export interface MusicServiceConfig {
 
 export const musicConfigured = (): boolean =>
   Boolean(config.music?.url && config.music?.secret)
+
+/*
+ * How long the API waits on the service, for the calls that reach into its
+ * catalog provider.
+ *
+ * Each is deliberately longer than the service's own bound on the same call
+ * (music/src/server.ts CATALOG_WAIT_MS: status 5 s, search / lookup / cover
+ * 10 s, stream 15 s). The service gives up on a slow provider and says so, in
+ * a quick answer; if the API gave up first it would never hear that, and would
+ * report a timeout for what the service already knows is "unavailable".
+ */
+/** `GET /capabilities`, which asks the provider for its status. */
+export const CAPABILITIES_TIMEOUT_MS = 8_000
+/** Search, lookup and cover: the whole answer, body included. */
+export const CATALOG_LOOKUP_TIMEOUT_MS = 15_000
+/** A stream: the wait for the answer to BEGIN. Once the audio is flowing it is not a limit on the song. */
+export const CATALOG_STREAM_TIMEOUT_MS = 20_000
+
+/**
+ * A request's time limit, as an abort signal.
+ *
+ * A timer of our own rather than AbortSignal.timeout, for two reasons: it can
+ * be stopped when the answer has begun (a song must not be cut off by the
+ * limit on how long to wait for it to start), and it runs on the clock the
+ * tests can move.
+ */
+const deadline = (ms: number) => {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), ms)
+  timer.unref?.()
+  return {
+    signal: ctl.signal,
+    /** End the request now. */
+    abort: () => ctl.abort(),
+    /** Stop the clock. The request, if it is still going, carries on. */
+    stop: () => clearTimeout(timer),
+  }
+}
 
 /**
  * Send one playback call. The status it was answered with, or null when
@@ -74,6 +113,32 @@ export const musicPlay = (room: string, channelId: string, url: string, startSec
  */
 export const musicPlayTrack = (room: string, channelId: string, trackId: string, startSec = 0): Promise<boolean> =>
   post('/play-track', { room, channelId, trackId, ...(startSec ? { startSec } : {}) })
+
+/**
+ * A song from the catalog, as the service needs it to find it again: its id,
+ * the provider's opaque `data` for it, and its name (which lets the provider
+ * look it up if `data` has gone stale). Nothing else travels.
+ */
+export interface CatalogSong { id: string; data: string | null; title: string; artist: string }
+
+/**
+ * Play a song out of the catalog. The same call as a library track, with the
+ * song in place of the track id; the service refuses both at once.
+ */
+export const musicPlayCatalog = async (room: string, channelId: string, t: CatalogSong, startSec = 0): Promise<boolean> => {
+  let body: unknown
+  try {
+    body = {
+      room, channelId,
+      catalog: { id: t.id, data: t.data, title: t.title, artist: t.artist },
+      ...(startSec ? { startSec } : {}),
+    }
+  } catch {
+    // Not a song. Nothing to say to the service about it, and nothing thrown.
+    return false
+  }
+  return post('/play-track', body)
+}
 
 /** Stop a channel and unpublish its track. */
 export const musicClose = (room: string, channelId: string): Promise<boolean> =>
@@ -134,10 +199,23 @@ export const musicResume = async (room: string, channelId: string): Promise<'res
 const KEEP_YES_MS = 10 * 60_000
 const KEEP_NO_MS = 60_000
 const RETRY_MS = 15_000
-const PROBE_TIMEOUT_MS = 2_000
+
+/**
+ * The catalog's status: `ready` (a provider is loaded and can serve),
+ * `unavailable` (loaded, and cannot right now) or `absent` (no provider, an
+ * older service, or music off). Learned from the same probe as pause, and kept
+ * beside it rather than in it: a provider comes and goes within the lifetime of
+ * one service, so it is asked again a minute after it was last heard, where a
+ * pause Yes holds for ten.
+ */
+export type CatalogStatus = 'ready' | 'unavailable' | 'absent'
+const KEEP_CATALOG_MS = 60_000
 
 let known: { pause: boolean; until: number } | null = null
 let retryAt = 0
+let catalog: CatalogStatus = 'absent'
+/** When the catalog's status next needs asking again. 0 is "now". */
+let catalogUntil = 0
 let probing: Promise<boolean> | null = null
 let changed: () => void = () => {}
 /** The next unprompted probe, after a No or after no answer at all. One at a time. */
@@ -162,10 +240,33 @@ function settle(pause: boolean | null): void {
   if (canPauseNow() !== before) changed()
 }
 
+/**
+ * Record what a probe said about the catalog, or null for no answer.
+ *
+ * No answer says nothing about a provider that was never seen, but a catalog
+ * that was ready is not known to be now: it goes to `unavailable`, which keeps
+ * it in the list of sources with its state told, instead of making it vanish
+ * for as long as the service restarts. It is asked again sooner, as for pause.
+ */
+function settleCatalog(answer: CatalogStatus | null): void {
+  const now = Date.now()
+  if (answer === null) {
+    if (catalog === 'ready') catalog = 'unavailable'
+    catalogUntil = now + RETRY_MS
+  } else {
+    catalog = answer
+    catalogUntil = now + KEEP_CATALOG_MS
+  }
+}
+
+/** Only the two words the service speaks are taken; anything else, or nothing, is absent. */
+const readCatalog = (v: unknown): CatalogStatus => (v === 'ready' || v === 'unavailable' ? v : 'absent')
+
 /** Keep what is known, but ask again on the next look. */
 function staleCapabilities(): void {
   if (known) known.until = 0
   retryAt = 0
+  catalogUntil = 0
 }
 
 /** Called when the answer changes, so every room's state can be sent again. */
@@ -176,19 +277,23 @@ export const refreshMusicCapabilities = (): Promise<boolean> => {
   if (!musicConfigured()) return Promise.resolve(false)
   if (probing) return probing
   probing = (async () => {
+    const limit = deadline(CAPABILITIES_TIMEOUT_MS)
     try {
       const res = await fetch(`${config.music.url.replace(/\/$/, '')}/capabilities`, {
         headers: { 'x-music-secret': config.music.secret },
-        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        signal: limit.signal,
       })
-      const body = await res.json().catch(() => null) as { pause?: unknown } | null
-      // 404: a service from before this route existed, which cannot pause.
-      if (res.status === 404) settle(false)
-      else if (!res.ok) settle(null)
-      else settle(body?.pause === true)
+      const body = await res.json().catch(() => null) as { pause?: unknown; catalog?: unknown } | null
+      // 404: a service from before this route existed, which cannot pause
+      // and has no catalog.
+      if (res.status === 404) { settle(false); settleCatalog('absent') }
+      else if (!res.ok) { settle(null); settleCatalog(null) }
+      else { settle(body?.pause === true); settleCatalog(body ? readCatalog(body.catalog) : null) }
     } catch {
       settle(null)
+      settleCatalog(null)
     } finally {
+      limit.stop()
       probing = null
     }
     return canPauseNow()
@@ -208,12 +313,245 @@ export const musicCanPause = (): boolean => {
   return canPauseNow()
 }
 
+/**
+ * The catalog's status as last learned. Synchronous and cheap, like
+ * musicCanPause: when what is cached is a minute old (or was never learned) a
+ * probe starts beside the read, and the answer given is the old one.
+ */
+export const catalogStatus = (): CatalogStatus => {
+  if (!musicConfigured()) return 'absent'
+  if (!probing && Date.now() >= catalogUntil) void refreshMusicCapabilities()
+  return catalog
+}
+
+/**
+ * The same, but asked first when it is old or was never learned, for a caller
+ * that answers a member and must not report `absent` just because the API has
+ * only just started. Never rejects; waits at most CAPABILITIES_TIMEOUT_MS.
+ */
+export const catalogStatusFresh = async (): Promise<CatalogStatus> => {
+  if (!musicConfigured()) return 'absent'
+  if (Date.now() >= catalogUntil) await refreshMusicCapabilities()
+  return catalog
+}
+
 /** Forget everything learned. For tests, which point music at a service of their own. */
 export const forgetMusicCapabilities = (): void => {
   known = null
   retryAt = 0
+  catalog = 'absent'
+  catalogUntil = 0
   probing = null
   if (recheck) { clearTimeout(recheck); recheck = null }
+}
+
+// ── The catalog ─────────────────────────────────────────────────────────────
+
+/**
+ * A song as the provider describes it, mirrored from music/src/provider.ts:
+ * the API never imports from the service, and this is the line between them.
+ * `data` is the provider's own token for the song, opaque to everything here;
+ * it goes back to the service when the song is played and is not for anyone
+ * else, so whoever hands tracks on to a client strips it first.
+ */
+export interface ProviderTrack {
+  id: string
+  title: string
+  artist: string
+  artistId: string | null
+  album: string | null
+  durationSec: number | null
+  hasCover: boolean
+  data: string | null
+}
+
+/** Largest cover taken from the service, in bytes. The service's own cap, so a longer one has already been refused there. */
+const MAX_COVER_BYTES = 512 * 1024
+
+/** A track from the service's answer, or null for something that is not one. */
+const readTrack = (v: unknown): ProviderTrack | null => {
+  if (typeof v !== 'object' || v === null) return null
+  const t = v as Record<string, unknown>
+  if (typeof t.id !== 'string' || !t.id || typeof t.title !== 'string' || typeof t.artist !== 'string') return null
+  const text = (x: unknown) => (typeof x === 'string' ? x : null)
+  return {
+    id: t.id,
+    title: t.title,
+    artist: t.artist,
+    artistId: text(t.artistId),
+    album: text(t.album),
+    durationSec: typeof t.durationSec === 'number' && Number.isFinite(t.durationSec) && t.durationSec >= 0 ? t.durationSec : null,
+    hasCover: t.hasCover === true,
+    data: text(t.data),
+  }
+}
+
+/** A bare `type/subtype`, or null. */
+const bareType = (v: string | null): string | null => {
+  const t = v?.split(';')[0].trim().toLowerCase() ?? ''
+  return /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/.test(t) ? t : null
+}
+
+/**
+ * One failed catalog call, said in fixed words: not what was asked (a search
+ * is a member's own business, and a song's id and data are the provider's) and
+ * not what the service or the provider answered, which can carry an address.
+ *
+ * What it does with the answer's status: a service that is not serving its
+ * catalog (a 5xx, a 404, or no answer at all) is asked about again at the next
+ * look; one that refused a bad request (a 400) is working, and is not.
+ */
+const catalogFailed = (op: string, status?: number): void => {
+  console.warn(`[music] catalog ${op} failed`)
+  if (status === undefined || status >= 500 || status === 404) staleCapabilities()
+}
+
+/** The service's address and secret, or null when music is not configured. */
+const serviceAt = (path: string): { url: string; secret: string } | null => {
+  const url = config.music?.url
+  const secret = config.music?.secret
+  return url && secret ? { url: `${url.replace(/\/$/, '')}${path}`, secret } : null
+}
+
+const postJson = (secret: string, body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-music-secret': secret },
+  body: JSON.stringify(body),
+})
+
+/**
+ * One request whose whole answer is read here: the limit covers the body too.
+ * Null for every way it can go wrong, which is said once, in fixed words.
+ */
+const catalogRequest = async <T>(
+  op: string, path: string, init: (secret: string) => RequestInit,
+  read: (res: Response) => Promise<T | null>,
+): Promise<T | null> => {
+  const at = serviceAt(path)
+  if (!at) return null
+  const limit = deadline(CATALOG_LOOKUP_TIMEOUT_MS)
+  try {
+    const res = await fetch(at.url, { ...init(at.secret), signal: limit.signal })
+    if (!res.ok) {
+      // Let go of the answer unread: a reason in it is not ours to pass on.
+      void res.body?.cancel().catch(() => {})
+      catalogFailed(op, res.status)
+      return null
+    }
+    const out = await read(res)
+    if (out === null) catalogFailed(op)
+    return out
+  } catch {
+    catalogFailed(op)
+    return null
+  } finally {
+    limit.stop()
+  }
+}
+
+const readTracks = async (res: Response): Promise<ProviderTrack[] | null> => {
+  const body = await res.json().catch(() => null) as { tracks?: unknown } | null
+  if (!Array.isArray(body?.tracks)) return null
+  return body!.tracks.map(readTrack).filter((t): t is ProviderTrack => t !== null)
+}
+
+/**
+ * Search the catalog. Null when it cannot be searched, whatever the reason; an
+ * empty list is a search that found nothing. A request the service refuses as
+ * malformed (an empty query, a limit under 1) is null too, so callers check
+ * what they send: null here means "unavailable", and a member is not told
+ * their own typo is an outage.
+ */
+export const catalogSearch = (q: string, limit: number): Promise<ProviderTrack[] | null> =>
+  catalogRequest('search', '/catalog/search', secret => postJson(secret, { q, limit }), readTracks)
+
+/** Look songs up by id. May return fewer than asked. */
+export const catalogTracks = async (ids: string[]): Promise<ProviderTrack[] | null> => {
+  if (!musicConfigured()) return null
+  // Not a list: whoever called has not checked what a member sent. A caller's
+  // mistake, not the service's, so it is said but the service is not re-asked about.
+  if (!Array.isArray(ids)) { catalogFailed('tracks', 400); return null }
+  if (!ids.length) return []
+  return catalogRequest('tracks', '/catalog/tracks', secret => postJson(secret, { ids }), readTracks)
+}
+
+/** A song's cover, whole. Null when there is none, it is not an image, or it is over the limit. */
+export const catalogCover = async (id: string): Promise<{ type: string; body: Buffer } | null> => {
+  // Built here, inside the guard, and not in the argument list below: an id
+  // with a lone surrogate in it makes encodeURIComponent throw. That is the
+  // id's fault and not the service's, so it is said but not looked into further.
+  let path: string
+  try { path = `/catalog/cover/${encodeURIComponent(id)}` } catch { catalogFailed('cover', 400); return null }
+  return catalogRequest('cover', path, secret => ({
+    method: 'GET',
+    headers: { 'x-music-secret': secret },
+  }), async res => {
+    const type = bareType(res.headers.get('content-type'))
+    if (!type?.startsWith('image/')) { void res.body?.cancel().catch(() => {}); return null }
+    const reader = res.body?.getReader()
+    if (!reader) return null
+    const chunks: Buffer[] = []
+    let size = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > MAX_COVER_BYTES) { await reader.cancel().catch(() => {}); return null }
+      chunks.push(Buffer.from(value))
+    }
+    return { type, body: Buffer.concat(chunks) }
+  })
+}
+
+/**
+ * A song's audio, as it arrives. Null when it cannot be opened.
+ *
+ * What the limit covers is the wait for the answer to begin; from then on the
+ * song is simply as long as it is. The caller's `signal` ends it at any point:
+ * the request to the service is cancelled and the stream destroyed, quietly:
+ * nobody is handed an error event for a listener who walked away.
+ *
+ * The stream is a real Node stream, unlike the one musicCollect hands back.
+ */
+export const catalogStream = async (
+  t: CatalogSong, signal: AbortSignal,
+): Promise<{ type: string; length: number | null; body: Readable } | null> => {
+  const at = serviceAt('/catalog/stream')
+  if (!at || signal.aborted) return null
+
+  const limit = deadline(CATALOG_STREAM_TIMEOUT_MS)
+  let stream: Readable | null = null
+  const callerLeft = () => { stream?.destroy(); limit.abort() }
+  signal.addEventListener('abort', callerLeft, { once: true })
+  const release = () => { limit.stop(); signal.removeEventListener('abort', callerLeft) }
+
+  try {
+    const res = await fetch(at.url, {
+      ...postJson(at.secret, { id: t.id, data: t.data, title: t.title, artist: t.artist }),
+      signal: limit.signal,
+    })
+    // The answer has begun: the limit was for this, and is not for the song.
+    limit.stop()
+    if (!res.ok || !res.body || signal.aborted) {
+      void res.body?.cancel().catch(() => {})
+      release()
+      if (!signal.aborted) catalogFailed('stream', res.status)
+      return null
+    }
+    const len = res.headers.get('content-length')
+    stream = Readable.fromWeb(res.body as never)
+    stream.once('close', release)
+    return {
+      type: bareType(res.headers.get('content-type')) ?? 'application/octet-stream',
+      length: len && /^\d+$/.test(len) ? Number(len) : null,
+      body: stream,
+    }
+  } catch {
+    release()
+    // A caller who left is ordinary; anything else is the service not answering.
+    if (!signal.aborted) catalogFailed('stream')
+    return null
+  }
 }
 
 // ── Ingest ──────────────────────────────────────────────────────────────────

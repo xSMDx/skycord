@@ -140,11 +140,11 @@ describe('what is selected follows what is shown', () => {
   })
 
   it('the acts read the selection through the rows on screen, in list order', () => {
-    expect(script).toMatch(/const picked = computed\(\(\) =>\s*shownTracks\.value\s*\.map\(\(t, i\) => \(\{ t, i, key: rowKey\(t, i\) \}\)\)\s*\.filter\(r => sel\.value\.ids\.has\(r\.key\)\)\)/)
+    expect(script).toMatch(/const picked = computed\(\(\) =>\s*shown\.value\s*\.map\(\(t, i\) => \(\{ t, i, key: rowKey\(t, i\) \}\)\)\s*\.filter\(r => sel\.value\.ids\.has\(r\.key\)\)\)/)
   })
 
   it('opening another list leaves selection, once any run in hand has finished', () => {
-    expect(script).toMatch(/watch\(\(\) => library\.open\?\.id, \(\) => \{ if \(!bulk\.total\) leaveSelection\(\) \}\)/)
+    expect(script).toMatch(/watch\(viewKey, \(\) => \{ if \(!bulk\.total\) leaveSelection\(\) \}\)/)
     // The rows' own changes do not trim a run's selection until it ends.
     expect(script).toMatch(/watch\(rowKeys, \(keys\) => \{ if \(!bulk\.total\) sel\.value = /)
   })
