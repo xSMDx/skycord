@@ -5,7 +5,8 @@ import { GroupInvite, generateInviteCode, inviteExpiry } from '../models/GroupIn
 import { Message, SystemType } from '../models/Message'
 import { User } from '../models/User'
 import { Friendship } from '../models/Friendship'
-import { resolveMessages, toReplyPreview } from './messagesController'
+import { resolveMessages, toReplyPreview, dmConvId } from './messagesController'
+import { loadMarks, readLine, mayBeUnread, countUnread, markRead, type UnreadAsk } from '../utils/unread'
 import { createWithAttachments, hasKeys, wireAttachments, summarize } from '../services/attachments'
 import { effectiveStatus } from '../state/presence'
 import { getIO } from '../sockets/chatSocket'
@@ -174,9 +175,18 @@ export const getMyConversations = async (req: Request, res: Response, next: Next
       .select('username displayName avatar avatarCrop status statusUntil').lean()
     const memberById = new Map(memberDocs.map(m => [m._id.toString(), m]))
 
-    const shaped = groups.map(g =>
-      shapeGroup(g, g.members.map(m => memberById.get(m.toString())).filter(Boolean))
-    )
+    // What each group has had since you last read it (utils/unread.ts). A group
+    // is counted whether or not its lastMessageAt moved, so a path that forgot to
+    // update that field cannot hide unread messages.
+    const { baseline, marks } = await loadMarks(userId)
+    const unread = await countUnread(userId, groups.map(g => ({
+      conversationId: g._id.toString(), kind: 'group' as const, since: readLine(marks, baseline, g._id.toString()),
+    })))
+
+    const shaped = groups.map(g => ({
+      ...shapeGroup(g, g.members.map(m => memberById.get(m.toString())).filter(Boolean)),
+      unread: unread.get(g._id.toString()),
+    }))
     res.json({ groups: shaped })
   } catch (err) { next(err) }
 }
@@ -245,7 +255,51 @@ export const getMyDMs = async (req: Request, res: Response, next: NextFunction):
       }
     }).sort((x, y) => +new Date(y.lastMessageAt) - +new Date(x.lastMessageAt))
 
-    res.json({ dms })
+    // Unread, from this person's read markers. A conversation is only counted
+    // when its newest message is later than its marker, so a long list of quiet
+    // chats costs no queries (utils/unread.ts has the rule).
+    const { baseline, marks } = await loadMarks(userId)
+    const asks: UnreadAsk[] = []
+    for (const d of dms) {
+      const conversationId = dmConvId(userId, d.id)
+      const since = readLine(marks, baseline, conversationId)
+      if (mayBeUnread(d.lastMessageAt, since)) asks.push({ conversationId, kind: 'dm', since })
+    }
+    const unread = await countUnread(userId, asks)
+
+    res.json({ dms: dms.map(d => ({ ...d, unread: unread.get(dmConvId(userId, d.id)) })) })
+  } catch (err) { next(err) }
+}
+
+// ── Read markers ─────────────────────────────────────────────────────────────
+// "I have read this chat up to now." The server's own clock, not the client's:
+// the messages are stamped by it too, so nothing can be read that is not yet
+// here, and a skewed phone cannot mark the future as read. Only ever moves
+// forward (utils/unread.ts), so two devices and a slow request are harmless.
+export const markDMRead = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const userId = req.user!.sub
+    const { partnerId } = req.params
+    if (!mongoose.isValidObjectId(partnerId) || partnerId === userId) { res.status(400).json({ message: 'Invalid user' }); return }
+    // Only a real person: a marker for an id that is nobody's would be a row for nothing.
+    if (!(await User.exists({ _id: partnerId }))) { res.status(404).json({ message: 'User not found' }); return }
+    await markRead(userId, dmConvId(userId, partnerId))
+    res.json({ ok: true })
+  } catch (err) { next(err) }
+}
+
+export const markGroupRead = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const userId = req.user!.sub
+    const { groupId } = req.params
+    if (!mongoose.isValidObjectId(groupId)) { res.status(400).json({ message: 'Invalid group' }); return }
+    const group = await Conversation.findById(groupId).select('members').lean()
+    if (!group) { res.status(404).json({ message: 'Group not found' }); return }
+    if (!group.members.some(m => m.toString() === userId)) {
+      res.status(403).json({ message: 'You are not a member of this group' }); return
+    }
+    await markRead(userId, groupId)
+    res.json({ ok: true })
   } catch (err) { next(err) }
 }
 
