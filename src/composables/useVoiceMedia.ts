@@ -202,8 +202,14 @@ export const toggleScreenShare = async (): Promise<string | null> => {
    * held to 15 fps however fast the screen moved. This is the app's own 1080p
    * 30 fps Auto, so the two ways of sharing start from the same place.
    */
+  // The browser's share is always 1080p at 30 fps; the one thing the person
+  // chooses is the bitrate, in Voice & Video settings.
+  const browserShare = { kind: 'screen', resolution: 1080, frameRate: 30, audio: false, bitrate: voiceSettings.shareBitrate } as const
+  const browserOpts = shareOptions(browserShare)
+  // Set when the bitrate chosen was too low for the picture and was raised.
+  let raised = next && browserOpts.raisedTo ? raisedNotice(browserOpts.raisedTo, browserShare) : ''
   let publish: TrackPublishOptions | undefined = {
-    screenShareEncoding: shareOptions({ kind: 'screen', resolution: 1080, frameRate: 30, audio: false }).publish.screenShareEncoding,
+    screenShareEncoding: browserOpts.publish.screenShareEncoding,
     simulcast: false,
     degradationPreference: 'maintain-resolution',
   }
@@ -215,8 +221,6 @@ export const toggleScreenShare = async (): Promise<string | null> => {
   // and could not. A pid with no audio is exactly that case, and the only
   // way the page learns of it.
   let audioRefused = false
-  // Set when the bitrate chosen was too low for the picture and was raised.
-  let raised = ''
   if (bridge?.pickShare) {
     // `bitrate` tells the app this page applies one, so it only shows the
     // control to a page that will honour it.
@@ -225,7 +229,8 @@ export const toggleScreenShare = async (): Promise<string | null> => {
     audioRefused = choice.kind === 'window' && typeof choice.pid === 'number' && !choice.audio
     const opts = shareOptions(choice)
     ;({ capture, publish } = opts)
-    if (opts.raisedTo) raised = raisedNotice(opts.raisedTo, choice)
+    // The app's own picker has its own bitrate; the browser's setting is not read.
+    raised = opts.raisedTo ? raisedNotice(opts.raisedTo, choice) : ''
     hideOwn = choice.hidePreview === true
   }
   try {
