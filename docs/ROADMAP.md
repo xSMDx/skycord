@@ -110,6 +110,11 @@ held to 15 fps), unread DM and group chats under the Skycord logo with a louder 
 (PR #53, with a server change: read markers), a switch for the screen share preview picture (PR #55,
 also a server change), and a server deafen that silences the call sounds (PR #51). Changelog: `docs/changelog/v0.24.1.md`.
 
+**v0.24.2 (drafted 2026-12-22):** one tag, `v0.24.2` (server and web client; the apps load the web
+client). Dropdowns that look and move like the rest of Skycord (PR #56): Skycord's own list in place
+of the browser's, phones and touch screens keeping the system picker, and the + on a music row opening
+the app's menu. No server change. Changelog: `docs/changelog/v0.24.2.md`.
+
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
 (server `v0.20.99` and Windows `desktop-v0.20.99`): the phone call screen in the browser, hold
 to talk on phones, the new logo, the music and screen-share batch, and the phone UI fixes.
