@@ -88,3 +88,60 @@ describe('shareOptions: which sound goes out, and from where', () => {
     expect(capture.restrictOwnAudio).toBeUndefined()
   })
 })
+
+describe('shareOptions: bitrate', () => {
+  /** What Auto has always sent, written out so a change to the table shows up here. */
+  const TODAY: Array<[number | 'source', number, number]> = [
+    [720, 15, 1_500_000], [720, 30, 2_500_000], [720, 60, 4_000_000],
+    [1080, 15, 3_000_000], [1080, 30, 5_000_000], [1080, 60, 8_000_000],
+    [1440, 15, 4_800_000], [1440, 30, 8_000_000], [1440, 60, 12_800_000],
+    ['source', 15, 4_800_000], ['source', 30, 8_000_000], ['source', 60, 12_800_000],
+  ]
+  const choice = (resolution: number | 'source', frameRate: number, bitrate?: unknown) =>
+    ({ kind: 'screen' as const, resolution, frameRate, audio: false, ...(bitrate === undefined ? {} : { bitrate }) }) as never
+
+  it('Auto is exactly what was sent before, whether the field is missing, "auto" or null', () => {
+    for (const [res, fps, bps] of TODAY) {
+      const expected = {
+        screenShareEncoding: { maxBitrate: bps, maxFramerate: fps },
+        simulcast: false,
+        degradationPreference: 'maintain-resolution',
+      }
+      for (const b of [undefined, 'auto', null]) {
+        const r = shareOptions(choice(res, fps, b))
+        expect(r.publish, `${res}p${fps} ${String(b)}`).toEqual(expected)
+        expect(r.raisedTo).toBeUndefined()
+      }
+    }
+  })
+
+  it('a chosen step becomes the encoding’s ceiling, and nothing else about it moves', () => {
+    const { publish, capture } = shareOptions(choice(1080, 30, 8000))
+    expect(publish.screenShareEncoding).toEqual({ maxBitrate: 8_000_000, maxFramerate: 30 })
+    expect(publish.simulcast).toBe(false)
+    expect(publish.degradationPreference).toBe('maintain-resolution')
+    expect(capture.resolution).toEqual({ width: 1920, height: 1080, frameRate: 30 })
+  })
+
+  it('lower than Auto and higher than Auto are both honoured', () => {
+    expect(shareOptions(choice(720, 60, 2500)).publish.screenShareEncoding?.maxBitrate).toBe(2_500_000)
+    expect(shareOptions(choice(720, 15, 12000)).publish.screenShareEncoding?.maxBitrate).toBe(12_000_000)
+  })
+
+  it('raises a step that cannot hold the picture to the least that can, and says so', () => {
+    const r = shareOptions(choice(1080, 60, 1000))
+    expect(r.publish.screenShareEncoding).toEqual({ maxBitrate: 2_400_000, maxFramerate: 60 })
+    expect(r.raisedTo).toBe(2_400_000)
+  })
+
+  it('does not call a step "raised" when it was already enough', () => {
+    expect(shareOptions(choice(1080, 15, 1000)).raisedTo).toBeUndefined()
+  })
+
+  it('takes a value it does not know for Auto, rather than failing the share', () => {
+    for (const bad of ['fast', 0, -5, NaN, Infinity, {}]) {
+      expect(shareOptions(choice(1080, 30, bad)).publish.screenShareEncoding, String(bad))
+        .toEqual({ maxBitrate: 5_000_000, maxFramerate: 30 })
+    }
+  })
+})

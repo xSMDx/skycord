@@ -16,7 +16,7 @@ import { voiceSettings } from './useVoiceSettings'
 import { permits } from './voicePermits'
 import { useViewport } from './useViewport'
 import { appBridge } from './desktopBridge'
-import { shareOptions, pickerHints } from './shareOptions'
+import { shareOptions, pickerHints, raisedNotice } from './shareOptions'
 import { takeShareAudioTrack, stopShareAudioTrack } from './shareAudioTrack'
 
 export interface VideoTrackInfo {
@@ -182,7 +182,7 @@ export const toggleScreenShare = async (): Promise<string | null> => {
   }
   let capture: ScreenShareCaptureOptions = {
     audio: voiceSettings.screenAudio,
-    resolution: SCREEN_RES,
+    resolution: { ...SCREEN_RES, frameRate: 30 },
     // Keep the call's own audio out of the capture: hide Skycord's tab from
     // the share picker, and drop the "share system audio" option on monitor
     // captures (system audio always contains the call → far side hears
@@ -196,8 +196,23 @@ export const toggleScreenShare = async (): Promise<string | null> => {
    * no viewer's client can ask for a smaller copy because its tile is small,
    * and frames given up before pixels when the machine is struggling. The
    * app's picker replaces this wholesale, with a bitrate to match its choice.
+   *
+   * It also says what to encode. Left out, LiveKit's room default applies,
+   * which is a 1080p share at 15 fps and 2.5 Mbps — every browser share was
+   * held to 15 fps however fast the screen moved. This is the app's own 1080p
+   * 30 fps Auto, so the two ways of sharing start from the same place.
    */
-  let publish: TrackPublishOptions | undefined = { simulcast: false, degradationPreference: 'maintain-resolution' }
+  // The browser's share is always 1080p at 30 fps; the one thing the person
+  // chooses is the bitrate, in Voice & Video settings.
+  const browserShare = { kind: 'screen', resolution: 1080, frameRate: 30, audio: false, bitrate: voiceSettings.shareBitrate } as const
+  const browserOpts = shareOptions(browserShare)
+  // Set when the bitrate chosen was too low for the picture and was raised.
+  let raised = next && browserOpts.raisedTo ? raisedNotice(browserOpts.raisedTo, browserShare) : ''
+  let publish: TrackPublishOptions | undefined = {
+    screenShareEncoding: browserOpts.publish.screenShareEncoding,
+    simulcast: false,
+    degradationPreference: 'maintain-resolution',
+  }
   // Inside the Windows app, its own picker comes first and brings stream
   // quality and audio with it. Closing it is a choice, not a failure.
   const bridge = next ? appBridge() : null
@@ -207,10 +222,15 @@ export const toggleScreenShare = async (): Promise<string | null> => {
   // way the page learns of it.
   let audioRefused = false
   if (bridge?.pickShare) {
-    const choice = await bridge.pickShare(pickerHints())
+    // `bitrate` tells the app this page applies one, so it only shows the
+    // control to a page that will honour it.
+    const choice = await bridge.pickShare({ ...pickerHints(), bitrate: true })
     if (!choice) return null
     audioRefused = choice.kind === 'window' && typeof choice.pid === 'number' && !choice.audio
-    ;({ capture, publish } = shareOptions(choice))
+    const opts = shareOptions(choice)
+    ;({ capture, publish } = opts)
+    // The app's own picker has its own bitrate; the browser's setting is not read.
+    raised = opts.raisedTo ? raisedNotice(opts.raisedTo, choice) : ''
     hideOwn = choice.hidePreview === true
   }
   try {
@@ -229,8 +249,9 @@ export const toggleScreenShare = async (): Promise<string | null> => {
       appBridge()?.stopShareAudio?.()
     }
     // The share is never refused over sound. The video was the point.
-    if (audioRefused) return "Couldn't capture that app's sound — sharing video only"
-    return null
+    // Neither is a failure, so both can be said together.
+    const notes = [audioRefused ? "Couldn't capture that app's sound — sharing video only" : '', raised].filter(Boolean)
+    return notes.length ? notes.join('. ') : null
   } catch (e) {
     console.warn('[voice-media] screen share toggle cancelled/failed', e)
     await stopShareAudioTrack()

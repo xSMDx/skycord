@@ -3,7 +3,7 @@ import SpringSlider from '@/components/ui/SpringSlider.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
-import { useVoiceSettings, micCaptureOptions, gateThreshold as sharedGateThreshold, noPushToTalkKey } from '@/composables/useVoiceSettings'
+import { useVoiceSettings, SHARE_BITRATES, type ShareBitrate, micCaptureOptions, gateThreshold as sharedGateThreshold, noPushToTalkKey } from '@/composables/useVoiceSettings'
 import { createRnnoiseNode } from '@/composables/rnnoiseProcessor'
 import { useVoice } from '@/composables/useVoice'
 import { soundDeafen, soundUndeafen } from '@/composables/useSocket'
@@ -198,6 +198,13 @@ const stopCamTest = () => {
 
 const onOutputVolume = (v: number) => { setVoiceSettings({ outputVolume: v }); applyOutput() }
 const onOutputDevice = (id: string) => { setVoiceSettings({ outputDeviceId: id }); applyOutput() }
+// "auto" or one of the offered steps; the select hands back a string.
+const onShareBitrate = (e: Event) => {
+  const v = (e.target as HTMLSelectElement).value
+  setVoiceSettings({ shareBitrate: v === 'auto' ? 'auto' : Number(v) as ShareBitrate })
+}
+const mbps = (kbps: number) => `${kbps / 1000} Mbps`
+
 const onReset = () => { stopMicTest(); stopCamTest(); resetVoiceSettings() }
 
 const capturingPtt = ref(false)
@@ -359,6 +366,21 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
     </label>
     <button v-if="camTesting" class="vv-btn vv-stopcam" @click="stopCamTest">Stop Test</button>
     <p class="vv-hint">This preview only checks that your camera works.</p>
+
+    <div class="vv-divider" />
+
+    <h2 class="vv-h">Screen share</h2>
+    <label class="vv-field vv-cam-field">
+      <span class="vv-label">Bitrate</span>
+      <div class="vv-selwrap">
+        <select class="vv-select" :value="voiceSettings.shareBitrate" @change="onShareBitrate">
+          <option value="auto">Auto</option>
+          <option v-for="b in SHARE_BITRATES" :key="b" :value="b">{{ mbps(b) }}</option>
+        </select>
+        <ChevronDown class="vv-selchev" :size="14" :stroke-width="2.25" />
+      </div>
+    </label>
+    <p class="vv-hint">The most a screen share sends. Lower it if people watching see it stutter on a slow connection. Takes effect the next time you share. The desktop app sets its own in its share window.</p>
 
     <div class="vv-divider" />
     <div class="vv-toggle-row">
