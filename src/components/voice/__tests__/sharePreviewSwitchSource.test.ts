@@ -42,8 +42,8 @@ describe('the sharer: the app reports the switch and stops taking pictures', () 
 })
 
 describe('Settings › Voice & Video', () => {
-  it('has the row, in its own Screen sharing section, with the agreed words', () => {
-    expect(settingsSrc).toMatch(/<h2 class="vv-h">Screen sharing<\/h2>/)
+  it('has the row, in the Screen share section beside the bitrate, with the agreed words', () => {
+    expect(settingsSrc).toMatch(/<h2 class="vv-h">Screen share<\/h2>/)
     expect(settingsSrc).toContain('Let others see a preview of my screen')
     expect(settingsSrc).toContain(
       'People who hover you in the voice list see a small still picture of your screen, refreshed about every 20 seconds. '
@@ -54,10 +54,13 @@ describe('Settings › Voice & Video', () => {
     expect(settingsSrc).toMatch(/<ToggleSwitch[^>]*:model-value="voiceSettings\.sharePreview"[^>]*@update:model-value="setVoiceSettings\(\{ sharePreview: !voiceSettings\.sharePreview \}\)"/)
   })
 
-  it('sits before the reset row, after the camera', () => {
+  it('sits after the camera and the bitrate, before the reset row, with one heading', () => {
     const at = (s: string) => settingsSrc.indexOf(s)
-    expect(at('<h2 class="vv-h">Camera</h2>')).toBeLessThan(at('<h2 class="vv-h">Screen sharing</h2>'))
-    expect(at('<h2 class="vv-h">Screen sharing</h2>')).toBeLessThan(at('Reset all Voice &amp; Video settings'))
+    expect(at('<h2 class="vv-h">Camera</h2>')).toBeLessThan(at('<h2 class="vv-h">Screen share</h2>'))
+    expect(at('<h2 class="vv-h">Screen share</h2>')).toBeLessThan(at('<span class="vv-label">Bitrate</span>'))
+    expect(at('<span class="vv-label">Bitrate</span>')).toBeLessThan(at('Let others see a preview of my screen'))
+    expect(at('Let others see a preview of my screen')).toBeLessThan(at('Reset all Voice &amp; Video settings'))
+    expect(settingsSrc.match(/<h2 class="vv-h">Screen/g)).toHaveLength(1)
   })
 })
 

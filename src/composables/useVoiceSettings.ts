@@ -28,6 +28,14 @@ export type NoiseNodeKind = 'off' | 'rnnoise' | 'deepfilter'
 export const noiseNodeFor = (mode: NoiseMode): NoiseNodeKind =>
   mode === 'rnnoise' || mode === 'deepfilter' ? mode : 'off'
 
+/**
+ * The most a browser screen share may send, in kbps, or 'auto'. The steps are
+ * the same as the desktop app's picker offers. It is a ceiling: the
+ * connection still decides what is actually sent.
+ */
+export const SHARE_BITRATES = [1000, 2500, 4000, 6000, 8000, 12000] as const
+export type ShareBitrate = 'auto' | typeof SHARE_BITRATES[number]
+
 export interface VoiceSettings {
   inputDeviceId:    string   // '' = system default
   outputDeviceId:   string
@@ -40,6 +48,7 @@ export interface VoiceSettings {
   noiseMode:        NoiseMode
   echoCancellation: boolean
   screenAudio:      boolean   // capture system/tab audio when screen sharing
+  shareBitrate:     ShareBitrate // ceiling for a browser screen share; the app's picker has its own
   sharePreview:     boolean   // let people who hover you in a voice channel see a small still of your screen
   callHeightPx:     number    // call bar height in px (drag-resizable)
   showOwnCamera:    boolean   // render your own camera tile in the grid
@@ -86,7 +95,7 @@ const DEFAULTS: VoiceSettings = {
   inputVolume: 100, outputVolume: 100,
   inputMode: 'voice', pttKey: 'Space', sensitivity: 30,
   noiseMode: 'standard', echoCancellation: true,
-  screenAudio: true, showOwnCamera: true, showNonVideo: true,
+  screenAudio: true, shareBitrate: 'auto', showOwnCamera: true, showNonVideo: true,
   // On: what a screen share has always done. Off keeps the share but not the still.
   sharePreview: true,
   callHeightPx: 220,
@@ -109,6 +118,9 @@ const load = (): Partial<VoiceSettings> => {
   // old 0.3 would otherwise be read as a 0.3px-tall bar.
   if (raw.callHeightPx === undefined) raw.callHeightPx = 220
   delete raw.callHeightPct
+  // Only a step that is offered counts. Anything else — stale, edited, from a
+  // build with other steps — is Auto, never a number nobody chose.
+  if (raw.shareBitrate !== undefined && !(SHARE_BITRATES as readonly unknown[]).includes(raw.shareBitrate)) raw.shareBitrate = 'auto'
   return raw
 }
 

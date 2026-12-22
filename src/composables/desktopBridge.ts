@@ -11,6 +11,11 @@ export interface DesktopShareChoice {
   kind: 'screen' | 'window'
   resolution: number | 'source'
   frameRate: number
+  /**
+   * The most the stream may use, in kbps, or 'auto' to let the resolution and
+   * frame rate decide. Absent from app builds before the bitrate control.
+   */
+  bitrate?: number | 'auto' | null
   audio: boolean
   /**
    * The application whose sound is being captured, for a window share. Null
@@ -60,7 +65,7 @@ export interface DesktopBridge {
    * Absent in app builds from before the picker, which answer getDisplayMedia
    * on their own.
    */
-  pickShare?(hints: { dark: boolean }): Promise<DesktopShareChoice | null>
+  pickShare?(hints: { dark: boolean; bitrate?: boolean }): Promise<DesktopShareChoice | null>
   /** Stop capturing a shared app's sound. Absent in builds before it. */
   stopShareAudio?(): void
   /** Open the app's Servers window. Absent in app builds before it. */

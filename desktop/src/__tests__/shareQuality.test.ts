@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseChoice, readRemembered, PRESETS, DEFAULT_QUALITY } from '../shareQuality'
+import { parseChoice, readRemembered, rememberedAfter, pageAnswer, BITRATES, PRESETS, DEFAULT_QUALITY } from '../shareQuality'
 
 const shown = new Map([
   ['screen:1:0', 'Entire screen'],
@@ -9,7 +9,7 @@ const shown = new Map([
 describe('parseChoice', () => {
   it('accepts a shown screen with its quality and audio', () => {
     expect(parseChoice({ sourceId: 'screen:1:0', resolution: 1080, frameRate: 30, audio: true, hidePreview: true }, shown)).toEqual({
-      sourceId: 'screen:1:0', name: 'Entire screen', kind: 'screen', resolution: 1080, frameRate: 30, audio: true, pid: null, hidePreview: true,
+      sourceId: 'screen:1:0', name: 'Entire screen', kind: 'screen', resolution: 1080, frameRate: 30, bitrate: 'auto', audio: true, pid: null, hidePreview: true,
     })
   })
 
@@ -49,7 +49,7 @@ describe('parseChoice', () => {
 describe('readRemembered', () => {
   it('reads back a saved choice', () => {
     expect(readRemembered({ resolution: 1440, frameRate: 60, windowAudio: true, screenAudio: false, hidePreview: true }))
-      .toEqual({ resolution: 1440, frameRate: 60, windowAudio: true, screenAudio: false, hidePreview: true })
+      .toEqual({ resolution: 1440, frameRate: 60, bitrate: 'auto', windowAudio: true, screenAudio: false, hidePreview: true })
   })
 
   it('splits an older single audio flag across both kinds', () => {
@@ -69,7 +69,7 @@ describe('readRemembered', () => {
 
   it('gives the default quality for nonsense', () => {
     expect(readRemembered({ resolution: 'huge', frameRate: -1, audio: 'yes' }))
-      .toEqual({ ...DEFAULT_QUALITY, windowAudio: true, screenAudio: false, hidePreview: false })
+      .toEqual({ ...DEFAULT_QUALITY, bitrate: 'auto', windowAudio: true, screenAudio: false, hidePreview: false })
   })
 })
 
@@ -78,5 +78,63 @@ describe('PRESETS', () => {
     for (const p of Object.values(PRESETS)) {
       expect(parseChoice({ sourceId: 'screen:1:0', ...p }, shown)).toMatchObject(p)
     }
+  })
+})
+
+describe('bitrate', () => {
+  const screen = { sourceId: 'screen:1:0', resolution: 1080, frameRate: 30, audio: false }
+
+  it('offers a short list of steps, in kbps', () => {
+    expect(BITRATES).toEqual([1000, 2500, 4000, 6000, 8000, 12000])
+  })
+
+  it('carries a chosen step through the picker’s answer', () => {
+    expect(parseChoice({ ...screen, bitrate: 4000 }, shown)?.bitrate).toBe(4000)
+  })
+
+  it('treats a missing or unoffered bitrate as Auto, never as a number', () => {
+    for (const bad of [undefined, null, 'auto', 0, -1, 3000, '4000', 1e9, NaN]) {
+      expect(parseChoice({ ...screen, bitrate: bad }, shown)?.bitrate, String(bad)).toBe('auto')
+    }
+  })
+
+  it('reads a saved bitrate back, and Auto from a store written before there was one', () => {
+    expect(readRemembered({ resolution: 1080, frameRate: 30, bitrate: 6000 }).bitrate).toBe(6000)
+    expect(readRemembered({ resolution: 1080, frameRate: 30 }).bitrate).toBe('auto')
+    expect(readRemembered({ bitrate: 'lots' }).bitrate).toBe('auto')
+    expect(readRemembered(undefined).bitrate).toBe('auto')
+  })
+
+  describe('what the app keeps', () => {
+    const last = readRemembered({ resolution: 720, frameRate: 60, bitrate: 2500 })
+    const choice = parseChoice({ ...screen, bitrate: 8000 }, shown)!
+
+    it('survives a reload: written as JSON, read back, the same step', () => {
+      const saved = rememberedAfter(choice, { quality: true, audio: true, bitrate: true }, last)
+      expect(readRemembered(JSON.parse(JSON.stringify(saved))).bitrate).toBe(8000)
+    })
+
+    it('keeps Auto as a choice too: going back to Auto forgets the number', () => {
+      const auto = parseChoice({ ...screen, bitrate: 'auto' }, shown)!
+      const saved = rememberedAfter(auto, { quality: true, audio: true, bitrate: true }, last)
+      expect(readRemembered(JSON.parse(JSON.stringify(saved))).bitrate).toBe('auto')
+    })
+
+    it('leaves it alone when the picker did not show the row', () => {
+      expect(rememberedAfter(choice, { quality: true, audio: true, bitrate: false }, last).bitrate).toBe(2500)
+      expect(rememberedAfter(choice, { quality: false, audio: true, bitrate: true }, last).bitrate).toBe(2500)
+    })
+
+    it('still keeps resolution and frame rate as before', () => {
+      expect(rememberedAfter(choice, { quality: true, audio: true, bitrate: true }, last))
+        .toMatchObject({ resolution: 1080, frameRate: 30 })
+    })
+  })
+
+  it('reaches the web page in the answer to pickShare', () => {
+    const choice = parseChoice({ ...screen, bitrate: 6000 }, shown)!
+    expect(pageAnswer(choice, false)).toEqual({
+      kind: 'screen', resolution: 1080, frameRate: 30, bitrate: 6000, audio: false, pid: null, hidePreview: false,
+    })
   })
 })
