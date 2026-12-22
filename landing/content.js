@@ -121,6 +121,12 @@
 ];
 
   var RELEASES = [{
+    v: 'v0.24.2', date: 'Dec 22, 2026', time: '13:00 UTC+1', title: 'Dropdowns that look like Skycord',
+    items: [
+      ['imp', 'Dropdowns look and move like the rest of Skycord. In Settings, Server Settings, channel settings, search filters, your status, the camera preview and the call’s connection panel, a dropdown now opens Skycord’s own list instead of the browser’s. The list grows out of its field, the highlight follows your mouse, and your choice has a tick. From the keyboard, the arrows, Home, End, typing and Enter work, and Escape closes only the list. It follows your Motion and Blur effects settings. Phones and touch screens keep their own picker.'],
+      ['imp', 'The + on a music row opens a menu of your playlists, like the other menus in the app, on every screen that shows it.'],
+    ]
+  }, {
     v: 'v0.24.1', date: 'Dec 22, 2026', time: '12:00 UTC+1', title: 'Screen share bitrate, unread chats under the logo',
     items: [
       ['add', 'Choose how much a screen share sends. In Settings › Voice & Video, under Screen share, Bitrate is Auto or a ceiling from 1 to 12 Mbps. Lower it if the people watching see your share stutter on a slow connection. It takes effect the next time you share. The Windows and Linux apps have the same choice in their share window, under Frame rate, and remember it. Auto sends what it always has.'],
