@@ -19,4 +19,15 @@ describe('shareTip: what the Share button says', () => {
     expect(shareTip(null, false)).toBe('Share your screen')
     expect(shareTip(undefined, false)).toBe('Share your screen')
   })
+
+  // With "Let others see a preview of my screen" off there is no preview to warn
+  // about, so the button must not claim one.
+  it('with the preview switched off, a voice channel keeps the plain words too', () => {
+    expect(shareTip('channel', false, false)).toBe('Share your screen')
+    expect(shareTip('channel', true, false)).toBe('Stop sharing')
+  })
+  it('with the preview on (the default argument), nothing changes', () => {
+    expect(shareTip('channel', false, true)).toBe('Share your screen · people who can see this channel see a small preview')
+    expect(shareTip('channel', false)).toBe('Share your screen · people who can see this channel see a small preview')
+  })
 })

@@ -28,6 +28,16 @@ export interface PreviewFetchDeps {
 
 export const PREVIEW_REFRESH_MS = 20_000
 
+/**
+ * Whether this sharer has turned "Let others see a preview of my screen" off.
+ * They say so with their voice state (`preview: false`); anything else, an
+ * older client or server that sends no flag, or nobody we know of, is "on".
+ */
+export const isPreviewOff = (
+  states: Record<string, Record<string, { sharing?: boolean; preview?: boolean }>>,
+  channelId: string, userId: string,
+): boolean => states[`voice:${channelId}`]?.[userId]?.preview === false
+
 export const createPreviewFetcher = (deps: PreviewFetchDeps, everyMs = PREVIEW_REFRESH_MS) => {
   /** Which open this is: an answer from an earlier one is dropped. */
   let gen = 0

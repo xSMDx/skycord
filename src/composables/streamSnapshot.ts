@@ -30,6 +30,16 @@ export interface SnapshotBeats {
 
 export const SNAPSHOT_BEATS: SnapshotBeats = { firstMs: 2000, everyMs: 20_000 }
 
+/**
+ * Whether pictures of the share are taken now: connected to a voice channel
+ * (a DM or group call shows nobody outside it anything), sharing, and with
+ * "Let others see a preview of my screen" on. The one place the switch gates
+ * capture, so a change to any of the four starts or stops the scheduler.
+ */
+export const snapshotWanted = (s: {
+  connected: boolean; kind: 'dm' | 'group' | 'channel' | null | undefined; sharing: boolean; previewOn: boolean
+}): boolean => s.connected && s.kind === 'channel' && s.sharing && s.previewOn
+
 export const createSnapshotScheduler = (deps: SnapshotDeps, opts: SnapshotBeats = SNAPSHOT_BEATS) => {
   let timer: unknown = null
   let on = false

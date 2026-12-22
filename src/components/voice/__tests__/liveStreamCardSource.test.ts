@@ -20,7 +20,8 @@ describe('LiveStreamCard: what it says', () => {
 
   it('shows the skeleton sheen while the picture loads', () => {
     expect(source).toMatch(/import Skeleton from '@\/components\/ui\/Skeleton\.vue'/)
-    expect(template).toMatch(/<Skeleton v-if="shown\.loading"/)
+    // Not for someone who has their preview off: nothing is loading there.
+    expect(template).toMatch(/<Skeleton v-if="shown\.loading && !shown\.previewOff"/)
   })
 
   it('says "No preview yet" over their colour when there is no picture', () => {
@@ -136,8 +137,11 @@ describe('ChatApp holds the one card', () => {
 
   it('asks the server for a picture only for a card that opened, and aborts it when it closes', async () => {
     const app = await chat()
-    expect(app.match(/previewFetcher\.open\(/g)).toHaveLength(1)
+    // Two places ask: the card opening, and the sharer turning their preview back
+    // on while the card is open (which returns early unless a card is open).
+    expect(app.match(/previewFetcher\.open\(/g)).toHaveLength(2)
     expect(app).toMatch(/if \(t\) \{[\s\S]*?previewFetcher\.open\([\s\S]*?\} else \{[\s\S]*?previewFetcher\.close\(\)/)
+    expect(app).toMatch(/watch\(livePreviewOff, off => \{\s*\n\s*const t = liveTarget\.value\s*\n\s*if \(!t \|\| !liveOpen\.value\) return/)
   })
 
   it('closes on the sidebar scrolling, the fold chevron, Esc, a press elsewhere, a server change and a share that ended', async () => {

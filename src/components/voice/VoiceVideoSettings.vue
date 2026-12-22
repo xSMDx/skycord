@@ -361,6 +361,17 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
     <p class="vv-hint">This preview only checks that your camera works.</p>
 
     <div class="vv-divider" />
+
+    <h2 class="vv-h">Screen sharing</h2>
+    <div class="vv-toggle-row">
+      <div class="vv-toggle-text">
+        <span class="vv-label">Let others see a preview of my screen</span>
+        <span class="vv-hint">People who hover you in the voice list see a small still picture of your screen, refreshed about every 20 seconds. Turn this off to share without it. People can still watch your share.</span>
+      </div>
+      <ToggleSwitch :model-value="voiceSettings.sharePreview" label="Let others see a preview of my screen" @update:model-value="setVoiceSettings({ sharePreview: !voiceSettings.sharePreview })" />
+    </div>
+
+    <div class="vv-divider" />
     <div class="vv-toggle-row">
       <div class="vv-toggle-text"><span class="vv-label">Reset all Voice &amp; Video settings</span><span class="vv-hint">Return to defaults.</span></div>
       <button class="vv-btn danger" @click="onReset">Reset</button>

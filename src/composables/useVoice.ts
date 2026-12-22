@@ -30,7 +30,7 @@ import { perf } from './usePerformance'
 // stand in for useSocket do not carry it, and this runs as the module loads.
 import { setOthersSilenced, soundShareStart } from './useSounds'
 import { createShareStartCue } from './shareCues'
-import { createSnapshotScheduler } from './streamSnapshot'
+import { createSnapshotScheduler, snapshotWanted } from './streamSnapshot'
 import { captureFrame } from './captureFrame'
 import {
   emitCallJoin, emitCallLeave, emitCallRejoin, getSocket, callServerMoved,
@@ -334,11 +334,16 @@ watch(() => voice.connected, held => holdPresence(held), { immediate: true })
 const reportVoiceState = () => {
   getSocket()?.emit('voice:state', {
     muted: voice.localMuted, deafened: voice.localDeafened, sharing: media.localScreenOn,
+    // "Let others see a preview of my screen". Sent with every state, the first
+    // of a share included, so the server never holds a picture of someone who
+    // had it off from the start; and re-sent when the switch changes, so
+    // turning it off mid-share drops the picture the server already has.
+    preview: voiceSettings.sharePreview,
   })
 }
 
 watch(
-  () => [voice.connected, voice.localMuted, voice.localDeafened, media.localScreenOn] as const,
+  () => [voice.connected, voice.localMuted, voice.localDeafened, media.localScreenOn, voiceSettings.sharePreview] as const,
   ([connected]) => { if (connected) reportVoiceState() },
   { immediate: true },
 )
@@ -346,9 +351,10 @@ watch(
 /**
  * The preview picture of your own share, for the LIVE hover card and the server
  * rail: sent only while you share in a voice channel (a DM or group call has no
- * card to show it on), and stopped the moment the share, the call or the
- * channel ends. The api is asked for at send time, not here, so loading this
- * module touches nothing a test has replaced.
+ * card to show it on) with "Let others see a preview of my screen" on, and
+ * stopped the moment the share, the call, the channel or the switch ends it.
+ * The api is asked for at send time, not here, so loading this module touches
+ * nothing a test has replaced.
  */
 const snapshots = createSnapshotScheduler({
   capture: () => {
@@ -360,9 +366,9 @@ const snapshots = createSnapshotScheduler({
   clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
 })
 watch(
-  () => [voice.connected, voice.activeKind, media.localScreenOn] as const,
-  ([connected, kind, sharing]) => {
-    if (connected && kind === 'channel' && sharing) snapshots.start()
+  () => [voice.connected, voice.activeKind, media.localScreenOn, voiceSettings.sharePreview] as const,
+  ([connected, kind, sharing, previewOn]) => {
+    if (snapshotWanted({ connected, kind, sharing, previewOn })) snapshots.start()
     else snapshots.stop()
   },
   { immediate: true },

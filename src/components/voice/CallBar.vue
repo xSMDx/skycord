@@ -709,7 +709,7 @@ onBeforeUnmount(() => {
             :class="{ on: media.localScreenOn }"
             v-tip="!shareSupported ? 'Screen sharing needs the desktop app — a phone browser cannot capture its screen'
                    : !joinedHere ? 'Connecting…'
-                   : shareTip(kind, media.localScreenOn)"
+                   : shareTip(kind, media.localScreenOn, voiceSettings.sharePreview)"
             @click="onShare">
             <MonitorUp :size="20" :stroke-width="2.25" />
           </button>

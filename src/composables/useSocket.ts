@@ -86,8 +86,12 @@ export const callServerMoved = ref<
  * The server is authoritative here even for people in the room with you.
  * LiveKit could answer for their microphone, but not for deafening, and not
  * at all for the channels you are merely looking at.
+ *
+ * `preview` is the sharer's "Let others see a preview of my screen" switch.
+ * Optional on the wire: an older server sends none, which reads as on (see
+ * isPreviewOff in streamPreviewFetch.ts).
  */
-export interface VoiceMemberState { muted: boolean; deafened: boolean; sharing: boolean }
+export interface VoiceMemberState { muted: boolean; deafened: boolean; sharing: boolean; preview?: boolean }
 export const voiceStates = ref<Record<string, Record<string, VoiceMemberState>>>({})
 
 /**

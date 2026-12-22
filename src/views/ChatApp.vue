@@ -142,7 +142,7 @@ import type { GroupOccupant } from '@/components/voice/VoiceAvatarGroup.vue'
 import LiveStreamCard from '@/components/voice/LiveStreamCard.vue'
 import { createHoverCard } from '@/composables/hoverCard'
 import { railSummary } from '@/composables/railSummary'
-import { createPreviewFetcher } from '@/composables/streamPreviewFetch'
+import { createPreviewFetcher, isPreviewOff } from '@/composables/streamPreviewFetch'
 import { createPendingWatch } from '@/composables/pendingWatch'
 import { watchersFor } from '@/composables/streamWatchers'
 import VoiceOccupantList from '@/components/voice/VoiceOccupantList.vue'
@@ -1340,11 +1340,13 @@ const liveCard = createHoverCard<string>({
       liveTarget.value = t
       liveOpen.value = true
       // A request goes out only for a card that opened, and a new one only for a new person.
+      // Not at all for someone who has turned their preview off: the card shows
+      // a plain placeholder and there is nothing to ask the server for.
       if (liveFetching !== s.key) {
         liveFetching = s.key
         liveImage.value = null
-        liveLoading.value = true
-        previewFetcher.open(t.channelId, t.o.id, url => { liveLoading.value = false; liveImage.value = url })
+        liveLoading.value = !isPreviewOff(voiceStates.value, t.channelId, t.o.id)
+        if (!isPreviewOff(voiceStates.value, t.channelId, t.o.id)) previewFetcher.open(t.channelId, t.o.id, url => { liveLoading.value = false; liveImage.value = url })
       }
     } else {
       liveOpen.value = false
@@ -1357,6 +1359,26 @@ const liveCard = createHoverCard<string>({
   },
 })
 const closeLiveCard = () => liveCard.close()
+
+/** The person the card is about has "Let others see a preview of my screen" off. */
+const livePreviewOff = computed(() => {
+  const t = liveTarget.value
+  return !!t && isPreviewOff(voiceStates.value, t.channelId, t.o.id)
+})
+// The switch can change while the card is open: off lets go of the picture and
+// stops asking for another; on starts asking again.
+watch(livePreviewOff, off => {
+  const t = liveTarget.value
+  if (!t || !liveOpen.value) return
+  if (off) {
+    previewFetcher.close()
+    liveImage.value = null
+    liveLoading.value = false
+  } else {
+    liveLoading.value = true
+    previewFetcher.open(t.channelId, t.o.id, url => { liveLoading.value = false; liveImage.value = url })
+  }
+})
 const onLiveHover = (channelId: string, anchor: HTMLElement, o: GroupOccupant) => {
   if (o.id === authUser.value?.id) return          // your own row never opens one
   const key = liveKeyOf(channelId, o.id)
@@ -5505,7 +5527,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       :name="liveTarget?.o.name ?? ''"
       :avatar="liveTarget?.o.avatar ?? ''"
       :color="colorForUsername(liveTarget?.o.name ?? '')"
-      :image="liveImage" :loading="liveLoading"
+      :image="liveImage" :loading="liveLoading" :preview-off="livePreviewOff"
       :watchers="liveWatchers"
       :watching="!!liveTarget && joinedStreams.has(liveTarget.o.id)"
       @watch="onLiveWatch"

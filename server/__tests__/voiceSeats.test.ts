@@ -217,7 +217,7 @@ describe('events sent back to back are handled in the order they were sent', () 
     await settle()
 
     expect(latest(seen)?.userIds).toEqual([a.id])
-    expect(latest(seen)?.states?.[a.id]).toEqual({ muted: true, deafened: false, sharing: false })
+    expect(latest(seen)?.states?.[a.id]).toEqual({ muted: true, deafened: false, sharing: false, preview: true })
   })
 
   it('keeps the mute and deafen that were re-sent with a rejoin', async () => {
@@ -240,7 +240,7 @@ describe('events sent back to back are handled in the order they were sent', () 
     await settle()
 
     expect(latest(seen)?.userIds).toEqual([a.id])
-    expect(latest(seen)?.states?.[a.id]).toEqual({ muted: true, deafened: true, sharing: false })
+    expect(latest(seen)?.states?.[a.id]).toEqual({ muted: true, deafened: true, sharing: false, preview: true })
   })
 
   it('a connection that dies while its join is still being checked leaves no seat behind', async () => {

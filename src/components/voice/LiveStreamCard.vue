@@ -16,7 +16,7 @@
  * because its sharer went away never empties itself mid-exit.
  */
 import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-import { Monitor } from 'lucide-vue-next'
+import { Monitor, MonitorOff } from 'lucide-vue-next'
 import Skeleton from '@/components/ui/Skeleton.vue'
 import VoiceAvatarGroup, { type GroupOccupant } from './VoiceAvatarGroup.vue'
 import { PALETTE, createSpring, tweenAnimate, EASE_CONTENT, type SpringHandle } from '@/motion'
@@ -32,6 +32,8 @@ const props = defineProps<{
   color: string
   image: string | null
   loading: boolean
+  /** They turned "Let others see a preview of my screen" off: no picture will come, so say so. */
+  previewOff: boolean
   /** Only filled in when you are in their call (the server tells nobody else). */
   watchers: GroupOccupant[]
   /** You have already joined their stream. */
@@ -45,15 +47,15 @@ const GAP = 8
 /** What the card shows; kept as it was while the card leaves. */
 const shown = ref({
   personId: '', name: '', avatar: '', color: '', image: null as string | null,
-  loading: false, watchers: [] as GroupOccupant[], watching: false,
+  loading: false, previewOff: false, watchers: [] as GroupOccupant[], watching: false,
 })
 watch(
-  () => [props.anchor, props.personId, props.name, props.avatar, props.color, props.image, props.loading, props.watchers, props.watching] as const,
+  () => [props.anchor, props.personId, props.name, props.avatar, props.color, props.image, props.loading, props.previewOff, props.watchers, props.watching] as const,
   () => {
     if (!props.anchor) return
     shown.value = {
       personId: props.personId, name: props.name, avatar: props.avatar, color: props.color, image: props.image,
-      loading: props.loading, watchers: props.watchers, watching: props.watching,
+      loading: props.loading, previewOff: props.previewOff, watchers: props.watchers, watching: props.watching,
     }
   },
   { immediate: true },
@@ -159,13 +161,17 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKey, true); gl
             </div>
 
             <div class="lsc-pic" :style="{ '--lsc-color': shown.color }">
-              <Skeleton v-if="shown.loading" class="lsc-sk" w="100%" h="100%" />
+              <Skeleton v-if="shown.loading && !shown.previewOff" class="lsc-sk" w="100%" h="100%" />
+              <span v-else-if="shown.previewOff" class="lsc-none">
+                <MonitorOff :size="22" :stroke-width="1.75" aria-hidden="true" />
+                <span>Preview is off</span>
+              </span>
               <span v-else-if="!shown.image" class="lsc-none">
                 <Monitor :size="22" :stroke-width="1.75" aria-hidden="true" />
                 <span>No preview yet</span>
               </span>
               <Transition :css="false" @enter="picIn">
-                <img v-if="shown.image" class="lsc-img" :src="shown.image" :alt="`A recent picture of ${shown.name}'s screen`" draggable="false">
+                <img v-if="shown.image && !shown.previewOff" class="lsc-img" :src="shown.image" :alt="`A recent picture of ${shown.name}'s screen`" draggable="false">
               </Transition>
             </div>
 

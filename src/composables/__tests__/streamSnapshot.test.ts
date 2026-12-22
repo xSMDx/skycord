@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { createSnapshotScheduler } from '../streamSnapshot'
+import { createSnapshotScheduler, snapshotWanted } from '../streamSnapshot'
 
 /**
  * The sharer's preview picture, on a schedule: the first soon after the share
@@ -153,8 +153,10 @@ describe('createSnapshotScheduler', () => {
 describe('in the app', () => {
   it('useVoice sends pictures only while you share in a voice channel, and stops with the share, the call or the channel', async () => {
     const src = (await import('../useVoice.ts?raw')).default
-    expect(src).toMatch(/\(\) => \[voice\.connected, voice\.activeKind, media\.localScreenOn\] as const/)
-    expect(src).toMatch(/if \(connected && kind === 'channel' && sharing\) snapshots\.start\(\)\s*\n\s*else snapshots\.stop\(\)/)
+    // The four conditions are snapshotWanted's (tested above); the watcher reads
+    // all four, the switch included, and starts or stops on its answer.
+    expect(src).toMatch(/\(\) => \[voice\.connected, voice\.activeKind, media\.localScreenOn, voiceSettings\.sharePreview\] as const/)
+    expect(src).toMatch(/if \(snapshotWanted\(\{ connected, kind, sharing, previewOn \}\)\) snapshots\.start\(\)\s*\n\s*else snapshots\.stop\(\)/)
   })
 
   it('takes the frame from your own screen track and sends it through the api', async () => {
@@ -167,5 +169,26 @@ describe('in the app', () => {
     const src = (await import('../useApi.ts?raw')).default
     expect(src).toMatch(/fetch\('\/voice\/stream-preview', \{\s*method: 'PUT',\s*headers: \{ 'Content-Type': 'image\/jpeg'/)
     expect(src).toMatch(/moveVoiceCall, putStreamPreview,/)
+  })
+})
+
+/**
+ * Who takes preview pictures at all: only while connected to a voice channel,
+ * sharing, and with "Let others see a preview of my screen" on.
+ */
+describe('snapshotWanted', () => {
+  const all = { connected: true, kind: 'channel' as const, sharing: true, previewOn: true }
+  it('is wanted while sharing in a voice channel with the switch on (today)', () => {
+    expect(snapshotWanted(all)).toBe(true)
+  })
+  it('is never wanted with the switch off, whatever else is true', () => {
+    expect(snapshotWanted({ ...all, previewOn: false })).toBe(false)
+  })
+  it('is not wanted outside a voice channel, when not sharing, or when not connected', () => {
+    expect(snapshotWanted({ ...all, kind: 'dm' })).toBe(false)
+    expect(snapshotWanted({ ...all, kind: 'group' })).toBe(false)
+    expect(snapshotWanted({ ...all, kind: null })).toBe(false)
+    expect(snapshotWanted({ ...all, sharing: false })).toBe(false)
+    expect(snapshotWanted({ ...all, connected: false })).toBe(false)
   })
 })

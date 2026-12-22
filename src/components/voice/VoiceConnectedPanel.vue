@@ -252,7 +252,7 @@ onBeforeUnmount(() => {
         <Phone :size="18" :stroke-width="2.25" />
       </button>
       <button class="vcp-btn" :class="{ on: media.localScreenOn }" :disabled="!ready"
-              v-tip="shareTip(voice.activeKind, media.localScreenOn)" @click="onShare">
+              v-tip="shareTip(voice.activeKind, media.localScreenOn, voiceSettings.sharePreview)" @click="onShare">
         <MonitorUp :size="18" :stroke-width="2.25" />
       </button>
     </div>
