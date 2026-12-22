@@ -132,7 +132,7 @@
       ['imp', 'A music sheet made for phones. A big cover in the middle, with Save and Add under the controls. In the Android app, Back goes back one step instead of closing everything.'],
       ['imp', 'A menu on each music channel. On a computer, right-click a channel in the call’s music panel, or use its ⋯ button, for Pause, Skip, Add a link and Close for everyone, which asks first.'],
       ['imp', 'Long titles slide. A title that doesn’t fit slides across and back when you point at it, and every 30 seconds on a phone. It stays still if you turned motion down.'],
-      ['fix', 'Deafen could miss a voice. Someone told us they still heard a few people while deafened. We found ways a voice could slip past Deafen, such as when a call reconnects, and closed them. We could not make it happen in a real call, so if you still hear someone while deafened, please tell us.'],
+      ['fix', 'Deafen could miss a voice. Someone told us they still heard a few people while deafened. Reading through the code, we found ways a voice could keep playing past Deafen, such as when a call reconnects, and closed them. We could not make it happen in a real call, so if you still hear someone while deafened, please tell us.'],
     ]
   }, {
     v: 'v0.24.2', date: 'Dec 22, 2026', time: '13:00 UTC+1', title: 'Dropdowns that look like Skycord',
