@@ -38,7 +38,8 @@ central service that self-hosters depend on.
   call, the phone sheet, the music room or the chat (/search), hearts with a
   Liked songs page, songs dragged into order, replay from History, a new music
   sheet for phones, keys of your own for mute and deafen that the Windows app hears
-  in the background too, and a fix for voices that could slip past Deafen. Before it,
+  in the background too, and a stricter Deafen: while it is on, the app receives
+  nobody’s sound. Before it,
   v0.24.2 (22 December 2026) made dropdowns open Skycord’s own
   list instead of the browser’s, with phones and touch screens keeping their own
   picker, and the + on a music row open a menu of playlists. Before that, v0.24.1

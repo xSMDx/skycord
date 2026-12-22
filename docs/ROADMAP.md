@@ -120,7 +120,8 @@ the app's menu. No server change. Changelog: `docs/changelog/v0.24.2.md`.
 search, phase 1 of the music design (PR #58): search in the call panel, on the phone sheet, in the
 music room and in chat, hearts and Liked songs, drag to reorder, replay from History, and the new
 channel card and phone sheet. Also ways a voice could slip past Deafen, closed (PR #59, reported by a
-user, not reproduced in a real call), and custom keybinds for mute and deafen (PR #60). Copying playlists and what Autoplay does are later phases.
+user, cause still unknown), no sound received at all while deafened (PR #63), and custom keybinds for
+mute and deafen (PR #60). Copying playlists and what Autoplay does are later phases.
 Changelog: `docs/changelog/v0.25.0.md`.
 
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
