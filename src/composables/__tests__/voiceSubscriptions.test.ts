@@ -732,6 +732,28 @@ describe('deafened', () => {
     expect(p.c.isDesired).toBe(true)
   })
 
+  it('unmuting lifts your deafen, and the sound is asked for again', async () => {
+    const { p } = await joinEverything()
+    await deafen()
+    expect(wanted(p)).toEqual(DEAF)
+
+    useVoice().toggleMute()
+    await nextTick()
+
+    expect(voice.localDeafened).toBe(false)
+    expect(wanted(p)).toEqual(ALL)
+  })
+
+  it('pressed while the call is still connecting, it takes back what was already asked for', async () => {
+    const p = everything()
+    h.onConnected = () => { selfAudio.useSelfAudio().toggleDeafen() }
+    await join()
+
+    await vi.waitFor(() => expect(p.m.isDesired).toBe(false))
+    expect(asked(p.m)).toEqual([true, false])
+    expect(p.c.isDesired).toBe(true)
+  })
+
   it('your own Deafen still holds after a server deafen is lifted', async () => {
     const { p, room } = await joinEverything()
     await deafen()
