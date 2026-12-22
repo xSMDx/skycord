@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import SpringSlider from '@/components/ui/SpringSlider.vue'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { X, Hash, Volume2 } from 'lucide-vue-next'
 import ModalBase from './ModalBase.vue'
@@ -108,6 +109,16 @@ const voiceServers = ref<WireVoiceServer[]>([])
 const defaultName = computed(() => voiceServers.value.find(v => v.isDefault)?.name ?? '')
 const instanceServers = computed(() => voiceServers.value.filter(v => v.scope === 'instance'))
 const ownServers      = computed(() => voiceServers.value.filter(v => v.scope === 'server'))
+/** Grouped, because "whose server is this" changes who to ask when it goes wrong. */
+const voiceOptions = computed(() => {
+  const group = (label: string, list: WireVoiceServer[]) =>
+    list.length ? [{ label, options: list.map(v => ({ value: v.id, label: v.name })) }] : []
+  return [
+    { value: null, label: `Server default${defaultName.value ? ` — ${defaultName.value}` : ''}` },
+    ...group('This server', ownServers.value),
+    ...group('This instance', instanceServers.value),
+  ]
+})
 onMounted(async () => {
   if (props.channel.type !== 'voice') return
   try { voiceServers.value = (await listVoiceServers(props.serverId)).voiceServers }
@@ -133,6 +144,7 @@ const SLOWMODE_STEPS = [
   [60, '1m'], [120, '2m'], [300, '5m'], [600, '10m'], [900, '15m'],
   [1800, '30m'], [3600, '1h'], [7200, '2h'], [21600, '6h'],
 ] as const
+const slowOptions = SLOWMODE_STEPS.map(([value, label]) => ({ value, label }))
 
 const save = async () => {
   const name = form.name.trim()
@@ -243,9 +255,7 @@ const expiry = (iso: string | null) => {
             <p class="ec-count">{{ 1024 - form.topic.length }}</p>
 
             <label class="ec-label" for="ec-slow">Slowmode</label>
-            <select id="ec-slow" v-model.number="form.slowmode" class="ec-input ec-select">
-              <option v-for="[v, l] in SLOWMODE_STEPS" :key="v" :value="v">{{ l }}</option>
-            </select>
+            <AppSelect id="ec-slow" v-model="form.slowmode" class="ec-input ec-select" :options="slowOptions" />
             <p class="ec-hint">Members can send one message per interval. You are exempt.</p>
           </template>
 
@@ -268,18 +278,8 @@ const expiry = (iso: string | null) => {
                  disabled rather than absent in that case, with the hint saying
                  where to go. -->
             <label class="ec-label" for="ec-vs">Voice server</label>
-            <select id="ec-vs" v-model="form.voiceServer" class="ec-input ec-select"
-                    :disabled="!voiceServers.length">
-              <option :value="null">Server default{{ defaultName ? ` — ${defaultName}` : '' }}</option>
-              <!-- Grouped, because "whose server is this" changes who to ask
-                   when it goes wrong. -->
-              <optgroup v-if="ownServers.length" label="This server">
-                <option v-for="v in ownServers" :key="v.id" :value="v.id">{{ v.name }}</option>
-              </optgroup>
-              <optgroup v-if="instanceServers.length" label="This instance">
-                <option v-for="v in instanceServers" :key="v.id" :value="v.id">{{ v.name }}</option>
-              </optgroup>
-            </select>
+            <AppSelect id="ec-vs" v-model="form.voiceServer" class="ec-input ec-select"
+                    :options="voiceOptions" :disabled="!voiceServers.length" />
             <p class="ec-hint">
               <template v-if="voiceServers.length">
                 Everyone in this channel connects here, whatever their own preference —

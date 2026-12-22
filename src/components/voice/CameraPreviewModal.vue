@@ -6,8 +6,9 @@
  * the call's published track: opening this must never disturb a camera that's
  * already live, and closing it must never kill one.
  */
-import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { X, Video, TriangleAlert } from 'lucide-vue-next'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import ModalBase from '../modals/ModalBase.vue'
 import { voiceSettings, setVoiceSettings } from '@/composables/useVoiceSettings'
 
@@ -15,6 +16,10 @@ const emit = defineEmits<{ close: []; confirm: [] }>()
 
 const videoEl  = ref<HTMLVideoElement | null>(null)
 const devices  = ref<MediaDeviceInfo[]>([])
+const cameraOptions = computed(() => [
+  { value: '', label: 'Default camera' },
+  ...devices.value.map(d => ({ value: d.deviceId, label: d.label || 'Camera' })),
+])
 const error    = ref('')
 const starting = ref(false)
 let stream: MediaStream | null = null
@@ -71,16 +76,11 @@ const close   = () => { stop(); emit('close') }
           <div v-else-if="starting" class="cp-err"><span>Starting camera…</span></div>
         </div>
 
-        <select
-          class="cp-select"
-          :value="voiceSettings.cameraDeviceId"
-          @change="setVoiceSettings({ cameraDeviceId: ($event.target as HTMLSelectElement).value })"
-        >
-          <option value="">Default camera</option>
-          <option v-for="d in devices" :key="d.deviceId" :value="d.deviceId">
-            {{ d.label || 'Camera' }}
-          </option>
-        </select>
+        <AppSelect
+          class="cp-select" :options="cameraOptions" aria-label="Camera"
+          :model-value="voiceSettings.cameraDeviceId"
+          @update:model-value="v => setVoiceSettings({ cameraDeviceId: v })"
+        />
 
         <div class="cp-foot">
           <label class="cp-always">
