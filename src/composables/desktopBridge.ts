@@ -44,6 +44,15 @@ export interface UpdateState {
   error: string
 }
 
+/** Whether a bound chord can fire. Mirrors desktop/src/keybindService.ts. */
+export type BindStatus = 'ok' | 'taken' | 'unsupported' | 'unavailable'
+/** The app's keybinds, as the shell reports them. */
+export interface ShellKeybindState {
+  binds: import('./keybinds').Keybinds
+  status: Partial<Record<import('./keybinds').KeybindAction, BindStatus>>
+  mouse: boolean
+}
+
 /** Versions and capability facts. Mirrors desktop/src/about.ts. */
 export interface AboutFacts {
   app: string
@@ -94,6 +103,17 @@ export interface DesktopBridge {
     onChange(cb: (s: UpdateState) => void): () => void
     check(): void
     install(): void
+  }
+  /**
+   * Keys that work wherever the person is: the shell listens and fires. Absent
+   * in app builds before them, and in the Android app.
+   */
+  keybinds?: {
+    get(): Promise<ShellKeybindState | null>
+    set(action: string, chord: import('./keybinds').Chord | null): Promise<{ state: ShellKeybindState; refused: import('./keybinds').Refusal | null } | null>
+    listen(on: boolean): void
+    recording(on: boolean): void
+    onFired(cb: (action: unknown) => void): () => void
   }
   /** Versions and capability facts. Absent in app builds before this. */
   about?(): Promise<AboutFacts | null>
