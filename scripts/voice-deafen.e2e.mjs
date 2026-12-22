@@ -12,6 +12,8 @@
  *   sampled every 100 ms from the moment of the drop until well after A is
  *   back. "Heard" is an element that is playing, not muted, above volume 0,
  *   or a stage above 0. A deafened A must hear nobody, at any sample.
+ *   Every <audio> the page ever made counts, not only those the app still
+ *   lists: one it has lost track of is the one Deafen cannot reach.
  * - A's microphone, as the media server has it: whether A publishes an
  *   unmuted microphone track (RoomServiceClient), so it is the far side's
  *   truth, not the page's opinion.
@@ -208,9 +210,16 @@ const earOf = page => page.evaluate(async () => {
   const v = await import('/src/composables/useVoice.ts')
   const s = await import('/src/composables/useSocket.ts')
   const d = v.debugAudio()
+  const byElement = e => !e.liveElementMuted && e.liveElementVolume > 0 && !e.paused
   const heard = d.audioElements
-    .filter(e => (!e.liveElementMuted && e.liveElementVolume > 0 && !e.paused) || (e.stageGain ?? 0) > 0)
+    .filter(e => byElement(e) || (e.stageGain ?? 0) > 0)
     .map(e => e.owner)
+  // The app's list cannot show an element it has lost. Count what is audible
+  // among every element the page made (see the init script), and say so when
+  // there are more than the list accounts for.
+  const audible = (window.__audioEls ?? []).filter(el => !el.paused && !el.muted && el.volume > 0
+    && el.srcObject?.getAudioTracks?.().some(t => t.readyState === 'live')).length
+  if (audible > d.audioElements.filter(byElement).length) heard.push('(an element the app lost)')
   return {
     socket: s.connected.value,
     inCall: v.voice.connected,
@@ -395,6 +404,15 @@ const main = async () => {
       const real = md.getUserMedia.bind(md)
       md.getUserMedia = c => new Promise(r => setTimeout(r, ms)).then(() => real(c))
     }, CFG.slowMicMs)
+    await ctxA.addInitScript(() => {
+      window.__audioEls = []
+      const real = Document.prototype.createElement
+      Document.prototype.createElement = function (tag, ...rest) {
+        const el = real.call(this, tag, ...rest)
+        if (String(tag).toLowerCase() === 'audio') window.__audioEls.push(el)
+        return el
+      }
+    })
     // Every cue useSounds plays is made of oscillators, so counting them on A's
     // page is counting the notes A is played.
     await ctxA.addInitScript(() => {
