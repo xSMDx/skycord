@@ -1,5 +1,7 @@
 # skycord-audio-capture
 
+(Also answers which keys are down, for keybinds: see Keys below.)
+
 WASAPI process loopback: the sound one application's process tree plays.
 Windows only, Windows 10 build 19041 (version 2004) and later.
 
@@ -39,4 +41,13 @@ pidForWindow(hwnd: number): number | null
 processTable(): { pid, parentPid, exe, createdAt }[]
 start(rootPid: number, onChunk: (chunk: Buffer) => void): boolean
 stop(): void
+keysDown(virtualKeys: number[]): boolean[] | null
 ```
+
+## Keys
+
+`keys.cc` answers which of the keys it is handed are down (mouse buttons
+included), for the mute and deafen keybinds. No hook is installed and no key
+is taken from another program. A window running as administrator in front of
+Skycord hides key presses from it. It does not need the Windows version that
+audio capture does.

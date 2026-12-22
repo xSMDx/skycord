@@ -200,7 +200,7 @@ const FAIL_HOLD_MS   = 10000  // show "Couldn't connect" this long, then auto-le
 const teardownRoom = () => {
   const r = getRoom(); setRoom(null)
   if (r) r.disconnect().catch(() => {})
-  audioEls.forEach(dropAudioEl); audioEls.clear(); streamSids.clear()
+  dropAllAudio()
   unbindPtt()
   if (statsTimer) { clearInterval(statsTimer); statsTimer = null }
   stopLocalLevel()
@@ -672,8 +672,18 @@ const applyAllAudio = () => audioEls.forEach((el, sid) => applyAudio(el, sid))
 // or back onto their elements, rather than going silent with it.
 onGainStateChange(applyAllAudio)
 
-/** An element this app stored, off the gain stage and out of the page. */
-const dropAudioEl = (el: HTMLMediaElement) => { releaseGain(el); el.remove() }
+/**
+ * An element this app stored, let go of for good: off the gain stage, out of
+ * the page, and with nothing left to play. Removing alone only pauses it, and
+ * LiveKit's startAudio plays every element a track still counts as its own.
+ */
+const dropAudioEl = (el: HTMLMediaElement) => { releaseGain(el); el.srcObject = null; el.remove() }
+
+/** Every voice, stream sound and song this call has set up, let go of. */
+const dropAllAudio = () => {
+  audioEls.forEach(dropAudioEl); audioEls.clear(); streamSids.clear()
+  musicEls.forEach(dropAudioEl); musicEls.clear()
+}
 
 /**
  * A remote audio track, played. `source` says whose rules it is under: a
@@ -690,6 +700,10 @@ const attachTrack = (track: RemoteTrack, identity?: string, source: Track.Source
   if (source === Track.Source.ScreenShareAudio) streamSids.add(sid)
   applyAudio(el, sid)
   document.body.appendChild(el)
+  // Never written over: an element dropped from this map still plays, and
+  // Deafen, the volume and the mute can no longer reach it.
+  const before = audioEls.get(sid)
+  if (before && before !== el) dropAudioEl(before)
   audioEls.set(sid, el)
 }
 /*
@@ -754,6 +768,8 @@ const attachMusicTrack = (track: RemoteTrack): void => {
   ;(el as any).playsInline = true
   el.style.display = 'none'
   document.body.appendChild(el)
+  const before = musicEls.get(track.sid)
+  if (before && before !== el) dropAudioEl(before)
   musicEls.set(track.sid, el)
   applyMusicVolume()
 }
@@ -1130,7 +1146,15 @@ const wireRoom = (r: Room, seq: number) => {
     shareStartCue.published(pub.trackSid, p.identity, { selfId: r.localParticipant.identity, ready: arrived })
   })
 
+  /*
+   * Audio elements are kept by track sid and by who they belong to, and both
+   * come round again in the room that replaces this one. So only the current
+   * room's events may add or take away: an old room that is still saying
+   * goodbye would drop the new room's voices from the list Deafen walks, while
+   * they stayed attached and could be played again.
+   */
   r.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant: RemoteParticipant) => {
+    if (seq !== connectSeq) return
     // Music has its own gain, so that music volume is not voice volume and
     // muting a PERSON does not silence the music.
     if (participant.identity === MUSIC_IDENTITY) { attachMusicTrack(track); syncParticipants(); return }
@@ -1147,6 +1171,7 @@ const wireRoom = (r: Room, seq: number) => {
     syncParticipants()
   })
   r.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, _pub, participant) => {
+    if (seq !== connectSeq) return
     if (participant.identity === MUSIC_IDENTITY) { detachMusicTrack(track); syncParticipants(); return }
     if (track.kind === Track.Kind.Video) removeRemoteVideo(track, participant)
     else detachTrack(track)
@@ -1161,6 +1186,7 @@ const wireRoom = (r: Room, seq: number) => {
   })
   r.on(RoomEvent.ParticipantConnected, () => { if (hearsRoom()) soundUserJoin(); syncParticipants() })
   r.on(RoomEvent.ParticipantDisconnected, (p) => {
+    if (seq !== connectSeq) return
     purgeParticipantVideos(p.identity)
     purgeParticipantAudio(p.identity)
     sweep()
@@ -1214,9 +1240,7 @@ const cleanup = () => {
   const r = getRoom()
   setRoom(null)
   if (r) r.disconnect().catch(() => {})
-  audioEls.forEach(dropAudioEl)
-  audioEls.clear()
-  streamSids.clear()
+  dropAllAudio()
   shareStartCue.reset()
   // Nothing plays through the gain stage between calls; joining wakes it.
   sleepGain()

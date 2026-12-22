@@ -14,8 +14,9 @@ import { onMounted, onBeforeUnmount } from 'vue'
  * be the one design decision guaranteed to be noticed and resented.
  *
  * Settings > Keybinds lists these for the user. It is a hand-maintained copy
- * (KEYBINDS in SettingsModal.vue) — change a binding here and change it there,
- * or that page starts lying about what the app does.
+ * (BUILT_IN in KeybindsPage.vue) — change a binding here and change it there,
+ * or that page starts lying about what the app does. The chords a person binds
+ * themselves (useKeybinds) take precedence over all of these.
  *
  * Registered once, at the app root. A shortcut layer scattered across
  * components is how you end up with two components handling the same chord
@@ -30,6 +31,8 @@ export interface ShortcutHandlers {
   cycleChannel:  (dir: 1 | -1) => void
   /** True while any modal or dialog owns the screen. */
   isBlocked:     () => boolean
+  /** True when the press belongs to a chord the person bound themselves. */
+  isCustomBound?: (e: KeyboardEvent) => boolean
 }
 
 /**
@@ -52,6 +55,7 @@ export const useShortcuts = (h: ShortcutHandlers) => {
     // A modal owns the keyboard while it is up: its own Escape, its own focus
     // trap, and Ctrl+K inside a dialog must not open a switcher behind it.
     if (h.isBlocked()) return
+    if (h.isCustomBound?.(e)) return
 
     const mod = e.ctrlKey || e.metaKey
 
