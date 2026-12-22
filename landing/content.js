@@ -121,13 +121,14 @@
 ];
 
   var RELEASES = [{
-    v: 'v0.25.0', date: 'Dec 22, 2026', time: '20:00 UTC+1', title: 'Search your music, and heart the songs you like',
+    v: 'v0.25.0', date: 'Dec 22, 2026', time: '20:00 UTC+1', title: 'Search your music, and your own keys for mute',
     items: [
       ['add', 'Search your music where you play it. The call’s music panel, the music sheet on a phone and your music room now have a search field. Type a title or an artist and pick what happens: Add, Play next or Play now. A pasted link works in the same field.'],
       ['add', 'Search from the chat. /search lists what it finds, /pick 2 plays the second one and /picknext 2 puts it next.'],
       ['add', 'Hearts, and a Liked songs page. Tap the heart on a song of yours, or on a link that is playing, and it is kept under Liked songs in your music room. The heart on a link saves that song to your music first.'],
       ['add', 'Drag songs into order. With a mouse, take a song in Up next by its handle and the others make room. On a touch screen or a keyboard, Move up and Move down still do it.'],
       ['add', 'Play something again from History. A song you added from your own music has a replay arrow there, and on a computer a heart too. History now shows covers.'],
+      ['add', 'Your own keys for mute and deafen. In Settings › Keybinds, record a key for each. In the Windows app they work with Skycord in the background, minimised, in the tray or behind a game, the key still reaches the game, and a mouse side button can be one. In the Linux app other programs stop receiving the key, and mouse buttons can’t be used. In a browser they work while the tab is focused. Nothing is set until you record one. The Windows and Linux apps need their v0.25.0 update for this. It has not been tried in a real game yet, so please tell us how it goes.'],
       ['imp', 'The card of a music channel has more to look at. The top takes its colour from the cover, Up next shows who added each song and how many are waiting, and a new title changes letter by letter.'],
       ['imp', 'A music sheet made for phones. A big cover in the middle, with Save and Add under the controls. In the Android app, Back goes back one step instead of closing everything.'],
       ['imp', 'A menu on each music channel. On a computer, right-click a channel in the call’s music panel, or use its ⋯ button, for Pause, Skip, Add a link and Close for everyone, which asks first.'],
