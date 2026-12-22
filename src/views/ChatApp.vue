@@ -105,6 +105,7 @@ import AppContextMenu        from '@/components/ui/ContextMenu.vue'
 import ConnectionBanner      from '@/components/ui/ConnectionBanner.vue'
 import { openMenu, closeMenu, menu } from '@/composables/useContextMenu'
 import { useShortcuts } from '@/composables/useShortcuts'
+import { startKeybinds, isCustomPress } from '@/composables/useKeybinds'
 import { userMenu, type MenuUser } from '@/composables/contextMenus/userMenu'
 import { memberRolesItems, canEditMemberRoles, nextRoleSet } from '@/composables/contextMenus/memberRolesMenu'
 import { setMemberRolesOptimistic, memberRoleWritePending } from '@/composables/memberRoleWrites'
@@ -4897,6 +4898,7 @@ useShortcuts({
   quickSwitcher: () => { showQuickSwitcher.value = true },
   toggleMute:    () => onToggleMute(),
   toggleDeafen:  () => onToggleDeafen(),
+  isCustomBound: isCustomPress,
 
   // Walks the flattened text channels in the order the sidebar draws them,
   // so Alt+Down goes to what is visually next rather than to whatever the
@@ -5150,7 +5152,13 @@ const stopCallActions = onCallAction(a => {
   }
 })
 const stopTray = onTrayCommand(cmd => { if (cmd === 'mute') onToggleMute(); else onToggleDeafen() })
-onBeforeUnmount(() => { stopNotices(); stopCallActions(); stopTray() })
+// The keys the person chose, which in the desktop app work from anywhere. The
+// same calls the buttons make.
+const stopKeybinds = startKeybinds({
+  toggleMute:   () => onToggleMute(),
+  toggleDeafen: () => onToggleDeafen(),
+})
+onBeforeUnmount(() => { stopNotices(); stopCallActions(); stopTray(); stopKeybinds() })
 
 // ── Android: what the app asks of the page ──────────────────────────────────
 // Tapping a notification opens its conversation; Answer on a call joins it; and
