@@ -116,6 +116,13 @@ describe('recording a key', () => {
     expect(editor.recording.value).toBeNull()
   })
 
+  it('takes the refusal away with it when cancelled', () => {
+    editor.begin('toggleMute')
+    down(0x4d)
+    down(27)
+    expect(editor.errors.toggleMute).toBe('')
+  })
+
   it('starting the other row moves the recording there', () => {
     editor.begin('toggleMute')
     editor.begin('toggleDeafen')

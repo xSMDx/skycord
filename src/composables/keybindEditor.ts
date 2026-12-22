@@ -54,6 +54,9 @@ export const createKeybindEditor = (target: EventTarget) => {
 
   const cancel = () => {
     if (!recording.value) return
+    // A refusal belongs to the attempt that is ending. What the shell refuses
+    // is written after this, and stays.
+    errors[recording.value] = ''
     recording.value = null
     target.removeEventListener('keydown', onKeydown, CAPTURE)
     target.removeEventListener('mousedown', onMouse, CAPTURE)
