@@ -121,6 +121,20 @@
 ];
 
   var RELEASES = [{
+    v: 'v0.25.0', date: 'Dec 22, 2026', time: '20:00 UTC+1', title: 'Search your music, and heart the songs you like',
+    items: [
+      ['add', 'Search your music where you play it. The call’s music panel, the music sheet on a phone and your music room now have a search field. Type a title or an artist and pick what happens: Add, Play next or Play now. A pasted link works in the same field.'],
+      ['add', 'Search from the chat. /search lists what it finds, /pick 2 plays the second one and /picknext 2 puts it next.'],
+      ['add', 'Hearts, and a Liked songs page. Tap the heart on a song of yours, or on a link that is playing, and it is kept under Liked songs in your music room. The heart on a link saves that song to your music first.'],
+      ['add', 'Drag songs into order. With a mouse, take a song in Up next by its handle and the others make room. On a touch screen or a keyboard, Move up and Move down still do it.'],
+      ['add', 'Play something again from History. A song you added from your own music has a replay arrow there, and on a computer a heart too. History now shows covers.'],
+      ['imp', 'The card of a music channel has more to look at. The top takes its colour from the cover, Up next shows who added each song and how many are waiting, and a new title changes letter by letter.'],
+      ['imp', 'A music sheet made for phones. A big cover in the middle, with Save and Add under the controls. In the Android app, Back goes back one step instead of closing everything.'],
+      ['imp', 'A menu on each music channel. On a computer, right-click a channel in the call’s music panel, or use its ⋯ button, for Pause, Skip, Add a link and Close for everyone, which asks first.'],
+      ['imp', 'Long titles slide. A title that doesn’t fit slides across and back when you point at it, and every 30 seconds on a phone. It stays still if you turned motion down.'],
+      ['fix', 'Deafen could miss a voice. Someone told us they still heard a few people while deafened. We found ways a voice could slip past Deafen, such as when a call reconnects, and closed them. We could not make it happen in a real call, so if you still hear someone while deafened, please tell us.'],
+    ]
+  }, {
     v: 'v0.24.2', date: 'Dec 22, 2026', time: '13:00 UTC+1', title: 'Dropdowns that look like Skycord',
     items: [
       ['imp', 'Dropdowns look and move like the rest of Skycord. In Settings, Server Settings, channel settings, search filters, your status, the camera preview and the call’s connection panel, a dropdown now opens Skycord’s own list instead of the browser’s. The list grows out of its field, the highlight follows your mouse, and your choice has a tick. From the keyboard, the arrows, Home, End, typing and Enter work, and Escape closes only the list. It follows your Motion and Blur effects settings. Phones and touch screens keep their own picker.'],
