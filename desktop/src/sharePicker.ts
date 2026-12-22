@@ -122,8 +122,8 @@ export const pickShareSource = (parent: BrowserWindow, opts: PickOptions): Promi
     show: false,
     frame: false,
     minWidth: 640,
-    // The settings menu is 400 px tall with the bitrate row and opens upward from the footer.
-    minHeight: 500,
+    // The settings menu is about 415 px tall with the bitrate row and opens upward from the footer.
+    minHeight: 520,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
