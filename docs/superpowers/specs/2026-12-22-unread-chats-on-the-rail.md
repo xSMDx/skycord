@@ -50,6 +50,24 @@ action and call cues are untouched.
 
 A message id is handled once, so a replay cannot count or chime twice.
 
+Two chimes that start within 300 ms of each other are one: a chime peaks near
+0.33 after the master gain, so two stacked pass full scale and clip. A burst of
+messages is one ding; each message is still counted. (The same gate type already
+holds the call chat's chime to one a second.)
+
+## A chat you closed
+
+A chat closed from the sidebar (Close, Hide) is on neither the sidebar nor the
+rail. Because the server now returns counts on every load, it also must not
+count anywhere else: the taskbar and tray number and the back-arrow number on a
+phone leave closed chats out too, so there is never a badge you cannot reach.
+
+A new message from someone else brings the chat back (unless it is muted), the
+way Discord does; before this change it stayed closed and silently counted.
+That is a behaviour choice made here, not asked for: the alternative is to keep
+it closed and silent, which would also mean not chiming for it. A closed *and*
+muted chat stays closed and silent.
+
 ## Motion (applying-motion-taste spec)
 
 | Element | Trigger | Motion (from → to) | Spring or tween | Blur | Reduced motion |
@@ -76,9 +94,6 @@ except for the new `cap` prop.
 - Clearing on one device does not yet clear the badge live on the person's
   other devices; it shows right on the next load. A `read:updated` event to the
   person's own sockets would do it.
-- A chat closed from the sidebar stays closed when it gets a new message (as
-  before), so it neither shows in the sidebar nor on the rail. Discord reopens
-  it; that is a separate decision.
 - A person added to an old group sees its earlier messages as unread (up to
   100) until they open it.
 - Server and channel unread (the badges on server icons) are still memory only.

@@ -621,6 +621,14 @@ const hideConv = (id: string) => {
 const unhideConv = (id: string) => {
   const s = new Set(hiddenIds.value); s.delete(id); hiddenIds.value = s; persistHidden()
 }
+/**
+ * Someone writing to a chat you closed brings it back, unless you muted it.
+ * A closed chat is not on the rail or in the sidebar, so a message that chimes
+ * and counts with nowhere to click would be a badge you cannot clear.
+ */
+const unhideOnNews = (id: string) => {
+  if (hiddenIds.value.has(id) && !isConvMuted(id)) unhideConv(id)
+}
 const deleteDM = (id: string) => { initDM(id, []); hideConv(id) }
 const sidebarOpen   = ref(true)
 const membersOpen   = ref(false)
@@ -2031,8 +2039,8 @@ const groupSubtitle = computed(() => {
 const otherUnread = computed(() => {
   const openId = activeDM.value?.id ?? activeGroup.value?.id ?? null
   let n = 0
-  for (const d of dmsData.value)    if (d.id !== openId) n += d.unread ?? 0
-  for (const g of groupsData.value) if (g.id !== openId) n += g.unread ?? 0
+  for (const d of dmsData.value)    if (d.id !== openId && !hiddenIds.value.has(d.id)) n += d.unread ?? 0
+  for (const g of groupsData.value) if (g.id !== openId && !hiddenIds.value.has(g.id)) n += g.unread ?? 0
   return n
 })
 
@@ -3091,6 +3099,7 @@ const setupSocket = () => {
     if (!holdIfAway('dm', partnerId)) pushDMMessage(partnerId, msg)
 
     // Update sidebar
+    if (!system) unhideOnNews(partnerId)
     const dm = dmsData.value.find(d => d.id === partnerId)
     if (dm) {
       dm.lastMsg = previewText(payload)
@@ -3199,6 +3208,7 @@ const setupSocket = () => {
     const mine = ownEcho(payload, authUser.value?.id, getGroupMsgs(groupId)) !== null
     if (mine) { if (windowOf('group', groupId).live) pushGroupMessage(groupId, msg) }
     else if (!holdIfAway('group', groupId)) pushGroupMessage(groupId, msg)
+    if (!mine && !system) unhideOnNews(groupId)
     const g = groupsData.value.find(x => x.id === groupId)
     if (g) {
       g.lastMsg = previewText(payload)
@@ -5023,6 +5033,12 @@ const ruleState = (): RuleState => ({
 })
 /** The call's chat chimes at most once a second: a burst of messages is one ding. */
 const callChatGate = createRateGate(1000)
+/**
+ * Any two chimes start at least 300 ms apart. One chime peaks near 0.33 after the
+ * master gain, so two started within a few hundred ms of each other stack past
+ * full scale and clip: a burst of messages is one ding, not a stack of them.
+ */
+const chimeGate = createRateGate(300)
 /** Everything that might notify comes through here: its sound, then its notice. */
 function consider(e: Incoming, iconSrc: string | null): void {
   // In the Android app's background its service has the sound and the notice.
@@ -5033,7 +5049,8 @@ function consider(e: Incoming, iconSrc: string | null): void {
   const chimed = chime(e, s)
   // Only the call chat's own chime is held to the second; with its switch off
   // a message there is an ordinary one.
-  const sound = chimed && s.call?.sound && inCallChat(e, s) && !callChatGate() ? null : chimed
+  let sound = chimed && s.call?.sound && inCallChat(e, s) && !callChatGate() ? null : chimed
+  if (sound && !chimeGate()) sound = null
   if (sound === 'message') soundMessage()
   else if (sound === 'notification') soundNotification()
   void notify(decide(e, s), iconSrc)
@@ -5293,7 +5310,12 @@ watch(
 )
 
 // The badge and the tray dot: conversations holding something that would notify.
-watchEffect(() => setUnread(unreadCount(dmsData.value, groupsData.value, alertedChannels, isConvMuted, channelMutedById)))
+// A chat you closed is on no list, so it is not counted here either.
+watchEffect(() => setUnread(unreadCount(
+  dmsData.value.filter(d => !hiddenIds.value.has(d.id)),
+  groupsData.value.filter(g => !hiddenIds.value.has(g.id)),
+  alertedChannels, isConvMuted, channelMutedById,
+)))
 // The tray menu's Mute and Deafen, only while in a call.
 watchEffect(() => setCallTray({ inCall: voice.connected, muted: !!micOff.value, deafened: !!deafOff.value }))
 

@@ -119,6 +119,38 @@ describe('unread survives a reload: the server holds the marker', () => {
   })
 })
 
+describe('a chat you closed: no phantom count, and a new message brings it back', () => {
+  it('a new message from someone else reopens a closed chat, unless it is muted', () => {
+    expect(chatApp).toMatch(/const unhideOnNews = \(id: string\)[\s\S]{0,200}hiddenIds\.value\.has\(id\)[\s\S]{0,80}!isConvMuted\(id\)[\s\S]{0,80}unhideConv\(id\)/)
+    expect(handler("socketOn('onMessage'")).toMatch(/unhideOnNews\(partnerId\)/)
+    expect(handler("socketOn('onGroupMessage'")).toMatch(/unhideOnNews\(groupId\)/)
+  })
+
+  it('the tray and taskbar count leaves closed chats out, as the sidebar and the rail do', () => {
+    expect(chatApp).toMatch(/setUnread\(unreadCount\(\s*dmsData\.value\.filter\(d => !hiddenIds\.value\.has\(d\.id\)\),\s*groupsData\.value\.filter\(g => !hiddenIds\.value\.has\(g\.id\)\)/)
+  })
+
+  it('the phone back-arrow count leaves closed chats out too', () => {
+    expect(fn('const otherUnread')).toMatch(/hiddenIds\.value\.has\(d\.id\)/)
+    expect(fn('const otherUnread')).toMatch(/hiddenIds\.value\.has\(g\.id\)/)
+  })
+})
+
+describe('a burst of messages is one chime, not a stack of them', () => {
+  const consider = chatApp.slice(chatApp.indexOf('function consider('), chatApp.indexOf('function consider(') + 1200)
+
+  it('holds chimes 300 ms apart, since two stacked chimes pass full scale', () => {
+    expect(chatApp).toMatch(/const chimeGate = createRateGate\(300\)/)
+    expect(consider).toMatch(/!chimeGate\(\)/)
+  })
+
+  it('asks the gate only when a chime would play, after the call-chat gate', () => {
+    expect(consider.indexOf('callChatGate()')).toBeGreaterThan(-1)
+    expect(consider.indexOf('!chimeGate()')).toBeGreaterThan(consider.indexOf('callChatGate()'))
+    expect(consider).toMatch(/if \(sound && !chimeGate\(\)\)/)
+  })
+})
+
 describe('one sound and one count per message', () => {
   it('both live handlers drop a message id they have already handled', () => {
     expect(chatApp).toMatch(/const firstSight = createSeenIds\(\)/)

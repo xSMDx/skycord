@@ -15,7 +15,8 @@ import { ReadMark } from '../models/ReadMark'
 import { dmConvId } from '../controllers/messagesController'
 import { markRead, UNREAD_CAP } from '../utils/unread'
 
-beforeAll(connectDb)
+// Indexes build in the background: the one-marker-per-chat checks below lean on the unique one.
+beforeAll(async () => { await connectDb(); await ReadMark.init() })
 afterAll(disconnectDb)
 beforeEach(resetDb)
 
