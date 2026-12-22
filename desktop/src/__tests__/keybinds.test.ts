@@ -62,6 +62,12 @@ describe('refusal', () => {
     ['Alt+Tab', chord(VK.Tab, { alt: true })],
     ['Alt+F4', chord(VK.F4, { alt: true })],
     ['Ctrl+Alt+Delete', chord(VK.Delete, { ctrl: true, alt: true })],
+    // The desktop app goes back and forward on these.
+    ['Alt+Left', chord(0x25, { alt: true })],
+    ['Alt+Right', chord(0x27, { alt: true })],
+    // The message box sends on Enter whatever is held, so these would do both.
+    ['Ctrl+Enter', chord(0x0d, { ctrl: true })],
+    ['Alt+Enter', chord(0x0d, { alt: true })],
   ])('reserves %s', (_name, c) => {
     expect(refusal(c)).toBe('reserved')
   })

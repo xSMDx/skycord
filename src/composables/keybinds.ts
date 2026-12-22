@@ -51,6 +51,8 @@ const RESERVED = new Set<string>([
   altOf(0x26), altOf(0x28),
   altOf(0x09), altOf(0x73),
   key({ vk: 0x2e, ctrl: true, alt: true, shift: false }),
+  altOf(0x25), altOf(0x27),
+  ctrlOf(0x0d), altOf(0x0d),
 ])
 
 export const refusal = (c: Chord): Exclude<Refusal, 'in-use'> | null => {
@@ -59,6 +61,9 @@ export const refusal = (c: Chord): Exclude<Refusal, 'in-use'> | null => {
   if (RESERVED.has(key(c))) return 'reserved'
   return !bare && !c.ctrl && !c.alt ? 'typing-key' : null
 }
+
+/** A key that types or edits: what AltGr must be left to do. */
+export const isTypingKey = (vk: number): boolean => NEEDS_MODIFIER.has(vk)
 
 export const sameChord = (a: Chord, b: Chord): boolean => key(a) === key(b)
 

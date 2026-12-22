@@ -2,7 +2,7 @@
  * Listening for the bound keys, wherever the person is.
  *
  * On Windows nothing is hooked and nothing is taken from anybody: every few
- * milliseconds the shell asks whether the bound keys, and Ctrl, Alt and Shift,
+ * milliseconds the shell asks whether the bound keys, and the modifiers,
  * are down, and fires on the change to down. It never asks about any other key.
  * Elsewhere the chords are registered with the system (globalShortcut), which
  * takes them from other programs and knows no mouse buttons.
@@ -12,7 +12,7 @@
  * tests this without either.
  */
 import {
-  KEYBIND_ACTIONS, MOUSE4, MOUSE5, isAction, matchPress, parseKeybinds, readChord, refusal,
+  KEYBIND_ACTIONS, MOUSE4, MOUSE5, isAction, isTypingKey, matchPress, parseKeybinds, readChord, refusal,
   sameChord, toAccelerator, type KeybindAction, type Keybinds, type Refusal,
 } from './keybinds'
 
@@ -46,6 +46,7 @@ export const POLL_MS = 10
 const CTRL = 0x11
 const ALT = 0x12
 const SHIFT = 0x10
+const RIGHT_ALT = 0xa5
 
 export const createKeybindService = (deps: ServiceDeps) => {
   const polled = deps.platform === 'win32'
@@ -64,14 +65,17 @@ export const createKeybindService = (deps: ServiceDeps) => {
 
   const poll = () => {
     const keys = [...new Set(bound().map(a => binds[a]!.vk))]
-    const asked = [...keys, CTRL, ALT, SHIFT]
+    const asked = [...keys, CTRL, ALT, SHIFT, RIGHT_ALT]
     const answer = deps.keysDown!(asked)
     if (!answer) { broken = true; apply(); return }
     const down = new Set(asked.filter((_, i) => answer[i]))
     if (held) {
       const mods = { ctrl: down.has(CTRL), alt: down.has(ALT), shift: down.has(SHIFT) }
+      // AltGr reads as Ctrl+Alt with the right Alt down. It is how many layouts
+      // type @ and accented letters, so it must not fire a chord on such a key.
+      const altGr = mods.ctrl && down.has(RIGHT_ALT)
       for (const vk of keys) {
-        if (!down.has(vk) || held.has(vk)) continue
+        if (!down.has(vk) || held.has(vk) || (altGr && isTypingKey(vk))) continue
         const action = matchPress(binds, vk, mods)
         if (action) deps.fire(action)
       }
@@ -127,13 +131,16 @@ export const createKeybindService = (deps: ServiceDeps) => {
       const chord = readChord(value)
       const why = chord ? refusal(chord) : 'unknown-key'
       if (!chord || why) return answer(why ?? 'unknown-key')
+      // Only the poll can hear a mouse button.
+      if (!polled && (chord.vk === MOUSE4 || chord.vk === MOUSE5)) return answer('unknown-key')
       if (bound().some(a => a !== action && sameChord(binds[a]!, chord))) return answer('in-use')
       next[action] = chord
     }
     binds = next
     taken.delete(action)
-    deps.save(binds)
+    // In force first: a save that fails is reported, not half applied.
     apply()
+    deps.save(binds)
     return answer(null)
   }
 
@@ -145,7 +152,7 @@ export const createKeybindService = (deps: ServiceDeps) => {
     /** Whether a side button is ours just now, so Back/Forward should not happen on it. */
     usesSideButton(dir: 'back' | 'forward'): boolean {
       const vk = dir === 'back' ? MOUSE4 : MOUSE5
-      return listening && (recording || bound().some(a => binds[a]!.vk === vk))
+      return polled && listening && (recording || (!broken && bound().some(a => binds[a]!.vk === vk)))
     },
   }
 }

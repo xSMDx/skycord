@@ -90,6 +90,10 @@ describe('the page and the desktop shell agree', () => {
     expect(differ).toEqual([])
   })
 
+  it('on which keys type something', () => {
+    for (let vk = 0; vk < 256; vk++) expect(page.isTypingKey(vk)).toBe(shell.isTypingKey(vk))
+  })
+
   it('on what a press fires', () => {
     const binds = {
       toggleMute: { vk: 0x77, ctrl: false, alt: false, shift: false },

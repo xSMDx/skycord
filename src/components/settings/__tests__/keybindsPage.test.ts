@@ -32,6 +32,13 @@ describe('the keybinds page', () => {
   it('says why a key cannot be used, out loud', () => {
     expect(source).toMatch(/v-if="errors\[a\.id\]"[^>]*role="alert"/)
     expect(source).toContain('problem(a.id)')
+    // The warning is announced too: its region is there before the words are.
+    expect(source).toMatch(/<div role="status">\s*<p v-if="!errors\[a\.id\]/)
+  })
+
+  it('offers a mouse button only where one can be used', () => {
+    expect(source).toContain("keybindView.mouse ? 'Press a key or a mouse side button. Esc cancels.' : 'Press a key. Esc cancels.'")
+    expect(source).toContain('set them again there')
   })
 
   it('says where the keys work, for each way Skycord runs', () => {

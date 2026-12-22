@@ -208,6 +208,57 @@ describe('in the desktop app', () => {
   })
 })
 
+describe('AltGr is typing', () => {
+  const altGr = { ctrlKey: true, altKey: true, getModifierState: (k: string) => k === 'AltGraph' }
+
+  it('leaves an AltGr character alone, though it reads as Ctrl+Alt', async () => {
+    store.set(KEY, JSON.stringify({ toggleMute: { vk: 0x51, ctrl: true, alt: false, shift: false } }))
+    const m = await load()
+    const h = handlers()
+    m.startKeybinds(h)
+    expect(key(0x51, altGr).defaultPrevented).toBe(false)
+    expect(h.toggleMute).not.toHaveBeenCalled()
+  })
+})
+
+describe('a bare caret key', () => {
+  it('fires and still moves the caret', async () => {
+    store.set(KEY, JSON.stringify({ toggleMute: { vk: 0x24, ctrl: false, alt: false, shift: false } }))
+    const m = await load()
+    const h = handlers()
+    m.startKeybinds(h)
+    expect(key(0x24).defaultPrevented).toBe(false)
+    expect(h.toggleMute).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('on Linux, where extra modifiers are not ignored', () => {
+  const state = { binds: { toggleMute: { vk: 0x4d, ctrl: true, alt: false, shift: false } }, status: { toggleMute: 'ok' }, mouse: false }
+  const ev = (shiftKey: boolean) => ({ keyCode: 0x4d, ctrlKey: true, altKey: false, shiftKey }) as KeyboardEvent
+
+  it('claims only the exact chord, so Ctrl+Shift+M still reaches the built-in', async () => {
+    const m = await load(shellBridge(state))
+    await m.loadKeybinds()
+    expect(m.isCustomPress(ev(false))).toBe(true)
+    expect(m.isCustomPress(ev(true))).toBe(false)
+  })
+})
+
+describe('an app from before keybinds', () => {
+  // Its window still goes Back on a side button, whatever the page does.
+  it('offers no mouse buttons, and fires none stored', async () => {
+    store.set(KEY, JSON.stringify({ toggleMute: MOUSE4 }))
+    const m = await load('old-app')
+    const h = handlers()
+    m.startKeybinds(h)
+    await settle()
+    expect(press('mousedown', { button: 3 }).defaultPrevented).toBe(false)
+    expect(h.toggleMute).not.toHaveBeenCalled()
+    expect(m.keybindView.mouse).toBe(false)
+    expect(m.keybindView.binds).toEqual({})
+  })
+})
+
 describe('the app wires them to what the buttons call', () => {
   const app = readFileSync(new URL('../../views/ChatApp.vue', import.meta.url), 'utf8')
 

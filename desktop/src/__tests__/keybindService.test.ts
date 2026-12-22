@@ -81,6 +81,72 @@ describe('on Windows: when it listens', () => {
   })
 })
 
+describe('on Windows: AltGr is typing, not a chord', () => {
+  const RMENU = 0xa5
+  // What Windows reports while AltGr is held: Ctrl, Alt and the right Alt key.
+  const altGr = [0x11, 0x12, RMENU]
+  const listening = (stored: unknown) => {
+    const r = rig({ stored })
+    r.service.listen(true)
+    r.tick()
+    return r
+  }
+
+  it.each([
+    ['a Ctrl chord', chord(0x51, { ctrl: true })],
+    ['an Alt chord', chord(0x51, { alt: true })],
+    ['a Ctrl+Alt chord', chord(0x51, { ctrl: true, alt: true })],
+  ])('typing with AltGr does not fire %s on a typing key', (_name, c) => {
+    const r = listening({ toggleMute: c })
+    r.press(...altGr, 0x51)
+    expect(r.fired).toEqual([])
+  })
+
+  it('a key that types nothing still fires with AltGr held', () => {
+    const r = listening({ toggleMute: F8 })
+    r.press(...altGr, 0x77)
+    expect(r.fired).toEqual(['toggleMute'])
+  })
+
+  it('right Alt alone, as on a US keyboard, is still Alt', () => {
+    const r = listening({ toggleMute: chord(0x51, { alt: true }) })
+    r.press(0x12, RMENU, 0x51)
+    expect(r.fired).toEqual(['toggleMute'])
+  })
+})
+
+describe('a save that fails', () => {
+  it('still applies the change, and says so by throwing', () => {
+    const r = rig()
+    const service = createKeybindService({
+      platform: 'win32', keysDown: vks => vks.map(() => false),
+      shortcuts: { register: () => true, unregister() {} },
+      every: (_ms, fn) => { r.timers.add(fn); return () => { r.timers.delete(fn) } },
+      load: () => undefined, save: () => { throw new Error('disk full') }, fire: () => {},
+    })
+    service.listen(true)
+    expect(() => service.set('toggleMute', F8)).toThrow('disk full')
+    expect(service.state().binds).toEqual({ toggleMute: F8 })
+    expect(r.timers.size).toBe(1)
+  })
+})
+
+describe('a side button that cannot fire is not held back', () => {
+  it('leaves Back alone when the addon cannot be asked', () => {
+    const r = rig({ stored: { toggleMute: chord(MOUSE4) }, addon: 'none' })
+    r.service.listen(true)
+    expect(r.service.usesSideButton('back')).toBe(false)
+  })
+
+  it('is refused outside Windows, where there is nothing to hear it with', () => {
+    const r = rig({ platform: 'linux' })
+    r.service.listen(true)
+    expect(r.service.set('toggleMute', chord(MOUSE4)).refused).toBe('unknown-key')
+    r.service.recording(true)
+    expect(r.service.usesSideButton('back')).toBe(false)
+  })
+})
+
 describe('on Windows: what fires', () => {
   const ready = (stored: unknown = { toggleMute: F8, toggleDeafen: chord(MOUSE4) }) => {
     const r = rig({ stored })
@@ -134,10 +200,10 @@ describe('on Windows: what fires', () => {
     expect(r.fired).toEqual(['toggleMute'])
   })
 
-  it('asks only about the bound keys and Ctrl, Alt and Shift', () => {
+  it('asks only about the bound keys and the modifiers, right Alt among them', () => {
     const r = ready()
     r.tick()
-    expect([...r.asked.at(-1)!].sort((a, b) => a - b)).toEqual([MOUSE4, 0x10, 0x11, 0x12, 0x77])
+    expect([...r.asked.at(-1)!].sort((a, b) => a - b)).toEqual([MOUSE4, 0x10, 0x11, 0x12, 0x77, 0xa5])
   })
 })
 

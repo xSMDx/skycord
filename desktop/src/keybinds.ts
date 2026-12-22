@@ -59,6 +59,8 @@ const RESERVED = new Set<string>([
   altOf(0x26), altOf(0x28),                  // Alt+Up/Down, Skycord's channels
   altOf(0x09), altOf(0x73),                  // Alt+Tab, Alt+F4
   key({ vk: 0x2e, ctrl: true, alt: true, shift: false }), // Ctrl+Alt+Delete
+  altOf(0x25), altOf(0x27),                  // Alt+Left/Right, the desktop app's back and forward
+  ctrlOf(0x0d), altOf(0x0d),                 // the message box sends on Enter whatever is held
 ])
 
 export const isAction = (v: unknown): v is KeybindAction =>
@@ -79,6 +81,9 @@ export const refusal = (c: Chord): Exclude<Refusal, 'in-use'> | null => {
   // Shift is not enough: Shift+M is a capital M.
   return !bare && !c.ctrl && !c.alt ? 'typing-key' : null
 }
+
+/** A key that types or edits: what AltGr must be left to do. */
+export const isTypingKey = (vk: number): boolean => NEEDS_MODIFIER.has(vk)
 
 export const sameChord = (a: Chord, b: Chord): boolean => key(a) === key(b)
 

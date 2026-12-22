@@ -12,13 +12,18 @@ const view = vi.hoisted(() => ({
   mode: 'tab',
 }))
 const calls = vi.hoisted(() => [] as unknown[][])
-const refused = vi.hoisted(() => ({ next: null as Refusal | null }))
+const refused = vi.hoisted(() => ({ next: null as Refusal | null, fail: false }))
+
+const voice = vi.hoisted(() => ({ inputMode: 'voice', pttKey: 'Space' }))
+vi.mock('../useVoiceSettings', () => ({ voiceSettings: voice }))
 
 vi.mock('../useKeybinds', () => ({
   keybindView: view,
+  loadKeybinds: async () => {},
   setRecording: (on: boolean) => { calls.push(['recording', on]) },
   setKeybind: async (action: string, chord: Chord | null) => {
     calls.push(['set', action, chord])
+    if (refused.fail) { refused.fail = false; throw new Error('disk full') }
     const why = refused.next
     refused.next = null
     if (why) return why
@@ -53,10 +58,13 @@ beforeEach(() => {
   view.mouse = true
   view.mode = 'tab'
   refused.next = null
+  refused.fail = false
+  voice.inputMode = 'voice'
+  voice.pttKey = 'Space'
   win = new EventTarget()
   editor = createKeybindEditor(win)
 })
-afterEach(() => editor.dispose())
+afterEach(() => { editor.dispose(); vi.unstubAllGlobals() })
 
 describe('recording a key', () => {
   it('captures the next key, keeping it from the page, and saves it', async () => {
@@ -159,7 +167,7 @@ describe('a key that cannot be used', () => {
   it('says the Windows key cannot be used', () => {
     editor.begin('toggleMute')
     down(0x77, { metaKey: true })
-    expect(editor.errors.toggleMute).toBe("The Windows key can't be used.")
+    expect(editor.errors.toggleMute).toBe("The Windows or Command key can't be used.")
   })
 
   it('shows what the shell refused', async () => {
@@ -168,6 +176,52 @@ describe('a key that cannot be used', () => {
     down(0x77)
     await settle()
     expect(editor.errors.toggleMute).toBe('Skycord or your computer already uses that combination.')
+  })
+})
+
+describe('what else gets in the way', () => {
+  it('stops recording when the desktop window is left, which the page cannot see', () => {
+    let tell: ((inFront: boolean) => void) | null = null
+    vi.stubGlobal('skycordDesktop', {
+      changeInstance: () => {},
+      notifications: { onWindowFocus: (cb: (v: boolean) => void) => { tell = cb; return () => { tell = null } } },
+    })
+    editor.begin('toggleMute')
+    tell!(true)
+    expect(editor.recording.value).toBe('toggleMute')
+    tell!(false)
+    expect(editor.recording.value).toBeNull()
+    expect(tell).toBeNull()
+  })
+
+  it('refuses an AltGr character, which types something', () => {
+    editor.begin('toggleMute')
+    down(0x51, { ctrlKey: true, altKey: true, getModifierState: (k: string) => k === 'AltGraph' })
+    expect(editor.errors.toggleMute).toContain('used for typing')
+    expect(set()).toEqual([])
+  })
+
+  it('refuses the push-to-talk key while push to talk is on', () => {
+    voice.inputMode = 'ptt'
+    voice.pttKey = 'F8'
+    editor.begin('toggleMute')
+    down(0x77, { code: 'F8' })
+    expect(editor.errors.toggleMute).toBe('That is your push-to-talk key.')
+    expect(set()).toEqual([])
+  })
+
+  it('allows that key when push to talk is off', () => {
+    voice.pttKey = 'F8'
+    editor.begin('toggleMute')
+    down(0x77, { code: 'F8' })
+    expect(set()).toHaveLength(1)
+  })
+
+  it.each(['begin and record', 'clear'])('says when saving failed (%s)', async how => {
+    refused.fail = true
+    if (how === 'clear') await editor.clear('toggleMute')
+    else { editor.begin('toggleMute'); down(0x77); await settle() }
+    expect(editor.errors.toggleMute).toBe("Couldn't save that keybind.")
   })
 })
 

@@ -33,13 +33,16 @@ const remove = (id: KeybindAction, e: MouseEvent) => {
   void clear(id)
 }
 
+const prompt = computed(() => (
+  keybindView.mouse ? 'Press a key or a mouse side button. Esc cancels.' : 'Press a key. Esc cancels.'))
+
 /** Where a chosen key works depends on how Skycord is running. */
 const where = computed(() => {
   if (keybindView.mode === 'tab') {
     return 'These work only while this tab is focused. The desktop app can use keys from anywhere, including games.'
   }
   if (keybindView.mode === 'old-app') {
-    return 'These work only while Skycord is the window in front. Update the desktop app to use keys from games and other apps.'
+    return 'These work only while Skycord is the window in front. Update the desktop app to use keys from games and other apps; you will set them again there.'
   }
   if (!keybindView.mouse) {
     return "These work anywhere while Skycord is open. Other programs stop receiving that key while it is. Mouse buttons can't be used on this system, and on Wayland your desktop may ask first."
@@ -68,7 +71,7 @@ const BUILT_IN: { keys: string[]; label: string }[] = [
       <div class="st-field-left">
         <span class="st-field-label">{{ a.label }}</span>
         <div class="kbp-value" aria-live="polite">
-          <span v-if="recording === a.id" key="prompt" class="kbp-in kbp-prompt">Press a key or a mouse side button. Esc cancels.</span>
+          <span v-if="recording === a.id" key="prompt" class="kbp-in kbp-prompt">{{ prompt }}</span>
           <span v-else-if="chord(a.id)" :key="chord(a.id)!.join('+')" class="kbp-in kbp-keys">
             <template v-for="(k, i) in chord(a.id)!" :key="k">
               <span v-if="i" class="kbp-plus">+</span><kbd class="kbp-key">{{ k }}</kbd>
@@ -77,7 +80,9 @@ const BUILT_IN: { keys: string[]; label: string }[] = [
           <span v-else key="none" class="kbp-in kbp-none">Not set</span>
         </div>
         <p v-if="errors[a.id]" :key="errors[a.id]" class="kbp-in kbp-error" role="alert">{{ errors[a.id] }}</p>
-        <p v-else-if="recording !== a.id && problem(a.id)" class="kbp-in kbp-warn">{{ problem(a.id) }}</p>
+        <div role="status">
+          <p v-if="!errors[a.id] && recording !== a.id && problem(a.id)" class="kbp-in kbp-warn">{{ problem(a.id) }}</p>
+        </div>
       </div>
       <div class="st-actions">
         <button

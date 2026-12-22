@@ -5,10 +5,12 @@
  */
 import { reactive, ref } from 'vue'
 import {
-  KEYBIND_ACTIONS, readMouse, readPress, refusal, refusalText, sameChord,
+  KEYBIND_ACTIONS, isTypingKey, readMouse, readPress, refusal, refusalText, sameChord, vkOf,
   type Chord, type KeybindAction,
 } from './keybinds'
-import { keybindView, setKeybind, setRecording } from './useKeybinds'
+import { keybindView, loadKeybinds, setKeybind, setRecording } from './useKeybinds'
+import { voiceSettings } from './useVoiceSettings'
+import { appBridge } from './desktopBridge'
 
 /** Why a bound key does nothing, by the status its listener reports. */
 const PROBLEMS: Record<string, string> = {
@@ -33,6 +35,18 @@ export const createKeybindEditor = (target: EventTarget) => {
     const other = KEYBIND_ACTIONS.find(a => a.id !== action && keybindView.binds[a.id] && sameChord(keybindView.binds[a.id]!, chord))
     return other ? refusalText('in-use', other.label) : ''
   }
+
+  /** Why this particular press cannot be taken, whatever chord it reads as. */
+  const inTheWay = (e: KeyboardEvent): string => {
+    // AltGr reads as Ctrl+Alt, but it types a character.
+    if (e.getModifierState?.('AltGraph') && isTypingKey(vkOf(e))) return refusalText('typing-key')
+    // Push to talk hears its key whatever else is held.
+    if (voiceSettings.inputMode === 'ptt' && e.code === voiceSettings.pttKey) return 'That is your push-to-talk key.'
+    return ''
+  }
+
+  // The desktop app tells the page it was left; the page's own blur does not.
+  let unfocus: (() => void) | undefined
 
   // The release of the captured key still arrives; on a focused button it
   // would be a click.
@@ -64,15 +78,27 @@ export const createKeybindEditor = (target: EventTarget) => {
     target.removeEventListener('auxclick', onMouse, CAPTURE)
     target.removeEventListener('blur', cancel)
     target.removeEventListener('visibilitychange', cancel)
+    unfocus?.()
+    unfocus = undefined
     setRecording(false)
+  }
+
+  const save = async (action: KeybindAction, chord: Chord | null) => {
+    try {
+      const why = await setKeybind(action, chord)
+      errors[action] = why ? refusalText(why) : ''
+    } catch {
+      errors[action] = "Couldn't save that keybind."
+      // Show what is really in force.
+      await loadKeybinds()
+    }
   }
 
   /** Recording ends before the save: the shell can only say whether a key was
    *  free once it is listening again. */
-  const take = async (action: KeybindAction, chord: Chord) => {
+  const take = (action: KeybindAction, chord: Chord) => {
     cancel()
-    const why = await setKeybind(action, chord)
-    errors[action] = why ? refusalText(why) : ''
+    return save(action, chord)
   }
 
   const offer = (chord: Chord) => {
@@ -92,8 +118,12 @@ export const createKeybindEditor = (target: EventTarget) => {
     if (k.repeat) return
     const press = readPress(k)
     if (press.kind === 'cancel') { swallowRelease(k.keyCode); cancel() }
-    else if (press.kind === 'windows-key') errors[recording.value!] = "The Windows key can't be used."
-    else if (press.kind === 'chord' && offer(press.chord)) swallowRelease(k.keyCode)
+    else if (press.kind === 'windows-key') errors[recording.value!] = "The Windows or Command key can't be used."
+    else if (press.kind === 'chord') {
+      const why = inTheWay(k)
+      if (why) errors[recording.value!] = why
+      else if (offer(press.chord)) swallowRelease(k.keyCode)
+    }
   }
 
   // A side button is also Back and Forward, which happen on the release: the
@@ -121,12 +151,12 @@ export const createKeybindEditor = (target: EventTarget) => {
     // Not captured: that would hear every element losing focus.
     target.addEventListener('blur', cancel)
     target.addEventListener('visibilitychange', cancel)
+    unfocus = appBridge()?.notifications?.onWindowFocus?.(inFront => { if (!inFront) cancel() })
   }
 
-  const clear = async (action: KeybindAction) => {
+  const clear = (action: KeybindAction) => {
     cancel()
-    const why = await setKeybind(action, null)
-    errors[action] = why ? refusalText(why) : ''
+    return save(action, null)
   }
 
   const problem = (action: KeybindAction): string =>

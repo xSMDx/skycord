@@ -31,20 +31,27 @@ There is no Windows-key modifier: those combinations belong to Windows.
 Scroll Lock, Num Lock, Caps Lock, Insert, Home, End, Page Up, Page Down, the menu key,
 Mouse 4 and Mouse 5. With Ctrl or Alt, also letters, digits, punctuation, the numpad,
 arrows, Space, Enter, Tab, Backspace and Delete. Shift alone does not count. Refused:
-Ctrl+A, C, V, X, Z; Ctrl+K and Alt+Up/Down (Skycord's own); Alt+Tab, Alt+F4,
-Ctrl+Alt+Delete. One chord serves one action. Each refusal says why.
+Ctrl+A, C, V, X, Z; Ctrl+K and Alt+Up/Down (Skycord's own); Alt+Left/Right (the desktop
+app's back and forward); Ctrl+Enter and Alt+Enter (the message box would send too); Alt+Tab,
+Alt+F4, Ctrl+Alt+Delete. One chord serves one action. The push-to-talk key is refused while
+push to talk is on. Each refusal says why.
 
 **Matching.** A chord fires when its key goes down while its modifiers are held. Extra
 modifiers are ignored, so it still works while sprinting on Shift. When two chords
 match one press, the one with more modifiers wins. A key already held when listening
 starts is ignored until released.
 
+**AltGr** reads as Ctrl+Alt but types characters, so it never fires a chord on a key that
+types (letters, digits, punctuation and the like). The shell tells it apart by also asking
+about the right Alt key.
+
 **Windows.** The addon gains one call, `keysDown(vks)`, that reports facts. The shell
 calls it every 10 ms (about 16 ms in practice, Windows' timer step), only while a chord is stored, the server's page is listening and
 no key is being recorded.
 
 **Linux.** `globalShortcut`. The key is taken from other apps, extra modifiers are not
-ignored, and mouse buttons are refused. Wayland goes through the desktop's portal.
+ignored, and mouse buttons are refused. Wayland goes through the desktop's portal, which
+answers later: a key the desktop refused can still show as set.
 
 **Trust.** The page shown is a server's own, so the shell decides. It stores the chords
 in `skycord.json`, applies the rules above itself, accepts only the two action names,
@@ -52,7 +59,9 @@ and tells the page nothing but the action that fired. Without the bare-typing-ke
 a hostile server could bind letters and learn what a person types elsewhere.
 
 **Browser.** A tab cannot listen outside itself. The same chords are kept in
-`localStorage` and work while the tab is focused. The page says so.
+`localStorage` and work while the tab is focused. The page says so. A desktop app from before
+keybinds behaves the same, without mouse buttons (its window goes Back on them), and its
+chords are set again after the update.
 
 **Built-in shortcuts.** Ctrl+Shift+M and Ctrl+Shift+D stay. A custom chord takes
 precedence: a key press that matches one is ignored by the built-ins, so one press
