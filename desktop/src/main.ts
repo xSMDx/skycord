@@ -203,15 +203,18 @@ const guard = (page: WebContents) => {
   page.on('will-redirect', (event, url) => {
     if (current && !sameOrigin(url, current)) { event.preventDefault(); leave(url) }
   })
+  // Keys are listened for only while a server's page is there to hear them; a
+  // new page asks again once it is up. On commit, not on start: a link the
+  // guard cancels never replaces the page, which would then not ask again.
+  const hush = () => { keybinds?.listen(false); keybinds?.recording(false) }
+  page.on('did-navigate', hush)
+  page.on('render-process-gone', hush)
   // A server that doesn't answer must not leave a blank window. Back to the
   // picker, which says so. The saved server stays, so the next launch retries.
-  // Keys are listened for only while a server's page is there to hear them; a
-  // new page asks again once it is up.
-  const hush = () => { keybinds?.listen(false); keybinds?.recording(false) }
-  page.on('did-start-navigation', details => { if (details.isMainFrame && !details.isSameDocument) hush() })
-  page.on('render-process-gone', hush)
   page.on('did-fail-load', (_e, code, _description, url, isMainFrame) => {
-    if (!isMainFrame || code === -3 /* aborted, not failed */ || !current || !sameOrigin(url, current)) return
+    if (!isMainFrame || code === -3 /* aborted, not failed */) return
+    hush()
+    if (!current || !sameOrigin(url, current)) return
     showPicker({ unreachable: current })
   })
   page.setWindowOpenHandler(({ url }) => {

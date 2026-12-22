@@ -25,8 +25,15 @@ describe('only the server page on screen may ask', () => {
 describe('listening ends with the page', () => {
   it('a new document, or a dead renderer, stops listening and recording', () => {
     expect(main).toMatch(/const hush = \(\) => \{ keybinds\?\.listen\(false\); keybinds\?\.recording\(false\) \}/)
-    expect(main).toMatch(/page\.on\('did-start-navigation', details => \{ if \(details\.isMainFrame && !details\.isSameDocument\) hush\(\) \}\)/)
+    expect(main).toMatch(/page\.on\('did-navigate', hush\)/)
     expect(main).toMatch(/page\.on\('render-process-gone', hush\)/)
+    // A load that failed replaced the page too.
+    expect(main).toMatch(/if \(!isMainFrame \|\| code === -3[^\n]*\) return\n    hush\(\)/)
+  })
+
+  it('a link the shell cancels, or one that downloads, leaves the page listening', () => {
+    // These start a navigation that never replaces the page, so nothing would ask again.
+    expect(main).not.toContain("'did-start-navigation'")
   })
 })
 
