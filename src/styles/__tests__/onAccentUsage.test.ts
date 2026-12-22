@@ -230,6 +230,8 @@ describe('text on an accent background', () => {
   // useSharedHighlight's current row), so the accent is always under it.
   const SURFACE_ACCENT_EXCEPTIONS = new Set([
     'components/ui/ContextMenu.vue:.cm-row.lit',
+    // The same surface and rule in the app's dropdown.
+    'components/ui/AppSelect.vue:.as-option.lit',
   ])
   it('never uses --text-on-accent as a colour except in a rule whose own background is the accent', () => {
     // A DESCENDANT of a rule that paints the accent is still "on the accent"

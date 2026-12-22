@@ -60,9 +60,9 @@ describe('MembersPage layout', () => {
 
   it('has a search box and a role filter', () => {
     expect(tagWith('v-model="query"')).toMatch(/^<input\b/)
-    expect(tagWith('v-model="roleFilter"')).toMatch(/^<select\b/)
-    expect(template).toMatch(/<option value="">All roles<\/option>/)
-    expect(tagWith('v-for="r in roleList"')).toMatch(/:value="r\.id"/)
+    expect(tagWith('v-model="roleFilter"')).toMatch(/^<AppSelect\b[\s\S]*:options="roleOptions"/)
+    expect(script).toMatch(/\{ value: '', label: 'All roles' \}/)
+    expect(script).toMatch(/roleList\.value\.map\(r => \(\{ value: r\.id, label: r\.name \}\)\)/)
   })
 
   it('filters and sorts through the tested helpers', () => {

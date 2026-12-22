@@ -22,6 +22,7 @@
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { Crown, Plus, Search } from 'lucide-vue-next'
 import type { WireRole } from '@/composables/useApi'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import { useServers, type ServerMember } from '@/composables/useServers'
 import { useServerRoles } from '@/composables/serverRoles'
 import { canManageRoleUI } from '@/composables/permissionMeta'
@@ -67,8 +68,12 @@ const canEditAny = computed(() => members.value.some(m => canEdit(m)))
 
 // ── The list ──────────────────────────────────────────────────────────────
 const query = ref('')
-/** A role id, or '' for All roles (a <select> value is a string). */
+/** A role id, or '' for All roles. */
 const roleFilter = ref('')
+const roleOptions = computed(() => [
+  { value: '', label: 'All roles' },
+  ...roleList.value.map(r => ({ value: r.id, label: r.name })),
+])
 const filterRole = computed(() => roleList.value.find(r => r.id === roleFilter.value) ?? null)
 // A role deleted while it is the filter would leave the page filtering on nothing.
 watch(roleList, list => {
@@ -296,10 +301,7 @@ onMounted(async () => {
           placeholder="Search members" aria-label="Search members by name or username"
         />
       </div>
-      <select v-model="roleFilter" class="st-select mb-filter" aria-label="Show members with a role">
-        <option value="">All roles</option>
-        <option v-for="r in roleList" :key="r.id" :value="r.id">{{ r.name }}</option>
-      </select>
+      <AppSelect v-model="roleFilter" class="st-select mb-filter" :options="roleOptions" aria-label="Show members with a role" />
     </div>
 
     <p v-if="!membersLoaded" class="st-hint">

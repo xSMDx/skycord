@@ -95,6 +95,15 @@ export function useSharedHighlight(
   /** Move to an item from code (keyboard, selection). */
   const to = (item: Element) => act(nextHighlightAction({ shown }, { type: 'enter', pointerType: 'mouse' }), item)
   const leave = () => act(nextHighlightAction({ shown }, { type: 'leave', pointerType: 'mouse' }))
+  /** Put the surface on an item without gliding there (keyboard moves in a list).
+   *  It still fades in if nothing was lit. */
+  const jump = (item: Element) => {
+    if (!el.value || !sp) return
+    clearTimeout(timer)
+    current.value = item
+    sp.jump(rectOf(item))
+    if (!shown) { shown = true; fade(true) }
+  }
 
   const onOver = (e: PointerEvent) => {
     const item = (e.target as Element | null)?.closest?.(itemSelector)
@@ -148,5 +157,5 @@ export function useSharedHighlight(
   }, { immediate: true, flush: 'post' })
   onScopeDispose(() => { if (group.value && el.value) detach(group.value) })
 
-  return { to, leave, hide, refresh, current, el }
+  return { to, jump, leave, hide, refresh, current, el }
 }
