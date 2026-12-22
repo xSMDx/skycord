@@ -83,3 +83,18 @@ The listener lives in the desktop shell and the addon, so it needs a desktop rel
 ## Left to the builder
 
 Names, the settings layout and motion (under the owner's measured motion taste).
+
+## Motion on the settings page
+
+| Element | Trigger | Motion (from → to) | Spring or tween | Blur | Reduced motion |
+|---|---|---|---|---|---|
+| Record, Change, Clear buttons | press | .97 at once, back at once (the shared `.st-btn`, unchanged) | none | none | the same |
+| Record button's label | Record ↔ Cancel ↔ Change | letters swap | `SwapText` | 4px | changes at once |
+| Value (prompt, keys, "Not set") | state change | new one comes into focus from opacity 0; old one leaves at once | `--dur-2`, `--ease-out` | `--blur-pop` | halved; off 1ms |
+| Refusal or status line | appears | comes into focus from opacity 0 | `--dur-2`, `--ease-out` | `--blur-pop` | the same |
+
+No travel anywhere: this surface is driven from the keyboard.
+
+**Taste vs project:** the taste would glide the row's height when a message line appears.
+`noLayoutAnimation` bans height animation, so the row grows at once and the text fades in.
+The owner can rule otherwise.
