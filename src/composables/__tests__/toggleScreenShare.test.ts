@@ -26,7 +26,15 @@ describe('toggleScreenShare', () => {
     // The browser's picker chooses the capture; the publish side still pins the
     // two settings that keep a share sharp — one layer, and frames given up
     // before pixels.
-    expect(publish).toEqual({ simulcast: false, degradationPreference: 'maintain-resolution' })
+    expect(publish).toMatchObject({ simulcast: false, degradationPreference: 'maintain-resolution' })
+  })
+
+  it('in a browser, asks for 30 fps and says so to the encoder: left alone it is held to 15 fps at 2.5 Mbps', async () => {
+    await toggleScreenShare()
+    const [, capture, publish] = setScreenShareEnabled.mock.calls[0] as [boolean, Record<string, unknown>, Record<string, unknown>]
+    expect(capture).toMatchObject({ resolution: { width: 1920, height: 1080, frameRate: 30 } })
+    // The same ceiling the app gives a 1080p 30 fps share on Auto.
+    expect(publish.screenShareEncoding).toEqual({ maxBitrate: 5_000_000, maxFramerate: 30 })
   })
 
   it('inside the Windows app, asks its picker first and shares with what was chosen', async () => {

@@ -182,7 +182,7 @@ export const toggleScreenShare = async (): Promise<string | null> => {
   }
   let capture: ScreenShareCaptureOptions = {
     audio: voiceSettings.screenAudio,
-    resolution: SCREEN_RES,
+    resolution: { ...SCREEN_RES, frameRate: 30 },
     // Keep the call's own audio out of the capture: hide Skycord's tab from
     // the share picker, and drop the "share system audio" option on monitor
     // captures (system audio always contains the call → far side hears
@@ -196,8 +196,17 @@ export const toggleScreenShare = async (): Promise<string | null> => {
    * no viewer's client can ask for a smaller copy because its tile is small,
    * and frames given up before pixels when the machine is struggling. The
    * app's picker replaces this wholesale, with a bitrate to match its choice.
+   *
+   * It also says what to encode. Left out, LiveKit's room default applies,
+   * which is a 1080p share at 15 fps and 2.5 Mbps — every browser share was
+   * held to 15 fps however fast the screen moved. This is the app's own 1080p
+   * 30 fps Auto, so the two ways of sharing start from the same place.
    */
-  let publish: TrackPublishOptions | undefined = { simulcast: false, degradationPreference: 'maintain-resolution' }
+  let publish: TrackPublishOptions | undefined = {
+    screenShareEncoding: shareOptions({ kind: 'screen', resolution: 1080, frameRate: 30, audio: false }).publish.screenShareEncoding,
+    simulcast: false,
+    degradationPreference: 'maintain-resolution',
+  }
   // Inside the Windows app, its own picker comes first and brings stream
   // quality and audio with it. Closing it is a choice, not a failure.
   const bridge = next ? appBridge() : null
