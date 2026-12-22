@@ -36,8 +36,9 @@ central service that self-hosters depend on.
 - Self-host: `curl -fsSL https://skycord.xyz/install.sh | sudo bash`
 - Latest release: v0.24.1 (22 December 2026) — screen shares have a bitrate you
   can choose, unread DM and group chats show under the Skycord logo, the
-  message sound is louder, and a share from a browser is no longer held to 15
-  frames a second. Before it, v0.24.0 (20 December 2026) made music in a call
+  message sound is louder, a share from a browser is no longer held to 15
+  frames a second, and a switch lets you share your screen without a preview
+  picture. Before it, v0.24.0 (20 December 2026) made music in a call
   controlled by the whole call: a shared queue that takes turns, vote to skip, shuffle and
   loop, a history of the last 50 songs, and a Music page in Server Settings.
   Roles are finished: drag a role to reorder it, a Members page in Server

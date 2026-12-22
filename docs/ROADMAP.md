@@ -107,8 +107,8 @@ Changelog: `docs/changelog/v0.24.0.md`.
 `desktop-v0.24.1` (the Windows and Linux apps, for the bitrate row in their share picker). A bitrate
 for screen shares (PR #52: the app's picker and Voice & Video settings, and browser shares no longer
 held to 15 fps), unread DM and group chats under the Skycord logo with a louder message chime
-(PR #53, with a server change: read markers), and a server deafen that silences the call sounds
-(PR #51). Changelog: `docs/changelog/v0.24.1.md`.
+(PR #53, with a server change: read markers), a switch for the screen share preview picture (PR #55,
+also a server change), and a server deafen that silences the call sounds (PR #51). Changelog: `docs/changelog/v0.24.1.md`.
 
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
 (server `v0.20.99` and Windows `desktop-v0.20.99`): the phone call screen in the browser, hold
