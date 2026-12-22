@@ -30,7 +30,10 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   /** Off where the caller already draws an arrow, or wants none. */
   chevron?: boolean
-}>(), { disabled: false, chevron: true })
+  /** Keep the width of the widest option, as a <select> does. Off for a fixed
+   *  little control whose options are far wider than it is. */
+  fit?: boolean
+}>(), { disabled: false, chevron: true, fit: true })
 
 const emit = defineEmits<{ 'update:modelValue': [v: any]; openChange: [open: boolean] }>()
 
@@ -302,7 +305,12 @@ const onNative = async (e: Event) => {
     :disabled="disabled"
     @click="onClick" @keydown="onKeydown" @keyup.space.prevent @blur="close"
   >
-    <span class="as-value">{{ current?.label ?? '\u00a0' }}</span>
+    <span class="as-value">
+      <span class="as-current">{{ current?.label ?? '\u00a0' }}</span>
+      <!-- Unseen copies in the same cell: the control is as wide as its widest
+           option and does not jump when the value changes. -->
+      <template v-if="fit"><span v-for="row in rows" :key="row.index" class="as-ghost" aria-hidden="true">{{ row.label }}</span></template>
+    </span>
     <ChevronDown v-if="chevron" class="as-chev" :size="14" :stroke-width="2.25" aria-hidden="true" />
 
     <Teleport to="body">
@@ -345,7 +353,9 @@ const onNative = async (e: Event) => {
   display: inline-flex; align-items: center; justify-content: space-between; gap: 8px;
   text-align: start; cursor: pointer;
 }
-.as-value { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as-value { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.as-value > span { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as-ghost { visibility: hidden; }
 .as-chev { flex: none; color: var(--icon); transition: transform var(--dur-2) var(--ease-out); }
 .as-open .as-chev { transform: rotate(180deg); }
 
