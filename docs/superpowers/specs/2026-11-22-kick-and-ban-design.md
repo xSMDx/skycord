@@ -106,3 +106,86 @@ from a message author's name (message authors have no user menu yet), bulk bans,
 Server: `server/__tests__/serverBans.test.ts`, plus kick-in-voice coverage. Client: the menu
 builders and the Server Settings nav gate. `permissionMeta.test.ts` keeps failing both ways. A
 headless browser check walks kick, ban, a refused rejoin and a revoke.
+
+---
+
+# Amendment, 2026-12-23: messages from the server, and Members
+
+Branch `kick-and-ban` (the work above, with main merged in). Decided with the owner on
+2026-12-23. **Where this disagrees with the text above, this wins**: item 2's "no reason field"
+and item 4's "no notice" are replaced.
+
+## Why
+
+Silence, Discord's way, makes a server vanish from your list for no visible reason, which reads as
+a bug. The owner wants the person told, by the server itself, with who, when and why.
+
+## What people see
+
+1. **A server writes to you.** Being kicked, being banned and having a ban lifted each send you a
+   message from that server. It sits in the Direct Messages list as a conversation with the
+   server's name and icon, a "Server" tag and the usual red count. It is there whether Skycord was
+   open or closed at the time.
+2. **What it says** (the time is in the reader's own time zone):
+   - "We have to inform you that you were kicked from ‹server› by ‹admin› on ‹date and time›." then
+     "You can come back with a new invite."
+   - "We have to inform you that you were banned from ‹server› by ‹admin› on ‹date and time›." then
+     "You can't rejoin unless the ban is lifted."
+   - "Your ban from ‹server› was lifted by ‹admin› on ‹date and time›." then "You can join again
+     with an invite."
+   - When the admin wrote a reason, it follows as "Reason" and their text. An unban has none.
+3. **It is read-only.** Where the message box would be: "This is an automatic message. You can't
+   reply to it." The conversation can be closed like any other; the next message brings it back.
+4. **While Skycord is open:** if you were looking at that server you land on its message, not on
+   Friends. If you were in its call, the call ends without its own leave sound or a second toast.
+5. **Sounds.** Kicked and banned share a falling cue; a lifted ban gets a rising one. They follow
+   the message rules: silent on Do Not Disturb, with "New message" off and with all sounds off. They
+   do play while you are deafened, because they are about you, not the room. A desktop notification
+   follows the same rules as a DM's. Choosing your own sounds comes with poke.
+6. **The admin is told what the other person sees.** Both dialogs have an optional reason (512
+   characters) and say: "They get a message from ‹server› with your name and this reason."
+7. **Members page.** Server Settings › Members has a Kick and a Ban button on each row the viewer
+   may act on, with the same rank rule as the menus. They open the same dialogs above Settings.
+
+Nobody is told anything when they leave by themselves, when someone who is not a member is banned,
+or when a join is undone because a ban landed in the middle of it.
+
+## Approaches considered
+
+- **A pop-up only.** Simplest, but someone whose app was closed never learns what happened.
+- **A normal DM from the admin's account.** Puts words in the admin's mouth and opens a reply path.
+- **A message in the Message collection with the server as author.** Every message has a User as
+  its author (search, missed messages, replies, the Android app all rely on it), so a server author
+  means touching all of them.
+- **A small collection of its own, shown as a read-only conversation (chosen).** Additive, and
+  nothing that handles real messages changes.
+
+## How it works
+
+- New model `ServerNotice`: `user`, `server`, `serverName` (as it was), `kind`
+  (`kick` | `ban` | `unban`), `byName` (the admin's display name then; no account id is stored or
+  sent), `reason` (or null), `readAt` (or null), timestamps. Index `{ user: 1, createdAt: -1 }`.
+  The server's icon is looked up when read, not copied: an icon can be over a megabyte.
+- `DELETE /servers/:sid/members/:uid` takes an optional `{ reason }`, used only when it is a kick.
+- `GET /users/me/server-notices` answers the newest 100. `PUT /users/me/server-notices/:sid/read`
+  marks that server's notices read. Both act only on the caller's own.
+- Socket event `server:notice` goes to the one person's own devices, never to the server's members,
+  and is sent before `server:memberLeft`, so the message is there when the server disappears.
+- A notice that cannot be written is logged. It never makes a kick, ban or unban fail.
+
+## Motion
+
+| Element | Trigger | Motion | Spring or tween | Blur | Reduced motion |
+|---|---|---|---|---|---|
+| Server's row in the list, its rail avatar and count | a notice arrives | the existing DM row and `UnreadBadge` motion | badge 520/46 | none | existing |
+| Opening the conversation | click | none (navigation used all day stays instant) | none | none | n/a |
+| A notice arriving while its conversation is open | arrival | y 8px → 0, opacity 0 → 1 | house | 4px → 0 | fade only |
+| Kick / Ban buttons on a Members row | press | scale 1 → .94 → 1 (`v-press`) | 550/30 | none | none |
+| Members row leaving after a kick or ban | removal | none today; the list closes at once, as when someone leaves | none | none | n/a |
+
+Taste vs project: no conflicts.
+
+## Known limit
+
+The Android app does not show a phone notification for these while it is in the background. The
+message is there, unread, when the app is opened.
