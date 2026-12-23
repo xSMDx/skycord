@@ -104,6 +104,7 @@ import { resolveAccentHex } from '@/composables/onAccent'
 import { THEME_OPTS, STUDIO_OPTS, ALL_PRESETS, type ThemeOpt } from '@/composables/themePresets'
 import { savedThemes, applySavedTheme, type SavedTheme } from '@/composables/useSavedThemes'
 import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream, chosenStream, isDeafened } from '@/composables/useVoice'
+import { endsMyCall } from '@/composables/voiceEviction'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
 import { useVoiceMedia }     from '@/composables/useVoiceMedia'
 import { whenJoined, type JoinWait } from '@/composables/whenJoined'
@@ -3451,7 +3452,7 @@ const setupSocket = () => {
     // Kicked or banned from the whole server: onServerMemberLeft, sent first,
     // has ended the call and the server's message says why. One notice, not two.
     if (!servers.value.some(s => s.id === p.serverId)) return
-    if (liveVoiceChannel.value?.id === p.channelId) {
+    if (endsMyCall(p, { id: authUser.value?.id, kind: voice.activeKind, convId: voice.activeConvId })) {
       void vLeave()
       showToast('You were disconnected from voice')
     }

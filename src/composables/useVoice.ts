@@ -44,7 +44,8 @@ import {
   effectiveInputMode, noPushToTalkKey, noiseNodeFor,
 } from './useVoiceSettings'
 import { permits, setPermits, resetPermits, permitsFromGrant } from './voicePermits'
-import { addRemoteVideo, removeRemoteVideo, onRemoteVideoMuted, onRemoteVideoUnmuted, purgeParticipantVideos, onLocalTrackUnpublished, stopMedia, syncRemoteStreams, media } from './useVoiceMedia'
+import { addRemoteVideo, removeRemoteVideo, onRemoteVideoMuted, onRemoteVideoUnmuted, purgeParticipantVideos, onLocalTrackUnpublished, stopMedia, stopOwnVideo, syncRemoteStreams, media } from './useVoiceMedia'
+import { videoWasTaken } from './voiceEviction'
 import { resetRtcStats } from './useRtcStats'
 
 export interface VoiceParticipant {
@@ -1075,7 +1076,9 @@ const onLocalPermissionsChanged = (r: Room) => {
     deafened: voice.localDeafened,
     ptt: effectiveInputMode() === 'ptt',
   })
+  const hadVideo = permits.video
   setPermits(next)
+  if (videoWasTaken(hadVideo, permits.video)) void stopOwnVideo()
 
   if (step === 'forbid') {
     liveWhenAllowed = !voice.localMuted && !voice.localDeafened

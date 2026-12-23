@@ -265,6 +265,13 @@ export const toggleScreenShare = async (): Promise<string | null> => {
   }
 }
 
+/** Video was taken away mid-call: let go of the camera and any screen share. */
+export const stopOwnVideo = async (): Promise<void> => {
+  const room = getRoom(); if (!room) return
+  if (room.localParticipant.isCameraEnabled) await toggleCamera()
+  if (room.localParticipant.isScreenShareEnabled) await toggleScreenShare()
+}
+
 export const addRemoteVideo = (track: RemoteTrack, participant: RemoteParticipant) => {
   if (track.kind !== Track.Kind.Video) return
   const s = srcOf(track.source); if (!s) return
