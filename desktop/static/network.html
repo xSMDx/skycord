@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+<title>Network</title>
+<!-- In the head, blocking: it sets the theme before the first paint. -->
+<script src="../dist/networkPage.js"></script>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #111214; --panel: #1e2024; --raised: #2b2d31; --line: rgba(255,255,255,.08); --line-strong: rgba(255,255,255,.18);
+    --text-strong: #ffffff; --text-1: #dcddde; --text-2: #b5bac1; --text-3: #abb1b8;
+    --accent: #38b6f1; --on-accent: #0e0f11; --warn: #f0b232; --danger: #f59697; --scroll: rgba(255,255,255,.16);
+    --ease: cubic-bezier(.215,.61,.355,1);
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #ffffff; --panel: #f2f3f5; --raised: #e3e5e8; --line: rgba(0,0,0,.09); --line-strong: rgba(0,0,0,.2);
+    --text-strong: #060607; --text-1: #313338; --text-2: #4e5058; --text-3: #5c5f66;
+    --accent: #0a75af; --on-accent: #ffffff; --warn: #8a5a00; --danger: #b8282d; --scroll: rgba(0,0,0,.2);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--text-1); display: grid; grid-template-rows: auto 1fr; overflow: hidden;
+    font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-user-select: none; user-select: none;
+  }
+  ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button { font: inherit; color: inherit; }
+
+  .bar { position: relative; display: flex; align-items: center; padding: 16px 24px 8px; -webkit-app-region: drag; }
+  .bar h1 { font-size: 19px; font-weight: 600; color: var(--text-strong); letter-spacing: -.01em; }
+  .close {
+    position: absolute; top: 12px; right: 12px; width: 32px; height: 32px; display: grid; place-items: center;
+    border: 0; border-radius: 8px; background: transparent; color: var(--text-2); cursor: pointer; -webkit-app-region: no-drag;
+    transition: background .12s var(--ease), color .12s var(--ease);
+  }
+  .close:hover { background: var(--panel); color: var(--text-strong); }
+  .close svg { width: 18px; height: 18px; display: block; }
+
+  main { padding: 4px 24px 24px; overflow-y: auto; }
+  main::-webkit-scrollbar { width: 12px; }
+  main::-webkit-scrollbar-thumb { background: var(--scroll); border: 3px solid transparent; background-clip: content-box; border-radius: 999px; }
+  /* Content comes into focus: 300ms, from a 4px blur. */
+  main > * { animation: arrive .3s var(--ease) both; }
+  main > *:nth-child(2) { animation-delay: 33ms; }
+  main > *:nth-child(3) { animation-delay: 66ms; }
+  main > *:nth-child(4) { animation-delay: 99ms; }
+  @keyframes arrive { from { opacity: 0; transform: translateX(8px); filter: blur(4px); } }
+
+  .section { margin: 20px 0 8px; color: var(--text-3); font-size: 12px; font-weight: 600; }
+  .section:first-child { margin-top: 0; }
+  .lede { color: var(--text-2); margin-bottom: 10px; }
+  .small { color: var(--text-3); font-size: 12px; margin-top: 8px; }
+
+  /* The adapter list: one surface follows the pointer, one marks the choice. */
+  .list { position: relative; display: grid; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .surface { position: absolute; left: 4px; right: 4px; top: 0; height: 0; border-radius: 9px; pointer-events: none; opacity: 0; }
+  .surface.hover { background: color-mix(in srgb, var(--text-strong) 6%, transparent); }
+  .surface.sel { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+  .opt {
+    position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%;
+    min-height: 48px; padding: 8px 12px; border: 0; border-radius: 9px; background: transparent; text-align: left; cursor: pointer;
+  }
+  .opt strong { display: block; font-weight: 600; color: var(--text-1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .opt[aria-checked="true"] strong { color: var(--text-strong); }
+  .opt .meta { color: var(--text-3); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .opt .addr { flex: none; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .empty { padding: 10px 12px; color: var(--text-3); font-size: 12px; }
+
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .row .what strong { display: block; color: var(--text-strong); font-weight: 600; }
+  .row .what span { color: var(--text-3); font-size: 12px; }
+  .switch {
+    flex: none; position: relative; width: 44px; height: 24px; padding: 0; border: 0; border-radius: 999px; cursor: pointer;
+    background: var(--raised); transition: background .12s var(--ease);
+  }
+  .switch[aria-checked="true"] { background: var(--accent); }
+  .switch[aria-disabled="true"] { opacity: .5; cursor: default; }
+  .knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 999px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.35); }
+
+  .status { margin-top: 16px; padding: 10px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); color: var(--text-2); font-size: 13px; }
+  .status.warn { border-color: color-mix(in srgb, var(--warn) 55%, transparent); color: var(--text-1); }
+  .status b { color: var(--text-strong); font-weight: 600; }
+  .limits { margin-top: 20px; color: var(--text-3); font-size: 12px; }
+  .limits strong { color: var(--text-2); font-weight: 600; }
+  .actions { margin-top: 16px; display: flex; gap: 8px; }
+  .btn { padding: 8px 14px; border-radius: 9px; border: 0; cursor: pointer; font-weight: 600; background: var(--accent); color: var(--on-accent); transition: filter .12s var(--ease); }
+  .btn:hover { filter: brightness(1.08); }
+  .btn.quiet { background: var(--raised); color: var(--text-1); }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+  <header class="bar">
+    <h1>Network</h1>
+    <button class="close" id="close" type="button" aria-label="Close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+    </button>
+  </header>
+
+  <main>
+    <section>
+      <h2 class="section" id="adapter-label">Network adapter</h2>
+      <p class="lede">Open Skycord’s connections from one adapter, for instance to keep it off a VPN or on the wired line. Automatic leaves the choice to Windows.</p>
+      <div class="list" id="list" role="radiogroup" aria-labelledby="adapter-label"></div>
+    </section>
+
+    <section>
+      <h2 class="section">Proxy</h2>
+      <div class="row">
+        <div class="what"><strong id="proxy-label">Use the Windows system proxy</strong><span id="proxy-note"></span></div>
+        <button class="switch" id="proxy" type="button" role="switch" aria-labelledby="proxy-label" aria-describedby="proxy-note" aria-checked="true"><span class="knob" id="knob"></span></button>
+      </div>
+    </section>
+
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+
+    <p class="limits"><strong>What this does not cover.</strong> It steers Skycord’s web traffic and a call’s connection to the server, over IPv4. The voice and video itself is sent by WebRTC and follows Windows’ own routing, as do name lookups, so a call can still leave by another adapter. To move calls too, give that adapter the lowest metric in Windows (Network adapter properties › IPv4 › Advanced). Changes apply at once and Skycord reconnects for a moment.</p>
+
+    <div class="actions"><button class="btn quiet" id="auto" type="button" hidden>Back to Automatic</button></div>
+  </main>
+</body>
+</html>

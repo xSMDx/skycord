@@ -1,10 +1,14 @@
 /** The tray and taskbar, as data: what the menu holds and which image shows. Pure. */
 export interface TrayState { inCall: boolean; muted: boolean; deafened: boolean; unread: number }
 export type TrayItem =
-  | { id: 'open' | 'mute' | 'deafen' | 'updates' | 'quit'; label: string; checked?: boolean }
+  | { id: 'open' | 'mute' | 'deafen' | 'updates' | 'network' | 'quit'; label: string; checked?: boolean }
   | { id: 'sep' }
 
-export const trayMenu = (s: TrayState): TrayItem[] => {
+/**
+ * `network` offers Network settings from the tray: the way back in when a chosen
+ * adapter or proxy has left no page to load.
+ */
+export const trayMenu = (s: TrayState, opts: { network?: boolean } = {}): TrayItem[] => {
   const call: TrayItem[] = s.inCall
     ? [{ id: 'mute', label: 'Mute', checked: s.muted }, { id: 'deafen', label: 'Deafen', checked: s.deafened }, { id: 'sep' }]
     : []
@@ -12,6 +16,7 @@ export const trayMenu = (s: TrayState): TrayItem[] => {
     { id: 'open', label: 'Open Skycord' },
     { id: 'sep' },
     ...call,
+    ...(opts.network ? [{ id: 'network', label: 'Network settings…' } as TrayItem] : []),
     { id: 'updates', label: 'Check for updates' },
     { id: 'sep' },
     { id: 'quit', label: 'Quit Skycord' },
