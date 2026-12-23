@@ -11,7 +11,7 @@ const DROPS_TO_WARN = 3
 /** The window, and how long a call must hold before the warning goes. */
 export const DROP_WINDOW_MS = 3 * 60_000
 
-/** The symptom only: nothing here knows the cause. */
+/** No cause is claimed: nothing here knows it. Another network is only something to try. */
 export const DROP_NOTICE = 'This call keeps dropping. Try another network.'
 
 export const createDropWatch = (tell: (unstable: boolean) => void) => {
