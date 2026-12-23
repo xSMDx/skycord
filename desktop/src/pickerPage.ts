@@ -27,8 +27,8 @@
     readdress(origin: string, next: Saved): Promise<Saved[] | null>
     remove(origin: string): Promise<Saved[] | null>
     close(): Promise<void>
-    /** Windows only: the way to Network settings, for a server that will not load. */
-    network: { open(): Promise<void> } | null
+    /** Windows only; the shield (pickerShield.ts) uses it, not this page. */
+    network?: unknown
   }
 
   interface Retry { start(): void; stop(): void; active(): boolean }
@@ -267,11 +267,6 @@
       resetFound()
     })
     $('back').addEventListener('click', resetFound)
-    // A chosen adapter or proxy can be what stops a server loading, so the way to change it is here.
-    if (api.network) {
-      $('net-foot').hidden = false
-      $('network').addEventListener('click', () => void api.network!.open())
-    }
 
     const data = await api.list()
     servers = data?.servers ?? []

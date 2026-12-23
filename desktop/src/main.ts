@@ -318,11 +318,13 @@ ipcMain.handle('servers:remove', (event, origin: unknown) => {
 })
 ipcMain.handle('servers:close', event => { if (fromPicker(event)) closeServersWindow() })
 
-// ── calls from the Network window, and the ways to open it ──
+// ── calls from the Network window and the picker's shield, and the ways to open the window ──
+// The picker is the shell's own local page too (never a server's), so it may read and change the choice.
+const fromNetworkUi = (event: IpcMainInvokeEvent) => fromNetworkPage(event.senderFrame?.url) || fromPicker(event)
 ipcMain.handle('network:open', event => { if (fromPicker(event)) openNetwork() })
-ipcMain.handle('network:state', event => (NETWORK && fromNetworkPage(event.senderFrame?.url) ? networkView() : null))
+ipcMain.handle('network:state', event => (NETWORK && fromNetworkUi(event) ? networkView() : null))
 ipcMain.handle('network:save', async (event, value: unknown) => {
-  if (!NETWORK || !network || !fromNetworkPage(event.senderFrame?.url) || !value || typeof value !== 'object') return null
+  if (!NETWORK || !network || !fromNetworkUi(event) || !value || typeof value !== 'object') return null
   const v = value as { adapter?: unknown; systemProxy?: unknown }
   const before = readNetwork(readStore().network)
   const next = readNetwork({ adapter: v.adapter, systemProxy: v.systemProxy })

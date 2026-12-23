@@ -17,8 +17,14 @@ const block = (src: string, marker: string, len = 260) => {
 }
 
 describe('who may touch the choice', () => {
-  it.each(['network:state', 'network:save', 'network:close'])('%s is for the Network window only', channel => {
-    expect(block(main, `'${channel}'`)).toContain('fromNetworkPage(event.senderFrame?.url)')
+  it.each(['network:state', 'network:save'])('%s is for the shell\'s own pages only: the Network window and the picker', channel => {
+    expect(block(main, `'${channel}'`)).toContain('fromNetworkUi(event)')
+  })
+  it('network:close is for the Network window only', () => {
+    expect(block(main, "'network:close'")).toContain('fromNetworkPage(event.senderFrame?.url)')
+  })
+  it('the picker counts as the shell\'s own page, nothing else does', () => {
+    expect(main).toContain('const fromNetworkUi = (event: IpcMainInvokeEvent) => fromNetworkPage(event.senderFrame?.url) || fromPicker(event)')
   })
 
   it('a server page can only open the window, and only the page on screen', () => {

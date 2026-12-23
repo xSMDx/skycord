@@ -198,7 +198,7 @@
     status(v)
   }
 
-  const poll = async () => { if (!busy) { const v = await api.state(); if (v) render(v, true) } }
+  const poll = async () => { if (!busy) { const v = await api.state().catch(() => null); if (v) render(v, true) } }
 
   document.addEventListener('DOMContentLoaded', async () => {
     pressable(el('close'), 0.94)

@@ -60,7 +60,14 @@ if (local && page === 'share.html') {
     remove: (origin: string) => ipcRenderer.invoke('servers:remove', origin),
     close: () => ipcRenderer.invoke('servers:close'),
     // The way back to Network settings when a chosen adapter or proxy stops a server loading.
-    network: process.platform === 'win32' ? { open: () => ipcRenderer.invoke('network:open') } : null,
+    // The shield on the picker: its icon shows the state, its panel changes it.
+    network: process.platform === 'win32'
+      ? {
+          open: () => ipcRenderer.invoke('network:open'),
+          state: () => ipcRenderer.invoke('network:state'),
+          save: (next: unknown) => ipcRenderer.invoke('network:save', next),
+        }
+      : null,
   })
 } else {
   // Only the chosen instance ever loads here: the main process pins
