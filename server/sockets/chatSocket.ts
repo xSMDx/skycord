@@ -12,6 +12,7 @@ import { loadAccess, channelBits, categoryOverwriteMap, channelViewOf } from '..
 import { parseOverwrites, has as hasPerm, type PermissionName } from '../permissions'
 import { dmConvId, canDM, dmReceivePayload, buildReplyPreviews } from '../controllers/messagesController'
 import { wellFormed } from '../utils/wellFormed'
+import { messageAccessFor, allowsInChannel } from '../utils/messageAccess'
 import { createWithAttachments, hasKeys, wireAttachments, removeAttachmentsOf } from '../services/attachments'
 import * as presence from '../state/presence'
 import { config }   from '../config/env'
@@ -1401,88 +1402,6 @@ const getPartner = (convId: string, myId: string) =>
   convId.split('_').find(p => p !== myId) ?? null
 
 /**
- * May this user touch this message at all?
- *
- * Pin and react previously had no check whatsoever — findById, mutate, save —
- * so any authenticated user could pin or react to ANY message in the database
- * by id, including DMs between other people. Mongo ObjectIds embed a timestamp
- * and counter, so they enumerate; this was not protected by obscurity.
- *
- * Edit and delete were fine because they check authorship, but authorship is
- * the wrong test for pin/react: both are things a participant may legitimately
- * do to someone else's message. The right test is membership of the
- * conversation, which is what this does.
- */
-const canAccessMessage = async (msg: { conversationId: string; kind: string }, userId: string) => {
-  if (msg.kind === 'group') {
-    const group = await Conversation.findById(msg.conversationId).select('members').lean()
-    return !!group && group.members.some(m => m.toString() === userId)
-  }
-  if (msg.kind === 'channel') {
-    // A channel has no member list of its own — access follows the server's
-    // membership. Without this branch, a channel message fell through to
-    // the DM check below: its conversationId is a bare ObjectId with no
-    // underscore, so split('_').includes(userId) was always false and
-    // pin/react were permanently "Not allowed" in every channel.
-    const channel = await Channel.findById(msg.conversationId).select('server').lean()
-    if (!channel) return false
-    const server = await Server.findById(channel.server).select('members').lean()
-    return !!server && server.members.some(m => m.toString() === userId)
-  }
-  // DM/system: the conversationId is the two participant ids joined, so
-  // membership is simply being one of them.
-  return msg.conversationId.split('_').includes(userId)
-}
-
-/**
- * Effective channel permissions for the conversation a message lives in.
- *
- * `canAccessMessage` above answers "may you see this at all", which for a
- * channel is server membership. That is not enough for the actions that go
- * beyond reading: reacting, pinning and deleting somebody else's message are
- * each their own permission, and each can be granted or denied by a channel
- * overwrite.
- *
- * Returns null for a DM or a group, which have no overwrites and no roles —
- * callers read null as "not a channel, so channel permissions do not apply"
- * rather than as a denial.
- *
- * Four queries, and deliberately not cached: a permission read from a stale
- * cache is a permission that keeps working after it was taken away. Reactions
- * are the hottest caller and are still a human clicking a button.
- */
-const channelPermsFor = async (
-  msg: { conversationId: string; kind: string }, userId: string,
-): Promise<bigint | null> => {
-  if (msg.kind !== 'channel') return null
-  const channel = await Channel.findById(msg.conversationId)
-    .select('server category overwrites').lean()
-  if (!channel) return null
-  const server = await Server.findById(channel.server)
-  if (!server) return null
-  const access = await loadAccess(server, userId)
-  const cat = (channel as any).category
-    ? await Category.findById((channel as any).category).select('overwrites').lean()
-    : null
-  return channelBits(
-    access,
-    parseOverwrites((cat as any)?.overwrites),
-    parseOverwrites((channel as any).overwrites),
-  )
-}
-
-/**
- * Whether a channel action is allowed, for a handler that may also be serving
- * a DM or a group.
- *
- * `null` bits mean the message is not in a channel, and every one of these
- * permissions is a guild concept — nobody administers a DM, so nothing there
- * is denied on these grounds.
- */
-const allowsInChannel = (bits: bigint | null, perm: PermissionName): boolean =>
-  bits === null || hasPerm(bits, perm)
-
-/**
  * May this user actually be added to this call's occupancy?
  *
  * `call:join` used to run no check at all: an authenticated user naming ANY
@@ -1495,7 +1414,7 @@ const allowsInChannel = (bits: bigint | null, perm: PermissionName): boolean =>
  * possibly-different set of rules for the socket path:
  *
  *   - channel: Channel -> Server -> members (same resolution as
- *     `canAccessMessage`'s channel branch above), AND ViewChannels and
+ *     `messageAccessFor`), AND ViewChannels and
  *     Connect through the category and the channel, exactly as the voice
  *     token route resolves them. A seat is a second door into the call and
  *     carries the room's live picture of who shares and who watches them
@@ -1517,7 +1436,7 @@ const allowsInChannel = (bits: bigint | null, perm: PermissionName): boolean =>
  *     rings the other person and leaves a line in their conversation, so it
  *     may reach exactly the people a message may, and no one else. The
  *     voice token and call-move endpoints apply the same rule.
- *   - group: Conversation -> members, same as `canAccessMessage`'s group
+ *   - group: Conversation -> members, same as `messageAccessFor`'s group
  *     branch above.
  *
  * Any lookup failure (malformed id, doc deleted mid-flight) reads as "not
@@ -1765,6 +1684,13 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         const msg = await Message.findById(data.messageId)
         if (!msg)                              { ack?.({ ok: false, error: 'Not found' });   return }
         if (msg.authorId.toString() !== userId){ ack?.({ ok: false, error: 'Not allowed' }); return }
+        // Having written it is not access: the conversation must still be open
+        // to them, and a channel they may only read takes no new words.
+        const access = await messageAccessFor(msg, userId)
+        if (!access.open)                      { ack?.({ ok: false, error: 'Not allowed' }); return }
+        if (!allowsInChannel(access.bits, 'SendMessages')) {
+          ack?.({ ok: false, error: 'You cannot send messages here' }); return
+        }
 
         const next = wellFormed(String(data.content ?? '').trim())
         if (!next && !msg.attachments?.length) { ack?.({ ok: false, error: 'Empty' }); return }
@@ -1799,6 +1725,10 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       try {
         const msg = await Message.findById(data.messageId)
         if (!msg)                              { ack?.({ ok: false, error: 'Not found' });   return }
+        // Access first, for your own message as for anyone's, so a stranger
+        // naming a random id cannot tell an existing message from a missing one.
+        const access = await messageAccessFor(msg, userId)
+        if (!access.open)                      { ack?.({ ok: false, error: 'Not allowed' }); return }
         /*
          * Your own message, always. Somebody else's needs Manage Messages, and
          * only in a channel — the other half of that permission's description
@@ -1811,15 +1741,9 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
          * moderation, and no permission should buy it.
          */
         if (msg.authorId.toString() !== userId) {
-          // Access first, so a stranger naming a random id cannot tell an
-          // existing message apart from a missing one — both answer the same.
-          if (!await canAccessMessage(msg, userId)) {
-            ack?.({ ok: false, error: 'Not allowed' }); return
-          }
-          const bits = await channelPermsFor(msg, userId)
           // null means a DM or group. No moderator exists there, so somebody
           // else's message is simply not yours to delete.
-          if (bits === null || !hasPerm(bits, 'ManageMessages')) {
+          if (access.bits === null || !hasPerm(access.bits, 'ManageMessages')) {
             ack?.({ ok: false, error: 'Not allowed' }); return
           }
         }
@@ -1849,7 +1773,8 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       try {
         const msg = await Message.findById(data.messageId)
         if (!msg) { ack?.({ ok: false, error: 'Not found' }); return }
-        if (!await canAccessMessage(msg, userId)) {
+        const access = await messageAccessFor(msg, userId)
+        if (!access.open) {
           ack?.({ ok: false, error: 'Not allowed' }); return
         }
         /*
@@ -1859,7 +1784,7 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
          * moderator there and a pin is a shared bookmark between the people in
          * the conversation.
          */
-        if (!allowsInChannel(await channelPermsFor(msg, userId), 'ManageMessages')) {
+        if (!allowsInChannel(access.bits, 'ManageMessages')) {
           ack?.({ ok: false, error: 'You need Manage Messages to pin here' }); return
         }
 
@@ -1891,7 +1816,8 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         if (!msg) { ack?.({ ok: false, error: 'Not found' }); return }
         // Without this, the ack below also leaked the userIds of everyone who
         // reacted to any message an attacker could name.
-        if (!await canAccessMessage(msg, userId)) {
+        const access = await messageAccessFor(msg, userId)
+        if (!access.open) {
           ack?.({ ok: false, error: 'Not allowed' }); return
         }
 
@@ -1916,8 +1842,7 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
          */
         const startingNew = !existing
         if (startingNew) {
-          const bits = await channelPermsFor(msg, userId)
-          if (!allowsInChannel(bits, 'AddReactions')) {
+          if (!allowsInChannel(access.bits, 'AddReactions')) {
             ack?.({ ok: false, error: 'You cannot add new reactions here' }); return
           }
         }
