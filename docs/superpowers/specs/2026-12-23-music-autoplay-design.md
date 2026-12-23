@@ -1,6 +1,6 @@
 # Autoplay for music channels: design
 
-Status: waiting for the owner's approval. Nothing is built.
+Status: approved by the owner on 2026-12-23. Nothing is built yet.
 Replaces the "Autoplay (phase 4)" section of `2026-12-07-music-bot-design.md` for how songs are
 picked. That document's screens and channel rules still hold and are repeated here where they matter.
 
@@ -39,15 +39,15 @@ nothing yet.
 
 | | Good | Bad |
 |---|---|---|
-| **A. ListenBrainz suggests, our source plays (proposed)** | Closest to Spotify; open data, free while we are non-commercial, no account needed today | Smaller audience than Spotify, so less variety for some singers |
+| **A. ListenBrainz suggests, our source plays (picked)** | Closest to Spotify; open data, free while we are non-commercial, no account needed today | Smaller audience than Spotify, so less variety for some singers |
 | B. Learn from this server's own history | No outside service | Weak until there are months of history |
 | C. More songs by the same singers | Simplest | Not what was asked for; kept as the fallback |
 
 Spotify's suggestions are closed to new apps, Deezer's terms rule out an app like this, and Last.fm
 asks for a paid account and written approval.
 
-The owner asked for an outside service on 2026-12-23. A is the proposal, and approving this document
-picks it. The hosted server gets an answer from both ListenBrainz and MusicBrainz (checked the same day);
+The owner asked for an outside service, and picked A by approving this document on 2026-12-23.
+The hosted server gets an answer from both ListenBrainz and MusicBrainz (checked the same day);
 how fast and how often is still to be measured (see "What was tried").
 
 ## How a song is picked
@@ -61,7 +61,7 @@ how fast and how often is still to be measured (see "What was tried").
    the singer included.
 4. **Leave some out.** Singers of the last 2 songs, and singers whose autoplay song somebody skipped
    in this channel.
-5. **Find it in our source.** Pick a suggested song, closest singers more often, and search the source
+5. **Find it in our source.** Pick a suggested song at random (the answer does not say which singer is closest) and search the source
    for "singer title", with the title cleaned first (brackets, "feat." and whatever follows " - " taken off).
    - The suggested song is there: play it.
    - The singer is there but not the song: play one of that singer's popular songs.
@@ -77,7 +77,8 @@ singer fits.
 
 **Agreeing on names.** A source may write names in another script, or shorter, than the outside services
 do. Names are compared after folding case, accents, punctuation and the usual spelling variants (kh/x, gh/q, oo/u,
-ee/i, aa/a, double letters), allowing one difference in five letters. MusicBrainz's other names for
+ee/i, aa/a, double letters), allowing one difference in eight letters
+(five let "Drake" pass for "Brake"), and an exact match always wins over a near one. MusicBrainz's other names for
 the singer count as well: a singer our source knows by one name is often listed there by two. Searching
 always returns *something*, so a result whose singer does not agree is never played.
 
