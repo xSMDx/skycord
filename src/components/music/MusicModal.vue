@@ -50,7 +50,7 @@ import { voice } from '@/composables/useVoice'
 import {
   music, musicAvailable, shareToChannel, createMusicChannel,
   musicChannel, channelElapsed, musicNow, skipMusic, listenToMusic, queueMusic, seekMusic, previousMusic,
-  togglePauseMusic, isPaused, canPauseOrResume, isPausePending,
+  togglePauseMusic, isPaused, canPauseOrResume, isPausePending, clearMusicError,
 } from '@/composables/useMusic'
 import {
   library, loadLibrary, loadPlaylists, openPlaylist, enqueueUploads, importTrack,
@@ -1059,6 +1059,8 @@ const queuePickedToChannel = async (ch: { id: string; name: string }, rows: Pick
   if (bulkStop === stop) bulkStop = null
   if (disposed) return
   Object.assign(bulk, { done: 0, total: 0, stop: false, waiting: false })
+  // The reason is said on the bar; the room's own error line need not say it again.
+  if (out.reason) clearMusicError()
   if (viewKey.value !== startedIn) { leaveSelection(); return }
   const message = channelBatchText({ sent: out.sent.length, total: rows.length, channel: ch.name, reason: out.reason })
   if (!out.left.length) {
@@ -1372,7 +1374,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
               <span>Next in queue</span>
               <span class="mm-qacts">
                 <button
-                  ref="qSelectBtn" type="button" class="mm-qclear" :class="{ on: qSelecting }"
+                  ref="qSelectBtn" v-press="0.97" type="button" class="mm-qclear" :class="{ on: qSelecting }"
                   :aria-pressed="qSelecting" @click="toggleQSelecting"
                 >Select</button>
                 <button class="mm-qclear" @click="clearQueue">Clear</button>
@@ -2267,11 +2269,11 @@ const pct = (at: number, dur: number | null | undefined): number =>
 }
 
 /* The bar rises into place and drops away, shorter on the way out. */
-.mm-selbar-enter-from, .mm-selbar-leave-to { opacity: 0; transform: translateY(8px); }
-.mm-selbar-enter-active { transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out); }
-.mm-selbar-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in); }
+.mm-selbar-enter-from, .mm-selbar-leave-to { opacity: 0; transform: translateY(8px); filter: blur(var(--blur-pop)); }
+.mm-selbar-enter-active { transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out), filter var(--dur-3) var(--ease-out); }
+.mm-selbar-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in), filter var(--dur-exit) var(--ease-in); }
 @media (prefers-reduced-motion: reduce) {
-  .mm-selbar-enter-from, .mm-selbar-leave-to { transform: none; }
+  .mm-selbar-enter-from, .mm-selbar-leave-to { transform: none; filter: none; }
   .mm-select, .mm-box { transition: none; }
 }
 

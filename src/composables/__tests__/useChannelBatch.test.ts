@@ -32,6 +32,15 @@ describe('queueToChannel', () => {
     await expect(p).resolves.toMatchObject({ ok: true })
   })
 
+  it('says where the song went: its place in Up next, or null when it went straight to now', async () => {
+    const p = queueToChannel({ channelId: 'ch', source: { trackId: 't2' }, want: { ref: 't2', kind: 'library' }, me: 'me' })
+    show([entry(fresh(), 'x'), entry(fresh(), 't2')])
+    await expect(p).resolves.toMatchObject({ ok: true, position: 2 })
+    const q = queueToChannel({ channelId: 'ch', source: { trackId: 't3' }, want: { ref: 't3', kind: 'library' }, me: 'me' })
+    onMusicState({ channels: [{ ...channel([]), now: { ...entry(fresh(), 't3'), startedAt: 0 } }] } as never)
+    await expect(q).resolves.toMatchObject({ ok: true, position: null })
+  })
+
   it('answers with the refusal\'s own reason, and clears the error it was waiting on', async () => {
     music.error = 'an old refusal'
     const p = queueToChannel({ channelId: 'ch', source: { trackId: 't1' }, want: { ref: 't1', kind: 'library' }, me: 'me' })

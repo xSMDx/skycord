@@ -225,6 +225,11 @@ describe('Add to the channel, while listening to one', () => {
     expect(body).toMatch(/onSent: n => \{ bulk\.done = n \}/)
   })
 
+  it('a refusal is said on the bar, so the room\'s own error is cleared and does not linger', () => {
+    const body = fnBody(script, 'queuePickedToChannel')
+    expect(body).toMatch(/if \(out\.reason\) clearMusicError\(\)/)
+  })
+
   it('what the channel did not take stays picked, with the reason on the bar', () => {
     const body = fnBody(script, 'queuePickedToChannel')
     expect(body).toMatch(/sel\.value = Sel\.retainVisible\(\{ ids: new Set\(out\.left\.map\(r => r\.key\)\), anchor: null \}, rowKeys\.value\)/)
@@ -248,7 +253,10 @@ describe('Select all', () => {
     const btn = tagWith(barTpl, 'button', "everything ? emit('none') : emit('all')")
     expect(btn).toContain('v-if="total !== undefined"')
     expect(btn).toContain(':disabled="!total || !!progress"')
-    expect(barTpl).toContain("{{ everything ? 'Clear' : 'Select all' }}")
+    // The word swaps letter by letter rather than jumping, and the count's digits roll.
+    expect(btn).toContain('v-press="0.97"')
+    expect(barTpl).toContain(`<SwapText :text="everything ? 'Clear' : 'Select all'" />`)
+    expect(barTpl).toContain('<RollingNumber :value="count" /> selected')
   })
 
   it('the library picks every row on screen, in list order, and clears them', () => {

@@ -25,7 +25,7 @@ export interface QueueToChannel {
   onSend?: () => void
 }
 
-export const queueToChannel = (o: QueueToChannel): Promise<Settled & { entryId?: string }> =>
+export const queueToChannel = (o: QueueToChannel): Promise<Settled & { entryId?: string; position?: number | null }> =>
   new Promise(resolve => {
     const first = music.channels.find(c => c.id === o.channelId)
     if (!first) { resolve({ ok: false, reason: 'That music channel is gone.' }); return }
@@ -33,7 +33,7 @@ export const queueToChannel = (o: QueueToChannel): Promise<Settled & { entryId?:
     const stops: Array<() => void> = []
     let timer: ReturnType<typeof setTimeout> | null = null
     let over = false
-    const finish = (r: Settled & { entryId?: string }): void => {
+    const finish = (r: Settled & { entryId?: string; position?: number | null }): void => {
       if (over) return
       over = true
       stops.forEach(s => s())
@@ -48,7 +48,7 @@ export const queueToChannel = (o: QueueToChannel): Promise<Settled & { entryId?:
         if (!found) return
         claimedEntries.add(found.entryId)
         setTimeout(() => claimedEntries.delete(found.entryId), 15_000)
-        finish({ ok: true, entryId: found.entryId })
+        finish({ ok: true, entryId: found.entryId, position: found.position })
       },
       { deep: true, flush: 'sync' },
     ))

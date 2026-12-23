@@ -129,6 +129,11 @@ describe('search: adding the picked songs', () => {
     expect(body).toContain('channelBatchText(')
   })
 
+  it('Undo takes back only what is in Up next, as the single add does (a song that went straight to now stays)', () => {
+    const body = fnBody(script, 'addPickedToChannel')
+    expect(body).toMatch(/undoable\(\{ position: r\.position \?\? null \}\)/)
+  })
+
   it('what the channel did not take stays picked, with why on the bar; all of it taken leaves picking and says so once, with one Undo', () => {
     const body = fnBody(script, 'addPickedToChannel')
     expect(body).toMatch(/Sel\.retainVisible\(\{ ids: new Set\(out\.left\.map\(hitKey\)\), anchor: null \}, order\.value\)/)

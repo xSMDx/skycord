@@ -17,6 +17,8 @@
  */
 import { computed, ref } from 'vue'
 import { ListEnd, Trash2, X } from 'lucide-vue-next'
+import RollingNumber from '@/components/ui/RollingNumber.vue'
+import SwapText from '@/components/ui/SwapText.vue'
 
 const props = withDefaults(defineProps<{
   /** How many rows are picked. */
@@ -54,6 +56,8 @@ const status = computed(() => {
   if (p) return `${p.verb} ${Math.min(p.done + 1, p.total)} of ${p.total}…`
   return `${props.count} selected`
 })
+/** The plain count, when nothing is running: its digits roll as it changes. */
+const counting = computed(() => !props.progress)
 /**
  * Where the keyboard goes once a removal is confirmed. The confirmation hands
  * focus back to Delete, which the run turns off in the same moment, so the
@@ -74,12 +78,13 @@ const filled = computed(() => {
          for as long as the bar is, so a change is read rather than missed. -->
     <div class="lsb-lead">
       <span class="lsb-status" role="status" aria-live="polite">
-        {{ status }}<span v-if="note && !progress" class="lsb-note">{{ note }}</span>
+        <template v-if="counting"><RollingNumber :value="count" /> selected</template>
+        <template v-else>{{ status }}</template><span v-if="note && !progress" class="lsb-note">{{ note }}</span>
       </span>
       <button
-        v-if="total !== undefined" type="button" class="lsb-all"
+        v-if="total !== undefined" v-press="0.97" type="button" class="lsb-all"
         :disabled="!total || !!progress" @click="everything ? emit('none') : emit('all')"
-      >{{ everything ? 'Clear' : 'Select all' }}</button>
+      ><SwapText :text="everything ? 'Clear' : 'Select all'" /></button>
     </div>
     <div v-if="progress" class="lsb-rail" aria-hidden="true">
       <span :style="{ transform: `scaleX(${filled})` }" />

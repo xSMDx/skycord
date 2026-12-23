@@ -590,7 +590,7 @@ onBeforeUnmount(() => { reset(); listEl.value?.removeEventListener('pointerover'
       </div>
       <div class="mq-acts">
         <button
-          v-if="removable.length" ref="selectBtn" class="mq-clear" :class="{ on: selecting }" type="button"
+          v-if="removable.length" ref="selectBtn" v-press="0.97" class="mq-clear" :class="{ on: selecting }" type="button"
           :aria-pressed="selecting" @click="toggleSelecting"
         >Select</button>
         <button
@@ -701,11 +701,11 @@ onBeforeUnmount(() => { reset(); listEl.value?.removeEventListener('pointerover'
 @media (hover: hover) and (pointer: fine) { .mq-row:hover .mq-box { border-color: var(--text-1); } }
 .mq-row.picked:hover .mq-box { border-color: var(--accent); }
 /* The bar rises into place and drops away, shorter on the way out: the library bar's own. */
-.mq-selbar-enter-from, .mq-selbar-leave-to { opacity: 0; transform: translateY(8px); }
-.mq-selbar-enter-active { transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out); }
-.mq-selbar-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in); }
+.mq-selbar-enter-from, .mq-selbar-leave-to { opacity: 0; transform: translateY(8px); filter: blur(var(--blur-pop)); }
+.mq-selbar-enter-active { transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out), filter var(--dur-3) var(--ease-out); }
+.mq-selbar-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in), filter var(--dur-exit) var(--ease-in); }
 @media (prefers-reduced-motion: reduce) {
-  .mq-selbar-enter-from, .mq-selbar-leave-to { transform: none; }
+  .mq-selbar-enter-from, .mq-selbar-leave-to { transform: none; filter: none; }
   .mq-box { transition: none; }
 }
 @media (pointer: coarse) { .mq-check { width: 44px; height: 44px; left: -6px; } .mq-clear { min-height: 44px; } }

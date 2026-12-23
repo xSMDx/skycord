@@ -394,7 +394,8 @@ const addPickedToChannel = async (ch: { id: string; name: string }, hits: Hit[])
       channelId: ch.id, source: hitSource(h), want: wantOf(h), me: me.value,
       onSend: () => refusals.sent(myId),
     })
-    if (r.ok && r.entryId) added.push(r.entryId)
+    // What went straight to "now" in a silent channel is not Up next's to take back.
+    if (r.ok && r.entryId && undoable({ position: r.position ?? null })) added.push(r.entryId)
     return r
   }, { signal: stop.signal, onSent: n => { bulk.done = n } })
   if (runStop === stop) runStop = null
@@ -619,11 +620,11 @@ watch(pane, () => { if (bulk.total) { stopRun(); return } leaveSelection() })
 .ms-list:has(.ms-check) .ms-row { -webkit-user-select: none; user-select: none; }
 
 /* The bar rises into place and drops away, shorter on the way out: the library bar's own. */
-.ms-selbar-enter-from, .ms-selbar-leave-to { opacity: 0; transform: translateY(8px); }
-.ms-selbar-enter-active { transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out); }
-.ms-selbar-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in); }
+.ms-selbar-enter-from, .ms-selbar-leave-to { opacity: 0; transform: translateY(8px); filter: blur(var(--blur-pop)); }
+.ms-selbar-enter-active { transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out), filter var(--dur-3) var(--ease-out); }
+.ms-selbar-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in), filter var(--dur-exit) var(--ease-in); }
 @media (prefers-reduced-motion: reduce) {
-  .ms-selbar-enter-from, .ms-selbar-leave-to { transform: none; }
+  .ms-selbar-enter-from, .ms-selbar-leave-to { transform: none; filter: none; }
   .ms-select, .ms-box { transition: none; }
 }
 .ms-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; }
