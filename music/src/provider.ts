@@ -29,14 +29,49 @@ export interface ProviderTrack {
   hasCover: boolean
   /** Opaque, at most 2 KB, kept server-side only; handed back to openStream. */
   data: string | null
+  /**
+   * The same title and singer in Latin letters, when the source has them and
+   * `title` and `artist` are in another script. Autoplay compares names from
+   * outside with these; they are never shown. Leave them out when unknown.
+   */
+  latinTitle?: string | null
+  latinArtist?: string | null
+}
+
+/**
+ * What a module throws when its source says it was asked too often: any value
+ * with this `code`. The caller then says "in a moment" rather than "down".
+ */
+export const BUSY = 'busy'
+export const isBusy = (e: unknown): boolean =>
+  typeof e === 'object' && e !== null && (e as { code?: unknown }).code === BUSY
+
+/** The most a module is believed about: past this it is not a limit worth keeping to. */
+const MAX_QUESTIONS_PER_MINUTE = 10_000
+
+/** How many questions a minute the module says its source takes, or null when it says nothing usable. */
+export const questionsPerMinute = (p: MusicProvider | null): number | null => {
+  const n: unknown = p?.questionsPerMinute
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_QUESTIONS_PER_MINUTE ? n : null
 }
 
 export interface MusicProvider {
   name: 'catalog'
+  /**
+   * How many searches and lookups a minute the source takes, for all of them
+   * together. Leave it out when there is no such limit. The API spreads this
+   * over everyone, so it should be the source's own number and not a safe half.
+   */
+  questionsPerMinute?: number
   status(): Promise<ProviderStatus>
   search(q: string, type: 'songs', limit: number): Promise<ProviderTrack[]>
   /** May return fewer than asked; an empty list when lookups are unsupported. */
   resolve(ids: string[]): Promise<ProviderTrack[]>
+  /**
+   * A singer's popular songs, most popular first; an empty list for a singer it
+   * does not know. Optional: without it Autoplay chooses among search results.
+   */
+  topSongs?(artistId: string, limit: number): Promise<ProviderTrack[]>
   /** `hint` lets the provider find the song again by name if its stored data has gone stale. */
   openStream(id: string, data: string | null, hint: { title: string; artist: string }): Promise<{ body: Readable; type: string; length: number | null } | null>
   openCover(id: string): Promise<{ body: Readable; type: string } | null>

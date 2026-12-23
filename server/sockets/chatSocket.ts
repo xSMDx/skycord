@@ -23,11 +23,13 @@ import { recordPlayed } from '../utils/musicHistory'
 import { ActionRate, capsFromEnv, checkChannelName, checkUrlShape } from '../utils/musicLimits'
 import {
   musicPlay, musicPlayTrack, musicPlayCatalog, musicClose, musicPause, musicResume,
-  musicCanPause, onMusicCapabilitiesChange, catalogStatusFresh,
+  musicCanPause, onMusicCapabilitiesChange, catalogStatus, catalogStatusFresh,
 } from '../utils/musicService'
-import { lookupCatalog, catalogHit, UNKNOWN_SONG } from '../utils/musicSearch'
+import { lookupCatalog, catalogSource, UNKNOWN_SONG } from '../utils/musicSearch'
+import { warmSimilar } from '../utils/similarMusic'
+import { Autoplay, pickForRoom } from './autoplay'
 import { Track as LibraryTrack } from '../models/Track'
-import type { Source as MusicSource } from './musicState'
+import { seedOf, type Source as MusicSource } from './musicState'
 import { listRoomIdentities } from '../utils/callRoster'
 import { StreamWatchers } from './streamWatchers'
 import { streamPreviews } from '../utils/streamPreviews'
@@ -93,6 +95,7 @@ export const musicRooms = new MusicRooms(
     // loses the channel immediately; telling the service is what actually
     // stops the audio, and a failure there must not stop the broadcast.
     broadcastMusic(room)
+    autoplay.stop(room, channelId)
     void musicClose(room, channelId)
     // The room's settings are cached for as long as it has music. Dropping on
     // every close would send its other channels back to the defaults, so only
@@ -105,15 +108,38 @@ export const musicRooms = new MusicRooms(
     // The server's rules, read as a plain value: the state machine asks in the
     // middle of deciding things and cannot wait for a database.
     settings: peekMusicSettings,
+    // A source that is only away for a moment keeps its switch.
+    canAutoplay: () => catalogStatus() !== 'absent',
     // Every song that starts goes into the channel's history. Starting the
     // service is the caller's job; recording never throws and is not awaited.
-    onStarted: (room, _channelId, t) => void recordPlayed(room, t),
+    onStarted: (room, channelId, t) => {
+      void recordPlayed(room, t)
+      // Finding out who goes with a singer can take a while, and is wanted when
+      // the queue runs out: started now, there are minutes for it.
+      const seed = seedOf(t)
+      if (seed && musicRooms.get(room, channelId)?.autoplay.on && catalogStatus() === 'ready') warmSimilar(seed)
+    },
   },
 )
 
-// The service turned out able to pause, or stopped being able to: every room
-// with music is told again, so Pause appears or goes without waiting for the
-// next change in that room.
+/** Songs for channels whose queue ran out. Looks at a room after every broadcast of it (see broadcastMusic). */
+const autoplay = new Autoplay({
+  rooms: musicRooms,
+  ready: () => catalogStatus() === 'ready',
+  pick: pickForRoom,
+  changed: room => broadcastMusic(room),
+  // The channel was silent, so the service may still be on its way to stopping
+  // it. The two calls can overtake each other; the start waits for the stop.
+  start: (room, channelId, now) => void (async () => {
+    await stopping.get(musicKey(room, channelId))
+    if (musicRooms.get(room, channelId)?.now?.entryId === now.entryId) startSource(room, channelId, now)
+  })(),
+})
+
+// The service turned out able to pause, or stopped being able to, or the
+// private music db came or went: every room with music is told again, so Pause
+// and the Autoplay switch appear or go without waiting for the next change in
+// that room.
 onMusicCapabilitiesChange(() => {
   for (const room of musicRooms.roomsWithMusic()) broadcastMusic(room)
 })
@@ -186,18 +212,7 @@ const resolveSource = async (
       // is said plainly. A member over the search limit reads as the first.
       return { ok: false, reason: (await catalogStatusFresh()) === 'ready' ? UNKNOWN_SONG : CATALOG_DOWN }
     }
-    // Built field by field: a spread would hand this entry the cache's own
-    // object, shared with every other member who adds the same song.
-    return {
-      ok: true,
-      value: {
-        kind: 'catalog', id: song.id, title: song.title, artist: song.artist,
-        durationSec: song.durationSec,
-        // The same test the search results use for offering a cover path.
-        hasCover: catalogHit(song).coverPath !== null,
-        data: song.data,
-      },
-    }
+    return { ok: true, value: catalogSource(song) }
   }
 
   const trackId = String(data?.trackId ?? '').trim()
@@ -215,14 +230,14 @@ const resolveSource = async (
       const id = owned.store.id
       const song = (await lookupCatalog([id], userId)).get(id)
       if (!song && (await catalogStatusFresh()) !== 'ready') return { ok: false, reason: CATALOG_DOWN }
+      const known: Partial<Extract<MusicSource, { kind: 'catalog' }>> = song ? catalogSource(song) : {}
       return {
         ok: true,
         value: {
+          hasCover: false, data: null, ...known,
           kind: 'catalog', id, title: owned.title, artist: owned.artist,
           // 0 is what a reference keeps for a length nobody gave.
           durationSec: owned.durationSec || null,
-          hasCover: !!song && catalogHit(song).coverPath !== null,
-          data: song?.data ?? null,
         },
       }
     }
@@ -276,10 +291,15 @@ const startSource = (room: string, channelId: string, now: MusicSource, startSec
   void playFrom(room, channelId, now, startSec)
 }
 
+/** Channels the service is being told to stop, until it has answered. */
+const stopping = new Map<string, Promise<unknown>>()
+
 /** Start a song the state machine chose, or stop the service when nothing is left. */
 const startOrClose = (room: string, channelId: string, now: MusicSource | null): void => {
-  if (now) startSource(room, channelId, now)
-  else void musicClose(room, channelId)
+  if (now) return startSource(room, channelId, now)
+  const k = musicKey(room, channelId)
+  const stop = musicClose(room, channelId).finally(() => { if (stopping.get(k) === stop) stopping.delete(k) })
+  stopping.set(k, stop)
 }
 
 const NOT_LISTENING = 'Only people listening can change this channel.'
@@ -309,17 +329,18 @@ const musicRights = async (
 /**
  * Whether ending the playing song needs a vote from this person. Asks for
  * Manage music only when a vote would otherwise be needed and they did not
- * add the song themselves.
+ * add the song themselves. A song nobody added (Autoplay's) is nobody's to
+ * defend: it goes without a vote.
  */
 const needsVote = async (
-  channel: { listeners: Set<string>; now: { addedBy: string } | null },
+  channel: { listeners: Set<string>; now: { addedBy: string | null } | null },
   rights: { manage: () => Promise<boolean>; settings: MusicSettings },
   userId: string,
 ): Promise<boolean> => {
   const base = decideSkip({
     listeners: channel.listeners.size,
     voteSkip: rights.settings.voteSkip,
-    bypass: channel.now?.addedBy === userId,
+    bypass: channel.now?.addedBy === userId || channel.now?.addedBy === null,
   })
   return base === 'vote' && !(await rights.manage())
 }
@@ -556,6 +577,7 @@ const musicAudience = (io: IOServer, room: string) => {
 const broadcastMusic = (room: string): void => {
   const io = getIO(); if (!io) return
   musicAudience(io, room).emit('music:state', musicRooms.view(room))
+  autoplay.check(room)
 }
 
 /**
@@ -2576,6 +2598,14 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         if (wasSilent) {
           const next = musicRooms.skip(gate.room, channelId)
           if (next.ok && next.now) startSource(gate.room, channelId, next.now)
+        } else if (musicRooms.get(gate.room, channelId)?.now?.addedBy === null
+          && (at === 'now' || musicRooms.get(gate.room, channelId)!.queue.length === 1)) {
+          // Autoplay fills the time until somebody adds something. Somebody did:
+          // their song starts now, wherever they asked for it to go. Only with
+          // others waiting already, after a step back to this song, does it wait
+          // behind them.
+          const p = musicRooms.playNow(gate.room, channelId, r.entryId!)
+          if (p.ok && p.now) startSource(gate.room, channelId, p.now)
         } else if (at === 'now') {
           // Pinned at the front already. Cutting the playing song follows the
           // vote rule: now, or the entry waits and this counts as a skip vote.
@@ -2828,6 +2858,20 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         if (!stillHere(gate.room)) return
         if (!(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
         const r = musicRooms.setLoop(gate.room, channelId, data?.mode)
+        if (!r.ok) return musicRefuse(r.reason, channelId)
+        broadcastMusic(gate.room)
+      })
+    })
+
+    socket.on('music:autoplay', (data: { conversationId: string; kind: string; channelId: string; on: boolean }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        if (!musicEditRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
+        const r = musicRooms.setAutoplay(gate.room, channelId, data?.on)
         if (!r.ok) return musicRefuse(r.reason, channelId)
         broadcastMusic(gate.room)
       })

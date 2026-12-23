@@ -189,7 +189,7 @@ export const addedText = (title: string, channel: string, position: number | nul
 
 export const playsNextText = (title: string, channel: string): string => `${title} plays next in ${channel}`
 
-interface EntryLike { id: string; ref?: string | null; kind: string; addedBy: string }
+interface EntryLike { id: string; ref?: string | null; kind: string; addedBy: string | null }
 /**
  * Whether what I asked for has landed, read off the channel's own state so a
  * refused add never says "added". `before` is every entry id seen at the click;
@@ -224,7 +224,7 @@ export type HeartPlan =
   | { kind: 'link'; url: string }
   | { kind: 'library'; ref: string }
 
-interface NowLike { kind: string; ref?: string | null; url?: string | null; addedBy: string }
+interface NowLike { kind: string; ref?: string | null; url?: string | null; addedBy: string | null }
 
 /**
  * Which of the four things a heart on the playing song does, keyed on its

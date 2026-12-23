@@ -23,6 +23,11 @@ services:
   skycord:
     environment:
       MUSIC_SERVICE_URL: http://music:3060
+      # Autoplay asks ListenBrainz and MusicBrainz which singers go together
+      # (a singer's name and nothing else). off: it never asks, and plays more by
+      # the same singer. The token is optional.
+      MUSIC_AUTOPLAY_LOOKUP: ${MUSIC_AUTOPLAY_LOOKUP:-on}
+      LISTENBRAINZ_TOKEN: ${LISTENBRAINZ_TOKEN:-}
       MUSIC_INTERNAL_SECRET: ${MUSIC_INTERNAL_SECRET:?set MUSIC_INTERNAL_SECRET}
 
   music:

@@ -216,6 +216,8 @@ let retryAt = 0
 let catalog: CatalogStatus = 'absent'
 /** When the catalog's status next needs asking again. 0 is "now". */
 let catalogUntil = 0
+/** Questions a minute the source takes, by its own word; null when it named none. */
+let perMinute: number | null = null
 let probing: Promise<boolean> | null = null
 let changed: () => void = () => {}
 /** The next unprompted probe, after a No or after no answer at all. One at a time. */
@@ -250,6 +252,7 @@ function settle(pause: boolean | null): void {
  */
 function settleCatalog(answer: CatalogStatus | null): void {
   const now = Date.now()
+  const before = catalog
   if (answer === null) {
     if (catalog === 'ready') catalog = 'unavailable'
     catalogUntil = now + RETRY_MS
@@ -257,10 +260,16 @@ function settleCatalog(answer: CatalogStatus | null): void {
     catalog = answer
     catalogUntil = now + KEEP_CATALOG_MS
   }
+  // Whether a room can be offered Autoplay, and whether it can go on, hang on this.
+  if (catalog !== before) changed()
 }
 
 /** Only the two words the service speaks are taken; anything else, or nothing, is absent. */
 const readCatalog = (v: unknown): CatalogStatus => (v === 'ready' || v === 'unavailable' ? v : 'absent')
+
+/** A limit the source named, or null: a service from before it could, or a number that is no limit. */
+const readPerMinute = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 10_000 ? v : null
 
 /** Keep what is known, but ask again on the next look. */
 function staleCapabilities(): void {
@@ -283,9 +292,12 @@ export const refreshMusicCapabilities = (): Promise<boolean> => {
         headers: { 'x-music-secret': config.music.secret },
         signal: limit.signal,
       })
-      const body = await res.json().catch(() => null) as { pause?: unknown; catalog?: unknown } | null
+      const body = await res.json().catch(() => null) as { pause?: unknown; catalog?: unknown; catalogPerMinute?: unknown } | null
       // 404: a service from before this route existed, which cannot pause
       // and has no catalog.
+      // No answer leaves the limit as it was: the source has not changed its mind.
+      if (res.status === 404) perMinute = null
+      else if (res.ok && body) perMinute = readPerMinute(body.catalogPerMinute)
       if (res.status === 404) { settle(false); settleCatalog('absent') }
       else if (!res.ok) { settle(null); settleCatalog(null) }
       else { settle(body?.pause === true); settleCatalog(body ? readCatalog(body.catalog) : null) }
@@ -335,12 +347,19 @@ export const catalogStatusFresh = async (): Promise<CatalogStatus> => {
   return catalog
 }
 
+/**
+ * How many searches and lookups a minute the source takes, for this whole
+ * instance, or null when it named no limit. As last learned, like the status.
+ */
+export const catalogPerMinute = (): number | null => perMinute
+
 /** Forget everything learned. For tests, which point music at a service of their own. */
 export const forgetMusicCapabilities = (): void => {
   known = null
   retryAt = 0
   catalog = 'absent'
   catalogUntil = 0
+  perMinute = null
   probing = null
   if (recheck) { clearTimeout(recheck); recheck = null }
 }
@@ -363,6 +382,9 @@ export interface ProviderTrack {
   durationSec: number | null
   hasCover: boolean
   data: string | null
+  /** The names in Latin letters, when the source has them. For comparing only, and kept from clients like `data`. */
+  latinTitle?: string | null
+  latinArtist?: string | null
 }
 
 /** Largest cover taken from the service, in bytes. The service's own cap, so a longer one has already been refused there. */
@@ -383,6 +405,8 @@ const readTrack = (v: unknown): ProviderTrack | null => {
     durationSec: typeof t.durationSec === 'number' && Number.isFinite(t.durationSec) && t.durationSec >= 0 ? t.durationSec : null,
     hasCover: t.hasCover === true,
     data: text(t.data),
+    ...(text(t.latinTitle) ? { latinTitle: text(t.latinTitle) } : {}),
+    ...(text(t.latinArtist) ? { latinArtist: text(t.latinArtist) } : {}),
   }
 }
 
@@ -426,6 +450,8 @@ const postJson = (secret: string, body: unknown): RequestInit => ({
 const catalogRequest = async <T>(
   op: string, path: string, init: (secret: string) => RequestInit,
   read: (res: Response) => Promise<T | null>,
+  /** An answer that is not a 200 and is still an answer. Null: it is a failure. */
+  refused: (res: Response) => T | null = () => null,
 ): Promise<T | null> => {
   const at = serviceAt(path)
   if (!at) return null
@@ -435,6 +461,8 @@ const catalogRequest = async <T>(
     if (!res.ok) {
       // Let go of the answer unread: a reason in it is not ours to pass on.
       void res.body?.cancel().catch(() => {})
+      const said = refused(res)
+      if (said !== null) return said
       catalogFailed(op, res.status)
       return null
     }
@@ -449,6 +477,18 @@ const catalogRequest = async <T>(
   }
 }
 
+/**
+ * A list of songs, `'busy'` when the source says it was asked too often (a
+ * 429), or null when it could not be asked. Busy is not a failure: the source
+ * works, so nothing is logged and its status is not looked at again. `missing`
+ * is what a 404 means, for a route an older service may not have.
+ */
+const trackRequest = (
+  op: string, path: string, body: unknown, missing: ProviderTrack[] | null = null,
+): Promise<ProviderTrack[] | 'busy' | null> =>
+  catalogRequest<ProviderTrack[] | 'busy'>(op, path, secret => postJson(secret, body), readTracks,
+    res => (res.status === 429 ? 'busy' : res.status === 404 ? missing : null))
+
 const readTracks = async (res: Response): Promise<ProviderTrack[] | null> => {
   const body = await res.json().catch(() => null) as { tracks?: unknown } | null
   if (!Array.isArray(body?.tracks)) return null
@@ -456,23 +496,32 @@ const readTracks = async (res: Response): Promise<ProviderTrack[] | null> => {
 }
 
 /**
- * Search the catalog. Null when it cannot be searched, whatever the reason; an
- * empty list is a search that found nothing. A request the service refuses as
+ * Search the catalog. Null when it cannot be searched, whatever the reason;
+ * `'busy'` when the source has been asked too often and can be asked again in a
+ * moment; an empty list is a search that found nothing. A request the service refuses as
  * malformed (an empty query, a limit under 1) is null too, so callers check
  * what they send: null here means "unavailable", and a member is not told
  * their own typo is an outage.
  */
-export const catalogSearch = (q: string, limit: number): Promise<ProviderTrack[] | null> =>
-  catalogRequest('search', '/catalog/search', secret => postJson(secret, { q, limit }), readTracks)
+export const catalogSearch = (q: string, limit: number): Promise<ProviderTrack[] | 'busy' | null> =>
+  trackRequest('search', '/catalog/search', { q, limit })
 
-/** Look songs up by id. May return fewer than asked. */
-export const catalogTracks = async (ids: string[]): Promise<ProviderTrack[] | null> => {
+/**
+ * A singer's popular songs, most popular first. An empty list when the source
+ * cannot list them, or the service is from before it could be asked; `'busy'`
+ * and null as for a search.
+ */
+export const catalogTop = (artistId: string, limit: number): Promise<ProviderTrack[] | 'busy' | null> =>
+  trackRequest('top', '/catalog/top', { artistId, limit }, [])
+
+/** Look songs up by id. May return fewer than asked; `'busy'` and null as for a search. */
+export const catalogTracks = async (ids: string[]): Promise<ProviderTrack[] | 'busy' | null> => {
   if (!musicConfigured()) return null
   // Not a list: whoever called has not checked what a member sent. A caller's
   // mistake, not the service's, so it is said but the service is not re-asked about.
   if (!Array.isArray(ids)) { catalogFailed('tracks', 400); return null }
   if (!ids.length) return []
-  return catalogRequest('tracks', '/catalog/tracks', secret => postJson(secret, { ids }), readTracks)
+  return trackRequest('tracks', '/catalog/tracks', { ids })
 }
 
 /** A song's cover, whole. Null when there is none, it is not an image, or it is over the limit. */

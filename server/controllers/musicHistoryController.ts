@@ -19,7 +19,8 @@ export interface HistoryEntry {
   title:       string | null
   artist:      string | null
   durationSec: number | null
-  addedBy:     string
+  /** Null for a song Autoplay chose. */
+  addedBy:     string | null
   /** ISO 8601. */
   playedAt:    string
   /** A library song's cover, inline; null otherwise, or once the song is gone. */
@@ -56,7 +57,7 @@ export const getHistory = async (req: Request, res: Response, next: NextFunction
       title: e.title,
       artist: e.artist,
       durationSec: e.durationSec,
-      addedBy: String(e.addedBy),
+      addedBy: e.addedBy ? String(e.addedBy) : null,
       playedAt: e.playedAt.toISOString(),
       cover: (e.kind === 'library' && covers.get(e.ref ?? '')) || null,
       coverPath: e.kind === 'catalog' && e.ref ? knownCoverPath(e.ref) : null,

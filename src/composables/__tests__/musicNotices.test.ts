@@ -114,3 +114,34 @@ describe('musicNotices', () => {
     expect(musicNotices(prev, next, 'c1', people)).toEqual([])
   })
 })
+
+describe('Autoplay', () => {
+  const own = (id: string) => song(id, { kind: 'catalog', addedBy: null })
+  const texts = (a: Partial<MusicChannelView>, b: Partial<MusicChannelView>, on: string | null = 'c1') =>
+    musicNotices([chan(a)], [chan(b)], on, people).map(n => n.text)
+
+  it('takes the person\'s place, and says what it goes on from after a person\'s song', () => {
+    const autoplaySeed = 'Homayoun Shajarian'
+    expect(texts({ now: song('e1') }, { now: own('p1'), autoplaySeed }))
+      .toEqual(['Now playing in Chill · Chera Rafti · Homayoun Shajarian · Autoplay, songs like Homayoun Shajarian'])
+    expect(texts({ now: own('p1'), autoplaySeed }, { now: own('p2'), autoplaySeed }))
+      .toEqual(['Now playing in Chill · Chera Rafti · Homayoun Shajarian · Autoplay'])
+    expect(texts({ now: song('e1') }, { now: own('p1') })[0]).toMatch(/ · Autoplay$/)
+  })
+
+  it('says once why it stopped, to people tuned in', () => {
+    const quiet = { now: null, autoplayNote: 'ran-out' as const }
+    expect(texts({ now: null }, quiet)).toEqual(['Autoplay ran out of songs'])
+    expect(texts({ now: null }, { now: null, autoplayNote: 'no-answer' })).toEqual(["Autoplay stopped: it couldn't get a song in time"])
+    expect(texts(quiet, quiet)).toEqual([])
+    expect(texts({ now: null }, quiet, null)).toEqual([])
+    expect(texts({ now: own('p1') }, { now: null, autoplayNote: 'idle' })).toEqual(['Autoplay stopped: nobody touched the music for 3 hours'])
+    expect(texts(quiet, { now: null, autoplayNote: null })).toEqual([])
+  })
+
+  it('comes after a song that could not play, so it is the toast in front', () => {
+    expect(texts({ now: own('p1') }, {
+      now: null, autoplayNote: 'ran-out', lastChange: { why: 'failed', votes: 0, listeners: 0, failed: "Couldn't play X." },
+    })).toEqual(["Couldn't play X.", 'Autoplay ran out of songs'])
+  })
+})

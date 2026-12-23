@@ -25,6 +25,7 @@ import {
   type MusicChannelView, type MusicEntryView, type MusicSource,
 } from '@/composables/useMusic'
 import { clock, type LibTrack } from '@/composables/useMusicLibrary'
+import AutoplayTag from './AutoplayTag.vue'
 import PingPongText from '@/components/ui/PingPongText.vue'
 import SongCover from './SongCover.vue'
 import { useMusicRights } from '@/composables/useMusicRights'
@@ -227,7 +228,8 @@ const startWith = (): void => {
               />
             </span>
             <span class="cr-meta">
-              <span class="cr-by">Added by {{ addedBy(c.now.addedBy) }}</span>
+              <AutoplayTag v-if="c.now.addedBy === null" class="cr-by" :size="12" />
+              <span v-else class="cr-by">Added by {{ addedBy(c.now.addedBy) }}</span>
               <span class="cr-time">{{ timeLine(c) }}</span>
             </span>
           </div>
@@ -294,7 +296,8 @@ const startWith = (): void => {
                   <Play :size="11" :stroke-width="2.5" />
                 </button>
                 <PingPongText class="cr-nexttitle" :text="titleOf(e)" />
-                <span class="cr-nextby">{{ addedBy(e.addedBy) }}</span>
+                <AutoplayTag v-if="e.addedBy === null" class="cr-nextby" :size="12" />
+                <span v-else class="cr-nextby">{{ addedBy(e.addedBy) }}</span>
               </li>
             </ol>
             <button
