@@ -9,15 +9,13 @@ import { getIO } from '../sockets/chatSocket'
 import { loadServer, removeFromServer } from './serversController'
 import { loadAccess, requirePerm } from '../utils/access'
 import { canActOnMember } from '../permissions'
-import { wellFormed } from '../utils/wellFormed'
+import { readReason, tellFromServer, wasToldOfBan } from '../services/serverNotices'
 
 /**
  * Bans. A ban is a record in its own collection plus the removal every kick
  * already does; the join paths read the record (see isBanned) so a removed
  * person cannot just walk back in with another invite.
  */
-
-const MAX_REASON = 512
 
 /** The windows the Ban dialog offers, in seconds. Anything else is a bad request. */
 const DELETE_WINDOWS = [0, 3600, 21600, 43200, 86400, 259200, 604800]
@@ -102,15 +100,9 @@ export const banMember = async (req: Request, res: Response, next: NextFunction)
     if (target === me) { res.status(400).json({ message: 'You cannot ban yourself' }); return }
 
     const { reason: rawReason, deleteMessageSeconds: rawSeconds } = req.body ?? {}
-    let reason: string | null = null
-    if (rawReason !== undefined && rawReason !== null) {
-      if (typeof rawReason !== 'string') { res.status(400).json({ message: 'The reason must be text' }); return }
-      // Trim after wellFormed: wellFormed keeps length, and what is trimmed,
-      // measured and stored is then exactly what is answered.
-      const r = wellFormed(rawReason).trim()
-      if (r.length > MAX_REASON) { res.status(400).json({ message: `The reason can be at most ${MAX_REASON} characters` }); return }
-      reason = r || null
-    }
+    const given = readReason(rawReason)
+    if ('error' in given) { res.status(400).json({ message: given.error }); return }
+    const { reason } = given
     const seconds = rawSeconds === undefined || rawSeconds === null ? 0 : rawSeconds
     if (typeof seconds !== 'number' || !DELETE_WINDOWS.includes(seconds)) {
       res.status(400).json({ message: 'Choose one of the listed message-history windows' }); return
@@ -145,7 +137,7 @@ export const banMember = async (req: Request, res: Response, next: NextFunction)
     const ban = await ServerBan.findOne({ server: server._id, user: target }).lean()
     if (!ban) { res.status(500).json({ message: 'Could not record the ban' }); return }
 
-    await removeFromServer(server, target)
+    await removeFromServer(server, target, { kind: 'ban', byId: me, reason })
     // After the ban and the removal, so the person cannot post more while their
     // history is being cleared. If this throws the ban stands and the
     // moderator sees an error; banning again reruns the deletion (the first
@@ -156,13 +148,23 @@ export const banMember = async (req: Request, res: Response, next: NextFunction)
   } catch (err) { next(err) }
 }
 
-/** DELETE /servers/:sid/bans/:uid — lift a ban. Idempotent; does not re-add them. */
+/**
+ * DELETE /servers/:sid/bans/:uid — lift a ban. Idempotent; does not re-add
+ * them. The server tells the person, if it had told them of the ban.
+ */
 export const unbanMember = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const server = await loadServer(req, res); if (!server) return
     if (!await requirePerm(server, req.user!.sub, 'BanMembers', res)) return
     const target = req.params.uid
-    if (Types.ObjectId.isValid(target)) await ServerBan.deleteOne({ server: server._id, user: target })
+    if (Types.ObjectId.isValid(target)) {
+      const { deletedCount } = await ServerBan.deleteOne({ server: server._id, user: target })
+      // Only the request that really lifted it says so: a second click, or two
+      // moderators at once, must not send the message twice.
+      if (deletedCount === 1 && await wasToldOfBan(server._id, target)) {
+        await tellFromServer(server, target, { kind: 'unban', byId: req.user!.sub })
+      }
+    }
     res.json({ ok: true })
   } catch (err) { next(err) }
 }

@@ -8,6 +8,7 @@ import {
   getConvPrefs, setConvPref, getUserProfile
 } from '../controllers/usersController'
 import { getMissed } from '../controllers/missedController'
+import { listServerNotices, markServerNoticesRead } from '../controllers/serverNoticesController'
 
 const router = Router()
 
@@ -32,6 +33,9 @@ router.get('/me/conversations',           getConvPrefs)
 router.patch('/me/conversations/:convId', setConvPref)
 // What a phone missed while its background connection was down.
 router.get('/me/missed',                  getMissed)
+// What servers have told you: kicked, banned, a ban lifted.
+router.get('/me/server-notices',           listServerNotices)
+router.put('/me/server-notices/:sid/read', markServerNoticesRead)
 // LAST: '/me/...' above would otherwise be swallowed by ':userId'.
 router.get('/:userId/profile',            getUserProfile)
 

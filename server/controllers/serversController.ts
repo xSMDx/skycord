@@ -13,6 +13,7 @@ import { getIO, voiceRoomOfUser, dropFromCall, rebroadcastMusic } from '../socke
 import { resolveForChannel } from '../utils/resolveVoiceServer'
 import { evictFromVoice } from '../utils/voiceModeration'
 import * as bans from '../utils/bans'
+import { readReason, tellFromServer } from '../services/serverNotices'
 import { loadAccess, channelBits, categoryOverwriteMap, channelViewOf, has, requirePerm } from '../utils/access'
 import { parseOverwrites, canActOnMember, serializeBits } from '../permissions'
 import { wellFormed } from '../utils/wellFormed'
@@ -560,9 +561,17 @@ export const getServerMembers = async (req: Request, res: Response, next: NextFu
  * the departure is announced to its member list, which still holds the
  * person, so their own client hears it too.
  *
+ * `because` is given for a kick and a ban, and only then does the server tell
+ * the person (serverNotices.ts): a leave needs no telling, and an undone join
+ * was already answered with the reason. It is told only when they were really
+ * a member, so a ban of a stranger sends that stranger nothing.
+ *
  * Returns true when a member was actually removed.
  */
-export const removeFromServer = async (server: any, targetId: string): Promise<boolean> => {
+export const removeFromServer = async (
+  server: any, targetId: string,
+  because?: { kind: 'kick' | 'ban'; byId: string; reason: string | null },
+): Promise<boolean> => {
   // Atomic $pull, not read/filter/save: a plain save() would emit a full
   // $set of the array, and versionKey: false means there is no optimistic-
   // concurrency backstop — a kick racing a concurrent join could silently
@@ -595,6 +604,8 @@ export const removeFromServer = async (server: any, targetId: string): Promise<b
   // removed, is a no-op and must not tell every client someone left. The
   // HTTP response stays the idempotent-DELETE `{ ok: true }` either way.
   if (removed) {
+    // First, so the message is already there when the server leaves their list.
+    if (because) await tellFromServer(server, targetId, because)
     emitToServer(server, 'server:memberLeft', {
       serverId: server._id.toString(), userId: targetId,
     })
@@ -661,7 +672,10 @@ export const undoJoinIfBanned = async (server: any, userId: string): Promise<boo
   return true
 }
 
-/** Kick when someone else, leave when yourself. The owner may do neither. */
+/**
+ * Kick when someone else, leave when yourself. The owner may do neither. A kick
+ * may carry `{ reason }`, which is shown to the person kicked; a leave ignores it.
+ */
 export const removeMember = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const server = await loadServer(req, res); if (!server) return
@@ -698,13 +712,15 @@ export const removeMember = async (req: Request, res: Response, next: NextFuncti
         res.status(403).json({ message: 'You cannot remove that member' }); return
       }
     }
+    const given = isSelf ? { reason: null } : readReason(req.body?.reason)
+    if ('error' in given) { res.status(400).json({ message: given.error }); return }
 
     // Guard against malformed ids that Mongoose would try to cast, throwing
     // a CastError. This keeps the endpoint idempotent: a non-castable id
     // matches nothing and succeeds with 200 OK.
     if (!Types.ObjectId.isValid(target)) { res.json({ ok: true }); return }
 
-    await removeFromServer(server, target)
+    await removeFromServer(server, target, isSelf ? undefined : { kind: 'kick', byId: me, reason: given.reason })
     res.json({ ok: true })
   } catch (err) { next(err) }
 }
