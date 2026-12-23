@@ -18,7 +18,7 @@ import { X, Trash2, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import { useApi, type WireServer } from '@/composables/useApi'
 import { useAuth } from '@/composables/useAuth'
 import { useViewport } from '@/composables/useViewport'
-import { useServers } from '@/composables/useServers'
+import { useServers, type ServerMember } from '@/composables/useServers'
 import { useSharedHighlight, pageOut, pageIn, travelDirection } from '@/motion'
 import { menu } from '@/composables/useContextMenu'
 import ServerProfilePage from '../settings/server/ServerProfilePage.vue'
@@ -30,7 +30,11 @@ import { SERVER_SETTINGS_NAV, visibleNavFor } from './serverSettingsNav'
 import '@/styles/settingsShared.css'
 
 const props = defineProps<{ serverId: string }>()
-const emit = defineEmits<{ close: []; toast: [msg: string] }>()
+const emit = defineEmits<{
+  close: []; toast: [msg: string]
+  /** Members page: ChatApp opens the dialog, above this one. */
+  kick: [m: ServerMember]; ban: [m: ServerMember]
+}>()
 
 const { getServerDetail } = useApi()
 const { user } = useAuth()
@@ -215,6 +219,8 @@ onBeforeUnmount(() => {
                 :server-id="serverId"
                 :is-owner="isOwner"
                 @toast="m => emit('toast', m)"
+                @kick="m => emit('kick', m)"
+                @ban="m => emit('ban', m)"
               />
               <MusicPage
                 v-else-if="page === 'music' && server && listed('music')"

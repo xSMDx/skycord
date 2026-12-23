@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import ModalBase from './ModalBase.vue'
+import { BAN_REASON_MAX } from '@/composables/selfRemoval'
 
 defineProps<{
   name:       string
@@ -8,27 +9,36 @@ defineProps<{
   /** Disables both buttons while the request is in flight. */
   busy?:      boolean
 }>()
-const emit = defineEmits<{ confirm: []; close: [] }>()
+const emit = defineEmits<{ confirm: [payload: { reason: string }]; close: [] }>()
+
+const reason = ref('')
 
 // Destructive, so Cancel holds focus: Enter out of habit must not kick anyone
-// (same rule as ConfirmModal). No reason field: Skycord has no audit log to
-// keep it in yet, and a field whose text goes nowhere would mislead.
+// (same rule as ConfirmModal). The reason goes to the person, in the message the
+// server sends them, so the dialog says so before anything is written.
 const cancelBtn = ref<HTMLButtonElement | null>(null)
 onMounted(() => cancelBtn.value?.focus())
 </script>
 
 <template>
-  <ModalBase width="440px" @close="emit('close')">
+  <ModalBase width="440px" :z="1100" @close="emit('close')">
     <div class="km-modal">
       <div class="km-header">
         <h2 class="km-title">Kick {{ name }} from {{ serverName }}</h2>
       </div>
       <div class="km-body">
         <p class="km-message">They will be able to rejoin again with a new invite.</p>
+        <label class="km-label" for="km-reason">Reason <span class="km-opt">(optional)</span></label>
+        <textarea
+          id="km-reason" v-model="reason" class="km-field" rows="3"
+          :maxlength="BAN_REASON_MAX" :disabled="busy" aria-describedby="km-told"
+        />
+        <div class="km-count">{{ reason.length }}/{{ BAN_REASON_MAX }}</div>
+        <p id="km-told" class="km-told">They get a message from {{ serverName }} with your name and this reason.</p>
       </div>
       <div class="km-footer">
         <button ref="cancelBtn" class="km-cancel" :disabled="busy" @click="emit('close')">Cancel</button>
-        <button class="km-confirm" :disabled="busy" @click="emit('confirm')">{{ busy ? 'Working…' : 'Kick' }}</button>
+        <button class="km-confirm" :disabled="busy" @click="emit('confirm', { reason })">{{ busy ? 'Working…' : 'Kick' }}</button>
       </div>
     </div>
   </ModalBase>
@@ -42,7 +52,17 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 .km-header { padding: 20px 20px 0; }
 .km-title  { font-size: 18px; font-weight: 700; color: var(--text-strong); overflow-wrap: anywhere; }
 .km-body   { padding: 16px 20px; }
-.km-message { font-size: 14px; color: var(--text-2); line-height: 1.5; }
+.km-message { font-size: 14px; color: var(--text-2); line-height: 1.5; margin-bottom: 16px; }
+.km-label { display: block; font-size: 13px; font-weight: 600; color: var(--text-1); margin-bottom: 6px; }
+.km-opt { font-weight: 500; color: var(--text-3); }
+.km-field {
+  width: 100%; background: var(--bg-input); border: 1px solid transparent; border-radius: var(--edge-sm);
+  padding: 8px 10px; font-size: 14px; line-height: 1.5; color: var(--text-strong); outline: none;
+  font-family: inherit; resize: vertical; min-height: 76px; transition: border-color var(--dur-1) var(--ease-out);
+}
+.km-field:focus { border-color: var(--accent); }
+.km-count { font-size: 12px; color: var(--text-3); text-align: right; margin-top: 4px; }
+.km-told { font-size: 13px; color: var(--text-3); line-height: 1.5; margin-top: 6px; overflow-wrap: anywhere; }
 .km-footer {
   display: flex; justify-content: flex-end; gap: 10px;
   padding: 16px 20px; border-top: 1px solid var(--divider);

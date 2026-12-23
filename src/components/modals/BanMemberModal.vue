@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import ModalBase from './ModalBase.vue'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import { BAN_DELETE_OPTIONS, BAN_REASON_MAX } from '@/composables/selfRemoval'
 
 defineProps<{
   name:  string
+  serverName: string
   /** Disables the form while the request is in flight. */
   busy?: boolean
 }>()
@@ -15,6 +17,7 @@ const emit = defineEmits<{
 
 const deleteMessageSeconds = ref(0)
 const reason = ref('')
+const windows = BAN_DELETE_OPTIONS.map(o => ({ value: o.seconds, label: o.label }))
 
 // Destructive, so Cancel holds focus (see ConfirmModal for the reasoning).
 const cancelBtn = ref<HTMLButtonElement | null>(null)
@@ -24,7 +27,7 @@ const submit = () => emit('confirm', { reason: reason.value, deleteMessageSecond
 </script>
 
 <template>
-  <ModalBase width="440px" @close="emit('close')">
+  <ModalBase width="440px" :z="1100" @close="emit('close')">
     <div class="bm-modal">
       <div class="bm-header">
         <h2 class="bm-title">Ban {{ name }}</h2>
@@ -33,16 +36,15 @@ const submit = () => emit('confirm', { reason: reason.value, deleteMessageSecond
         <p class="bm-message">They won't be able to rejoin unless the ban is lifted.</p>
 
         <label class="bm-label" for="bm-delete">Delete message history</label>
-        <select id="bm-delete" v-model.number="deleteMessageSeconds" class="bm-field bm-select" :disabled="busy">
-          <option v-for="o in BAN_DELETE_OPTIONS" :key="o.seconds" :value="o.seconds">{{ o.label }}</option>
-        </select>
+        <AppSelect id="bm-delete" v-model="deleteMessageSeconds" class="bm-field bm-select" :options="windows" :disabled="busy" aria-label="Delete message history" />
 
         <label class="bm-label bm-label-gap" for="bm-reason">Reason for ban <span class="bm-opt">(optional)</span></label>
         <textarea
           id="bm-reason" v-model="reason" class="bm-field bm-reason" rows="3"
-          :maxlength="BAN_REASON_MAX" :disabled="busy"
+          :maxlength="BAN_REASON_MAX" :disabled="busy" aria-describedby="bm-told"
         />
         <div class="bm-count">{{ reason.length }}/{{ BAN_REASON_MAX }}</div>
+        <p id="bm-told" class="bm-told">They get a message from {{ serverName }} with your name and this reason.</p>
       </div>
       <div class="bm-footer">
         <button ref="cancelBtn" class="bm-cancel" :disabled="busy" @click="emit('close')">Cancel</button>
@@ -62,11 +64,11 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 .bm-body   { padding: 16px 20px; display: flex; flex-direction: column; }
 .bm-message { font-size: 14px; color: var(--text-2); line-height: 1.5; margin-bottom: 16px; }
 .bm-label {
-  font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px;
-  color: var(--text-2); margin-bottom: 6px;
+  font-size: 13px; font-weight: 600; color: var(--text-1); margin-bottom: 6px;
 }
 .bm-label-gap { margin-top: 14px; }
-.bm-opt { text-transform: none; font-weight: 500; letter-spacing: 0; color: var(--text-3); }
+.bm-opt { font-weight: 500; color: var(--text-3); }
+.bm-told { font-size: 13px; color: var(--text-3); line-height: 1.5; margin-top: 6px; overflow-wrap: anywhere; }
 .bm-field {
   width: 100%; background: var(--bg-input); border: 1px solid transparent; border-radius: var(--edge-sm);
   padding: 8px 10px; font-size: 14px; color: var(--text-strong); outline: none;

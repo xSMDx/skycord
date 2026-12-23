@@ -7,6 +7,7 @@ import type { ConvPref } from './useConvPrefs'
 import type { LevelChoice } from './notifyLevels'
 import type { AttachmentSummary } from '@/types'
 import type { HistoryEntry } from './musicControl'
+import type { ServerNotice } from './serverNotices'
 
 /**
  * Turn a failed response into something a caller can actually branch on.
@@ -76,8 +77,11 @@ export const useApi = () => {
     return res.json()
   }
 
-  const del = async <T>(path: string): Promise<T> => {
-    const res = await fetch(path, { method: 'DELETE', headers: headers(), credentials: 'include' })
+  const del = async <T>(path: string, body?: unknown): Promise<T> => {
+    const res = await fetch(path, {
+      method: 'DELETE', headers: headers(), credentials: 'include',
+      body: body ? JSON.stringify(body) : undefined,
+    })
     if (!res.ok) return failure(res)
     return res.json()
   }
@@ -377,8 +381,8 @@ export const useApi = () => {
   ) => patch<{ server: WireServer }>(`/servers/${sid}`, body)
 
   /** Kick someone from a server. Needs Kick Members and a higher rank than them, enforced server-side. */
-  const removeServerMember = (sid: string, uid: string) =>
-    del<{ ok: true }>(`/servers/${sid}/members/${uid}`)
+  const removeServerMember = (sid: string, uid: string, reason = '') =>
+    del<{ ok: true }>(`/servers/${sid}/members/${uid}`, reason.trim() ? { reason } : undefined)
 
   const leaveServerApi = (sid: string, uid: string) =>
     del<{ ok: boolean }>(`/servers/${sid}/members/${uid}`)
@@ -399,6 +403,10 @@ export const useApi = () => {
 
   const getServerBansApi = (sid: string) =>
     get<{ bans: WireBan[] }>(`/servers/${sid}/bans`)
+
+  /** What servers told YOU: kicked, banned, a ban lifted. Newest first. */
+  const getServerNotices = () => get<{ notices: ServerNotice[] }>('/users/me/server-notices')
+  const markServerNoticesRead = (sid: string) => put<{ ok: true }>(`/users/me/server-notices/${sid}/read`)
 
   // Server invites (distinct from group invites above — different collection,
   // different join path: /join/<code>, not /invite/<code>).
@@ -664,6 +672,7 @@ export const useApi = () => {
     createCategoryApi, updateCategoryApi, deleteCategoryApi,
     deleteServerApi, leaveServerApi,
     banServerMember, unbanServerMember, getServerBansApi,
+    getServerNotices, markServerNoticesRead,
     createServerInvite, listServerInvites, revokeServerInvite,
     getServerInvite, joinServerInvite,
     searchMessagesApi,

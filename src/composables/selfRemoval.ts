@@ -9,6 +9,10 @@
  * needed to act on that: a voluntary leave does its own cleanup in
  * doLeaveServer. A kick or ban has no such caller, so without this the removed
  * person keeps the server on their rail and its channels on screen.
+ *
+ * What it was (a kick, a ban, or their own leave on another device) is not in
+ * this event, which every member receives. A kick or a ban is told to that one
+ * person by the server's own message (serverNotices.ts), which arrives first.
  */
 export interface SelfRemovedCtx {
   myId:            string

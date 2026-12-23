@@ -178,3 +178,28 @@ describe('ServerSettingsModal → Members', () => {
     expect(modal).toMatch(/menuWasOpen = menu\.open/)
   })
 })
+
+describe('MembersPage: Kick and Ban on a row', () => {
+  it('offers each only by its own permission, never for yourself, by the shared rank rule', () => {
+    const rule = fn('canRemove')
+    expect(rule).toMatch(/m\.id !== user\.value\?\.id/)
+    expect(rule).toMatch(/canActOnMemberUI\(me\.value, \{ isOwner: m\.isOwner, highestPosition: m\.highestPosition \}, how\)/)
+    expect(tagWith("emit('kick', m)")).toContain(`v-if="canRemove(m, 'KickMembers')"`)
+    expect(tagWith("emit('ban', m)")).toContain(`v-if="canRemove(m, 'BanMembers')"`)
+  })
+  it('names the person on both, says what each is on hover, and presses like the other icons', () => {
+    for (const [marker, word] of [["emit('kick', m)", 'Kick'], ["emit('ban', m)", 'Ban']] as const) {
+      const tag = tagWith(marker)
+      expect(tag).toContain(':aria-label="`' + word + ' ${nameOf(m)}`"')
+      expect(tag).toContain(`v-tip="'${word}'"`)
+      expect(tag).toContain('v-press="0.94"')
+    }
+  })
+  it('gives a thumb 44px on a phone', () => {
+    expect(style.slice(style.indexOf('@media (max-width: 768px)'))).toMatch(/\.mb-act \{ width: 44px; height: 44px; \}/)
+  })
+  it('hands both up through Server Settings, which owns no dialog of its own', () => {
+    expect(modal).toContain(`@kick="m => emit('kick', m)"`)
+    expect(modal).toContain(`@ban="m => emit('ban', m)"`)
+  })
+})

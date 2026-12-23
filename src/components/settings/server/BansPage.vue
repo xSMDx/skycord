@@ -101,7 +101,7 @@ const revoke = async () => {
       <ul v-else class="bn-list">
         <li v-for="b in shown" :key="b.user.id">
           <button class="bn-row" @click="open = b">
-            <Avatar class="bn-av" :src="b.user.avatar || avatarFor(b.user.username)" :alt="nameOf(b)" :crop="b.user.avatarCrop ?? undefined" />
+            <Avatar class="bn-av" :size="32" :src="b.user.avatar || avatarFor(b.user.username)" :alt="nameOf(b)" :crop="b.user.avatarCrop ?? undefined" />
             <span class="bn-name">{{ nameOf(b) }}</span>
             <span class="bn-user">{{ b.user.username }}</span>
           </button>
