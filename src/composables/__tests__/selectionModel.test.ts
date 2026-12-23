@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { createSelection, toggle, range, retainVisible, clear, select } from '../selectionModel'
+import { createSelection, toggle, range, retainVisible, clear, select, selectAll, allPicked } from '../selectionModel'
 
 const ids = (s: { ids: Set<string> }): string[] => [...s.ids].sort()
 
@@ -84,5 +84,36 @@ describe('selectionModel', () => {
     const s = clear(toggle(createSelection(), 'a'))
     expect(s.ids.size).toBe(0)
     expect(s.anchor).toBeNull()
+  })
+})
+
+describe('selectAll', () => {
+  it('picks every id given, in any state, and keeps the anchor it had', () => {
+    const start = toggle(createSelection(), 'b')
+    const all = selectAll(start, ['a', 'b', 'c'])
+    expect(ids(all)).toEqual(['a', 'b', 'c'])
+    expect(all.anchor).toBe('b')
+  })
+
+  it('on an empty list is an empty selection, and leaves the one it was given alone', () => {
+    const start = toggle(createSelection(), 'b')
+    expect(selectAll(start, []).ids.size).toBe(0)
+    expect(ids(start)).toEqual(['b'])
+  })
+
+  it('drops an old pick that is no longer in the list: it is what is on screen', () => {
+    const start = toggle(createSelection(), 'gone')
+    const all = selectAll(start, ['a'])
+    expect(ids(all)).toEqual(['a'])
+    expect(all.anchor).toBeNull()
+  })
+})
+
+describe('allPicked', () => {
+  it('is true only when every id is picked, and false for an empty list', () => {
+    const some = toggle(createSelection(), 'a')
+    expect(allPicked(some, ['a', 'b'])).toBe(false)
+    expect(allPicked(selectAll(some, ['a', 'b']), ['a', 'b'])).toBe(true)
+    expect(allPicked(createSelection(), [])).toBe(false)
   })
 })

@@ -152,8 +152,9 @@ describe('what is selected follows what is shown', () => {
 
 describe('the bar', () => {
   it('the bar offers Add to your queue / Delete in All tracks and Add to your queue / Remove from playlist in a playlist', () => {
-    expect(barTpl).toMatch(/>\s*Add to your queue\s*</)
-    expect(barTpl).toContain("{{ inPlaylist ? 'Remove from playlist' : 'Delete' }}")
+    expect(barScript).toContain("queueLabel: 'Add to your queue'")
+    expect(barTpl).toContain('{{ queueLabel }}')
+    expect(barTpl).toContain("{{ removeLabel ?? (inPlaylist ? 'Remove from playlist' : 'Delete') }}")
     expect(barTpl).toMatch(/>\s*Cancel\s*</)
     expect(barScript).toContain('`${props.count} selected`')
     const use = tagWith(tpl, 'LibrarySelectionBar', '<LibrarySelectionBar')
@@ -192,14 +193,78 @@ describe('the bar', () => {
 })
 
 describe('Add to your queue', () => {
-  it('goes to your own queue in list order, even in a channel', () => {
+  it('with no channel tuned, goes to your own queue in list order', () => {
     const body = fnBody(script, 'queuePicked')
     // All at once, so the queue is saved and the next song fetched once, not once a song.
     expect(body).toContain('addAllToQueue(rows.map(r => r.t))')
     expect(body).not.toMatch(/addToQueue\(/)
     expect(body).toContain('const rows = picked.value')
-    expect(body).not.toContain('queueMusic')
-    expect(body).not.toContain('addToChannel')
+    // The channel case is its own path, taken before this one.
+    expect(body.indexOf('queuePickedToChannel')).toBeGreaterThan(-1)
+    expect(body.indexOf('queuePickedToChannel')).toBeLessThan(body.indexOf('addAllToQueue'))
+  })
+})
+
+describe('Add to the channel, while listening to one', () => {
+  // Owner, 2026-12-23: picking songs while tuned into a channel put them in
+  // your own queue and never in the room's. A click on a row already sends it
+  // to the channel; the bar now does the same, one song at a time.
+  it('the bar says which queue it fills, by the channel being listened to', () => {
+    const use = tagWith(tpl, 'LibrarySelectionBar', '<LibrarySelectionBar')
+    expect(use).toContain(':queue-label="live ? `Add to ${live.name}` : \'Add to your queue\'"')
+  })
+
+  it('sends each song through queueMusic one at a time (runChannelBatch), the way a row click does', () => {
+    const body = fnBody(script, 'queuePickedToChannel')
+    expect(body).toContain('runChannelBatch(')
+    expect(body).toMatch(/queueToChannel\(\{\s*channelId: ch\.id, source: \{ trackId: r\.t\.id \}/)
+    expect(body).toContain('want: wantOf(')
+    // The bar counts and Cancel stops, as in a removal.
+    expect(body).toContain("Object.assign(bulk, { verb: 'Adding'")
+    expect(body).toContain('signal: stop.signal')
+    expect(body).toMatch(/onSent: n => \{ bulk\.done = n \}/)
+  })
+
+  it('what the channel did not take stays picked, with the reason on the bar', () => {
+    const body = fnBody(script, 'queuePickedToChannel')
+    expect(body).toMatch(/sel\.value = Sel\.retainVisible\(\{ ids: new Set\(out\.left\.map\(r => r\.key\)\), anchor: null \}, rowKeys\.value\)/)
+    expect(body).toContain('const message = channelBatchText(')
+    expect(body).toContain('failNote.value = message')
+    // Everything went: leave selection and say so, as every other act does.
+    expect(body).toMatch(/if \(!out\.left\.length\) \{\s*leaveSelection\(\)/)
+  })
+
+  it('an orphaned run, or one for another list, touches nothing after it', () => {
+    const body = fnBody(script, 'queuePickedToChannel')
+    expect(body).toContain('if (disposed) return')
+    expect(body).toContain('if (viewKey.value !== startedIn) { leaveSelection(); return }')
+  })
+})
+
+describe('Select all', () => {
+  it('the bar offers it once it is told how many rows there are, and Clear once all are picked', () => {
+    expect(barScript).toMatch(/total\?: number/)
+    expect(barScript).toMatch(/const everything = computed\(\(\) => props\.total !== undefined && props\.total > 0 && props\.count >= props\.total\)/)
+    const btn = tagWith(barTpl, 'button', "everything ? emit('none') : emit('all')")
+    expect(btn).toContain('v-if="total !== undefined"')
+    expect(btn).toContain(':disabled="!total || !!progress"')
+    expect(barTpl).toContain("{{ everything ? 'Clear' : 'Select all' }}")
+  })
+
+  it('the library picks every row on screen, in list order, and clears them', () => {
+    const use = tagWith(tpl, 'LibrarySelectionBar', '<LibrarySelectionBar')
+    expect(use).toContain(':total="shown.length"')
+    expect(use).toContain('@all="pickAll"')
+    expect(use).toContain('@none="pickNone"')
+    expect(fnBody(script, 'pickAll')).toMatch(/if \(bulk\.total\) return\s*sel\.value = Sel\.selectAll\(sel\.value, rowKeys\.value\)/)
+    expect(fnBody(script, 'pickNone')).toMatch(/if \(bulk\.total\) return\s*sel\.value = Sel\.clear\(sel\.value\)/)
+  })
+
+  it('Ctrl or Cmd + A while picking is the same as the button, outside a text field', () => {
+    const body = fnBody(script, 'onSelectKey')
+    expect(body).toMatch(/!\(e\.ctrlKey \|\| e\.metaKey\) \|\| e\.key\.toLowerCase\(\) !== 'a'/)
+    expect(body).toContain("closest('input, textarea, select, [contenteditable]')")
+    expect(body).toContain('e.preventDefault()')
   })
 })
 

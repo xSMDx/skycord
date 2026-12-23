@@ -211,8 +211,8 @@ describe('search: its own refusal, exposed controls, link button', () => {
     expect(style).toMatch(/\.ms-err \{[^}]*color: var\(--danger-text\)/)
   })
   it('exposes hasText and clear for the surround\'s Back and Escape', () => {
-    expect(script).toMatch(/defineExpose\(\{ hasText, clear \}\)/)
-    expect(script).toMatch(/const hasText = \(\): boolean => s\.text\.value\.length > 0 \|\| s\.view\.value !== 'idle'/)
+    expect(script).toMatch(/defineExpose\(\{ hasText, clear: back \}\)/)
+    expect(script).toMatch(/const hasText = \(\): boolean => selecting\.value \|\| s\.text\.value\.length > 0 \|\| s\.view\.value !== 'idle'/)
   })
   it('hints the keyboard: search, or go while a link is in the field', () => {
     expect(tpl).toMatch(/:enterkeyhint="s\.view\.value === 'link' \? 'go' : 'search'"/)

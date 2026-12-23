@@ -63,7 +63,9 @@ import { spokenClock } from '@/motion/slider'
 import { pageIn, pageOut } from '@/motion'
 import { useViewport } from '@/composables/useViewport'
 import { roomEscapeStep, pageSwitchPlan, pinStyle, queueClick, scrollMemory, libraryReturn } from './searchPageLogic'
-import { createLibraryScope } from './musicSearchLogic'
+import { createLibraryScope, wantOf } from './musicSearchLogic'
+import { runChannelBatch, channelBatchText } from '@/composables/channelBatch'
+import { queueToChannel } from '@/composables/useChannelBatch'
 import { useMusicRights } from '@/composables/useMusicRights'
 import { canControlMusic } from '@/composables/musicControl'
 import { noPushToTalkKey } from '@/composables/useVoiceSettings'
@@ -872,6 +874,24 @@ const cancelSelection = (): void => {
   if (bulk.total) { bulk.stop = true; bulkStop?.abort(); return }
   leaveSelection()
 }
+/** Select all, and Clear: what is on screen, never what a search has hidden. */
+const pickAll = (): void => {
+  if (bulk.total) return
+  sel.value = Sel.selectAll(sel.value, rowKeys.value)
+  failNote.value = ''
+}
+const pickNone = (): void => {
+  if (bulk.total) return
+  sel.value = Sel.clear(sel.value)
+  failNote.value = ''
+}
+/** Ctrl or Cmd + A while picking, anywhere but in a text field (there it selects the text). */
+const onSelectKey = (e: KeyboardEvent): void => {
+  if (!selecting.value || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'a') return
+  if ((e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')) return
+  e.preventDefault()
+  pickAll()
+}
 const toggleSelecting = (): void => {
   if (selecting.value) cancelSelection()
   else selecting.value = true
@@ -954,19 +974,50 @@ watch(viewKey, () => { if (!bulk.total) leaveSelection() })
 const songs = (n: number): string => `${n} ${n === 1 ? 'song' : 'songs'}`
 
 /**
- * Add to your queue: your own, in list order, even while you are tuned into a
- * channel. A channel's queue takes songs one at a time, through a row's click
- * or its menu — it allows ten a minute and holds fifty, and a bulk add would
- * spend that for everyone in one go.
+ * Add: to your own queue, in list order — or, while you are listening to a
+ * channel, to the channel's, the way a click on a row already does.
+ *
+ * A channel's queue takes songs one at a time (it allows ten a minute and
+ * holds fifty), so that is how they go: each waits for its answer, the first
+ * refusal ends the run, and what was not taken stays picked.
  */
 const queuePicked = (): void => {
   const rows = picked.value
   if (!rows.length || bulk.total) return
+  const ch = live.value
+  if (ch) { void queuePickedToChannel(ch, rows); return }
   addAllToQueue(rows.map(r => r.t))
   const message = `Added ${songs(rows.length)} to your queue`
   leaveSelection()
   if (live.value) say(message)
   else sayInLibrary(message)
+}
+
+const queuePickedToChannel = async (ch: { id: string; name: string }, rows: PickedRow[]): Promise<void> => {
+  const startedIn = viewKey.value
+  failures.value = new Map()
+  failNote.value = ''
+  Object.assign(bulk, { verb: 'Adding', done: 0, total: rows.length, stop: false, waiting: false })
+  const stop = new AbortController()
+  bulkStop = stop
+  void nextTick(() => selBar.value?.focusCancel())
+  const out = await runChannelBatch(rows, r => queueToChannel({
+    channelId: ch.id, source: { trackId: r.t.id }, me: me.value,
+    want: wantOf({ source: 'library', id: r.t.id, coverPath: r.t.coverPath ?? null }),
+  }), { signal: stop.signal, onSent: n => { bulk.done = n } })
+  if (bulkStop === stop) bulkStop = null
+  if (disposed) return
+  Object.assign(bulk, { done: 0, total: 0, stop: false, waiting: false })
+  if (viewKey.value !== startedIn) { leaveSelection(); return }
+  const message = channelBatchText({ sent: out.sent.length, total: rows.length, channel: ch.name, reason: out.reason })
+  if (!out.left.length) {
+    leaveSelection()
+    say(message)
+    sayInLibrary(message)
+    return
+  }
+  sel.value = Sel.retainVisible({ ids: new Set(out.left.map(r => r.key)), anchor: null }, rowKeys.value)
+  failNote.value = message
 }
 
 /** The question, asked once, naming how many. It follows the view, as the bar does. */
@@ -1235,7 +1286,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
           @close="searching = false"
         />
       </section>
-      <section v-else key="library" ref="mainEl" class="mm-main" :class="{ 'queue-open': showQueue, dropping }">
+      <section v-else key="library" ref="mainEl" class="mm-main" :class="{ 'queue-open': showQueue, dropping }" @keydown="onSelectKey">
         <!-- The queue, over the centre pane rather than beside it: three
              columns is already the most this modal can hold, and what plays
              next is a question you ask occasionally, not a thing to watch. -->
@@ -1560,7 +1611,9 @@ const pct = (at: number, dur: number | null | undefined): number =>
             v-if="selecting" ref="selBar"
             :count="picked.length" :in-playlist="!!library.open"
             :progress="bulk.total ? bulk : null" :note="failNote"
+            :total="shown.length" :queue-label="live ? `Add to ${live.name}` : 'Add to your queue'"
             @queue="queuePicked" @remove="askToRemovePicked" @cancel="cancelSelection"
+            @all="pickAll" @none="pickNone"
           />
         </Transition>
         <!-- How a bulk act ended, once the bar that counted it has gone. -->

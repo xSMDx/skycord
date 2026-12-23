@@ -809,3 +809,37 @@ describe('the chat note never takes a refusal away from the card', () => {
     expect(w.card('Too fast again.')).toBe(true)
   })
 })
+
+describe('picking several results', () => {
+  it('a hit is keyed by where it is from and its id, so the same id in two groups is two rows', async () => {
+    const { hitKey } = await import('../musicSearchLogic')
+    expect(hitKey(hit('7', 'library'))).toBe('library:7')
+    expect(hitKey(hit('7', 'catalog'))).toBe('catalog:7')
+  })
+
+  it('the order the rows are drawn in is every group in turn, hit by hit', async () => {
+    const { shownKeys } = await import('../musicSearchLogic')
+    const groups = [
+      { id: 'library' as const, label: 'In your music', hits: [hit('1'), hit('2')] },
+      { id: 'catalog' as const, label: 'Private music db', hits: [hit('1', 'catalog')] },
+    ]
+    expect(shownKeys(groups)).toEqual(['library:1', 'library:2', 'catalog:1'])
+    expect(shownKeys([])).toEqual([])
+  })
+
+  it('the picked hits come back in that order, not the order they were clicked in', async () => {
+    const { shownKeys, pickedHits } = await import('../musicSearchLogic')
+    const groups = [{ id: 'library' as const, label: 'x', hits: [hit('1'), hit('2'), hit('3')] }]
+    const picked = new Set(['library:3', 'library:1'])
+    expect(pickedHits(groups, picked).map(h => h.id)).toEqual(['1', '3'])
+    expect(shownKeys(groups)).toHaveLength(3)
+  })
+
+  it('Escape leaves picking first, then clears the text, and only then is the surround\'s', async () => {
+    const { escapeLayer } = await import('../musicSearchLogic')
+    expect(escapeLayer({ selecting: true, text: 'abc' })).toBe('selection')
+    expect(escapeLayer({ selecting: true, text: '' })).toBe('selection')
+    expect(escapeLayer({ selecting: false, text: 'abc' })).toBe('text')
+    expect(escapeLayer({ selecting: false, text: '' })).toBe('pass')
+  })
+})

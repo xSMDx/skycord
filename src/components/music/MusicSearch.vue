@@ -31,11 +31,12 @@
  * actions ride on the lit row; the heart is HeartButton's; waiting is the
  * existing skeleton sheen.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Search, X, ListStart, Plus, Play, Heart, Ellipsis, Link } from 'lucide-vue-next'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { Search, X, ListStart, Plus, Play, Heart, Ellipsis, Link, ListChecks, Check } from 'lucide-vue-next'
 import PingPongText from '@/components/ui/PingPongText.vue'
 import Skeleton from '@/components/ui/Skeleton.vue'
 import HeartButton from './HeartButton.vue'
+import LibrarySelectionBar from './LibrarySelectionBar.vue'
 import SongCover from './SongCover.vue'
 import { openMenu, type MenuItem, type MenuAnchor } from '@/composables/useContextMenu'
 import { pushToast } from '@/composables/useToasts'
@@ -44,7 +45,10 @@ import { useApi, type Hit } from '@/composables/useApi'
 import { useMusicRights } from '@/composables/useMusicRights'
 import { music, queueMusic, createMusicChannel, removeMusic, clearMusicError, type MusicSource } from '@/composables/useMusic'
 import { useAuth } from '@/composables/useAuth'
-import { playFrom } from '@/composables/useMusicPlayer'
+import { playFrom, addAllToQueue } from '@/composables/useMusicPlayer'
+import * as Sel from '@/composables/selectionModel'
+import { runChannelBatch, channelBatchText } from '@/composables/channelBatch'
+import { queueToChannel } from '@/composables/useChannelBatch'
 import {
   library, musicSources, loadMusicSources, saveCatalog, likeTrack, importTrack, clearLibraryError,
   hitSource, hitToLibTrack, lengthText,
@@ -54,6 +58,7 @@ import {
   createSearch, sourceChips, placeholderFor, artistLine, highlightParts, addedText, playsNextText,
   findAdded, entryIds, pressHeart, handleEscape, enterAllowed, wantOf, newChannelName, linkPlan, linkNote,
   createHeartTracker, heartMemory, hitHeart, claimedEntries, undoable, createOnce, type HeartDeps, type Part,
+  hitKey, shownKeys, pickedHits, escapeLayer,
 } from './musicSearchLogic'
 import { refusals, nextSearchId, linkSends } from './musicSearchWiring'
 
@@ -81,10 +86,21 @@ const chips = computed(() => sourceChips(musicSources.value))
 const placeholder = computed(() => placeholderFor(musicSources.value))
 const onInput = (ev: Event): void => { s.setText((ev.target as HTMLInputElement).value); clearMusicError() }
 const clear = (): void => { s.setText(''); clearMusicError(); input.value?.focus({ preventScroll: true }) }
-const onEscape = (ev: KeyboardEvent): void => handleEscape(ev, s.text.value, clear)
+/** Picking is the innermost layer: Escape leaves it before it clears the text. */
+const onEscape = (ev: KeyboardEvent): void => {
+  if (escapeLayer({ selecting: selecting.value, text: s.text.value }) === 'selection') {
+    ev.preventDefault()
+    ev.stopPropagation()
+    cancelSelection()
+    return
+  }
+  handleEscape(ev, s.text.value, clear)
+}
 /** For the surround's Back and Escape: whether there is something to clear first. */
-const hasText = (): boolean => s.text.value.length > 0 || s.view.value !== 'idle'
-defineExpose({ hasText, clear })
+const hasText = (): boolean => selecting.value || s.text.value.length > 0 || s.view.value !== 'idle'
+/** The surround's step back: out of picking first, else the text. */
+const back = (): void => { if (selecting.value) { cancelSelection(); input.value?.focus({ preventScroll: true }) } else clear() }
+defineExpose({ hasText, clear: back })
 /** Tells the surround there is text or results, so it can give way to them. */
 watch(() => hasText(), v => emit('active', v), { immediate: true })
 
@@ -96,7 +112,11 @@ const addLabel = computed(() => (addsToChannel.value ? 'Add' : 'Play'))
 // ── what each action does ───────────────────────────────────────────────────
 const titleOf = (h: Hit): string => h.title ?? 'Untitled'
 const stoppers = new Set<() => void>()
-onBeforeUnmount(() => { s.stop(); stoppers.forEach(f => f()); stoppers.clear(); refusals.release(myId) })
+onBeforeUnmount(() => {
+  gone = true
+  runStop?.abort()
+  s.stop(); stoppers.forEach(f => f()); stoppers.clear(); refusals.release(myId)
+})
 
 /**
  * "Added" is said when the channel's own state shows the song there, never at
@@ -286,7 +306,111 @@ const pane = computed(() => {
 
 const listEl = ref<HTMLElement | null>(null)
 const hl = useSharedHighlight(listEl, '.ms-row')
+
+// ── picking several ─────────────────────────────────────────────────────────
+/*
+ * Select, then add them. Select above the results turns it on; so does a
+ * Shift, Ctrl or Cmd click on a row. Rows then carry a checkbox and a click
+ * picks; Escape or Cancel turns it off. Add goes through the single add's own
+ * path, so the channel gets them one at a time (it allows ten a minute): each
+ * waits for its answer, the first refusal ends the run, and what was not taken
+ * stays picked. With no channel they go to your own queue, all at once.
+ */
+const selecting = ref(false)
+const sel = ref<Sel.Selection>(Sel.createSelection())
+/** What the last run said, on the bar: how far it got and why it stopped. */
+const note = ref('')
+const bulk = reactive({ verb: 'Adding', done: 0, total: 0 })
+let runStop: AbortController | null = null
+let gone = false
+const selectBtn = ref<HTMLButtonElement | null>(null)
+/** The rows' keys in the order they are drawn. */
+const order = computed(() => shownKeys(s.shown.value))
+const isPicked = (h: Hit): boolean => sel.value.ids.has(hitKey(h))
+
+const leaveSelection = (): void => {
+  // The checkboxes and the bar go: a keyboard on one of them goes back to Select.
+  const focused = document.activeElement as HTMLElement | null
+  if (focused?.closest('.lsb, .ms-check')) void nextTick(() => selectBtn.value?.focus({ preventScroll: true }))
+  selecting.value = false
+  sel.value = Sel.clear(sel.value)
+  note.value = ''
+}
+/** A run in hand stops after the song it is on; its end leaves picking. */
+const stopRun = (): void => { runStop?.abort() }
+const cancelSelection = (): void => {
+  if (bulk.total) { stopRun(); return }
+  leaveSelection()
+}
+const toggleSelecting = (): void => {
+  if (selecting.value) cancelSelection()
+  else selecting.value = true
+}
+const pickRow = (e: MouseEvent, h: Hit): void => {
+  if (bulk.total) return
+  const key = hitKey(h)
+  selecting.value = true
+  sel.value = e.shiftKey ? Sel.range(sel.value, order.value, key) : Sel.toggle(sel.value, key)
+  note.value = ''
+}
+/** A click on the row picks while picking; a click on a control inside stays that control's. */
+const onRowClick = (e: MouseEvent, h: Hit): void => {
+  if ((e.target as HTMLElement).closest('button, a, input')) return
+  if (selecting.value || e.shiftKey || e.metaKey || e.ctrlKey) pickRow(e, h)
+}
+const pickAll = (): void => {
+  if (bulk.total) return
+  sel.value = Sel.selectAll(sel.value, order.value)
+  note.value = ''
+}
+const pickNone = (): void => {
+  if (bulk.total) return
+  sel.value = Sel.clear(sel.value)
+  note.value = ''
+}
+
+const songs = (n: number): string => `${n} ${n === 1 ? 'song' : 'songs'}`
+const addPicked = (): void => {
+  if (bulk.total) return
+  const hits = pickedHits(s.shown.value, sel.value.ids)
+  if (!hits.length) return
+  const ch = chan.value
+  if (ch) { void addPickedToChannel(ch, hits); return }
+  addAllToQueue(hits.map(hitToLibTrack))
+  pushToast(`Added ${songs(hits.length)} to your queue`)
+  leaveSelection()
+}
+const addPickedToChannel = async (ch: { id: string; name: string }, hits: Hit[]): Promise<void> => {
+  const startedIn = pane.value
+  note.value = ''
+  Object.assign(bulk, { verb: 'Adding', done: 0, total: hits.length })
+  const stop = new AbortController()
+  runStop = stop
+  const added: string[] = []
+  const out = await runChannelBatch(hits, async h => {
+    const r = await queueToChannel({
+      channelId: ch.id, source: hitSource(h), want: wantOf(h), me: me.value,
+      onSend: () => refusals.sent(myId),
+    })
+    if (r.ok && r.entryId) added.push(r.entryId)
+    return r
+  }, { signal: stop.signal, onSent: n => { bulk.done = n } })
+  if (runStop === stop) runStop = null
+  if (gone) return
+  Object.assign(bulk, { done: 0, total: 0 })
+  // The reason is said on the bar and in the toast; the panel's own error line need not say it again.
+  if (out.reason) clearMusicError()
+  const message = channelBatchText({ sent: out.sent.length, total: hits.length, channel: ch.name, reason: out.reason })
+  pushToast(message, added.length ? { actions: [{ label: 'Undo', primary: true, run: () => added.forEach(id => removeMusic(ch.id, id)) }] } : {})
+  // Other results by now: nothing here is what was picked.
+  if (pane.value !== startedIn || !out.left.length) { leaveSelection(); return }
+  sel.value = Sel.retainVisible({ ids: new Set(out.left.map(hitKey)), anchor: null }, order.value)
+  note.value = message
+}
 watch(() => s.shown.value, () => { void nextTick(() => hl.refresh()) })
+watch(order, keys => { if (!bulk.total) sel.value = Sel.retainVisible(sel.value, keys) })
+// Other results are another selection. Mid-run the bar stays, to finish saying how it went.
+watch(pane, () => { if (bulk.total) { stopRun(); return } leaveSelection() })
 </script>
 
 <template>
@@ -335,13 +459,30 @@ watch(() => s.shown.value, () => { void nextTick(() => hl.refresh()) })
         <template v-else>
           <p v-if="empty && s.notice.value" class="ms-note" role="status">{{ s.notice.value }}</p>
           <p v-else-if="empty" class="ms-note" role="status">Nothing found for '{{ s.answered.value }}'</p>
-          <div v-else ref="listEl" class="ms-list" role="list">
+          <div v-if="!empty" class="ms-pickbar">
+            <button
+              ref="selectBtn" v-press="0.97" type="button" class="ms-select" :class="{ on: selecting }"
+              :aria-pressed="selecting" @click="toggleSelecting"
+            >
+              <ListChecks :size="15" :stroke-width="2.25" aria-hidden="true" />
+              <span>Select</span>
+            </button>
+          </div>
+          <div v-if="!empty" ref="listEl" class="ms-list" role="list">
             <template v-for="g in s.shown.value" :key="g.id">
               <h3 class="ms-group">{{ g.label }}</h3>
               <div
-                v-for="h in g.hits" :key="h.source + h.id" class="ms-row" role="listitem" data-pingpong
+                v-for="h in g.hits" :key="h.source + h.id" class="ms-row" :class="{ picked: isPicked(h) }" role="listitem" data-pingpong
+                @click="onRowClick($event, h)" @mousedown.shift.prevent
                 @contextmenu.prevent="rowMenu($event, h)"
               >
+                <!-- Picking: a checkbox opens the row, so the lines hold their order and Space picks. -->
+                <button
+                  v-if="selecting" type="button" class="ms-check" role="checkbox"
+                  :aria-checked="isPicked(h)" :aria-label="`Select ${titleOf(h)}`" @click.stop="pickRow($event, h)"
+                >
+                  <span class="ms-box" aria-hidden="true"><Check v-if="isPicked(h)" :size="12" :stroke-width="3" /></span>
+                </button>
                 <SongCover :cover="h.cover" :path="h.coverPath" />
                 <span class="ms-lines">
                   <PingPongText :text="titleOf(h)" class="ms-t">
@@ -371,6 +512,16 @@ watch(() => s.shown.value, () => { void nextTick(() => hl.refresh()) })
           <p v-if="!empty && s.notice.value" class="ms-note" role="status">{{ s.notice.value }}</p>
         </template>
       </div>
+    </Transition>
+
+    <Transition name="ms-selbar">
+      <LibrarySelectionBar
+        v-if="selecting"
+        :count="sel.ids.size" :total="order.length" :in-playlist="false" :show-remove="false"
+        :queue-label="chan ? `Add to ${chan.name}` : 'Add to your queue'"
+        :progress="bulk.total ? bulk : null" :note="note"
+        @queue="addPicked" @all="pickAll" @none="pickNone" @cancel="cancelSelection"
+      />
     </Transition>
   </div>
 </template>
@@ -437,6 +588,42 @@ watch(() => s.shown.value, () => { void nextTick(() => hl.refresh()) })
   position: relative; z-index: 1; display: flex; align-items: center; gap: 10px;
   min-height: 56px; padding: 6px 8px; border-radius: var(--edge-md);
 }
+
+/* ── picking several (the library's own look: a ring over a neutral fill, a ticked box) ── */
+.ms-pickbar { display: flex; justify-content: flex-end; margin: 0 2px; }
+.ms-select {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
+  border: 0; border-radius: var(--edge-pill); background: none; cursor: pointer;
+  color: var(--text-2); font: inherit; font-size: 13px; font-weight: 600;
+  transition: background var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out);
+}
+.ms-select:focus-visible, .ms-check:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) { .ms-select:hover { background: var(--hover); color: var(--text-1); } }
+.ms-select.on { background: var(--active-bg); box-shadow: inset 0 0 0 1px var(--active-ring); color: var(--text-1); }
+.ms-row.picked { background: var(--active-bg); box-shadow: inset 0 0 0 1px var(--active-ring); }
+.ms-check {
+  flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0;
+  border: 0; background: none; cursor: pointer; border-radius: var(--edge-sm);
+}
+.ms-box {
+  display: grid; place-items: center; width: 18px; height: 18px;
+  border: 2px solid var(--text-3); border-radius: var(--edge-sm);
+  transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
+}
+.ms-row.picked .ms-box { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); }
+@media (hover: hover) and (pointer: fine) { .ms-row:hover .ms-box { border-color: var(--text-1); } }
+.ms-row.picked:hover .ms-box { border-color: var(--accent); }
+/* Shift-clicks span rows, not words. */
+.ms-list:has(.ms-check) .ms-row { -webkit-user-select: none; user-select: none; }
+
+/* The bar rises into place and drops away, shorter on the way out: the library bar's own. */
+.ms-selbar-enter-from, .ms-selbar-leave-to { opacity: 0; transform: translateY(8px); }
+.ms-selbar-enter-active { transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out); }
+.ms-selbar-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in); }
+@media (prefers-reduced-motion: reduce) {
+  .ms-selbar-enter-from, .ms-selbar-leave-to { transform: none; }
+  .ms-select, .ms-box { transition: none; }
+}
 .ms-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ms-t, .ms-a { display: block; min-width: 0; }
 .ms-t { font-size: 14px; font-weight: 400; color: var(--text-strong); }
@@ -472,6 +659,8 @@ watch(() => s.shown.value, () => { void nextTick(() => hl.refresh()) })
   .ms-acts { max-width: none; opacity: 1; overflow: visible; }
   .ms-row:hover .ms-d, .ms-row:focus-within .ms-d { display: block; }
   .ms-ib, .ms-clear { min-width: 44px; min-height: 44px; }
+  .ms-select { min-height: 44px; }
+  .ms-check { width: 44px; height: 44px; margin-inline: -8px; }
   .ms-chip { min-height: 44px; }
   .ms-add { min-height: 44px; padding: 0 14px; background: var(--sheet-fill, var(--bg-raised)); color: var(--text-strong); }
   .ms-more { display: none; }
