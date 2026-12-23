@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 /**
  * Settings › Notifications. Discord's page, for what this app has: the boxes,
  * the taskbar, the sounds and the badge are separate switches, so a person
@@ -11,7 +12,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { notificationPrefs, setNotificationPref, type NotificationPrefKey } from '@/composables/notificationPrefs'
 import { appBridge, type AndroidNotifyState } from '@/composables/desktopBridge'
-import { soundMessage, soundRingOnce } from '@/composables/useSounds'
+import { soundMessage, soundRingOnce, soundShareStartOnce, soundStreamWatcherOnce } from '@/composables/useSounds'
 import { useViewport } from '@/composables/useViewport'
 
 // A touch screen has no right-click, and its notifications are not "desktop"
@@ -29,6 +30,8 @@ const droid = appBridge()?.androidNotifications ?? null
 const permission = ref<NotificationPermission | 'unsupported'>(
   typeof Notification === 'undefined' ? 'unsupported' : Notification.permission)
 const keepInTray = ref<boolean | null>(null)
+// null = not offered here (not Windows, not an installed build, or an older shell).
+const opensAtLogin = ref<boolean | null>(null)
 const droidState = ref<AndroidNotifyState | null>(null)
 
 const readDroid = async () => {
@@ -48,6 +51,10 @@ onMounted(async () => {
     void readDroid()
   }
   keepInTray.value = notifications ? await notifications.keepInTray() : null
+  // Guarded on the method itself: shells from before this switch do not have it.
+  if (notifications?.opensAtLogin) {
+    try { opensAtLogin.value = await notifications.opensAtLogin() } catch { /* not offered */ }
+  }
 })
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onBack)
@@ -70,6 +77,16 @@ const toggleTray = () => {
   keepInTray.value = !keepInTray.value
   notifications.setKeepInTray(keepInTray.value)
 }
+const toggleLogin = async () => {
+  if (opensAtLogin.value === null || !notifications?.setOpensAtLogin) return
+  opensAtLogin.value = !opensAtLogin.value
+  // Windows can refuse the change without saying so, so the switch takes the state read back from
+  // it: a refused change snaps back instead of claiming something Windows will not do.
+  try {
+    const answer = await notifications.setOpensAtLogin(opensAtLogin.value)
+    if (typeof answer === 'boolean') opensAtLogin.value = answer
+  } catch { /* keep what the switch shows */ }
+}
 const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificationPrefs[key])
 </script>
 
@@ -88,12 +105,12 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
              The app reports it; older app builds do not have the field, so absent reads as no. -->
         <span v-if="droidState?.legacyServer" class="st-field-value prose">This server is an older version — while Skycord listens in the background you'll appear online. Updating the server fixes this.</span>
       </div>
-      <button
-        type="button" class="st-toggle" :class="{ on: droidState?.enabled }" role="switch"
-        :aria-checked="!!droidState?.enabled" aria-label="Background notifications"
+      <ToggleSwitch
+        :model-value="!!droidState?.enabled"
+        label="Background notifications"
         :disabled="!droidState"
-        @click="toggleBackground"
-      ><span /></button>
+        @update:model-value="toggleBackground"
+      />
     </div>
 
     <div v-if="droidState" class="st-field">
@@ -121,11 +138,7 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
         <span class="st-field-label">{{ popupLabel }}</span>
         <span class="st-field-value prose">The pop-ups for DMs, group messages, mentions, calls and friend requests, while Skycord isn't the window in front. Off, you still hear them.</span>
       </div>
-      <button
-        type="button" class="st-toggle" :class="{ on: notificationPrefs.enabled }" role="switch"
-        :aria-checked="notificationPrefs.enabled" :aria-label="popupLabel"
-        @click="flip('enabled')"
-      ><span /></button>
+      <ToggleSwitch :model-value="notificationPrefs.enabled" :label="popupLabel" @update:model-value="flip('enabled')" />
     </div>
 
     <div v-if="!notifications && notificationPrefs.enabled && permission !== 'granted'" class="st-field">
@@ -143,12 +156,12 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
         <span class="st-field-label">Show message text</span>
         <span class="st-field-value prose">Off, a notification says only "New message" — for a screen other people can see.</span>
       </div>
-      <button
-        type="button" class="st-toggle" :class="{ on: notificationPrefs.previews }" role="switch"
-        :aria-checked="notificationPrefs.previews" aria-label="Show message text"
+      <ToggleSwitch
+        :model-value="notificationPrefs.previews"
+        label="Show message text"
         :disabled="!notificationPrefs.enabled"
-        @click="flip('previews')"
-      ><span /></button>
+        @update:model-value="flip('previews')"
+      />
     </div>
 
     <div v-if="notifications" class="st-field">
@@ -156,11 +169,15 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
         <span class="st-field-label">Enable taskbar flashing</span>
         <span class="st-field-value prose">Flash Skycord's taskbar button when a message or mention arrives.</span>
       </div>
-      <button
-        type="button" class="st-toggle" :class="{ on: notificationPrefs.flash }" role="switch"
-        :aria-checked="notificationPrefs.flash" aria-label="Enable taskbar flashing"
-        @click="flip('flash')"
-      ><span /></button>
+      <ToggleSwitch :model-value="notificationPrefs.flash" label="Enable taskbar flashing" @update:model-value="flip('flash')" />
+    </div>
+
+    <div v-if="opensAtLogin !== null" class="st-field">
+      <div class="st-field-left">
+        <span class="st-field-label">Open Skycord when you sign in to Windows</span>
+        <span class="st-field-value prose">Skycord opens by itself after you sign in, so calls and messages reach you without opening it.</span>
+      </div>
+      <ToggleSwitch :model-value="opensAtLogin" label="Open Skycord when you sign in to Windows" @update:model-value="toggleLogin" />
     </div>
 
     <div v-if="keepInTray !== null" class="st-field">
@@ -168,11 +185,7 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
         <span class="st-field-label">Keep Skycord running in the tray when closed</span>
         <span class="st-field-value prose">Closing the window keeps notifications and calls coming. Quit from the tray icon.</span>
       </div>
-      <button
-        type="button" class="st-toggle" :class="{ on: keepInTray }" role="switch"
-        :aria-checked="keepInTray" aria-label="Keep Skycord running in the tray when closed"
-        @click="toggleTray"
-      ><span /></button>
+      <ToggleSwitch :model-value="keepInTray" label="Keep Skycord running in the tray when closed" @update:model-value="toggleTray" />
     </div>
   </div>
 
@@ -184,12 +197,12 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
         <span class="st-field-value prose">Messages, mentions and friend requests — the same ones that would notify you.</span>
       </div>
       <button type="button" class="st-btn st-btn--sm" :disabled="notificationPrefs.allSoundsOff" @click="soundMessage">Preview</button>
-      <button
-        type="button" class="st-toggle" :class="{ on: notificationPrefs.messageSound }" role="switch"
-        :aria-checked="notificationPrefs.messageSound" aria-label="New message sound"
+      <ToggleSwitch
+        :model-value="notificationPrefs.messageSound"
+        label="New message sound"
         :disabled="notificationPrefs.allSoundsOff"
-        @click="flip('messageSound')"
-      ><span /></button>
+        @update:model-value="flip('messageSound')"
+      />
     </div>
 
     <div class="st-field" :class="{ 'nt-off': notificationPrefs.allSoundsOff || !notificationPrefs.messageSound }">
@@ -197,12 +210,12 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
         <span class="st-field-label">In the chat you're reading</span>
         <span class="st-field-value prose">Also play it for messages in the conversation on screen.</span>
       </div>
-      <button
-        type="button" class="st-toggle" :class="{ on: notificationPrefs.readingSound }" role="switch"
-        :aria-checked="notificationPrefs.readingSound" aria-label="Message sound in the chat you're reading"
+      <ToggleSwitch
+        :model-value="notificationPrefs.readingSound"
+        label="Message sound in the chat you're reading"
         :disabled="notificationPrefs.allSoundsOff || !notificationPrefs.messageSound"
-        @click="flip('readingSound')"
-      ><span /></button>
+        @update:model-value="flip('readingSound')"
+      />
     </div>
 
     <div class="st-field nt-pair" :class="{ 'nt-off': notificationPrefs.allSoundsOff }">
@@ -211,12 +224,56 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
         <span class="st-field-value prose">The ring when someone calls you. Do Not Disturb never rings.</span>
       </div>
       <button type="button" class="st-btn st-btn--sm" :disabled="notificationPrefs.allSoundsOff" @click="soundRingOnce">Preview</button>
-      <button
-        type="button" class="st-toggle" :class="{ on: notificationPrefs.ringSound }" role="switch"
-        :aria-checked="notificationPrefs.ringSound" aria-label="Incoming call sound"
+      <ToggleSwitch
+        :model-value="notificationPrefs.ringSound"
+        label="Incoming call sound"
         :disabled="notificationPrefs.allSoundsOff"
-        @click="flip('ringSound')"
-      ><span /></button>
+        @update:model-value="flip('ringSound')"
+      />
+    </div>
+
+    <h3 class="nt-sub">In calls</h3>
+
+    <div class="st-field nt-pair" :class="{ 'nt-off': notificationPrefs.allSoundsOff }">
+      <div class="st-field-left">
+        <span class="st-field-label">Someone starts sharing their screen</span>
+        <span class="st-field-value prose">When someone in your call starts a screen share.</span>
+      </div>
+      <button type="button" class="st-btn st-btn--sm" :disabled="notificationPrefs.allSoundsOff" @click="soundShareStartOnce">Preview</button>
+      <ToggleSwitch
+        :model-value="notificationPrefs.shareSound"
+        label="Screen share started sound"
+        :disabled="notificationPrefs.allSoundsOff"
+        @update:model-value="flip('shareSound')"
+      />
+    </div>
+
+    <div class="st-field nt-pair" :class="{ 'nt-off': notificationPrefs.allSoundsOff }">
+      <div class="st-field-left">
+        <span class="st-field-label">Someone starts watching your stream</span>
+        <span class="st-field-value prose">Only while you share.</span>
+      </div>
+      <button type="button" class="st-btn st-btn--sm" :disabled="notificationPrefs.allSoundsOff" @click="soundStreamWatcherOnce">Preview</button>
+      <ToggleSwitch
+        :model-value="notificationPrefs.watchSound"
+        label="Someone watching your stream sound"
+        :disabled="notificationPrefs.allSoundsOff"
+        @update:model-value="flip('watchSound')"
+      />
+    </div>
+
+    <div class="st-field nt-pair" :class="{ 'nt-off': notificationPrefs.allSoundsOff }">
+      <div class="st-field-left">
+        <span class="st-field-label">Messages in your call's chat</span>
+        <span class="st-field-value prose">Even while it's on screen. Not while you're deafened.</span>
+      </div>
+      <button type="button" class="st-btn st-btn--sm" :disabled="notificationPrefs.allSoundsOff" @click="soundMessage">Preview</button>
+      <ToggleSwitch
+        :model-value="notificationPrefs.callChatSound"
+        label="Call chat message sound"
+        :disabled="notificationPrefs.allSoundsOff"
+        @update:model-value="flip('callChatSound')"
+      />
     </div>
 
     <div class="st-field">
@@ -224,11 +281,7 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
         <span class="st-field-label">Disable all notification sounds</span>
         <span class="st-field-value prose">Every sound Skycord makes, call sounds included. The switches above keep their places for when you turn this off.</span>
       </div>
-      <button
-        type="button" class="st-toggle" :class="{ on: notificationPrefs.allSoundsOff }" role="switch"
-        :aria-checked="notificationPrefs.allSoundsOff" aria-label="Disable all notification sounds"
-        @click="flip('allSoundsOff')"
-      ><span /></button>
+      <ToggleSwitch :model-value="notificationPrefs.allSoundsOff" label="Disable all notification sounds" @update:model-value="flip('allSoundsOff')" />
     </div>
   </div>
 
@@ -240,11 +293,7 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
           <span class="st-field-label">Enable unread message badge</span>
           <span class="st-field-value prose">The count on the taskbar button and the dot on the tray icon.</span>
         </div>
-        <button
-          type="button" class="st-toggle" :class="{ on: notificationPrefs.badge }" role="switch"
-          :aria-checked="notificationPrefs.badge" aria-label="Enable unread message badge"
-          @click="flip('badge')"
-        ><span /></button>
+        <ToggleSwitch :model-value="notificationPrefs.badge" label="Enable unread message badge" @update:model-value="flip('badge')" />
       </div>
     </div>
   </template>
@@ -254,6 +303,14 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
 .nt-lead { margin: 0 0 6px; }
 /* A switch that does nothing while another is set: readable, plainly inert. */
 .nt-off .st-field-left { opacity: .55; }
+/* A group heading inside the Sounds card: the three call sounds sit under it,
+   set off from the rows above by the same hairline the rows use. */
+.nt-sub {
+  margin: 0; padding: 18px 20px 2px;
+  border-top: 1px solid var(--divider);
+  font-family: var(--font-ui); font-size: 12px; font-weight: 700; letter-spacing: .5px;
+  text-transform: uppercase; color: var(--text-2);
+}
 
 /* Phone: a row that carries Preview as well as the switch gives the sentence the
    whole width and puts the two controls on a line of their own beneath it, Preview
@@ -262,7 +319,7 @@ const flip = (key: NotificationPrefKey) => setNotificationPref(key, !notificatio
 @media (max-width: 768px) {
   .nt-pair { flex-wrap: wrap; row-gap: 12px; }
   .nt-pair .st-field-left { flex: 1 1 100%; }
-  .nt-pair .st-toggle { margin-left: auto; }
+  .nt-pair .tsw { margin-left: auto; }
   /* On its own line a bare text button reads as a stray label; the outline
      variant (the one .st-btn--outline gives) says it can be pressed. */
   .nt-pair .st-btn { border: 1px solid var(--border); padding-left: 18px; padding-right: 18px; }

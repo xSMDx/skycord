@@ -88,7 +88,17 @@ export const formatTimeToken = (unixSeconds: number, style: TimeStyle): string =
 // shielded from both escaping and marker parsing.
 const S = String.fromCharCode(0xF8FF)
 
-export const renderMessage = (raw: string): string => {
+/**
+ * What the renderer needs to know about a role: just its colour. null means
+ * the role does not exist here (deleted, or from another server).
+ */
+export type RoleResolver = (name: string) => { color: string | null } | null
+export interface RenderOptions { role?: RoleResolver }
+
+// Only a plain #rrggbb ever reaches a style attribute; anything else is dropped.
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
+
+export const renderMessage = (raw: string, opts: RenderOptions = {}): string => {
   const ph: string[] = []
   const stash = (html: string) => S + (ph.push(html) - 1) + S
 
@@ -112,7 +122,15 @@ export const renderMessage = (raw: string): string => {
   s = s.replace(/(https?:\/\/[^\s<>"']+)/g, (url) =>
     stash(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="msg-link">${escapeHtml(url)}</a>`))
 
-  // 4. Mentions + time tokens.
+  // 4. Mentions + time tokens. A role, <@&Name>, goes first: the person pattern
+  //    below would otherwise read it as someone called "&Name". A role that is
+  //    gone (deleted, or from another server) shows as plain text.
+  s = s.replace(/<@&([^>\n]+)>/g, (_m, name) => {
+    const role = opts.role?.(String(name))
+    if (!role) return stash(escapeHtml('@' + name))
+    const style = role.color && HEX_COLOR.test(role.color) ? ` style="color:${role.color}"` : ''
+    return stash(`<span class="mention mention-role"${style}>@${escapeHtml(name)}</span>`)
+  })
   s = s.replace(/<@([^>\n]+)>/g, (_m, name) => stash(`<span class="mention">@${escapeHtml(name)}</span>`))
   s = s.replace(/@everyone\b/g, () => stash(`<span class="mention mention-all">@everyone</span>`))
   s = s.replace(/<t:(\d+):([tTdDfFR])>/g, (_m, unix, style) =>
@@ -163,7 +181,7 @@ export const stripMarkers = (raw: string): string =>
     .replace(/```([\s\S]+?)```/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
-    .replace(/<@([^>\n]+)>/g, '@$1')
+    .replace(/<@&?([^>\n]+)>/g, '@$1')
     .replace(/<t:(\d+):([tTdDfFR])>/g, (_m, unix, style) => formatTimeToken(+unix, style as TimeStyle))
     .replace(/\*\*([^\n]+?)\*\*/g, '$1')
     .replace(/__([^\n]+?)__/g, '$1')

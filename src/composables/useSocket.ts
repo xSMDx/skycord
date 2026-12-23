@@ -2,6 +2,7 @@ import { ref } from 'vue'
 import { onMusicState, onMusicError, type MusicChannelView } from './useMusic'
 import { io, Socket } from 'socket.io-client'
 import { useAuth, silentRefresh } from './useAuth'
+import { applyStreamWatchers, type StreamWatcherState } from './streamWatchers'
 
 /** The DM's real conversation id, matching the server's dmConvId: both user ids
  *  sorted and joined, so each side derives the same string. Used for "Copy
@@ -26,7 +27,8 @@ export const connected   = ref(false)
  *   offline    — retries exhausted, or the tab reports no network
  */
 export type ConnState = 'connected' | 'connecting' | 'offline'
-const connState = ref<ConnState>('connecting')
+/** Exported so voiceSeat.ts can tell a connection that gave up from one still trying. */
+export const connState = ref<ConnState>('connecting')
 const typingUsers = ref<Record<string, { username: string; timer: ReturnType<typeof setTimeout> }>>({})
 // Active voice calls: LiveKit room name -> userIds currently in it (server-tracked
 // presence, so the UI can show Join / "In a call" without being in the room).
@@ -84,9 +86,21 @@ export const callServerMoved = ref<
  * The server is authoritative here even for people in the room with you.
  * LiveKit could answer for their microphone, but not for deafening, and not
  * at all for the channels you are merely looking at.
+ *
+ * `preview` is the sharer's "Let others see a preview of my screen" switch.
+ * Optional on the wire: an older server sends none, which reads as on (see
+ * isPreviewOff in streamPreviewFetch.ts).
  */
-export interface VoiceMemberState { muted: boolean; deafened: boolean; sharing: boolean }
+export interface VoiceMemberState { muted: boolean; deafened: boolean; sharing: boolean; preview?: boolean }
 export const voiceStates = ref<Record<string, Record<string, VoiceMemberState>>>({})
+
+/**
+ * Who is watching each screen share in the call this page is in: room →
+ * sharer → watcher ids, oldest first. Only ever the page's own call — the
+ * server tells the people seated in a call and nobody else (see
+ * streamWatchers.ts for the shape and why a room is replaced, not merged).
+ */
+export const streamWatchers = ref<StreamWatcherState>({})
 
 /**
  * Forget a voice room outright — occupancy and attribution together.
@@ -130,6 +144,49 @@ export const resetCalls = (): void => {
   activeCalls.value      = {}
   voiceRoomServers.value = {}
   voiceStates.value      = {}
+  streamWatchers.value   = {}
+}
+
+/** One room's occupancy and state, as `call:state` and `call:snapshot` carry it. */
+interface CallStatePayload {
+  room: string; userIds: string[]; serverId?: string
+  /** When the call began, ms since epoch. Nothing in the web client reads it. */
+  startedAt?: number
+  states?: Record<string, VoiceMemberState>
+}
+
+/**
+ * Replace everything known about calls with the server's own list.
+ *
+ * `call:state` only says what changed, and the catch-up on connect only names
+ * occupied rooms, so a call that ended while this connection was down was
+ * never heard to end: its occupants stayed in the voice channel list and a DM
+ * or group call stayed "in progress" until a reload. The Android page forgets
+ * its calls before waking from a rest for that reason (forgetCallsForWake);
+ * an ordinary reconnect did nothing of the kind. The server now follows the
+ * catch-up with every live call this connection may see, so whatever is not
+ * on the list is over.
+ *
+ * A room's server is kept from what was known when the snapshot does not
+ * name one, for the reason the call:state handler gives. A payload that is
+ * not a list changes nothing: a good picture is not wiped by a bad message.
+ */
+const applyCallSnapshot = (p: unknown): void => {
+  const calls = (p as { calls?: unknown } | null)?.calls
+  if (!Array.isArray(calls)) return
+  const occupants: Record<string, string[]> = {}
+  const states: Record<string, Record<string, VoiceMemberState>> = {}
+  const servers: Record<string, string> = {}
+  for (const c of calls as CallStatePayload[]) {
+    if (!c || typeof c.room !== 'string' || !Array.isArray(c.userIds) || !c.userIds.length) continue
+    occupants[c.room] = c.userIds
+    if (c.states) states[c.room] = c.states
+    const server = c.serverId ?? voiceRoomServers.value[c.room]
+    if (server) servers[c.room] = server
+  }
+  activeCalls.value = occupants
+  voiceStates.value = states
+  voiceRoomServers.value = servers
 }
 
 type CB<T> = (p: T) => void
@@ -172,6 +229,14 @@ const _h: Record<string, CB<any>> = {
   onMemberRoles:        ((_p: any) => {}) as CB<any>,
   /** Who may see or do what in a server changed for this user: refetch it. */
   onServerAccessChanged: ((_p: any) => {}) as CB<any>,
+  /** A role was made, edited or deleted. Emitted since roles shipped; until
+   *  now nothing on the client listened, so every screen but the one that
+   *  made the change kept the old role. */
+  onRoleCreated:        ((_p: any) => {}) as CB<any>,
+  onRoleUpdated:        ((_p: any) => {}) as CB<any>,
+  onRoleDeleted:        ((_p: any) => {}) as CB<any>,
+  /** Roles moved: `positions` is every role's position, by id. */
+  onRolesReordered:     ((_p: any) => {}) as CB<any>,
   /** Somebody declined a call: told to the caller (a DM), and to the decliner's own sockets. */
   onCallDeclined:       ((_p: any) => {}) as CB<any>,
 }
@@ -185,6 +250,7 @@ export {
   soundCallJoin, soundCallLeave, soundUserJoin, soundUserLeave,
   soundDisconnect, soundRingStart, soundRingStop,
   soundDialStart, soundDialStop,
+  soundShareStart, soundStreamWatcher,
 } from './useSounds'
 import { applySelfPresence } from './usePresence'
 
@@ -192,7 +258,14 @@ import { applySelfPresence } from './usePresence'
 // (useVoice's cleanup, which fires on unexpected LiveKit drops) can clear server
 // presence too, not just the component that opened the call.
 export const emitCallJoin  = (conversationId: string, kind: 'dm' | 'group' | 'channel') => _socket?.emit('call:join',  { conversationId, kind })
-export const emitCallLeave = (conversationId: string, kind: 'dm' | 'group' | 'channel') => _socket?.emit('call:leave', { conversationId, kind })
+/**
+ * `reason` is 'taken-over' when this device left only because the same person
+ * joined the call on another one. The server keeps the call alive through
+ * that, as it does through a dropped connection, instead of ending it in the
+ * gap before the other device's join arrives.
+ */
+export const emitCallLeave = (conversationId: string, kind: 'dm' | 'group' | 'channel', reason?: 'taken-over') =>
+  _socket?.emit('call:leave', reason ? { conversationId, kind, reason } : { conversationId, kind })
 /**
  * Occupancy only, after a socket came back. A separate event from call:join
  * because it must not announce the call a second time — see chatSocket's
@@ -226,6 +299,16 @@ let _netWatchInstalled = false
  * events must not treat the missing socket as trouble in the meantime.
  */
 let _resting = false
+
+/**
+ * Start trying to reach the server again, now. "Try again" in the connection
+ * strip, and voiceSeat.ts for a connection that gave up while a call is live.
+ */
+export const retryConnection = (): void => {
+  connState.value = 'connecting'
+  _socket?.connect()
+}
+
 const installNetworkWatch = () => {
   if (_netWatchInstalled || typeof window === 'undefined') return
   _netWatchInstalled = true
@@ -384,6 +467,10 @@ export const useSocket = () => {
     _socket.on('voice:disconnected',     (p: any) => _h.onVoiceDisconnected(p))
     _socket.on('member:roles',           (p: any) => _h.onMemberRoles(p))
     _socket.on('server:accessChanged',   (p: any) => _h.onServerAccessChanged(p))
+    _socket.on('role:created',           (p: any) => _h.onRoleCreated(p))
+    _socket.on('role:updated',           (p: any) => _h.onRoleUpdated(p))
+    _socket.on('role:deleted',           (p: any) => _h.onRoleDeleted(p))
+    _socket.on('roles:reordered',        (p: any) => _h.onRolesReordered(p))
 
     // @everyone in a DM or group — a toast in the UI. Its sound comes with the
     // message itself (notifyRules.chime), so it no longer plays twice.
@@ -408,12 +495,13 @@ export const useSocket = () => {
     // sockets hear it for DMs and groups, so a Decline on the phone quiets the PC.
     _socket.on('call:declined', (p: { room: string; userId: string; name: string }) => _h.onCallDeclined(p))
 
-    _socket.on('call:state', (p: {
-      room: string; userIds: string[]; serverId?: string
-      /** When the call began, ms since epoch. Nothing in the web client reads it. */
-      startedAt?: number
-      states?: Record<string, VoiceMemberState>
-    }) => {
+    // Every live call this connection may see, right after the catch-up on
+    // connect: see applyCallSnapshot.
+    _socket.on('call:snapshot', (p: unknown) => applyCallSnapshot(p))
+
+    _socket.on('stream:watchers', (p: unknown) => { streamWatchers.value = applyStreamWatchers(streamWatchers.value, p) })
+
+    _socket.on('call:state', (p: CallStatePayload) => {
       const next = { ...activeCalls.value }
       if (p.userIds?.length) next[p.room] = p.userIds
       else delete next[p.room]
@@ -529,7 +617,7 @@ export const useSocket = () => {
   return {
     connected, connState, typingUsers, activeCalls, voiceRoomServers,
     /** Manual retry, for the "Try again" affordance once we've given up. */
-    retry: () => { connState.value = 'connecting'; _socket?.connect() },
+    retry: retryConnection,
     connect, disconnect, rest,
     sendDMSocket, sendReplySocket,
     sendEditSocket, sendDeleteSocket,

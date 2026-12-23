@@ -11,6 +11,8 @@ const DEAD = {
   processTable: () => [],
   start: () => false,
   stop: () => {},
+  /** Which keys are down; null when the addon cannot say (keybinds). */
+  keysDown: () => null,
 }
 
 let addon = DEAD

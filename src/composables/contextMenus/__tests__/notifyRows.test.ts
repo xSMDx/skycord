@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { notifyRows } from '../notifyRows'
 import { setAllConvPrefs, setConvPrefLocal } from '../../useConvPrefs'
-import { isAction, type MenuAction, type MenuItem } from '../../useContextMenu'
+import { isAction, resolveSubmenu, type MenuAction, type MenuItem } from '../../useContextMenu'
 
 const h = () => ({ setMute: vi.fn(), setLevel: vi.fn() })
 const row = (items: MenuItem[], label: string) => items.filter(isAction).find(i => i.label === label) as MenuAction
-const sub = (items: MenuItem[], label: string) => (row(items, label).submenu ?? []).filter(isAction)
+const sub = (items: MenuItem[], label: string) => resolveSubmenu(row(items, label)).filter(isAction)
 const checked = (items: MenuItem[]) => sub(items, 'Notification Settings').filter(i => i.check).map(i => i.label)
 const base = { pinned: false, muted: false, mutedUntil: null }
 

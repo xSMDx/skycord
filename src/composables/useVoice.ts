@@ -4,9 +4,9 @@
  * reactive participant/mute/deafen state, and keep the server presence in sync
  * (call:join / call:leave) so others see the call.
  */
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
-  Room, RoomEvent, Track, VideoQuality,
+  Room, RoomEvent, Track, VideoQuality, DisconnectReason,
   type RemoteTrack, type RemoteTrackPublication, type RemoteParticipant, type Participant,
   type LocalAudioTrack, type LocalParticipant,
 } from 'livekit-client'
@@ -17,14 +17,21 @@ import { useAuth, silentRefresh } from './useAuth'
 import { useApi } from './useApi'
 import { getRoom, setRoom } from './voiceRoom'
 import { callRefusal } from './callRefusal'
-import { MUSIC_IDENTITY, music, musicAvailable, setMusicTarget } from './useMusic'
+import { MUSIC_IDENTITY, music, musicAvailable, setMusicTarget, setMusicPeople } from './useMusic'
 import { applySubscriptions } from './subscriptionPolicy'
 import {
-  volumePlan, sinkRoutable, sinkRefused, gainSupport, userVolumeMaxFor,
+  volumePlan, sinkRoutable, sinkRefused, gainSupport, userVolumeMaxFor, USER_VOLUME_MAX,
   amplify, release as releaseGain, stageGain, onGainStateChange, wakeGain, sleepGain,
 } from './remoteGain'
+import { selfAudio, setSelfAudio, holdsMicShut } from './selfAudio'
 import { qualityFor } from './callLimits'
 import { perf } from './usePerformance'
+// Straight from the palette, not through useSocket's re-exports: tests that
+// stand in for useSocket do not carry it, and this runs as the module loads.
+import { setOthersSilenced, soundShareStart } from './useSounds'
+import { createShareStartCue } from './shareCues'
+import { createSnapshotScheduler, snapshotWanted } from './streamSnapshot'
+import { captureFrame } from './captureFrame'
 import {
   emitCallJoin, emitCallLeave, emitCallRejoin, getSocket, callServerMoved,
   connected as socketConnected,
@@ -74,6 +81,10 @@ interface VoiceState {
   // media connection dropping and coming back is still one call, not a new one
   // starting at 0:00. null while not in a call.
   connectedAt:  number | null
+  // What this call is doing now. Mute and Deafen as you CHOSE them, kept
+  // between calls, through a reconnect and across a reload, are `selfAudio`
+  // (selfAudio.ts); every join and rejoin starts from that, and the controls
+  // write both.
   localMuted:   boolean
   localDeafened: boolean
   participants: VoiceParticipant[]
@@ -111,8 +122,15 @@ export const voice = reactive<VoiceState>({
   serverMuted: false, serverDeafened: false,
 })
 
+// Deafened in a call, the sounds about other people go quiet with the room
+// (useSounds' 'others'): someone arriving, leaving, sharing, watching your
+// stream, music opening. Your own deafen only, as everywhere a deafen decides
+// what you hear: a moderator's lands mid-call without this client knowing.
+/** Deafened by your own choice or by a moderator: nothing from the room reaches you. */
+export const isDeafened = () => voice.localDeafened || voice.serverDeafened
+setOthersSilenced(() => voice.connected && isDeafened())
+
 const audioEls = new Map<string, HTMLAudioElement>()   // trackSid -> <audio>
-let muteBeforeDeafen = false
 /** Whether the microphone goes back on the air when a server mute is lifted:
  *  true when the person was talking as it was imposed, or joined to talk while
  *  it was already in force. See micStepOnPermitChange. */
@@ -136,8 +154,9 @@ let preferredVoiceServer: string | null = null
 let channelBitrate: number | null = null
 
 /** Publish the mic within the channel's ceiling. Every place that turns the
- *  microphone on goes through here — there are four, and a cap applied at only
- *  some of them is not a cap. */
+ *  microphone on goes through here — join, push-to-talk, a lifted server mute,
+ *  the chain's fallback and the Mute and Deafen controls (micTo) — and a cap
+ *  applied at only some of them is not a cap. */
 const publishMic = (p: LocalParticipant) => {
   // The one place that can refuse for everyone. The token would reject the
   // publish anyway, but the rejection is asynchronous and arrives after the UI
@@ -153,8 +172,25 @@ const publishMic = (p: LocalParticipant) => {
   )
 }
 
+/**
+ * The microphone on or off, from the Mute and Deafen controls. On is through
+ * publishMic: a call joined muted or deafened has published nothing, so
+ * turning it on can be the microphone's first publish in the room.
+ */
+const micTo = (p: LocalParticipant, on: boolean) =>
+  on ? publishMic(p) : p.setMicrophoneEnabled(false)
+
 let intentionalLeave = false  // true while WE tear the room down, so the Disconnected
                               // handler doesn't try to reconnect our own hangup
+/**
+ * Set when this device leaves only because the same person joined the call on
+ * another one (DUPLICATE_IDENTITY). The leave then tells the server so, and
+ * the server keeps the call alive in the gap before the other device's join
+ * arrives — that join waits on the microphone, perhaps on a permission prompt,
+ * and a plain hang-up in that gap would end a DM call with "Call ended" and
+ * start it again a moment later. Cleared by cleanup.
+ */
+let takenOver = false
 const RETRY_DELAY_MS = 1600   // pause on the red "No route" flash before retrying
 const MAX_ATTEMPTS   = 14     // keep retrying this many times before giving up
 const FAIL_HOLD_MS   = 10000  // show "Couldn't connect" this long, then auto-leave
@@ -164,7 +200,7 @@ const FAIL_HOLD_MS   = 10000  // show "Couldn't connect" this long, then auto-le
 const teardownRoom = () => {
   const r = getRoom(); setRoom(null)
   if (r) r.disconnect().catch(() => {})
-  audioEls.forEach(dropAudioEl); audioEls.clear(); streamSids.clear()
+  dropAllAudio()
   unbindPtt()
   if (statsTimer) { clearInterval(statsTimer); statsTimer = null }
   stopLocalLevel()
@@ -298,12 +334,43 @@ watch(() => voice.connected, held => holdPresence(held), { immediate: true })
 const reportVoiceState = () => {
   getSocket()?.emit('voice:state', {
     muted: voice.localMuted, deafened: voice.localDeafened, sharing: media.localScreenOn,
+    // "Let others see a preview of my screen". Sent with every state, the first
+    // of a share included, so the server never holds a picture of someone who
+    // had it off from the start; and re-sent when the switch changes, so
+    // turning it off mid-share drops the picture the server already has.
+    preview: voiceSettings.sharePreview,
   })
 }
 
 watch(
-  () => [voice.connected, voice.localMuted, voice.localDeafened, media.localScreenOn] as const,
+  () => [voice.connected, voice.localMuted, voice.localDeafened, media.localScreenOn, voiceSettings.sharePreview] as const,
   ([connected]) => { if (connected) reportVoiceState() },
+  { immediate: true },
+)
+
+/**
+ * The preview picture of your own share, for the LIVE hover card and the server
+ * rail: sent only while you share in a voice channel (a DM or group call has no
+ * card to show it on) with "Let others see a preview of my screen" on, and
+ * stopped the moment the share, the call, the channel or the switch ends it.
+ * The api is asked for at send time, not here, so loading this module touches
+ * nothing a test has replaced.
+ */
+const snapshots = createSnapshotScheduler({
+  capture: () => {
+    const track = getRoom()?.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track?.mediaStreamTrack
+    return track ? captureFrame(track) : Promise.resolve(null)
+  },
+  upload: blob => useApi().putStreamPreview(blob),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+})
+watch(
+  () => [voice.connected, voice.activeKind, media.localScreenOn, voiceSettings.sharePreview] as const,
+  ([connected, kind, sharing, previewOn]) => {
+    if (snapshotWanted({ connected, kind, sharing, previewOn })) snapshots.start()
+    else snapshots.stop()
+  },
   { immediate: true },
 )
 
@@ -321,20 +388,44 @@ watch(
  *
  * The state goes with it. The watcher above only fires when one of the four
  * things it reads changes, and a reconnect changes none of them — so without
- * this line a restored occupant came back with their mute, deafen and
+ * reportVoiceState a restored occupant came back with their mute, deafen and
  * screen-share flags cleared.
  */
 watch(socketConnected, (up, wasUp) => {
   if (!up || wasUp) return
-  if (!voice.connected || !voice.activeConvId || !voice.activeKind) return
+  reannounceCall()
+})
+
+/**
+ * Tell the server again that we are in the call we are in, with what we are
+ * doing in it. A rejoin, never a join: it seats us and announces nothing.
+ *
+ * Only for a live call. While the media connection is still joining or
+ * rejoining there is nothing to vouch for yet, and that path sends its own
+ * call:join when it lands. Returns whether anything was sent.
+ *
+ * Called when the socket comes back (above), and by voiceSeat.ts whenever the
+ * server's list for our call leaves us out — the page holds the media
+ * connection, so it is the one party that knows for certain we are in.
+ */
+export const reannounceCall = (): boolean => {
+  if (!voice.connected || !voice.activeConvId || !voice.activeKind) return false
   emitCallRejoin(voice.activeConvId, voice.activeKind)
   reportVoiceState()
-})
+  reportStreamWatching()
+  return true
+}
 
 export const voiceRoomName = (kind: 'dm' | 'group' | 'channel', convId: string, myId: string) =>
   kind === 'channel' ? `voice:${convId}`
   : kind === 'group' ? `group:${convId}`
   : `dm:${[myId, convId].sort().join('_')}`
+
+/** The server's name for the call this page is in, while it is in one. */
+export const currentCallRoom = computed<string | null>(() =>
+  voice.connected && voice.activeConvId && voice.activeKind
+    ? voiceRoomName(voice.activeKind, voice.activeConvId, useAuth().user.value?.id ?? '')
+    : null)
 
 /**
  * Is `channelId` the ONE voice channel you're actually connected to right now?
@@ -360,9 +451,57 @@ export const isConnectedVoiceRoom = (channelId: string) => voice.activeConvId ==
 // its own number because a game turned down to hear the person over it must
 // not turn the person down with it.
 export interface UserAudioPref { volume: number; muted: boolean; videoOff: boolean; streamVolume: number }
-export const userPrefs = reactive<Record<string, UserAudioPref>>({})
 
 const DEFAULT_PREF: Readonly<UserAudioPref> = { volume: 100, muted: false, videoOff: false, streamVolume: 100 }
+
+/*
+ * Kept on this device, per person (their user id), so a reload or an app
+ * restart does not forget them. The stream-volume spec has always said
+ * "remembered per person like User Volume", and neither was: both lived only
+ * in this map. Stream Volume is keyed by the sharer, never by a share, so it
+ * also outlives the share it was set on — stop and share again, same number.
+ *
+ * Disable Video is not kept. It hides someone's camera with nothing on their
+ * tile to say so, and finding it still hidden in another call weeks later
+ * reads as their camera being broken. It lasts until the page goes, as before.
+ *
+ * Anything stored that is not a number in range, or not `true`, is read as
+ * the default rather than applied: this is a file anything can write to.
+ */
+const USER_PREFS_KEY = 'sykord_user_audio'
+
+const inRange = (v: unknown, lo: number, hi: number): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined
+
+const readUserPrefs = (): Record<string, UserAudioPref> => {
+  let raw: unknown
+  try { raw = JSON.parse(localStorage.getItem(USER_PREFS_KEY) || '{}') } catch { return {} }
+  if (!raw || typeof raw !== 'object') return {}
+  const out: Record<string, UserAudioPref> = {}
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object') continue
+    const s = v as Record<string, unknown>
+    out[id] = {
+      ...DEFAULT_PREF,
+      volume:       inRange(s.volume, 0, USER_VOLUME_MAX) ?? DEFAULT_PREF.volume,
+      muted:        s.muted === true,
+      streamVolume: inRange(s.streamVolume, 0, 100) ?? DEFAULT_PREF.streamVolume,
+    }
+  }
+  return out
+}
+
+/** Only the people something was changed for: an entry back at every default is dropped. */
+const saveUserPrefs = () => {
+  const out: Record<string, Pick<UserAudioPref, 'volume' | 'muted' | 'streamVolume'>> = {}
+  for (const [id, p] of Object.entries(userPrefs)) {
+    if (p.volume === DEFAULT_PREF.volume && !p.muted && p.streamVolume === DEFAULT_PREF.streamVolume) continue
+    out[id] = { volume: p.volume, muted: p.muted, streamVolume: p.streamVolume }
+  }
+  try { localStorage.setItem(USER_PREFS_KEY, JSON.stringify(out)) } catch { /* full, or private mode */ }
+}
+
+export const userPrefs = reactive<Record<string, UserAudioPref>>(readUserPrefs())
 
 export const userPref = (identity: string): UserAudioPref =>
   userPrefs[identity] ?? { ...DEFAULT_PREF }
@@ -380,6 +519,7 @@ const streamSids = new Set<string>()
 
 export const setUserPref = (identity: string, patch: Partial<UserAudioPref>) => {
   userPrefs[identity] = { ...userPref(identity), ...patch }
+  saveUserPrefs()
   // Re-apply to EVERY element, not just the ones audioOwner claims belong to
   // this identity. Each element is recomputed from its own owner, so this is
   // idempotent for the others — and it means a missing owner entry (a track
@@ -461,26 +601,52 @@ const canRouteSink = () =>
  */
 export const userVolumeMax = (): number => userVolumeMaxFor(canRouteSink())
 
+/**
+ * Heard at `volume`, or silent in a way LiveKit cannot undo: muted AND at
+ * volume 0.
+ *
+ * `muted` alone did not hold. livekit-client's Room.startAudio sets
+ * `muted = false` on every remote audio element in the room, and the Room runs
+ * it by itself whenever this device captures a new microphone stream or a
+ * screen share with sound (ParticipantEvent.AudioStreamAcquired), and on iOS
+ * each time the page comes back into view. A rejoin after a dropped connection
+ * captures the microphone after the room's voices have started to arrive, so
+ * someone deafened heard the channel again (reported 2026-12-09); a first
+ * push-to-talk press, or a first unmute, did the same to a person muted with
+ * the local Mute. The SDK never sets `volume` on these elements — this app
+ * never hands it one — so a silent element stays silent under it.
+ */
+const setHeard = (el: HTMLMediaElement, heard: boolean, volume: number) => {
+  el.volume = heard ? volume : 0
+  el.muted = !heard
+}
+
 /*
  * A voice: User Volume times the output level, Mute and Deafen.
  *
  * Up to 100 % that is the element's own volume. Past it, the element
  * cannot go (it throws), so the voice is played through the gain stage in
- * remoteGain.ts and the element is muted under it; when the stage cannot
- * play, it stays on the element at 100 %. The element's volume is set in
- * both cases, so it is right the moment the stage lets go of it.
+ * remoteGain.ts and the element is silent under it; when the stage cannot
+ * play, it stays on the element at 100 %. Every way the stage lets go of an
+ * element comes back through here (a level change, onGainStateChange), so the
+ * element is given its volume back as it is moved off the stage.
  */
 const applyAudioEl = (el: HTMLAudioElement, identity?: string) => {
   const u = identity ? userPref(identity) : DEFAULT_PREF
   const muted = voice.localDeafened || u.muted
   const plan = volumePlan(voiceSettings.outputVolume ?? 100, u.volume, canRouteSink())
-  el.volume = plan.elVolume
   // Even while amplified, as livekit-client's webAudioMix does: Chromium's
   // echo cancellation with a chosen output needs the element pointed at it too.
   routeToOutput(el)
-  if (plan.gain > 1 && amplify(el, plan.gain, muted, voiceSettings.outputDeviceId)) return
+  if (plan.gain > 1 && amplify(el, plan.gain, muted, voiceSettings.outputDeviceId)) {
+    // Muted by amplify, and at 0 as well: un-muted by startAudio, the element
+    // would otherwise play the voice a second time over the stage. It keeps
+    // playing, silent, because the stage is fed from its stream.
+    el.volume = 0
+    return
+  }
   releaseGain(el)
-  el.muted = muted
+  setHeard(el, !muted, plan.elVolume)
 }
 
 /*
@@ -494,9 +660,8 @@ const applyAudioEl = (el: HTMLAudioElement, identity?: string) => {
  */
 const applyStreamEl = (el: HTMLAudioElement, identity?: string) => {
   const pct = identity ? streamVolumeOf(identity) : DEFAULT_PREF.streamVolume
-  el.volume = Math.min(1, Math.max(0, ((voiceSettings.outputVolume ?? 100) / 100) * (pct / 100)))
   routeToOutput(el)
-  el.muted = voice.localDeafened
+  setHeard(el, !voice.localDeafened, Math.min(1, Math.max(0, ((voiceSettings.outputVolume ?? 100) / 100) * (pct / 100))))
 }
 
 /** Apply whichever rules this element is under, from its own owner. */
@@ -507,8 +672,18 @@ const applyAllAudio = () => audioEls.forEach((el, sid) => applyAudio(el, sid))
 // or back onto their elements, rather than going silent with it.
 onGainStateChange(applyAllAudio)
 
-/** An element this app stored, off the gain stage and out of the page. */
-const dropAudioEl = (el: HTMLMediaElement) => { releaseGain(el); el.remove() }
+/**
+ * An element this app stored, let go of for good: off the gain stage, out of
+ * the page, and with nothing left to play. Removing alone only pauses it, and
+ * LiveKit's startAudio plays every element a track still counts as its own.
+ */
+const dropAudioEl = (el: HTMLMediaElement) => { releaseGain(el); el.srcObject = null; el.remove() }
+
+/** Every voice, stream sound and song this call has set up, let go of. */
+const dropAllAudio = () => {
+  audioEls.forEach(dropAudioEl); audioEls.clear(); streamSids.clear()
+  musicEls.forEach(dropAudioEl); musicEls.clear()
+}
 
 /**
  * A remote audio track, played. `source` says whose rules it is under: a
@@ -525,6 +700,10 @@ const attachTrack = (track: RemoteTrack, identity?: string, source: Track.Source
   if (source === Track.Source.ScreenShareAudio) streamSids.add(sid)
   applyAudio(el, sid)
   document.body.appendChild(el)
+  // Never written over: an element dropped from this map still plays, and
+  // Deafen, the volume and the mute can no longer reach it.
+  const before = audioEls.get(sid)
+  if (before && before !== el) dropAudioEl(before)
   audioEls.set(sid, el)
 }
 /*
@@ -576,11 +755,10 @@ const purgeParticipantAudio = (identity: string) => {
  */
 const musicEls = new Map<string, HTMLAudioElement>()
 
+// Silent while deafened the same way voices are (setHeard): the music
+// service is a remote participant, so startAudio un-mutes its elements too.
 const applyMusicVolume = (): void => {
-  for (const el of musicEls.values()) {
-    el.volume = music.volume
-    el.muted = voice.localDeafened
-  }
+  for (const el of musicEls.values()) setHeard(el, !voice.localDeafened, music.volume)
 }
 
 const attachMusicTrack = (track: RemoteTrack): void => {
@@ -590,6 +768,8 @@ const attachMusicTrack = (track: RemoteTrack): void => {
   ;(el as any).playsInline = true
   el.style.display = 'none'
   document.body.appendChild(el)
+  const before = musicEls.get(track.sid)
+  if (before && before !== el) dropAudioEl(before)
   musicEls.set(track.sid, el)
   applyMusicVolume()
 }
@@ -611,6 +791,9 @@ watch(() => [music.volume, voice.localDeafened], applyMusicVolume)
  * existed precisely because one of them had been missed — watching the state
  * the whole app already agrees on cannot be forgotten at a new call site.
  */
+// Names for the music notices; useMusic cannot import this file.
+setMusicPeople(() => voice.participants)
+
 watch(
   () => (voice.connected && voice.activeConvId && voice.activeKind
     ? { conversationId: voice.activeConvId, kind: voice.activeKind }
@@ -649,6 +832,9 @@ const screenSidOf = (p: RemoteParticipant | undefined): string | undefined => {
   return undefined
 }
 
+/** "Someone started sharing" (shareCues.ts), fed by wireRoom; forgotten with the call. */
+const shareStartCue = createShareStartCue(() => soundShareStart())
+
 /**
  * The stream this member joined last: an explicit choice of what to watch,
  * from whichever surface it was made. The phone stage gives it the slot at
@@ -677,6 +863,39 @@ export const leaveStream = (identity: string): void => {
   joinedShare.delete(identity)
   joinedStreams.delete(identity)
   if (chosenStream.value === identity) chosenStream.value = null
+}
+
+/**
+ * Tell the call which streams this page is watching, so everyone in it sees
+ * the faces of who is watching each share (spec, "Who is watching").
+ *
+ * The whole list every time, never a change: the server replaces what it had,
+ * so a lost event heals at the next one. Sent while connected whenever the
+ * list changes, including the empty list on arriving, and again with the
+ * rejoin after a socket blip (reannounceCall), which took the old socket's
+ * report with it. Leaving needs nothing: the server drops a person's report
+ * with their seat. Through getSocket, as reportVoiceState is, so the tests
+ * that stand in a fake socket for useSocket see it.
+ */
+const reportStreamWatching = () => {
+  getSocket()?.emit('stream:watching', { sharers: [...joinedStreams] })
+}
+watch(
+  () => [voice.connected, [...joinedStreams].join('\n')] as const,
+  ([connected]) => { if (connected) reportStreamWatching() },
+)
+
+/**
+ * Say again what this page watches, when its call's list changes (voiceSeat).
+ *
+ * The server only records watching someone who is in the call, so a report
+ * that landed before the sharer was seated — every page rejoining at once
+ * after an API restart, a sharer whose seat dropped and came back — recorded
+ * nothing for them, and the list here has not changed to send it again.
+ * Nothing to say while watching nothing: the server already has that.
+ */
+export const resendStreamWatching = (): void => {
+  if (voice.connected && joinedStreams.size) reportStreamWatching()
 }
 
 /**
@@ -709,7 +928,7 @@ const forgetEndedShares = (r: Room) => {
 }
 
 /** The member's choices, as the subscription policy reads them. */
-const subscriptionChoices = () => ({ listeningTo: music.listeningTo, joinedStreams })
+const subscriptionChoices = () => ({ listeningTo: music.listeningTo, joinedStreams, deafened: isDeafened() })
 
 /**
  * Bring this member's view of the room up to date and download what the
@@ -725,31 +944,56 @@ const sweepRoom = (r: Room) => {
 }
 
 /*
- * A changed choice re-sweeps the room.
+ * A changed choice re-sweeps the room. Deafen is one, from any of its ways
+ * in (the button, a moderator, unmuting): deafened, every sound is dropped at
+ * the server, and undeafening asks for it again. The element rules still mute
+ * at once; this is what leaves them nothing to have missed.
  *
  * Tuning in is subscribing to one music track and dropping the rest, which
  * is why nobody downloads audio they are not listening to and why the cost
  * is per channel rather than per listener. Join stream works the same way
  * for a screen. The room events that sweep too are in wireRoom.
  */
-watch([() => music.listeningTo, () => [...joinedStreams]], () => {
+watch([() => music.listeningTo, () => [...joinedStreams], isDeafened], () => {
   const room = getRoom()
   if (room) sweepRoom(room)
 })
+
+/*
+ * Deafened, the room is silent to you, and nothing from it says otherwise:
+ * nobody shows as talking, and nobody's arrival or departure chimes (reported
+ * 2026-12-13: someone joined, and a deafened person heard them and saw their
+ * ring). Your own sounds stay — joining, leaving, mute and deafen are about
+ * what you did.
+ *
+ * A moderator's server deafen counts the same. The media server already stops
+ * sending a deafened member the room's audio and its speaker list, so what is
+ * left for this client to hold back is what it makes itself: the chimes.
+ */
+const hearsRoom = () => !isDeafened()
+
+/*
+ * Whether to show someone as talking: the rings and highlights say "you can
+ * hear this person now". Everything that draws a speaking state reads
+ * voice.participants, so this is the one place it is decided; deafening and
+ * undeafening both re-sync, so a ring goes the moment you deafen and comes
+ * back if they are still talking when you undeafen.
+ */
+const shownSpeaking = (isSpeaking: boolean) => isSpeaking && hearsRoom()
 
 const syncParticipants = () => {
   const room = getRoom()
   if (!room) { voice.participants = []; return }
   const list: VoiceParticipant[] = []
   const lp = room.localParticipant
-  list.push({ id: lp.identity, name: lp.name || 'You', speaking: lp.isSpeaking, muted: !lp.isMicrophoneEnabled, local: true })
+  list.push({ id: lp.identity, name: lp.name || 'You', speaking: shownSpeaking(lp.isSpeaking), muted: !lp.isMicrophoneEnabled, local: true })
   room.remoteParticipants.forEach((p: RemoteParticipant) => {
     // The music service publishes into this room as a participant. It is not
     // a person, and the sidebar, the stage and the member count all read this
     // list — so without this it appears as an extra occupant in every call
     // that has music on.
     if (p.identity === MUSIC_IDENTITY) return
-    list.push({ id: p.identity, name: p.name || p.identity, speaking: p.isSpeaking, muted: !p.isMicrophoneEnabled, local: false })
+    list.push({ id: p.identity, name: p.name || p.identity, speaking: shownSpeaking(p.isSpeaking), muted: !p.isMicrophoneEnabled, local: false })
   })
   voice.participants = list
 }
@@ -812,6 +1056,10 @@ watch(() => perf.pauseVideoWhenHidden, applyHiddenPause)
 const onLocalPermissionsChanged = (r: Room) => {
   const grant = r.localParticipant.permissions
   if (!grant) return
+  // Only a server deafen takes away listening, so the live grant says whether
+  // one is on, as it lands and as it is lifted.
+  const wasDeafened = voice.serverDeafened
+  voice.serverDeafened = grant.canSubscribe === false
   const next = permitsFromGrant(
     grant,
     Track.sourceToProto(Track.Source.Microphone),
@@ -841,7 +1089,7 @@ const onLocalPermissionsChanged = (r: Room) => {
     liveWhenAllowed = false
     voice.mic = 'muted'
   }
-  if (step !== 'none') syncParticipants()
+  if (step !== 'none' || voice.serverDeafened !== wasDeafened) syncParticipants()
 }
 
 const wireRoom = (r: Room, seq: number) => {
@@ -883,7 +1131,33 @@ const wireRoom = (r: Room, seq: number) => {
   r.on(RoomEvent.TrackPublished, sweep)
   r.on(RoomEvent.TrackUnpublished, sweep)
 
+  /*
+   * "Someone started sharing" (shareCues.ts). The room's shares when it
+   * connects, or comes back from a reconnect, are what you arrive into, and
+   * stay quiet; one published after that, by someone else, plays. The same
+   * `seq` guard as the sweep: a superseded attempt's events are not news.
+   */
+  let arrived = false
+  const shareBaseline = () => {
+    if (seq !== connectSeq) return
+    shareStartCue.baseline([...r.remoteParticipants.values()].flatMap(p => { const sid = screenSidOf(p); return sid ? [sid] : [] }))
+  }
+  r.on(RoomEvent.Connected, () => { shareBaseline(); if (seq === connectSeq) arrived = true })
+  r.on(RoomEvent.Reconnected, shareBaseline)
+  r.on(RoomEvent.TrackPublished, (pub: RemoteTrackPublication, p: RemoteParticipant) => {
+    if (seq !== connectSeq || pub.source !== Track.Source.ScreenShare) return
+    shareStartCue.published(pub.trackSid, p.identity, { selfId: r.localParticipant.identity, ready: arrived })
+  })
+
+  /*
+   * Audio elements are kept by track sid and by who they belong to, and both
+   * come round again in the room that replaces this one. So only the current
+   * room's events may add or take away: an old room that is still saying
+   * goodbye would drop the new room's voices from the list Deafen walks, while
+   * they stayed attached and could be played again.
+   */
   r.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant: RemoteParticipant) => {
+    if (seq !== connectSeq) return
     // Music has its own gain, so that music volume is not voice volume and
     // muting a PERSON does not silence the music.
     if (participant.identity === MUSIC_IDENTITY) { attachMusicTrack(track); syncParticipants(); return }
@@ -900,6 +1174,7 @@ const wireRoom = (r: Room, seq: number) => {
     syncParticipants()
   })
   r.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, _pub, participant) => {
+    if (seq !== connectSeq) return
     if (participant.identity === MUSIC_IDENTITY) { detachMusicTrack(track); syncParticipants(); return }
     if (track.kind === Track.Kind.Video) removeRemoteVideo(track, participant)
     else detachTrack(track)
@@ -912,12 +1187,13 @@ const wireRoom = (r: Room, seq: number) => {
   r.on(RoomEvent.LocalTrackPublished, (pub) => {
     if (pub.source === Track.Source.Microphone) void applyMicChain()
   })
-  r.on(RoomEvent.ParticipantConnected, () => { soundUserJoin(); syncParticipants() })
+  r.on(RoomEvent.ParticipantConnected, () => { if (hearsRoom()) soundUserJoin(); syncParticipants() })
   r.on(RoomEvent.ParticipantDisconnected, (p) => {
+    if (seq !== connectSeq) return
     purgeParticipantVideos(p.identity)
     purgeParticipantAudio(p.identity)
     sweep()
-    soundUserLeave()
+    if (hearsRoom()) soundUserLeave()
     syncParticipants()
   })
   // Camera-off MUTES the publication (no unpublish → no TrackUnsubscribed on the
@@ -928,15 +1204,27 @@ const wireRoom = (r: Room, seq: number) => {
   r.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
     const ids = new Set(speakers.map(s => s.identity))
     // Local ring is analyser-driven (instant); server list only updates remotes.
-    voice.participants = voice.participants.map(p => (p.local ? p : { ...p, speaking: ids.has(p.id) }))
+    voice.participants = voice.participants.map(p => (p.local ? p : { ...p, speaking: shownSpeaking(ids.has(p.id)) }))
   })
   r.on(RoomEvent.ConnectionQualityChanged, (q: any, p: Participant) => {
     if (p?.isLocal) voice.quality = (q as VoiceQuality) || 'unknown'
   })
-  r.on(RoomEvent.Disconnected, () => {
+  r.on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
     // Our own hangup, or a failure during the initial join (handled by
     // attemptConnect's catch): let those paths finish, don't reconnect.
     if (intentionalLeave || !voice.connected) return
+    // A room we already let go of — torn down for a rejoin or a move — telling
+    // us late that it ended. The call carries on in the room that replaced it.
+    if (getRoom() !== r) return
+    // The same person joined this call on another device, and LiveKit lets
+    // one connection per person into a room. Rejoining took the call straight
+    // back from the device they had just joined on — which is what this
+    // used to do. This device leaves instead, and says why: see takenOver.
+    if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
+      takenOver = true
+      void leave()
+      return
+    }
     // An ESTABLISHED call dropped unexpectedly → self-heal: tear down the dead
     // room (keeping the call identity) and run the same retry cycle to rejoin.
     const convId = voice.activeConvId, kind = voice.activeKind, name = voice.activeName
@@ -955,9 +1243,8 @@ const cleanup = () => {
   const r = getRoom()
   setRoom(null)
   if (r) r.disconnect().catch(() => {})
-  audioEls.forEach(dropAudioEl)
-  audioEls.clear()
-  streamSids.clear()
+  dropAllAudio()
+  shareStartCue.reset()
   // Nothing plays through the gain stage between calls; joining wakes it.
   sleepGain()
   unbindPtt()
@@ -982,7 +1269,10 @@ const cleanup = () => {
   // (RoomEvent.Disconnected → cleanup, NOT via leave()). Without this, an
   // unexpected media drop leaves you a ghost participant in everyone else's
   // call banner until your whole socket disconnects. Idempotent server-side.
-  if (voice.activeConvId && voice.activeKind) emitCallLeave(voice.activeConvId, voice.activeKind)
+  if (voice.activeConvId && voice.activeKind) {
+    emitCallLeave(voice.activeConvId, voice.activeKind, takenOver ? 'taken-over' : undefined)
+  }
+  takenOver = false
   voice.connected = false
   voice.connectedAt = null
   voice.connecting = false
@@ -1194,6 +1484,10 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
     // cleanup has not run: the old reason must go here, not only there.
     voice.failReason = null
     voice.activeName = name   // set now so the "Connecting…" strip can label the call
+    // Your own Deafen, as you chose it (selfAudio): kept between calls and
+    // through a dropped connection, rather than whatever this call last had.
+    // Set before the room exists, so the first voice to arrive is under it.
+    voice.localDeafened = selfAudio.deafened
     // The token, asked for with the session as it is now. The access token can
     // lapse under a call: the timer that renews it sleeps with the machine, so
     // a call that drops as it wakes asks with a token that died meanwhile. That
@@ -1267,6 +1561,14 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
       // possible reasons applies, instead of collapsing every failure into
       // one boolean.
       const canCapture = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
+      // Read again here: Mute or Deafen pressed while the token was asked for
+      // or the room connected (the gap a dropped call spends reconnecting)
+      // lands in selfAudio, and it is what this call starts with.
+      if (voice.localDeafened !== selfAudio.deafened) {
+        voice.localDeafened = selfAudio.deafened
+        applyAllAudio()
+      }
+      const holdMic = holdsMicShut()
       if (effectiveInputMode() === 'ptt') {
         bindPtt()
         voice.mic = 'muted'
@@ -1294,8 +1596,16 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
         voice.mic = 'insecure'
       } else if (!permits.audio) {
         voice.mic = 'forbidden'
-        // They joined to talk; if the mute is lifted mid-call, they are on the air.
-        liveWhenAllowed = true
+        // They joined to talk — unless they muted or deafened themselves — so
+        // if the server mute is lifted mid-call, they are on the air.
+        liveWhenAllowed = !holdMic
+      } else if (holdMic) {
+        // Muted or deafened by choice: nothing is captured, nothing is sent.
+        // This is what keeps a rejoin after a dropped connection from putting
+        // someone back on the air who had muted or deafened: it used to open
+        // the microphone whatever they had chosen, and the capture itself made
+        // LiveKit un-mute every voice in the room (see setHeard).
+        voice.mic = 'muted'
       } else {
         try {
           await publishMic(r.localParticipant)
@@ -1401,7 +1711,10 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
     const micBefore = voice.mic
     voice.localMuted = !voice.localMuted
     voice.localMuted ? soundMute() : soundUnmute()
-    room.localParticipant.setMicrophoneEnabled(!voice.localMuted, micCaptureOptions())
+    // Your choice, kept for the next call and through a reconnect. Unmuting
+    // lifts a deafen (below), so it is kept lifted too.
+    setSelfAudio(voice.localMuted ? { muted: true } : { muted: false, deafened: false })
+    micTo(room.localParticipant, !voice.localMuted)
       .then(() => { voice.mic = micAfterToggle(micBefore, voice.localMuted) })
       .catch(e => {
         // The unmute did not take. Say so rather than drawing an open
@@ -1423,8 +1736,10 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
     if (!room) return
     voice.localDeafened = !voice.localDeafened
     voice.localDeafened ? soundDeafen() : soundUndeafen()
+    // Kept for the next call and through a reconnect. Your own Mute is not
+    // touched: it is what undeafening gives back.
+    setSelfAudio({ deafened: voice.localDeafened })
     if (voice.localDeafened) {
-      muteBeforeDeafen = voice.localMuted
       voice.localMuted = true
       room.localParticipant.setMicrophoneEnabled(false).catch(() => {})
       // Through the element rules, not `el.muted = true` on each: a voice
@@ -1432,12 +1747,14 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
       // already muted, and only applyAudioEl silences the stage.
       applyAllAudio()
     } else {
-      // Undeafening restores what you had before — unless the token forbids
-      // publishing, in which case "what you had before" is not available and
-      // staying muted is the only truthful outcome.
+      // Undeafening restores your own Mute (selfAudio.muted) — unless the token
+      // forbids publishing, in which case staying muted is the only truthful
+      // outcome, or push-to-talk keeps the microphone shut between presses.
+      // From the stored choice rather than the call's state before deafening,
+      // because a call joined deafened has no "before".
       const micBefore = voice.mic
-      voice.localMuted = muteBeforeDeafen || !permits.audio
-      room.localParticipant.setMicrophoneEnabled(!voice.localMuted, micCaptureOptions())
+      voice.localMuted = selfAudio.muted || !permits.audio || effectiveInputMode() === 'ptt'
+      micTo(room.localParticipant, !voice.localMuted)
         .then(() => { voice.mic = micAfterToggle(micBefore, voice.localMuted) })
         .catch(e => { voice.mic = micFailureReason(e); voice.localMuted = true })
       // Not a blanket unmute: someone you muted individually must STAY muted

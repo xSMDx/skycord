@@ -2,6 +2,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { MusicRooms, EMPTY_GRACE_MS, MAX_SEEK_SEC, HISTORY, RESTART_AFTER_MS } from '../sockets/musicState'
 import { DEFAULT_CAPS } from '../utils/musicLimits'
+import { DEFAULT_MUSIC_SETTINGS } from '../sockets/musicRules'
+import type { MusicSettings } from '../sockets/musicRules'
 
 const caps = { ...DEFAULT_CAPS, channelsPerCall: 3, channelsPerInstance: 4, queuePerChannel: 2 }
 const ROOM = 'voice:abc'
@@ -10,7 +12,9 @@ const OTHER = 'voice:xyz'
 let closed: string[]
 const make = () => {
   closed = []
-  return new MusicRooms(caps, (room, id) => closed.push(`${room}/${id}`))
+  return new MusicRooms(caps, (room, id) => closed.push(`${room}/${id}`), Date.now, () => false, {
+    settings: () => ({ ...DEFAULT_MUSIC_SETTINGS, takeTurns: false }),
+  })
 }
 
 beforeEach(() => { vi.useFakeTimers() })
@@ -429,6 +433,33 @@ describe('whose state this is', () => {
   })
 })
 
+describe('a song that could not be played', () => {
+  const lib = (title: string) => ({
+    kind: 'library' as const, trackId: 'a'.repeat(24), title, artist: 'X', durationSec: 200, cover: null,
+  })
+
+  it("names the song in lastChange.failed, and says 'that link' when it has no title", () => {
+    const m = make()
+    const id = idOf(m.create(ROOM, 'C', lib('Blue Monday'), 'u1'))
+    m.queue(ROOM, id, { kind: 'link' as const, url: 'https://x/a.mp3' }, 'u1')
+    m.queue(ROOM, id, lib(''), 'u1')
+    m.ended(ROOM, id, { failed: true })
+    expect(m.get(ROOM, id)!.lastChange).toEqual({ why: 'failed', votes: 0, listeners: 0, failed: "Couldn't play Blue Monday." })
+    m.ended(ROOM, id, { failed: true })
+    expect(m.get(ROOM, id)!.lastChange?.failed).toBe("Couldn't play that link.")
+    m.ended(ROOM, id, { failed: true })
+    expect(m.get(ROOM, id)!.lastChange?.failed).toBe("Couldn't play that link.")
+  })
+
+  it('every other change carries failed: null', () => {
+    const m = make()
+    const id = idOf(m.create(ROOM, 'C', lib('One'), 'u1'))
+    m.queue(ROOM, id, lib('Two'), 'u1')
+    m.ended(ROOM, id)
+    expect(m.get(ROOM, id)!.lastChange).toEqual({ why: 'end', votes: 0, listeners: 0, failed: null })
+  })
+})
+
 describe('going back in a shared channel', () => {
   // The same rule as your own player: "previous" past three seconds in
   // restarts the song; before that it goes to the one before.
@@ -470,6 +501,31 @@ describe('going back in a shared channel', () => {
     // History untouched: a second "previous" now goes back to One.
     expect(m.previous(ROOM, id).restart).toBeFalsy()
     expect(nowTitle(m)).toBe('One')
+  })
+
+  it('previousRestarts is true only past three seconds in, and respects a pause', () => {
+    const { m, tick } = clockRooms()
+    const id = idOf(m.create(ROOM, 'C', lib('One'), 'u1'))
+    expect(m.previousRestarts(ROOM, id)).toBe(false)
+    tick(RESTART_AFTER_MS)
+    expect(m.previousRestarts(ROOM, id)).toBe(false)   // exactly three seconds still steps back
+    tick(1)
+    expect(m.previousRestarts(ROOM, id)).toBe(true)
+    expect(m.previousRestarts(ROOM, 'gone')).toBe(false)
+    // Paused a second in and left for a minute: still at its start.
+    const b = clockRooms()
+    const id2 = idOf(b.m.create(ROOM, 'C', lib('One'), 'u1'))
+    b.tick(1_000); b.m.pause(ROOM, id2); b.tick(60_000)
+    expect(b.m.previousRestarts(ROOM, id2)).toBe(false)
+  })
+
+  it('queue answers with the entry it made', () => {
+    const { m } = clockRooms()
+    const id = idOf(m.create(ROOM, 'C', lib('One'), 'u1'))
+    const r = m.queue(ROOM, id, lib('Two'), 'u1')
+    expect(r.ok).toBe(true)
+    expect(r.entryId).toBe(m.get(ROOM, id)!.queue[0].entryId)
+    expect(m.queue(ROOM, 'gone', lib('Two'), 'u1').entryId).toBeUndefined()
   })
 
   it('refuses with nothing before and nothing to restart', () => {
@@ -699,5 +755,595 @@ describe('pausing a shared song', () => {
     m.create(ROOM, 'C', lib('One'), 'u1')
     m.create(OTHER, 'D', lib('Two'), 'u2')
     expect(m.roomsWithMusic().sort()).toEqual([ROOM, OTHER].sort())
+  })
+})
+
+// ── shared queue: pins, turns, shuffle, loop ──────────────────────────────
+
+describe('queue editing, turns and playback modes', () => {
+  const big = { ...DEFAULT_CAPS, channelsPerCall: 3, channelsPerInstance: 4, queuePerChannel: 20 }
+  const song = (title: string) => ({
+    kind: 'library' as const, trackId: title, title, artist: '', durationSec: 200, cover: null,
+  })
+  const build = (
+    settings: Partial<MusicSettings> = {},
+    extra: { random?: () => number; onStarted?: (room: string, channelId: string, t: unknown) => void } = {},
+    clock?: () => number,
+  ) =>
+    new MusicRooms(big, () => {}, clock ?? Date.now, () => false, {
+      settings: () => ({ ...DEFAULT_MUSIC_SETTINGS, ...settings }),
+      ...extra,
+    })
+  const titles = (m: MusicRooms) => m.view(ROOM).channels[0].queue.map(e => e.title)
+  const open = (m: MusicRooms, by = 'sam', first = 'now') => idOf(m.create(ROOM, 'Chill', song(first), by))
+  const idByTitle = (m: MusicRooms, title: string) => m.view(ROOM).channels[0].queue.find(e => e.title === title)!.id
+
+  it('play next stacks at the front, pinned, in the order made', () => {
+    const m = build({ takeTurns: false })
+    const id = open(m)
+    m.queue(ROOM, id, song('late'), 'sam')
+    m.queue(ROOM, id, song('x'), 'sam', 'next')
+    m.queue(ROOM, id, song('y'), 'nima', 'next')
+    const q = m.view(ROOM).channels[0].queue
+    expect(q.map(e => e.title)).toEqual(['x', 'y', 'late'])
+    expect(q.map(e => e.pinned)).toEqual([true, true, false])
+  })
+
+  it('takes turns as songs are added', () => {
+    const m = build()
+    const id = open(m, 'sam')
+    m.queue(ROOM, id, song('s1'), 'sam')
+    m.queue(ROOM, id, song('s2'), 'sam')
+    m.queue(ROOM, id, song('n1'), 'nima')
+    expect(titles(m)).toEqual(['n1', 's1', 's2'])
+
+    const plain = build({ takeTurns: false })
+    const id2 = open(plain, 'sam')
+    plain.queue(ROOM, id2, song('s1'), 'sam')
+    plain.queue(ROOM, id2, song('s2'), 'sam')
+    plain.queue(ROOM, id2, song('n1'), 'nima')
+    expect(titles(plain)).toEqual(['s1', 's2', 'n1'])
+  })
+
+  it('move pins the entry at the exact slot and clamps past the end', () => {
+    const m = build({ takeTurns: false })
+    const id = open(m)
+    for (const t of ['a', 'b', 'c']) m.queue(ROOM, id, song(t), 'sam')
+    expect(m.move(ROOM, id, idByTitle(m, 'a'), 99).ok).toBe(true)
+    let q = m.view(ROOM).channels[0].queue
+    expect(q.map(e => e.title)).toEqual(['b', 'c', 'a'])
+    expect(q[2].pinned).toBe(true)
+    expect(m.move(ROOM, id, idByTitle(m, 'c'), 0).ok).toBe(true)
+    q = m.view(ROOM).channels[0].queue
+    expect(q.map(e => e.title)).toEqual(['c', 'b', 'a'])
+    expect(q[0].pinned).toBe(true)
+  })
+
+  it('move and remove refuse an entry that is gone', () => {
+    const m = build()
+    const id = open(m)
+    const gone = 'That song is not in the queue any more.'
+    expect(m.move(ROOM, id, 'nope', 0)).toEqual({ ok: false, reason: gone })
+    expect(m.remove(ROOM, id, 'nope')).toEqual({ ok: false, reason: gone })
+  })
+
+  it('remove says who added the entry', () => {
+    const m = build()
+    const id = open(m)
+    m.queue(ROOM, id, song('a'), 'nima')
+    expect(m.remove(ROOM, id, idByTitle(m, 'a'))).toEqual({ ok: true, addedBy: 'nima' })
+    expect(titles(m)).toEqual([])
+  })
+
+  it('clear empties up next but not the playing song', () => {
+    const m = build()
+    const id = open(m)
+    m.queue(ROOM, id, song('a'), 'sam')
+    m.queue(ROOM, id, song('b'), 'nima')
+    expect(m.clear(ROOM, id).ok).toBe(true)
+    const v = m.view(ROOM).channels[0]
+    expect(v.queue).toEqual([])
+    expect(v.now?.title).toBe('now')
+  })
+
+  it('refuses past songs per person', () => {
+    const m = build({ perPerson: 2 })
+    const id = open(m)
+    m.queue(ROOM, id, song('a'), 'ana')
+    m.queue(ROOM, id, song('b'), 'ana')
+    expect(m.queue(ROOM, id, song('c'), 'ana')).toEqual({ ok: false, reason: 'You have 2 songs waiting in Chill.' })
+    expect(m.queue(ROOM, id, song('d'), 'ben').ok).toBe(true)
+  })
+
+  it('a full queue keeps its own text ahead of the per-person one', () => {
+    const tiny = new MusicRooms({ ...big, queuePerChannel: 1 }, () => {}, Date.now, () => false, {
+      settings: () => ({ ...DEFAULT_MUSIC_SETTINGS, perPerson: 1 }),
+    })
+    const id = open(tiny)
+    tiny.queue(ROOM, id, song('a'), 'ana')
+    const r = tiny.queue(ROOM, id, song('b'), 'ana')
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toContain('full')
+  })
+
+  it('a lower limit keeps queued songs and refuses new ones', () => {
+    let limit = 5
+    const m = new MusicRooms(big, () => {}, Date.now, () => false, {
+      settings: () => ({ ...DEFAULT_MUSIC_SETTINGS, takeTurns: false, perPerson: limit }),
+    })
+    const id = open(m)
+    for (const t of ['a', 'b', 'c']) expect(m.queue(ROOM, id, song(t), 'ana').ok).toBe(true)
+    limit = 2
+    expect(m.view(ROOM).channels[0].queue).toHaveLength(3)
+    expect(m.queue(ROOM, id, song('d'), 'ana').ok).toBe(false)
+    expect(m.view(ROOM).channels[0].queue).toHaveLength(3)
+  })
+
+  it('loop song replays on a natural end but skip moves on', () => {
+    let t = 1_000
+    const m = build({ takeTurns: false }, {}, () => t)
+    const id = open(m)
+    m.queue(ROOM, id, song('next'), 'sam')
+    expect(m.setLoop(ROOM, id, 'song').ok).toBe(true)
+    const entryId = m.view(ROOM).channels[0].now!.id
+    t += 90_000
+    expect(m.view(ROOM).channels[0].now!.elapsedMs).toBe(90_000)
+    const r = m.ended(ROOM, id)
+    expect(r.ok && r.now?.entryId).toBe(entryId)
+    const v = m.view(ROOM).channels[0]
+    expect(v.now!.id).toBe(entryId)
+    expect(v.now!.elapsedMs).toBe(0)
+    expect(v.queued).toBe(1)
+    m.skip(ROOM, id)
+    expect(m.view(ROOM).channels[0].now!.title).toBe('next')
+  })
+
+  it("loop queue returns a finished song to its adder's turn", () => {
+    const m = build()
+    const id = open(m, 'sam')
+    m.queue(ROOM, id, song('n1'), 'nima')
+    m.setLoop(ROOM, id, 'queue')
+    const first = m.view(ROOM).channels[0].now!.id
+    m.ended(ROOM, id)
+    const v = m.view(ROOM).channels[0]
+    expect(v.now!.title).toBe('n1')
+    expect(v.queue.map(e => e.title)).toEqual(['now'])
+    expect(v.queue[0].id).not.toBe(first)
+    expect(v.queue[0].addedBy).toBe('sam')
+  })
+
+  it('loop queue at the channel cap keeps every song', () => {
+    const m = make()
+    const id = idOf(m.create(ROOM, 'Chill', { kind: 'link' as const, url: 'https://x/0.mp3' }, 'ana'))
+    m.queue(ROOM, id, { kind: 'link' as const, url: 'https://x/1.mp3' }, 'ben')
+    m.queue(ROOM, id, { kind: 'link' as const, url: 'https://x/2.mp3' }, 'cat')
+    m.setLoop(ROOM, id, 'queue')
+    const all = () => {
+      const c = m.get(ROOM, id)!
+      return [c.now, ...c.queue].map(t => (t as { url: string }).url).sort()
+    }
+    const before = all()
+    expect(before).toHaveLength(3)
+    for (let i = 0; i < 5; i++) {
+      m.ended(ROOM, id)
+      expect(all()).toEqual(before)
+      expect(m.view(ROOM).channels[0].queued).toBe(2)
+    }
+  })
+
+  it('loop queue with one song replays it', () => {
+    const m = build()
+    const id = open(m, 'sam', 'solo')
+    m.setLoop(ROOM, id, 'queue')
+    m.ended(ROOM, id)
+    const v = m.view(ROOM).channels[0]
+    expect(v.now?.title).toBe('solo')
+    expect(v.queue).toEqual([])
+  })
+
+  it('shuffle plays a random unpinned song but pins still go first', () => {
+    const m = build({ takeTurns: false }, { random: () => 0.99 })
+    const id = open(m)
+    for (const t of ['a', 'b', 'c']) m.queue(ROOM, id, song(t), 'sam')
+    m.queue(ROOM, id, song('p'), 'sam', 'next')
+    m.setShuffle(ROOM, id, true)
+    m.skip(ROOM, id)
+    expect(m.view(ROOM).channels[0].now?.title).toBe('p')
+    m.skip(ROOM, id)
+    expect(m.view(ROOM).channels[0].now?.title).toBe('c')
+  })
+
+  it('shuffle plays a pin dragged behind unpinned songs before any of them', () => {
+    const m = build({ takeTurns: false }, { random: () => 0 })
+    const id = open(m)
+    for (const t of ['a', 'b', 'x']) m.queue(ROOM, id, song(t), 'sam')
+    m.setShuffle(ROOM, id, true)
+    m.move(ROOM, id, idByTitle(m, 'x'), 2)
+    expect(titles(m)).toEqual(['a', 'b', 'x'])
+    m.skip(ROOM, id)
+    expect(m.view(ROOM).channels[0].now?.title).toBe('x')
+    m.skip(ROOM, id)
+    expect(m.view(ROOM).channels[0].now?.title).toBe('a')
+  })
+
+  it('remove re-deals the turns of what is left', () => {
+    let t = 0
+    const m = build({}, {}, () => ++t)
+    const id = open(m, 'nima')
+    for (const [title, by] of [['s1', 'sam'], ['n1', 'nima'], ['s2', 'sam'], ['n2', 'nima']] as const) {
+      m.queue(ROOM, id, song(title), by)
+    }
+    expect(titles(m)).toEqual(['s1', 'n1', 's2', 'n2'])
+    m.remove(ROOM, id, idByTitle(m, 's1'))
+    // Nima's song is the one playing, so sam is next in turn.
+    expect(titles(m)).toEqual(['s2', 'n1', 'n2'])
+  })
+
+  it('shuffle suspends turns and they resume when it is off', () => {
+    const m = build()
+    const id = open(m, 'sam')
+    m.setShuffle(ROOM, id, true)
+    m.queue(ROOM, id, song('s1'), 'sam')
+    m.queue(ROOM, id, song('n1'), 'nima')
+    expect(titles(m)).toEqual(['s1', 'n1'])
+    expect(m.view(ROOM).channels[0].fairOrder).toBe(true)
+    m.setShuffle(ROOM, id, false)
+    expect(titles(m)).toEqual(['n1', 's1'])
+  })
+
+  it('a failed end never replays or requeues', () => {
+    const m = build({ takeTurns: false })
+    const id = open(m)
+    m.queue(ROOM, id, song('next'), 'sam')
+    m.setLoop(ROOM, id, 'song')
+    m.ended(ROOM, id, { failed: true })
+    let v = m.view(ROOM).channels[0]
+    expect(v.now?.title).toBe('next')
+    expect(v.lastChange?.why).toBe('failed')
+
+    m.setLoop(ROOM, id, 'queue')
+    m.ended(ROOM, id, { failed: true })
+    v = m.view(ROOM).channels[0]
+    expect(v.now).toBeNull()
+    expect(v.queue).toEqual([])
+  })
+
+  it("every song change resets votes and records the adder's turn", () => {
+    const started: string[] = []
+    const m = build({ takeTurns: false }, { onStarted: (_r, _c, t) => started.push((t as { title: string }).title) })
+    const id = open(m)
+    m.queue(ROOM, id, song('two'), 'nima')
+    m.queue(ROOM, id, song('three'), 'sam')
+    m.get(ROOM, id)!.votes.add('ana')
+    expect(m.view(ROOM).channels[0].vote).toEqual({ voters: ['ana'], needed: 0 })
+    m.skip(ROOM, id)
+    let v = m.view(ROOM).channels[0]
+    expect(v.vote).toBeNull()
+    expect(v.lastChange).toEqual({ why: 'skip', votes: 0, listeners: 0, failed: null })
+    expect(m.get(ROOM, id)!.lastPlayed.has('nima')).toBe(true)
+    m.ended(ROOM, id)
+    v = m.view(ROOM).channels[0]
+    expect(v.lastChange?.why).toBe('end')
+    expect(started).toEqual(['now', 'two', 'three'])
+  })
+
+  it('setLoop refuses an unknown mode', () => {
+    const m = build()
+    const id = open(m)
+    expect(m.setLoop(ROOM, id, 'forever')).toEqual({ ok: false, reason: 'That is not a loop setting.' })
+    expect(m.view(ROOM).channels[0].loop).toBe('off')
+  })
+
+  it('reports the opener, the control setting and fairOrder in the view', () => {
+    const m = build({ control: 'call', takeTurns: false })
+    open(m, 'sam')
+    const v = m.view(ROOM).channels[0]
+    expect(v.createdBy).toBe('sam')
+    expect(v.control).toBe('call')
+    expect(v.fairOrder).toBe(false)
+    expect(v.lastChange).toEqual({ why: 'start', votes: 0, listeners: 0, failed: null })
+  })
+})
+
+// ── skip votes ────────────────────────────────────────────────────────────
+
+describe('skip votes and pins under a vote', () => {
+  const big = { ...DEFAULT_CAPS, channelsPerCall: 3, channelsPerInstance: 4, queuePerChannel: 20 }
+  const song = (title: string) => ({
+    kind: 'library' as const, trackId: title, title, artist: '', durationSec: 200, cover: null,
+  })
+  const build = () =>
+    new MusicRooms(big, () => {}, Date.now, () => false, {
+      settings: () => ({ ...DEFAULT_MUSIC_SETTINGS, takeTurns: false }),
+    })
+  const open = (m: MusicRooms, listeners: string[]) => {
+    const id = idOf(m.create(ROOM, 'Chill', song('now'), 'sam'))
+    for (const u of listeners) m.listen(ROOM, u, id)
+    return id
+  }
+  const view = (m: MusicRooms) => m.view(ROOM).channels[0]
+  const nowId = (m: MusicRooms) => view(m).now!.id
+
+  it('a vote with four listening waits for a second vote', () => {
+    const m = build()
+    const id = open(m, ['ana', 'ben', 'cat', 'dan'])
+    m.queue(ROOM, id, song('next'), 'sam')
+    expect(m.vote(ROOM, id, 'ana')).toEqual({ ok: true, voted: true, passed: false })
+    expect(view(m).vote).toEqual({ voters: ['ana'], needed: 2 })
+    expect(view(m).now?.title).toBe('now')
+    const r = m.vote(ROOM, id, 'ben')
+    expect(r.ok && r.passed).toBe(true)
+    expect(r.now?.kind === 'library' && r.now.title).toBe('next')
+    expect(view(m).now?.title).toBe('next')
+    expect(view(m).vote).toBeNull()
+    expect(view(m).lastChange).toEqual({ why: 'vote', votes: 2, listeners: 4, failed: null })
+  })
+
+  it('voting again withdraws the vote', () => {
+    const m = build()
+    const id = open(m, ['ana', 'ben', 'cat', 'dan'])
+    m.vote(ROOM, id, 'ana')
+    expect(m.vote(ROOM, id, 'ana')).toEqual({ ok: true, voted: false, passed: false })
+    expect(view(m).vote).toBeNull()
+  })
+
+  it('with two or fewer listening one vote passes at once', () => {
+    const m = build()
+    const id = open(m, ['ana', 'ben'])
+    m.queue(ROOM, id, song('next'), 'sam')
+    const r = m.vote(ROOM, id, 'ana')
+    expect(r.ok && r.passed).toBe(true)
+    expect(view(m).lastChange).toEqual({ why: 'vote', votes: 1, listeners: 2, failed: null })
+  })
+
+  it('ignores a vote for a song that already changed', () => {
+    const m = build()
+    const id = open(m, ['ana', 'ben', 'cat', 'dan'])
+    m.queue(ROOM, id, song('next'), 'sam')
+    const stale = nowId(m)
+    m.skip(ROOM, id)
+    expect(m.vote(ROOM, id, 'ana', stale)).toEqual({ ok: true, voted: false })
+    expect(view(m).vote).toBeNull()
+    expect(m.get(ROOM, id)!.votes.size).toBe(0)
+    // The current song's id still counts.
+    expect(m.vote(ROOM, id, 'ana', nowId(m))).toEqual({ ok: true, voted: true, passed: false })
+  })
+
+  it('a vote that passes does not hold a song on loop', () => {
+    const m = build()
+    const id = open(m, ['ana'])
+    m.queue(ROOM, id, song('next'), 'sam')
+    m.setLoop(ROOM, id, 'song')
+    m.vote(ROOM, id, 'ana')
+    expect(view(m).now?.title).toBe('next')
+    expect(m.get(ROOM, id)!.history.map(t => (t as { title: string }).title)).toEqual(['now'])
+  })
+
+  it('refuses a vote in a channel that is gone', () => {
+    const m = build()
+    expect(m.vote(ROOM, 'nope', 'ana')).toEqual({ ok: false, reason: 'That music channel is gone.' })
+  })
+
+  it('a voter who loses control loses their vote and the rest can pass', () => {
+    const m = build()
+    const id = open(m, ['ana', 'ben', 'cat', 'dan', 'eve'])
+    m.queue(ROOM, id, song('next'), 'sam')
+    const eligible = (cid: string, uid: string) => m.get(ROOM, cid)!.listeners.has(uid)
+    m.vote(ROOM, id, 'ana')
+    m.vote(ROOM, id, 'ben')
+    expect(view(m).vote).toEqual({ voters: ['ana', 'ben'], needed: 3 })
+
+    m.listen(ROOM, 'ben', null)
+    expect(m.settleVotes(ROOM, eligible)).toEqual([])
+    expect(view(m).vote).toEqual({ voters: ['ana'], needed: 2 })
+    expect(view(m).now?.title).toBe('now')
+
+    m.listen(ROOM, 'cat', null)
+    m.listen(ROOM, 'dan', null)
+    const passed = m.settleVotes(ROOM, eligible)
+    expect(passed).toHaveLength(1)
+    expect(passed[0].channelId).toBe(id)
+    expect((passed[0].now as { title: string }).title).toBe('next')
+    expect(view(m).lastChange).toEqual({ why: 'vote', votes: 1, listeners: 2, failed: null })
+    expect(view(m).vote).toBeNull()
+  })
+
+  it('settling with nobody who lost control changes nothing', () => {
+    const m = build()
+    const id = open(m, ['ana', 'ben', 'cat', 'dan'])
+    m.vote(ROOM, id, 'ana')
+    expect(m.settleVotes(ROOM, () => true)).toEqual([])
+    expect(view(m).vote).toEqual({ voters: ['ana'], needed: 2 })
+  })
+
+  it('pinNext and pinPrevious put the song first, pinned, without cutting the playing song', () => {
+    const m = build()
+    const id = open(m, ['ana'])
+    for (const t of ['a', 'b', 'c']) m.queue(ROOM, id, song(t), 'sam')
+    const idOfTitle = (t: string) => view(m).queue.find(e => e.title === t)!.id
+
+    expect(m.pinNext(ROOM, id, idOfTitle('c')).ok).toBe(true)
+    expect(view(m).queue.map(e => e.title)).toEqual(['c', 'a', 'b'])
+    expect(view(m).queue.map(e => e.pinned)).toEqual([true, false, false])
+    // A second one lands behind the first, as play next does.
+    expect(m.pinNext(ROOM, id, idOfTitle('b')).ok).toBe(true)
+    expect(view(m).queue.map(e => e.title)).toEqual(['c', 'b', 'a'])
+    expect(view(m).now?.title).toBe('now')
+
+    m.skip(ROOM, id)
+    expect(view(m).now?.title).toBe('c')
+    const before = nowId(m)
+    expect(m.pinPrevious(ROOM, id).ok).toBe(true)
+    const q = view(m).queue
+    // Behind b, which is still pinned from above, as play next does.
+    expect(q.map(e => e.title)).toEqual(['b', 'now', 'a'])
+    expect(q[1].pinned).toBe(true)
+    expect(q[1].addedBy).toBe('sam')
+    expect(nowId(m)).toBe(before)
+    expect(view(m).previous).toBe(false)
+  })
+
+  it('pinNext refuses a song that is gone and pinPrevious one with no history', () => {
+    const m = build()
+    const id = open(m, ['ana'])
+    expect(m.pinNext(ROOM, id, 'nope')).toEqual({ ok: false, reason: 'That song is not in the queue any more.' })
+    expect(m.pinPrevious(ROOM, id)).toEqual({ ok: false, reason: 'There is no song to go back to.' })
+    expect(m.pinNext(ROOM, 'gone', 'x')).toEqual({ ok: false, reason: 'That music channel is gone.' })
+    expect(m.pinPrevious(ROOM, 'gone')).toEqual({ ok: false, reason: 'That music channel is gone.' })
+  })
+})
+
+describe('recording plays (onStarted)', () => {
+  const song = (title: string) => ({
+    kind: 'library' as const, trackId: title, title, artist: '', durationSec: 200, cover: null,
+  })
+
+  it('a loop-song repeat is not a new play, but a skip after it is', () => {
+    const started: string[] = []
+    const m = new MusicRooms(
+      { ...DEFAULT_CAPS, channelsPerCall: 3, channelsPerInstance: 4, queuePerChannel: 20 },
+      () => {}, Date.now, () => false,
+      {
+        settings: () => ({ ...DEFAULT_MUSIC_SETTINGS, takeTurns: false }),
+        onStarted: (_r, _c, t) => started.push((t as { title: string }).title),
+      },
+    )
+    const id = idOf(m.create(ROOM, 'Chill', song('one'), 'sam'))
+    m.queue(ROOM, id, song('two'), 'sam')
+    expect(m.setLoop(ROOM, id, 'song').ok).toBe(true)
+    expect(started).toEqual(['one'])
+    m.ended(ROOM, id)
+    m.ended(ROOM, id)
+    expect(started).toEqual(['one'])
+    m.skip(ROOM, id)
+    expect(started).toEqual(['one', 'two'])
+  })
+})
+
+describe('private music db songs in the shared queue', () => {
+  // A song from the private music db is queued by id and described by the
+  // server. Its opaque `data` rides along in memory so the song can be opened
+  // again (a skip back, a seek, a loop), and goes nowhere else: a view is sent
+  // to everyone in the call.
+  const TOKEN = 'opaque-token-m1'
+  const cat = (id: string, over: Partial<{ title: string; artist: string; durationSec: number | null; hasCover: boolean; data: string | null }> = {}) => ({
+    kind: 'catalog' as const, id,
+    title: over.title ?? `Song ${id}`, artist: over.artist ?? 'Ebi',
+    durationSec: over.durationSec === undefined ? 200 : over.durationSec,
+    hasCover: over.hasCover ?? true,
+    data: over.data === undefined ? `https://cdn.example.test/raw?k=${TOKEN}-${id}` : over.data,
+  })
+  const lib = (title: string, trackId = 'a'.repeat(24)) => ({
+    kind: 'library' as const, trackId, title, artist: 'X', durationSec: 200, cover: null,
+  })
+  const roomy = () => new MusicRooms(
+    { ...DEFAULT_CAPS, channelsPerCall: 3, channelsPerInstance: 4, queuePerChannel: 20 },
+    () => {}, Date.now, () => false,
+    { settings: () => ({ ...DEFAULT_MUSIC_SETTINGS, takeTurns: false }) },
+  )
+
+  it('shows a catalog song with its title, artist, length and cover path', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', cat('m1', { title: 'Chera Rafti', artist: 'Ebi' }), 'ana'))
+    const now = m.view(ROOM).channels.find(c => c.id === id)!.now!
+    expect(now).toMatchObject({
+      kind: 'catalog', title: 'Chera Rafti', artist: 'Ebi', durationSec: 200, addedBy: 'ana',
+      coverPath: '/music/cover/catalog/m1', ref: 'm1',
+      // Not a link, and not a library track: nothing inline to show.
+      url: null, cover: null,
+    })
+  })
+
+  it('shows queued catalog songs the same way, cover path included', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', lib('One'), 'ana'))
+    m.queue(ROOM, id, cat('m2', { title: 'Two' }), 'ben')
+    const q = m.view(ROOM).channels[0].queue[0]
+    expect(q).toMatchObject({ kind: 'catalog', title: 'Two', artist: 'Ebi', durationSec: 200, coverPath: '/music/cover/catalog/m2', ref: 'm2' })
+    expect(q).not.toHaveProperty('cover')
+  })
+
+  it('has no cover path for a song without a cover, and an unknown length stays null', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', cat('m1', { hasCover: false, durationSec: null }), 'ana'))
+    const now = m.view(ROOM).channels.find(c => c.id === id)!.now!
+    expect(now.coverPath).toBeNull()
+    expect(now.durationSec).toBeNull()
+  })
+
+  it('an empty artist reads as no artist, as it does for a library track', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', cat('m1', { artist: '' }), 'ana'))
+    expect(m.view(ROOM).channels.find(c => c.id === id)!.now!.artist).toBeNull()
+  })
+
+  it('entries carry their ref: the catalog id, the library track id, or null for a link', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', lib('Mine', 'b'.repeat(24)), 'ana'))
+    m.queue(ROOM, id, cat('m7'), 'ben')
+    m.queue(ROOM, id, { kind: 'link' as const, url: 'https://x/a.mp3' }, 'cy')
+    const v = m.view(ROOM).channels[0]
+    expect(v.now!.ref).toBe('b'.repeat(24))
+    expect(v.queue.map(e => [e.kind, e.ref])).toEqual([['catalog', 'm7'], ['link', null]])
+  })
+
+  it('library and link entries show what they showed before: no cover path', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', { ...lib('Mine'), cover: 'data:image/webp;base64,AAAA' }, 'ana'))
+    m.queue(ROOM, id, { kind: 'link' as const, url: 'https://x/a.mp3' }, 'cy')
+    const v = m.view(ROOM).channels[0]
+    expect(v.now).toMatchObject({ kind: 'library', cover: 'data:image/webp;base64,AAAA', coverPath: null })
+    expect(v.queue[0]).toMatchObject({ kind: 'link', coverPath: null, ref: null })
+  })
+
+  it('the view never carries opaque data or an address', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'Chill', cat('m1'), 'ana'))
+    m.queue(ROOM, id, cat('m2'), 'ben')
+    m.queue(ROOM, id, cat('m3', { data: null }), 'cy')
+    m.skip(ROOM, id)                                  // the first goes to history, the second is playing
+    m.queue(ROOM, id, cat('m4'), 'ana', 'next')
+    const text = JSON.stringify(m.view(ROOM))
+    // The key, as a key: a library cover is a `data:` URI and must not trip this.
+    expect(text).not.toMatch(/"data"/)
+    expect(text).not.toContain(TOKEN)
+    expect(text).not.toContain('http')
+    expect(text).not.toContain('cdn.example.test')
+    // The songs are in it, so the checks above had something to find.
+    expect(text).toContain('Song m2')
+    expect(text).toContain('/music/cover/catalog/m4')
+  })
+
+  it('a failed catalog song is named in lastChange.failed, like a library one', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'C', cat('m1', { title: 'Chera Rafti' }), 'u1'))
+    m.queue(ROOM, id, cat('m2', { title: 'Two' }), 'u1')
+    m.ended(ROOM, id, { failed: true })
+    expect(m.get(ROOM, id)!.lastChange).toEqual({ why: 'failed', votes: 0, listeners: 0, failed: "Couldn't play Chera Rafti." })
+    expect(m.view(ROOM).channels[0].now!.title).toBe('Two')
+  })
+
+  it('a seek past the end of a catalog song stops short of it, and an unknown length is not clamped', () => {
+    const m = roomy()
+    const a = idOf(m.create(ROOM, 'A', cat('m1', { durationSec: 200 }), 'ana'))
+    expect(m.seek(ROOM, a, 5_000)).toMatchObject({ ok: true, sec: 199 })
+    const b = idOf(m.create(ROOM, 'B', cat('m2', { durationSec: null }), 'ana'))
+    expect(m.seek(ROOM, b, 5_000)).toMatchObject({ ok: true, sec: 5_000 })
+  })
+
+  it('keeps what is needed to open the song again: through previous and through a loop of the queue', () => {
+    const m = roomy()
+    const id = idOf(m.create(ROOM, 'C', cat('m1'), 'ana'))
+    m.queue(ROOM, id, cat('m2'), 'ben')
+    m.skip(ROOM, id)
+    // Previous hands back the very song, `data` and all, for the caller to open.
+    const back = m.previous(ROOM, id)
+    expect(back).toMatchObject({ ok: true, now: { kind: 'catalog', id: 'm1', data: expect.stringContaining(TOKEN) } })
+
+    m.setLoop(ROOM, id, 'queue')
+    m.ended(ROOM, id)                                  // m1 played out; m2 (put back by previous) plays next
+    const lasts = m.get(ROOM, id)!.queue
+    expect(lasts).toHaveLength(1)
+    expect(lasts[0]).toMatchObject({ kind: 'catalog', id: 'm1', data: expect.stringContaining(TOKEN) })
   })
 })

@@ -207,8 +207,7 @@ watch(
 .ul-row.limited .ul-ico { color: var(--warning-text); }
 .ul-row.done .ul-ico { color: var(--green-text); }
 .ul-row.failed .ul-ico { color: var(--danger-text); }
-.ul-ico.spin { color: var(--accent); animation: ul-spin .8s linear infinite; }
-@keyframes ul-spin { to { transform: rotate(360deg); } }
+.ul-ico.spin { color: var(--accent); animation: spin .8s linear infinite; }
 
 .ul-name {
   grid-column: 2; grid-row: 1; min-width: 0;

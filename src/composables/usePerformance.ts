@@ -12,6 +12,8 @@
 import { reactive, computed, watch } from 'vue'
 import { appearance } from './useAppearance'
 import { appBridge } from './desktopBridge'
+import { setMotionSource } from '@/motion/mode'
+import { setBlurSource } from '@/motion/blur'
 
 export type PerfLevel = 'max' | 'light'
 
@@ -27,6 +29,8 @@ export interface PerfSwitches {
   incomingVideo: 'auto' | '720p' | '360p'
   pauseVideoWhenHidden: boolean
   motion: 'full' | 'reduced' | 'off'
+  /** Soft blur behind menus and dialogs; costly on old hardware. */
+  blur: boolean
   /** Desktop only. false = the plain Windows frame, which is one process less. */
   skycordTitleBar: boolean
   /** Desktop only, restart. */
@@ -40,13 +44,13 @@ export const PERF_LEVELS: Record<PerfLevel, PerfSwitches> = {
     keepConversations: Infinity, messagesPerConversation: Infinity,
     animatedMedia: 'play', imageTrimMinutes: null,
     maxCallTiles: Infinity, incomingVideo: 'auto', pauseVideoWhenHidden: false,
-    motion: 'full', skycordTitleBar: true, hardwareAcceleration: true, heapCapMb: null,
+    motion: 'full', blur: true, skycordTitleBar: true, hardwareAcceleration: true, heapCapMb: null,
   },
   light: {
     keepConversations: 1, messagesPerConversation: 100,
     animatedMedia: 'tap', imageTrimMinutes: 1,
     maxCallTiles: 2, incomingVideo: '360p', pauseVideoWhenHidden: true,
-    motion: 'off', skycordTitleBar: false, hardwareAcceleration: false, heapCapMb: 192,
+    motion: 'off', blur: false, skycordTitleBar: false, hardwareAcceleration: false, heapCapMb: 192,
   },
 }
 
@@ -153,6 +157,18 @@ export const restartNeeded = (applied: Pick<PerfSwitches, RestartKey> | null): b
  */
 export const effectiveMotion = computed<'full' | 'reduced' | 'off'>(() =>
   appearance.reduceMotion ? 'off' : perf.motion)
+
+// JS springs (src/motion) read the same setting every frame. They cannot import
+// this module themselves (it touches browser globals at load), so it registers.
+setMotionSource(() => effectiveMotion.value)
+setBlurSource(() => perf.blur)
+
+// CSS side of the same switch: elements marked .blurs drop their blur (style.css).
+watch(() => perf.blur, (on) => {
+  const root = document.documentElement
+  if (on) delete root.dataset.blur
+  else root.dataset.blur = 'off'
+}, { immediate: true })
 
 watch(effectiveMotion, (m) => {
   const root = document.documentElement

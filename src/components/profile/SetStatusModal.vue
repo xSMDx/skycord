@@ -9,6 +9,7 @@
  */
 import { ref, computed } from 'vue'
 import { X } from 'lucide-vue-next'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import ModalBase from '@/components/modals/ModalBase.vue'
 import ProfileCard from './ProfileCard.vue'
 
@@ -32,6 +33,7 @@ const OPTIONS = [
   { id: 'today', label: 'Today',        ms: 'today' as const },
   { id: '1d',    label: 'Tomorrow',     ms: 24 * 3_600_000 },
 ]
+const clearOptions = OPTIONS.map(o => ({ value: o.id, label: o.label }))
 const clearId = ref('never')
 
 const clearAt = computed<string | null>(() => {
@@ -86,9 +88,7 @@ const submit = () => emit('save', { text: text.value.trim(), clearAt: text.value
 
       <div class="ss-row">
         <span class="ss-row-l">Clear after</span>
-        <select v-model="clearId" class="ss-input ss-select">
-          <option v-for="o in OPTIONS" :key="o.id" :value="o.id">{{ o.label }}</option>
-        </select>
+        <AppSelect v-model="clearId" class="ss-input ss-select" :options="clearOptions" aria-label="Clear after" />
       </div>
       <div class="ss-hint">{{ clearPreview }}</div>
 

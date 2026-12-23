@@ -10,7 +10,7 @@ import { app, BrowserWindow, desktopCapturer, ipcMain, screen, type IpcMainInvok
 import { centredOver } from './windowBounds'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
-import { FRAME_RATES, PRESETS, RESOLUTIONS, audioCopy, audioSupported, parseChoice, screenAudioSupported, type Remembered, type ShareChoice } from './shareQuality'
+import { BITRATES, FRAME_RATES, PRESETS, RESOLUTIONS, audioCopy, audioSupported, parseChoice, screenAudioSupported, type Remembered, type ShareChoice } from './shareQuality'
 import { pidForSource, supportsPerAppAudio } from './shareAudio'
 import { capturesThroughPortal, toTiles } from './shareSources'
 
@@ -24,6 +24,8 @@ export interface PickOptions {
   quality: boolean
   /** Offer audio: the page asked for it, or will if it is chosen. */
   audio: boolean
+  /** Offer a bitrate: only when the page said it applies one. */
+  bitrate: boolean
   dark: boolean
   last: Remembered
 }
@@ -49,10 +51,10 @@ ipcMain.handle('share:init', event => {
   // it might show is rendered here and it picks one.
   const perAppAudio = supportsPerAppAudio()
   return {
-    quality: o.opts.quality, audio: o.opts.audio, last: o.opts.last,
+    quality: o.opts.quality, audio: o.opts.audio, bitrate: o.opts.bitrate, last: o.opts.last,
     perAppAudio, screenAudio: screenAudioSupported(process.platform),
     audioCopy: audioCopy(perAppAudio, process.platform),
-    presets: PRESETS, resolutions: RESOLUTIONS, frameRates: FRAME_RATES,
+    presets: PRESETS, resolutions: RESOLUTIONS, frameRates: FRAME_RATES, bitrates: BITRATES,
   }
 })
 
@@ -120,7 +122,8 @@ export const pickShareSource = (parent: BrowserWindow, opts: PickOptions): Promi
     show: false,
     frame: false,
     minWidth: 640,
-    minHeight: 460,
+    // The settings menu is about 415 px tall with the bitrate row and opens upward from the footer.
+    minHeight: 520,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,

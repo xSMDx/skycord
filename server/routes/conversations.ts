@@ -3,7 +3,7 @@ import { requireAuth } from '../middleware/auth'
 import {
   createGroup, getMyConversations, getGroupMessages, sendGroupMessage, getGroupMembers,
   addGroupMembers, updateGroup, leaveGroup, createGroupInvite, getInvite, joinViaInvite,
-  getMyDMs,
+  getMyDMs, markDMRead, markGroupRead,
 } from '../controllers/conversationsController'
 import { searchGroupMessages } from '../controllers/searchController'
 import { searchLimit } from '../middleware/rateLimit'
@@ -12,6 +12,7 @@ const router = Router()
 router.use(requireAuth)
 
 router.get('/dms',                     getMyDMs)
+router.put('/dms/:partnerId/read',     markDMRead)
 
 router.post('/groups',                 createGroup)
 router.get('/groups',                  getMyConversations)
@@ -21,6 +22,7 @@ router.get('/groups/:groupId/search',    searchLimit, searchGroupMessages)
 router.post('/groups/:groupId/messages', sendGroupMessage)
 router.get('/groups/:groupId/members',   getGroupMembers)
 router.post('/groups/:groupId/members', addGroupMembers)
+router.put('/groups/:groupId/read',     markGroupRead)
 router.post('/groups/:groupId/leave',   leaveGroup)
 router.post('/groups/:groupId/invites', createGroupInvite)
 

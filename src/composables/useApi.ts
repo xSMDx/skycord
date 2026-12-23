@@ -6,6 +6,7 @@ import { useAuth } from './useAuth'
 import type { ConvPref } from './useConvPrefs'
 import type { LevelChoice } from './notifyLevels'
 import type { AttachmentSummary } from '@/types'
+import type { HistoryEntry } from './musicControl'
 
 /**
  * Turn a failed response into something a caller can actually branch on.
@@ -319,6 +320,10 @@ export const useApi = () => {
   const updateRoleApi = (sid: string, rid: string, body: Partial<WireRole>) =>
     patch<{ role: WireRole }>(`/servers/${sid}/roles/${rid}`, body)
 
+  /** `order` is every role except @everyone, highest first. */
+  const reorderRolesApi = (sid: string, order: string[]) =>
+    put<{ roles: WireRole[] }>(`/servers/${sid}/roles/order`, { order })
+
   const deleteRoleApi = (sid: string, rid: string) =>
     del<{ ok: true }>(`/servers/${sid}/roles/${rid}`)
 
@@ -368,7 +373,7 @@ export const useApi = () => {
    */
   const updateServerApi = (
     sid: string,
-    body: Partial<Pick<WireServer, 'name' | 'icon' | 'iconCrop' | 'bannerColor' | 'description' | 'isPublic'>>,
+    body: Partial<Pick<WireServer, 'name' | 'icon' | 'iconCrop' | 'bannerColor' | 'description' | 'isPublic' | 'music'>>,
   ) => patch<{ server: WireServer }>(`/servers/${sid}`, body)
 
   /** Kick someone from a server. Needs Kick Members and a higher rank than them, enforced server-side. */
@@ -547,10 +552,37 @@ export const useApi = () => {
     post<{ voiceServer: { id: string | null; name: string } }>(
       '/voice/move', { conversationId, kind, voiceServerId })
 
+  /**
+   * Send the server a small JPEG of the screen you are sharing (see
+   * streamSnapshot.ts). Raw bytes, not JSON, so it carries its own headers.
+   * Rejects with the status on a refusal; the sender just tries again later.
+   */
+  /** Where a sharer's latest preview picture is (the LIVE card fetches it with the token). */
+  const streamPreviewUrl = (channelId: string, userId: string): string =>
+    `/voice/stream-preview/${encodeURIComponent(channelId)}/${encodeURIComponent(userId)}`
+
+  const putStreamPreview = async (blob: Blob): Promise<void> => {
+    const res = await fetch('/voice/stream-preview', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/jpeg', ...(accessToken.value ? { Authorization: `Bearer ${accessToken.value}` } : {}) },
+      credentials: 'include',
+      body: blob,
+    })
+    if (!res.ok) return failure(res)
+  }
+
   // Conversations you actually have, from message history — independent of
   // whether you're still friends with the person.
   const getMyDMs = () =>
     get<{ dms: ApiDM[] }>('/conversations/dms')
+
+  // Read markers: how far you have read a DM or a group chat. The server turns
+  // them into the unread counts that come back with the two lists above, so a
+  // reload shows the same badges.
+  const markDMRead = (partnerId: string) =>
+    put<{ ok: true }>(`/conversations/dms/${encodeURIComponent(partnerId)}/read`)
+  const markGroupRead = (groupId: string) =>
+    put<{ ok: true }>(`/conversations/groups/${encodeURIComponent(groupId)}/read`)
 
   // ── Logged-in devices ────────────────────────────────────────────────────
   // Every one of these depends on the refresh cookie to identify which row is
@@ -582,8 +614,26 @@ export const useApi = () => {
   const importMusicTrack = (url: string) => post<{ track: WireTrack }>('/music/tracks/import', { url })
   const deleteMusicTrack = (id: string) => del<{ ok: true }>(`/music/tracks/${id}`)
 
+  /** Your own songs and the private music db's, in one answer. */
+  const searchMusic = (q: string, o: { scope?: 'all' | 'library' | 'catalog'; type?: 'songs' } = {}) => {
+    const p = new URLSearchParams({ q: q.trim() })
+    if (o.scope) p.set('scope', o.scope)
+    if (o.type) p.set('type', o.type)
+    return get<MusicSearchResponse>(`/music/search?${p}`)
+  }
+  /** Keep a private music db song in your library, by its id there. Saving it twice answers with the one there is. */
+  const saveCatalog = async (id: string, like = false) =>
+    (await post<{ track: TrackCard }>('/music/tracks/catalog', like ? { id, like } : { id })).track
+  /** The heart on a song already in your library. */
+  const likeTrack = async (id: string, liked: boolean) =>
+    (await patch<{ track: TrackCard }>(`/music/tracks/${id}`, { liked })).track
+  const musicSources = () => get<MusicSources>('/music/sources')
+
   const listPlaylistsApi = () => get<{ playlists: WirePlaylist[] }>('/music/playlists')
   const getPlaylistApi = (id: string) => get<{ playlist: WirePlaylist }>(`/music/playlists/${id}`)
+  /** The last songs played in a server voice channel, newest first. 404 for one you cannot see. */
+  const getMusicHistoryApi = (voiceChannelId: string) =>
+    get<{ entries: HistoryEntry[] }>(`/music/history/${encodeURIComponent(voiceChannelId)}`)
   const createPlaylistApi = (name: string) => post<{ playlist: WirePlaylist }>('/music/playlists', { name })
   const deletePlaylistApi = (id: string) => del<{ ok: true }>(`/music/playlists/${id}`)
   const addToPlaylistApi = (id: string, trackId: string) =>
@@ -593,7 +643,7 @@ export const useApi = () => {
 
   return {
     listSessions, revokeSession, revokeOtherSessions,
-    searchGifs, trendingGifs, getMyDMs,
+    searchGifs, trendingGifs, getMyDMs, markDMRead, markGroupRead,
     searchUsers, getFriends, getPending,
     sendFriendRequest, acceptFriendRequest, declineFriendRequest, removeFriend, getUserProfile,
     getConvPrefs, setConvPref,
@@ -604,9 +654,9 @@ export const useApi = () => {
     createTheme, getTheme,
     getVoiceToken,
     listMyVoiceServers,
-    moveVoiceCall,
+    moveVoiceCall, putStreamPreview, streamPreviewUrl,
     listVoiceServers, createVoiceServer, updateVoiceServer, deleteVoiceServer,
-    listRolesApi, createRoleApi, updateRoleApi, deleteRoleApi, setMemberRolesApi,
+    listRolesApi, createRoleApi, updateRoleApi, deleteRoleApi, reorderRolesApi, setMemberRolesApi,
     createServerApi, getMyServers, getDiscoverServers, joinPublicServer, setServerPublic, updateServerApi, removeServerMember, getServerDetail, getServerMembers, getChannelMessagesApi, sendChannelRest,
     setMemberVoiceApi, disconnectMemberVoice,
     reorderChannelsApi, reorderCategoriesApi,
@@ -618,30 +668,70 @@ export const useApi = () => {
     getServerInvite, joinServerInvite,
     searchMessagesApi,
     listMusicTracks, importMusicTrack, deleteMusicTrack,
-    listPlaylistsApi, getPlaylistApi, createPlaylistApi, deletePlaylistApi,
+    searchMusic, saveCatalog, likeTrack, musicSources,
+    listPlaylistsApi, getPlaylistApi, getMusicHistoryApi, createPlaylistApi, deletePlaylistApi,
     addToPlaylistApi, removeFromPlaylistApi,
   }
 }
 
 // ── Music ───────────────────────────────────────────────────────────────────
 
-/** A track in a member's own library. The audio lives behind /audio. */
+/**
+ * A track in a member's own library. The audio lives behind /audio. A song
+ * saved from the private music db (`catalog`) is one too, kept as a reference:
+ * nothing of it is stored, so its `bytes` are 0.
+ */
 export interface WireTrack {
   id: string
   title: string
   artist: string
   album: string
+  /** 0 when nobody said how long it is. Show it through lengthText. */
   durationSec: number
   bytes: number
   /** A small WebP data URI, or null when the file carried no cover art. */
   cover: string | null
-  source: 'upload' | 'link'
+  /** Where a saved song's cover is, or null. Behind the sign-in: load it with useAuthedImage. */
+  coverPath: string | null
+  source: 'upload' | 'link' | 'catalog'
   /**
    * `skipped` is honest rather than reassuring: it means this instance runs
    * no virus scanner, not that the file was checked and found clean.
    */
   scan: 'clean' | 'skipped' | 'infected' | 'error'
+  /** When you gave it a heart, or null. */
+  likedAt: string | null
   createdAt: string
+}
+
+/** What saving and liking answer with: the song's card, as the library lists it. */
+export type TrackCard = WireTrack
+
+/** One song in a search answer. Mirrors `Hit` in server/utils/musicSearch.ts. */
+export interface Hit {
+  source: 'library' | 'catalog'
+  /** A library track's id, or the private music db's own. */
+  id: string
+  title: string | null
+  artist: string | null
+  /** Null, or 0 for a saved song, when nobody said. Show it through lengthText. */
+  durationSec: number | null
+  cover: string | null
+  coverPath: string | null
+}
+
+export interface MusicSearchResponse {
+  library: Hit[]
+  catalog: Hit[]
+  /** `ready`, or why `catalog` is empty: `unavailable`, `absent` or `rate-limited`. */
+  catalogStatus: string
+}
+
+/** Where songs can come from on this instance, and how the private music db is right now. */
+export interface MusicSources {
+  sources: string[]
+  import: string[]
+  catalog: string
 }
 
 export interface WirePlaylist {
@@ -682,6 +772,8 @@ export interface ApiDM {
   lastMessageAt: string
   /** What the last message carried when it was files alone; null otherwise. */
   lastAttachments?: AttachmentSummary | null
+  /** Messages from them since you last read this chat (at most 100). Absent from an older server. */
+  unread?: number
 }
 
 /** One signed-in device on Settings → Devices. Note there is no sid: rows are
@@ -769,6 +861,16 @@ export interface ApiMessage {
 }
 
 /** Exactly `shapeServer` in server/controllers/serversController.ts:11. */
+/** Mirrors `MusicSettings` in server/sockets/musicRules.ts (the client never
+ *  imports server code). */
+export interface WireMusicSettings {
+  autoplay:  boolean
+  takeTurns: boolean
+  perPerson: number
+  control:   'listeners' | 'call'
+  voteSkip:  boolean
+}
+
 export interface WireServer {
   id:          string
   name:        string
@@ -779,6 +881,8 @@ export interface WireServer {
   owner:       string
   memberCount: number
   isPublic:    boolean
+  /** Always the full merged settings, defaults filled in. */
+  music:       WireMusicSettings
   createdAt:   string
 }
 

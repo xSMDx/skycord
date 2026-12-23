@@ -2,7 +2,7 @@ import type { Response } from 'express'
 import { Types } from 'mongoose'
 import { Role } from '../models/Role'
 import {
-  DEFAULT_EVERYONE, ALL_PERMISSIONS, canManageRole,
+  DEFAULT_EVERYONE, ALL_PERMISSIONS, canManageRole, canActOnMember,
   parseBits, serializeBits, resolve, resolveChannel, parseOverwrites,
   has as hasPerm,
   type Overwrite, type StoredOverwrite, type PermissionName,
@@ -251,25 +251,58 @@ export const MAX_OVERWRITES = 100
  * Responds itself and returns null on refusal, so a caller bails with one `if`
  * — the shape requirePerm and loadServer already use.
  *
- * The two guards that matter are the same ones the roles endpoints carry, and
- * for the same reason: without them, Manage Roles is a short walk to owning
- * the server.
+ * The list arrives WHOLE and replaces what is stored, so authority is judged on
+ * what CHANGED against `current` (the stored list), entry by entry and bit by
+ * bit. Judged on the list as sent, two things went wrong: a moderator could not
+ * save a channel at all beside an entry they could not have written — the
+ * owner's, for a role above them — and could delete that same entry unchecked
+ * simply by leaving it out.
+ *
+ * The guards, applied to every entry that is added, edited or removed:
  *
  *   1. **You cannot allow or deny a permission you do not hold.** Both
- *      directions, not just allow. A moderator who could DENY a permission
- *      they lack could quietly strip it from a role above them, which is
- *      privilege escalation wearing a different hat.
+ *      directions, not just allow, and removal counts: clearing a deny you
+ *      could not have set is the same power as setting it. A moderator who
+ *      could DENY a permission they lack could quietly strip it from a role
+ *      above them, which is privilege escalation wearing a different hat.
  *   2. **You cannot write an overwrite for a role you could not manage.**
  *      Otherwise the role hierarchy holds when editing a role directly and
  *      evaporates the moment you edit it through a channel.
+ *   3. **Nor for a MEMBER who outranks you,** for the same reason: aiming the
+ *      deny at the person instead of their role must not get round rule 2.
  *
- * The owner is exempt from both — they already hold everything.
+ * Bits an entry already carried and still carries are not the actor's to
+ * justify — someone with the authority put them there.
+ *
+ * An entry already stored whose target is gone — a deleted role, a member who
+ * left — is dropped quietly: it applies to nobody, and refusing it would make
+ * the channel unsaveable for good, since every editor sends the stored list
+ * back. A NEW entry for a target that does not exist is still a 400.
+ *
+ * The owner is exempt from the authority checks — they already hold everything.
  */
+/**
+ * A stored permission list as one comparable string, order-free.
+ *
+ * A save is judged against the list stored when it arrived and then replaces
+ * the whole list, so before writing it must still be THAT list: a save that
+ * landed in between would otherwise be wiped without ever being judged. Taken
+ * under the server's lock, where every permission list is written.
+ */
+export const overwritesKey = (list: StoredOverwrite[] | null | undefined): string =>
+  (list ?? [])
+    .map(o => `${o.type}:${String(o.id)}:${String(o.allow ?? '0')}:${String(o.deny ?? '0')}`)
+    .sort()
+    .join('|')
+
+export const STALE_OVERWRITES = 'These permissions changed while you were editing them. Reopen them and try again.'
+
 export const validateOverwrites = async (
   raw: unknown,
   server: any,
   actor: ServerAccess,
   res: Response,
+  current: StoredOverwrite[] | null | undefined = [],
 ): Promise<PersistableOverwrite[] | null> => {
   if (!Array.isArray(raw)) {
     res.status(400).json({ message: 'overwrites must be a list' }); return null
@@ -281,6 +314,10 @@ export const validateOverwrites = async (
   const roles = await Role.find({ server: server._id })
   const roleById = new Map(roles.map(r => [r._id.toString(), r]))
   const memberIds = new Set((server.members ?? []).map((m: any) => m.toString()))
+  const exists = (type: 'role' | 'member', id: string) =>
+    type === 'role' ? roleById.has(id) : memberIds.has(id)
+  const keyOf = (type: string, id: string) => `${type}:${id}`
+  const before = new Map(parseOverwrites(current).map(o => [keyOf(o.type, o.id), o]))
 
   const out: PersistableOverwrite[] = []
   const seen = new Set<string>()
@@ -293,18 +330,11 @@ export const validateOverwrites = async (
     }
     // One entry per target: two rows for the same role would resolve by
     // accumulation and make the UI's "this is the row for @staff" a lie.
-    const key = `${type}:${id}`
+    const key = keyOf(type, id)
     if (seen.has(key)) {
       res.status(400).json({ message: 'Duplicate permission entry' }); return null
     }
     seen.add(key)
-
-    if (type === 'role' && !roleById.has(id)) {
-      res.status(400).json({ message: 'Unknown role' }); return null
-    }
-    if (type === 'member' && !memberIds.has(id)) {
-      res.status(400).json({ message: 'That person is not a member' }); return null
-    }
 
     // Unknown bits are masked off rather than rejected: a client one release
     // ahead should not be able to persist a flag this server cannot resolve.
@@ -314,20 +344,11 @@ export const validateOverwrites = async (
       res.status(400).json({ message: 'A permission cannot be both allowed and denied' }); return null
     }
 
-    if (!actor.isOwner) {
-      const touched = allow | deny
-      if (touched & ~actor.base) {
-        res.status(403).json({ message: 'You cannot change a permission you do not have' }); return null
-      }
-      if (type === 'role') {
-        const role = roleById.get(id)!
-        if (!canManageRole(
-          { isOwner: false, highestPosition: actor.highestPosition, bits: actor.base },
-          role.position,
-        )) {
-          res.status(403).json({ message: `“${role.name}” is above your highest role` }); return null
-        }
-      }
+    if (!exists(type, id)) {
+      if (before.has(key)) continue
+      res.status(400).json({
+        message: type === 'role' ? 'Unknown role' : 'That person is not a member',
+      }); return null
     }
 
     out.push({
@@ -336,6 +357,48 @@ export const validateOverwrites = async (
       allow: serializeBits(allow),
       deny:  serializeBits(deny),
     })
+  }
+
+  if (actor.isOwner) return out
+
+  // ── Authority, on the change ──
+  const after = new Map(out.map(o => [keyOf(o.type, o.id.toString()), o]))
+  let rankOf: ((uid: string) => ServerAccess) | null = null
+  for (const key of new Set([...before.keys(), ...after.keys()])) {
+    const was = before.get(key)
+    const now = after.get(key)
+    const type = (now?.type ?? was!.type) as 'role' | 'member'
+    const id = now ? now.id.toString() : was!.id
+    // Dropping an entry whose target is gone changes nothing for anyone.
+    if (!exists(type, id)) continue
+
+    const changed =
+      ((was?.allow ?? 0n) ^ parseBits(now?.allow)) |
+      ((was?.deny ?? 0n) ^ parseBits(now?.deny))
+    if (!changed) continue
+
+    if (changed & ~actor.base) {
+      res.status(403).json({ message: 'You cannot change a permission you do not have' }); return null
+    }
+    if (type === 'role') {
+      const role = roleById.get(id)!
+      if (!canManageRole(
+        { isOwner: false, highestPosition: actor.highestPosition, bits: actor.base },
+        role.position,
+      )) {
+        res.status(403).json({ message: `“${role.name}” is above your highest role` }); return null
+      }
+    } else {
+      rankOf ??= await loadMemberAccess(server)
+      const target = rankOf(id)
+      if (!canActOnMember(
+        { isOwner: false, highestPosition: actor.highestPosition, bits: actor.base },
+        { isOwner: target.isOwner, highestPosition: target.highestPosition },
+        'ManageRoles',
+      )) {
+        res.status(403).json({ message: 'That member outranks you' }); return null
+      }
+    }
   }
 
   return out

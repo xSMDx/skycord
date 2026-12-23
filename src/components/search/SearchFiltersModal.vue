@@ -6,6 +6,7 @@
  */
 import { ref, computed } from 'vue'
 import { X, Plus, Trash2, ChevronDown } from 'lucide-vue-next'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import ModalBase from '@/components/modals/ModalBase.vue'
 import SearchPicker from './SearchPicker.vue'
 import { useSearch } from '@/composables/useSearch'
@@ -52,6 +53,13 @@ const opAllowed = (op: DateOp, row: number) => {
   return op === 'during' ? !others.length : !others.some(o => o.op === op || o.op === 'during')
 }
 const nextOp  = computed(() => OPS.find(o => opAllowed(o.op, -1))?.op)
+const opOptions = (row: number) => OPS.map(o => ({ value: o.op, label: o.label, disabled: !opAllowed(o.op, row) }))
+const AUTHOR_OPTIONS = [{ value: '', label: 'ex. Bot' }]
+const PINNED_OPTIONS = [
+  { value: '', label: 'Either' },
+  { value: 'true', label: 'True' },
+  { value: 'false', label: 'False' },
+]
 const addDate = () => { if (nextOp.value) dates.value.push({ id: rowSeq++, op: nextOp.value, day: '' }) }
 
 const memberOpts = computed<PickerOption[]>(() => props.members.map(m => ({
@@ -126,9 +134,7 @@ const apply = () => {
           <p class="smf-hint">When the message was sent, by your own clock</p>
           <div v-for="(d, i) in dates" :key="d.id" class="smf-date">
             <span class="smf-select smf-op">
-              <select v-model="d.op" class="smf-input" :aria-label="`Date filter ${i + 1}`">
-                <option v-for="o in OPS" :key="o.op" :value="o.op" :disabled="!opAllowed(o.op, i)">{{ o.label }}</option>
-              </select>
+              <AppSelect v-model="d.op" class="smf-input" :chevron="false" :options="opOptions(i)" :aria-label="`Date filter ${i + 1}`" />
               <ChevronDown class="smf-chev" :size="16" :stroke-width="2.25" aria-hidden="true" />
             </span>
             <input v-model="d.day" type="date" class="smf-input smf-day" :aria-label="`Date ${i + 1}`" />
@@ -146,7 +152,7 @@ const apply = () => {
           <label class="smf-label" for="smf-author">Author Type <span class="smf-soon">Soon</span></label>
           <p class="smf-hint">Skycord has no bots or webhooks yet, so every message is from a person.</p>
           <span class="smf-select">
-            <select id="smf-author" class="smf-input" disabled><option>ex. Bot</option></select>
+            <AppSelect id="smf-author" class="smf-input" :chevron="false" :options="AUTHOR_OPTIONS" model-value="" disabled />
             <ChevronDown class="smf-chev" :size="16" :stroke-width="2.25" aria-hidden="true" />
           </span>
         </div>
@@ -155,11 +161,7 @@ const apply = () => {
           <label class="smf-label" for="smf-pinned">Pinned</label>
           <p class="smf-hint">Whether the message is pinned in its channel</p>
           <span class="smf-select">
-            <select id="smf-pinned" v-model="pinned" class="smf-input">
-              <option value="">Either</option>
-              <option value="true">True</option>
-              <option value="false">False</option>
-            </select>
+            <AppSelect id="smf-pinned" v-model="pinned" class="smf-input" :chevron="false" :options="PINNED_OPTIONS" />
             <ChevronDown class="smf-chev" :size="16" :stroke-width="2.25" aria-hidden="true" />
           </span>
         </div>
@@ -218,8 +220,8 @@ const apply = () => {
 .smf-input:disabled { color: var(--text-faint); cursor: not-allowed; }
 /* The pickers' chevron, not the browser's arrow, so every dropdown here reads as one kind. */
 .smf-select { position: relative; display: block; }
-.smf-select select { appearance: none; padding-right: 36px; cursor: pointer; }
-.smf-select select:disabled { cursor: not-allowed; }
+.smf-select .smf-input { appearance: none; padding-right: 36px; cursor: pointer; }
+.smf-select .smf-input:disabled { cursor: not-allowed; }
 .smf-chev { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--icon); }
 
 .smf-date { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }

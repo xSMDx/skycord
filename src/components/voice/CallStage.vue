@@ -2,11 +2,16 @@
 import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { MicOff, Monitor, MonitorPlay, MonitorOff, Minimize2, Maximize2 } from 'lucide-vue-next'
 import VideoTile from './VideoTile.vue'
+import StreamWatchers from './StreamWatchers.vue'
+import type { GroupOccupant } from './VoiceAvatarGroup.vue'
 import { colorForUsername } from '@/composables/useAvatar'
 import { voiceSettings } from '@/composables/useVoiceSettings'
 import { keyFor, media, type VideoTrackInfo } from '@/composables/useVoiceMedia'
 import { getRoom, participantName } from '@/composables/voiceRoom'
-import { userPref, joinedStreams, chosenStream, joinStream, leaveStream } from '@/composables/useVoice'
+import { userPref, joinedStreams, chosenStream, joinStream, leaveStream, currentCallRoom } from '@/composables/useVoice'
+import { streamWatchers } from '@/composables/useSocket'
+import { watchersFor, facesOf } from '@/composables/streamWatchers'
+import { springAnimate, tweenAnimate, PALETTE } from '@/motion'
 import { visibleTiles, type TileCandidate } from '@/composables/callLimits'
 import { perf } from '@/composables/usePerformance'
 
@@ -31,7 +36,13 @@ const props = defineProps<{
 // the menu can lead with Stream Volume and Join stream / Leave stream.
 const emit = defineEmits<{
   tileCtx: [e: MouseEvent, t: { id: string; name: string; avatar: string; local: boolean; stream?: boolean }]
+  /** A watcher's face on a stream was clicked: their profile, as the tile menu opens it. */
+  profile: [u: { id: string; displayName: string; avatar: string }]
 }>()
+
+/** Who is watching this sharer's stream, as faces: the server's list for this call, earliest first. */
+const watcherFaces = (sharer: string): GroupOccupant[] =>
+  facesOf(watchersFor(streamWatchers.value, currentCallRoom.value, sharer), props.tiles)
 
 /**
  * Shares drawn as the sharer's tile rather than as a picture.
@@ -234,6 +245,31 @@ const onKey = (e: KeyboardEvent) => {
   if (fsKey.value) return          // that Esc belongs to fullscreen
   if (focusedKey.value) focusedKey.value = null
 }
+/*
+ * People joining and leaving (owner-approved V-05): a new tile springs in from
+ * 80% on the call-tile spring (a visible bounce), a leaving one shrinks to 90%
+ * and fades out of the flow, and the tiles around them slide to their new
+ * places on the grow spring. Only when someone comes or goes: entering
+ * spotlight restyles the same cells and must not slide them. Tiles are never
+ * remounted, so a video keeps playing inside a moving frame.
+ */
+const tilesMoving = ref(false)
+watch(() => [props.tiles.map(x => x.id).join(), renderCells.value.map(c => c.key).join()], () => {
+  tilesMoving.value = true
+  setTimeout(() => { tilesMoving.value = false }, 700)
+}, { flush: 'pre' })
+const onTileEnter = (el: Element, done: () => void) => {
+  springAnimate(el, [{ transform: 'scale(.8)', opacity: 0 }, { transform: 'none', opacity: 1 }], PALETTE.callTile, { fill: 'none' })
+    .finished.then(done, done)
+}
+const onTileLeave = (node: Element, done: () => void) => {
+  const el = node as HTMLElement
+  const { offsetTop, offsetLeft, offsetWidth, offsetHeight } = el
+  Object.assign(el.style, { position: 'absolute', top: `${offsetTop}px`, left: `${offsetLeft}px`, width: `${offsetWidth}px`, height: `${offsetHeight}px`, margin: '0', pointerEvents: 'none' })
+  tweenAnimate(el, [{ transform: 'none', opacity: 1 }, { transform: 'scale(.9)', opacity: 0 }], { duration: 140, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
+    .finished.then(done, done)
+}
+
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   document.addEventListener('fullscreenchange', syncFs)
@@ -246,7 +282,8 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- Layout 1: centered circular avatars (no video anywhere) -->
-  <div v-if="!hasVideo" class="stage">
+  <TransitionGroup v-if="!hasVideo" tag="div" class="stage" :css="false" :move-class="tilesMoving ? 'tile-move' : 'tile-still'"
+    @enter="onTileEnter" @leave="onTileLeave">
     <div v-for="t in tiles" :key="t.id" class="s-tile"
          @contextmenu="emit('tileCtx', $event, { id: t.id, name: t.name, avatar: t.avatar, local: t.id === localId })">
       <div class="s-av" :class="{ speaking: t.speaking, ringing: !!t.ring }">
@@ -262,7 +299,7 @@ onBeforeUnmount(() => {
       </div>
       <span class="s-name" :title="t.name">{{ t.name }}<template v-if="t.ring"> · {{ t.ring === 'ringing' ? 'ringing…' : 'no answer' }}</template></span>
     </div>
-  </div>
+  </TransitionGroup>
 
   <!-- Layout 2/3: rectangular grid — or spotlight when a tile is focused.
        One loop the whole time: entering spotlight only restyles the same cells
@@ -272,8 +309,9 @@ onBeforeUnmount(() => {
        so the capped-out row below has somewhere to sit that isn't itself a
        grid cell subject to the tile-sizing rules. -->
   <div v-else class="stage-shell">
-  <div class="stage stage--grid" :class="{ 'stage--spotlight': inSpotlight, 'no-strip': inSpotlight && !showFilmstrip }"
-    :style="{ '--cols': renderCells.length <= 2 ? 1 : 2 }">
+  <TransitionGroup tag="div" class="stage stage--grid" :class="{ 'stage--spotlight': inSpotlight, 'no-strip': inSpotlight && !showFilmstrip }"
+    :style="{ '--cols': renderCells.length <= 2 ? 1 : 2 }"
+    :css="false" :move-class="tilesMoving ? 'tile-move' : 'tile-still'" @enter="onTileEnter" @leave="onTileLeave">
     <div
       v-for="c in renderCells" :key="c.key"
       :ref="setCellEl(c.key)"
@@ -306,6 +344,7 @@ onBeforeUnmount(() => {
           <MonitorOff :size="14" :stroke-width="2.25" aria-hidden="true" />
           Leave stream
         </button>
+        <StreamWatchers v-if="c.source === 'screen'" :watchers="watcherFaces(c.video.participantId)" @profile="emit('profile', $event)" />
       </template>
       <!-- A share not loaded yet: the sharer's tile and the way in. No video
            element — there is nothing to draw until Join stream. -->
@@ -323,6 +362,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <span class="g-live">LIVE</span>
+        <StreamWatchers :watchers="watcherFaces(c.owner)" @profile="emit('profile', $event)" />
       </template>
       <template v-else>
         <div class="g-avwrap" :class="{ ringing: !!c.ring }" :style="{ background: colorForUsername(c.name) }">
@@ -344,7 +384,7 @@ onBeforeUnmount(() => {
         {{ c.name }}<template v-if="c.kind === 'avatar' && c.ring"> · {{ c.ring === 'ringing' ? 'ringing…' : 'no answer' }}</template>
       </span>
     </div>
-  </div>
+  </TransitionGroup>
   <!-- People still on the call, just not spending a tile right now — never
        rendered as if they'd left: same room, same audio, just no video slot. -->
   <div v-if="hiddenTiles.length" class="stage-hidden">
@@ -367,16 +407,24 @@ button { border: none; }
   display: flex; flex-wrap: wrap; gap: 24px;
   justify-content: center; align-content: center; align-items: center;
   height: 100%; min-height: 0;
+  /* A leaving tile is laid out against this while it goes. */
+  position: relative;
 }
 .s-tile { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+/* The tiles around someone joining or leaving slide over (owner-approved V-05). */
+.tile-move { transition: transform var(--spring-grow-dur) var(--spring-grow); }
 .s-av {
   width: 72px; height: 72px; border-radius: 50%; position: relative;
   background: var(--accent); color: var(--text-on-accent);
   display: flex; align-items: center; justify-content: center;
-  font-size: 26px; font-weight: 700; box-shadow: 0 0 0 0 transparent; transition: box-shadow var(--dur-2) var(--ease-out);
+  font-size: 26px; font-weight: 700; box-shadow: 0 0 0 0 transparent;
+  /* The ring lets go slowly, after a beat (owner-approved V-02), so a sentence
+     with pauses reads as one ring. The one named exception to short exits. */
+  transition: box-shadow var(--dur-3) var(--ease-out) var(--dur-2);
 }
 .s-av img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
-.s-av.speaking { box-shadow: 0 0 0 3px var(--green); }
+/* ...and comes on at once. */
+.s-av.speaking { box-shadow: 0 0 0 3px var(--green); transition: box-shadow var(--dur-1) var(--ease-out); }
 
 /* Ringing — calling them, no answer yet. Dimmed so they read as not-here-yet
    rather than present-and-silent, with two rings on an offset delay so the
@@ -570,12 +618,13 @@ button { border: none; }
   gap: 8px; padding: 9px 18px; font-size: 14px;
   transition: background var(--dur-1) var(--ease-out);
 }
-/* Top-left on the picture: the corner LIVE and fullscreen leave free, and
-   the name pill at the bottom never reaches. Revealed the way fullscreen is —
-   on hover, on keyboard focus, and always in a fullscreened cell — by
-   opacity alone, so nothing moves under the pointer. */
+/* Bottom right on the picture: the top left holds who is watching (spec,
+   "Who is watching"), the top right LIVE and fullscreen, the bottom left the
+   name pill, which stops short of it. Revealed the way fullscreen is — on
+   hover, on keyboard focus, and always in a fullscreened cell — by opacity
+   alone, so nothing moves under the pointer. */
 .g-leave {
-  position: absolute; left: 8px; top: 8px;
+  position: absolute; right: 8px; bottom: 8px;
   gap: 6px; height: 28px; padding: 0 10px; font-size: 12px;
   opacity: 0;
   transition: opacity var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
@@ -594,4 +643,8 @@ button { border: none; }
    Leave stream waits for the front, where a thumb's click brings it. */
 .is-thumb .g-stream-av { display: none; }
 .is-thumb .g-leave { display: none; }
+/* Nor for the faces of who is watching: the tile is a thumbnail of the stream. */
+.is-thumb .g-watchers { display: none; }
+/* The name pill stops short of Leave stream, which shares its bottom edge. */
+.g-cell:has(.g-leave) .g-name { max-width: calc(100% - 16px - 136px); }
 </style>

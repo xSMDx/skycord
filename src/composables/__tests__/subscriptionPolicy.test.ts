@@ -32,7 +32,7 @@ type Kind = ReturnType<typeof kindOf>
 const KINDS: Kind[] = ['mic', 'camera', 'screen', 'screen-audio', 'music']
 
 const ctx = (over: Partial<Parameters<typeof shouldSubscribe>[1]> = {}) => ({
-  identity: 'u1', trackName: undefined, listeningTo: null, joinedStreams: new Set<string>(), ...over,
+  identity: 'u1', trackName: undefined, listeningTo: null, joinedStreams: new Set<string>(), deafened: false, ...over,
 })
 
 /** Every combination of "tuned into something" and "joined someone's stream" worth telling apart. */
@@ -47,6 +47,15 @@ const CONTEXTS = [
 ]
 
 describe('shouldSubscribe', () => {
+  it('deafened, nothing with sound is asked for, whatever was chosen', () => {
+    for (const c of CONTEXTS) {
+      const deaf = { ...c, deafened: true }
+      for (const kind of ['mic', 'screen-audio', 'music'] as const) expect(shouldSubscribe(kind, deaf), kind).toBe(false)
+      // The pictures are not sound: as they were.
+      for (const kind of ['camera', 'screen'] as const) expect(shouldSubscribe(kind, deaf), kind).toBe(shouldSubscribe(kind, c))
+    }
+  })
+
   it('mic is always subscribed', () => {
     // Whatever you are tuned into and whatever stream you joined: a voice is
     // never something you opt into.
@@ -142,7 +151,7 @@ describe('applySubscriptions', () => {
     const a = pub(Track.Source.Microphone, 'chanA'), b = pub(Track.Source.Microphone, 'chanB')
     const room = roomOf({ u1: [mic, cam, screen, screenAudio], u2: [otherScreen], [MUSIC_IDENTITY]: [a, b] })
 
-    applySubscriptions(room, { listeningTo: 'chanB', joinedStreams: new Set(['u1']) })
+    applySubscriptions(room, { listeningTo: 'chanB', joinedStreams: new Set(['u1']), deafened: false })
 
     expect([mic, cam, screen, screenAudio, b].map(p => p.isDesired)).toEqual([true, true, true, true, true])
     expect([otherScreen, a].map(p => p.isDesired)).toEqual([false, false])
@@ -154,7 +163,7 @@ describe('applySubscriptions', () => {
     // that was never asked for would be pointless traffic too.
     const mic = pub(Track.Source.Microphone), song = pub(Track.Source.Microphone, 'chanA')
     const room = roomOf({ u1: [mic], [MUSIC_IDENTITY]: [song] })
-    const none = { listeningTo: null, joinedStreams: new Set<string>() }
+    const none = { listeningTo: null, joinedStreams: new Set<string>(), deafened: false }
 
     applySubscriptions(room, none)
     applySubscriptions(room, none)
@@ -167,14 +176,14 @@ describe('applySubscriptions', () => {
     const song = pub(Track.Source.Microphone, 'chanA'), screen = pub(Track.Source.ScreenShare)
     const room = roomOf({ u1: [screen], [MUSIC_IDENTITY]: [song] })
 
-    applySubscriptions(room, { listeningTo: 'chanA', joinedStreams: new Set(['u1']) })
-    applySubscriptions(room, { listeningTo: null, joinedStreams: new Set() })
+    applySubscriptions(room, { listeningTo: 'chanA', joinedStreams: new Set(['u1']), deafened: false })
+    applySubscriptions(room, { listeningTo: null, joinedStreams: new Set(), deafened: false })
 
     expect(song.setSubscribed.mock.calls).toEqual([[true], [false]])
     expect(screen.setSubscribed.mock.calls).toEqual([[true], [false]])
   })
 
   it('an empty room is a no-op', () => {
-    expect(() => applySubscriptions(roomOf({}), { listeningTo: 'x', joinedStreams: new Set() })).not.toThrow()
+    expect(() => applySubscriptions(roomOf({}), { listeningTo: 'x', joinedStreams: new Set(), deafened: false })).not.toThrow()
   })
 })

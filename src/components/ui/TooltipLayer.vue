@@ -55,11 +55,23 @@ watch(() => [tip.open, tip.text, tip.x, tip.y] as const, async ([open]) => {
 }, { immediate: true })
 
 const style = computed(() => ({ left: `${pos.value.left}px`, top: `${pos.value.top}px` }))
+
+/*
+ * The first tooltip springs in from 70% toward its trigger and leaves the same
+ * way (owner-approved O-06, the tooltip spring). Sweeping on to the next
+ * control while warm, the next one shows at once, and the one still leaving
+ * goes with it, so there are never two.
+ */
+const onBeforeEnter = (node: Element) => {
+  if (!tip.warm) return
+  node.classList.add('tip-warm')
+  document.querySelectorAll<HTMLElement>('.tip.tip-leave-active').forEach(n => { n.style.visibility = 'hidden' })
+}
 </script>
 
 <template>
   <Teleport to="body">
-    <Transition name="tip">
+    <Transition name="tip" @before-enter="onBeforeEnter">
       <div v-if="tip.open" ref="el" class="tip" :class="'tip-' + place" :style="style" role="tooltip">
         {{ tip.text }}
         <span class="tip-arrow" />
@@ -100,12 +112,17 @@ const style = computed(() => ({ left: `${pos.value.left}px`, top: `${pos.value.t
 .tip-left   .tip-arrow { right: -5px;  top: 50%;  margin-top: -4px;  border-bottom: none; border-left: none; }
 .tip-right  .tip-arrow { left: -5px;   top: 50%;  margin-top: -4px;  border-top: none;  border-right: none; }
 
-/* Rises slightly toward the control it belongs to, so the motion points at the
-   thing being described rather than appearing from nowhere. */
-.tip-enter-active { transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
-.tip-leave-active { transition: opacity var(--dur-exit) var(--ease-in); }
-.tip-enter-from { opacity: 0; transform: translateY(3px) scale(.97); }
-.tip-leave-to   { opacity: 0; }
+/* Grows out of the side facing its control, so it reads as coming from it. */
+.tip-top    { transform-origin: 50% 100%; }
+.tip-bottom { transform-origin: 50% 0; }
+.tip-left   { transform-origin: 100% 50%; }
+.tip-right  { transform-origin: 0 50%; }
+.tip-enter-active,
+.tip-leave-active { transition: opacity var(--spring-tooltip-dur) var(--spring-tooltip), transform var(--spring-tooltip-dur) var(--spring-tooltip); }
+.tip-enter-from   { opacity: 0; transform: scale(.7); }
+.tip-leave-to     { opacity: 0; transform: scale(.7); }
+/* Warm: another tip was just up, so this one is simply there. */
+.tip.tip-warm.tip-enter-active { transition: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .tip-enter-active, .tip-leave-active { transition: opacity var(--dur-1) var(--ease-out); }

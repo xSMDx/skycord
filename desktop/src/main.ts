@@ -10,13 +10,14 @@
  * First launch shows the local server picker; after that the saved instance
  * opens directly. Every server used is saved (servers.ts), to switch back to.
  */
-import { app, ipcMain, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, ipcMain, session, shell, globalShortcut, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { join } from 'path'
 import { release } from 'os'
 import { pathToFileURL } from 'url'
 import { lookupInstance, normaliseAddress, type InstanceProfile } from './instanceAddress'
 import { appUserModelId } from './appUserModelId'
 import { readStore, writeStore } from './store'
+import { opensAtLogin, setOpensAtLogin } from './loginItem'
 import { externalSafe, needsSecureOriginSwitch, permissionAllowed, sameOrigin } from './rules'
 import { handleDisplayMedia } from './displayMedia'
 import { startUpdates, currentUpdateState, checkForUpdatesNow, installUpdateNow, onBeforeInstall } from './updates'
@@ -32,6 +33,7 @@ import { readShellPerf, flagsFor, readTrimMinutes, type ShellPerf } from './perf
 import { openServersWindow, closeServersWindow } from './serversWindow'
 import { readServers, saveServer, renameServer, readdressServer, removeServer, hostOf, type SavedServer } from './servers'
 import { DEFAULT_COLORS, parseColors, parseTitleState, type TitleState } from './titleState'
+import { createKeybindService, type KeybindService } from './keybindService'
 
 const PRELOAD = join(__dirname, 'preload.js')
 const PICKER = join(app.getAppPath(), 'static', 'picker.html')
@@ -115,6 +117,27 @@ const enrich = (origin: string) => {
   })
 }
 
+// ── keybinds ──
+// Made once the app is ready: globalShortcut is not there before it.
+let keybinds: KeybindService | null = null
+/** The addon's key call, or null where it did not load (or is its stub). */
+const keysDownFromAddon = (): ((vks: number[]) => boolean[] | null) | null => {
+  try {
+    const addon = require('../native') as { keysDown?: (vks: number[]) => boolean[] | null }
+    return addon.keysDown && addon.keysDown([]) ? addon.keysDown : null
+  } catch { return null }
+}
+const startKeybinds = () => createKeybindService({
+  platform: process.platform,
+  keysDown: process.platform === 'win32' ? keysDownFromAddon() : null,
+  shortcuts: globalShortcut,
+  every: (ms, fn) => { const timer = setInterval(fn, ms); return () => clearInterval(timer) },
+  load: () => readStore().keybinds,
+  save: binds => writeStore({ ...readStore(), keybinds: binds }),
+  // The action, never a key: the page is a server's own.
+  fire: action => shellWin?.page.send('desktop:keybind', action),
+})
+
 // ── what the page shows ──
 /** The title bar for a server whose client doesn't describe itself. */
 const titleFor = (origin: string): TitleState => {
@@ -180,10 +203,18 @@ const guard = (page: WebContents) => {
   page.on('will-redirect', (event, url) => {
     if (current && !sameOrigin(url, current)) { event.preventDefault(); leave(url) }
   })
+  // Keys are listened for only while a server's page is there to hear them; a
+  // new page asks again once it is up. On commit, not on start: a link the
+  // guard cancels never replaces the page, which would then not ask again.
+  const hush = () => { keybinds?.listen(false); keybinds?.recording(false) }
+  page.on('did-navigate', hush)
+  page.on('render-process-gone', hush)
   // A server that doesn't answer must not leave a blank window. Back to the
   // picker, which says so. The saved server stays, so the next launch retries.
   page.on('did-fail-load', (_e, code, _description, url, isMainFrame) => {
-    if (!isMainFrame || code === -3 /* aborted, not failed */ || !current || !sameOrigin(url, current)) return
+    if (!isMainFrame || code === -3 /* aborted, not failed */) return
+    hush()
+    if (!current || !sameOrigin(url, current)) return
     showPicker({ unreachable: current })
   })
   page.setWindowOpenHandler(({ url }) => {
@@ -289,7 +320,13 @@ ipcMain.on('desktop:callState', (event, value: unknown) => {
   const v = value as Record<string, unknown>
   updateTray({ inCall: v.inCall === true, muted: v.muted === true, deafened: v.deafened === true })
 })
+ipcMain.handle('desktop:keybindsGet', event => (fromInstance(event) ? keybinds?.state() ?? null : null))
+ipcMain.handle('desktop:keybindsSet', (event, action: unknown, chord: unknown) =>
+  (fromInstance(event) ? keybinds?.set(action, chord) ?? null : null))
+ipcMain.on('desktop:keybindsListen', (event, on: unknown) => { if (fromInstance(event)) keybinds?.listen(on === true) })
+ipcMain.on('desktop:keybindsRecording', (event, on: unknown) => { if (fromInstance(event)) keybinds?.recording(on === true) })
 ipcMain.handle('desktop:keepInTray', event => (fromInstance(event) ? keepInTray() : null))
+ipcMain.handle('desktop:opensAtLogin', event => (fromInstance(event) ? opensAtLogin(app, process.platform) : null))
 ipcMain.on('desktop:ring', (event, value: unknown) => {
   if (!fromInstance(event)) return
   const info = value === null ? null : parseRing(value)
@@ -308,6 +345,13 @@ ipcMain.on('call:answer', (event, value: unknown) => {
 })
 ipcMain.on('desktop:setKeepInTray', (event, value: unknown) => {
   if (fromInstance(event) && typeof value === 'boolean') writeStore({ ...readStore(), keepInTray: value })
+})
+// The write returns nothing and can be refused (security software, a policy), so the answer is the
+// state read back from Windows. The page shows that, never what it asked for.
+ipcMain.handle('desktop:setOpensAtLogin', (event, value: unknown) => {
+  if (!fromInstance(event) || typeof value !== 'boolean') return null
+  setOpensAtLogin(app, process.platform, process.execPath, value)
+  return opensAtLogin(app, process.platform)
 })
 ipcMain.handle('desktop:about', event => {
   if (!fromInstance(event)) return null
@@ -355,7 +399,10 @@ app.whenReady().then(async () => {
   // someone presses Restart — see updates.ts for why the gate was removed.
   const splash = showSplash(PRELOAD)
 
-  shellWin = createAppWindow(PRELOAD, dir => { if (current) shellWin?.page.send('desktop:nav', dir) }, shellPerf.skycordTitleBar)
+  keybinds = startKeybinds()
+  shellWin = createAppWindow(PRELOAD, dir => { if (current) shellWin?.page.send('desktop:nav', dir) }, shellPerf.skycordTitleBar,
+    // A side button bound to an action is that action, not Back or Forward.
+    dir => keybinds?.usesSideButton(dir) === true)
   shellWin.showWhenReady(() => splash.close())
   guard(shellWin.page)
   handleDisplayMedia(() => shellWin?.win ?? null, () => shellWin?.page ?? null, () => current)

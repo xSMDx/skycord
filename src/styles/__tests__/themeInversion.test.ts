@@ -126,6 +126,7 @@ const WHITE_ALPHA = /^rgba\(\s*255\s*,\s*255\s*,\s*255\s*,/
 const RULED: Record<string, string> = {
   '--on-media': 'fixed white by design: what is under it is not a surface we control',
   '--toggle-knob': 'reads on the grey track in both families; the ON state uses --text-on-accent',
+  '--badge-ink': 'white digits on the translucent red unread badge in every theme; the red fill does not change with the theme',
 }
 
 // --text-on-<fill> is white measured against one fixed fill. It may stay white

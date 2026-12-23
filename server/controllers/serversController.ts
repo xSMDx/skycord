@@ -2,19 +2,22 @@ import type { Request, Response, NextFunction } from 'express'
 import { Types } from 'mongoose'
 import { Server, MAX_SERVER_MEMBERS } from '../models/Server'
 import { Channel } from '../models/Channel'
+import { MusicHistory } from '../models/MusicHistory'
 import { Category } from '../models/Category'
 import { ServerInvite } from '../models/ServerInvite'
 import { VoiceServer } from '../models/VoiceServer'
 import { Role } from '../models/Role'
 import { User } from '../models/User'
 import { effectiveStatus } from '../state/presence'
-import { getIO, voiceRoomOfUser, dropFromCall } from '../sockets/chatSocket'
+import { getIO, voiceRoomOfUser, dropFromCall, rebroadcastMusic } from '../sockets/chatSocket'
 import { resolveForChannel } from '../utils/resolveVoiceServer'
 import { evictFromVoice } from '../utils/voiceModeration'
 import * as bans from '../utils/bans'
 import { loadAccess, channelBits, categoryOverwriteMap, channelViewOf, has, requirePerm } from '../utils/access'
 import { parseOverwrites, canActOnMember, serializeBits } from '../permissions'
 import { wellFormed } from '../utils/wellFormed'
+import { mergeMusicSettings, parseMusicSettings, applyMusicSettings } from '../utils/musicSettings'
+import { capsFromEnv } from '../utils/musicLimits'
 
 /** Discover is a directory, not a feed: one page, no pagination yet. */
 const DISCOVER_LIMIT = 50
@@ -30,6 +33,7 @@ export const shapeServer = (s: any) => ({
   owner:       s.owner.toString(),
   memberCount: s.members.length,
   isPublic:    !!s.isPublic,
+  music:       mergeMusicSettings(s.music),
   createdAt:   s.createdAt,
 })
 
@@ -381,7 +385,13 @@ export const updateServer = async (req: Request, res: Response, next: NextFuncti
     const server = await loadServer(req, res); if (!server) return
     if (!await requirePerm(server, req.user!.sub, 'ManageServer', res)) return
 
-    const { name, icon, iconCrop, bannerColor, description, isPublic } = req.body
+    const { name, icon, iconCrop, bannerColor, description, isPublic, music } = req.body
+    let musicValue: ReturnType<typeof mergeMusicSettings> | null = null
+    if (music !== undefined) {
+      const parsed = parseMusicSettings(music, mergeMusicSettings(server.music), capsFromEnv())
+      if (!parsed.ok) { res.status(400).json({ message: parsed.reason }); return }
+      musicValue = parsed.value
+    }
     if (name !== undefined) {
       const n = wellFormed(String(name).trim())
       if (!n || n.length > 100) { res.status(400).json({ message: 'Give the server a name' }); return }
@@ -410,7 +420,11 @@ export const updateServer = async (req: Request, res: Response, next: NextFuncti
         ? { zoom: Number(c.zoom) || 1, x: Number(c.x) || 0, y: Number(c.y) || 0 }
         : null
     }
+    if (musicValue) server.music = musicValue
     await server.save()
+    // Rooms that already have music are told again: the new rules change who
+    // may control a channel, and which votes still count.
+    if (musicValue) for (const room of applyMusicSettings(server._id.toString(), musicValue)) rebroadcastMusic(room)
     emitToServer(server, 'server:updated', { server: shapeServer(server) })
     res.json({ server: shapeServer(server) })
   } catch (err) { next(err) }
@@ -460,6 +474,9 @@ export const deleteServer = async (req: Request, res: Response, next: NextFuncti
       if (io) io.in(server.members.map(m => `user:${m.toString()}`)).socketsLeave(rooms)
     }
 
+    // Channel history, by channel id: voiceChannelId is the indexed key, and
+    // the ids were gathered above, before the channels were deleted.
+    await MusicHistory.deleteMany({ voiceChannelId: { $in: channels.map(c => c._id) } })
     await Channel.deleteMany({ server: server._id })
     // Categories have nothing to outlive once the channels they grouped are
     // gone, and nothing else ever reads them — same reasoning as the invite

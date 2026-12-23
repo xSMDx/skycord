@@ -4,10 +4,10 @@
    decides, and holds the hero still until this takes over).
 
    Two libraries, one job each, so they never fight over an element:
-     Anime.js — anything sequenced: the hero's opening (headline, then the
-                scene, then the crew popping in), and the command typing.
-     Motion   — scroll and springs: the working app standing up as it
-                scrolls in, and the panels springing in.
+     Motion   — springs and scroll: the hero's opening (headline, then the
+                scene, then the crew popping in), the panels arriving, and
+                the working app standing up as it scrolls in.
+     Anime.js — the install command typing itself.
    The working app's own states (channels, calls, settings) are CSS
    transitions driven by app-demo.js, and the characters are driven by the
    persona-icons engine (home.js), so both work with or without this file.
@@ -24,8 +24,12 @@ function release() {
   clearTimeout(window.__animTimer);
   html.classList.remove('anim');
 }
+function settle(el) {
+  el.removeAttribute('data-held');
+  el.style.opacity = ''; el.style.transform = ''; el.style.filter = '';
+}
 function unhideAll() {
-  $$('[data-held]').forEach((el) => { el.style.opacity = ''; el.style.transform = ''; el.removeAttribute('data-held'); });
+  $$('[data-held]').forEach(settle);
   release();
 }
 /* Hold an element at its start state before the hold class goes, so the
@@ -39,7 +43,7 @@ if (!REDUCE.matches) {
 }
 
 function start(anime, motion) {
-  const { createTimeline, animate: aAnimate, stagger, splitText } = anime;
+  const { animate: aAnimate } = anime;
   const { animate: mAnimate, scroll, inView, spring: motionSpring } = motion;
   // Reduced motion may have been switched on while the modules were loading: the
   // change listener below is only added in here, so it would never fire.
@@ -58,9 +62,33 @@ function start(anime, motion) {
   const late = !html.classList.contains('anim');
   const panels = late ? [] : $$('.c-panel');
 
+  /* ── Springs ───────────────────────────────────────────────────────
+     The house arrival for everything that arrives; the crew get the
+     livelier one. The blur is the site's one switch (world.css), 0 when
+     the visitor asks for less transparency. */
+  const ARRIVE = { stiffness: 180, damping: 21.5 };
+  const CREW = { stiffness: 250, damping: 19 };
+  const blur = parseFloat(getComputedStyle(html).getPropertyValue('--fx-blur')) || 0;
+
+  function arrive(el, from, to, delay, spring = ARRIVE, focus = blur) {
+    const frames = { opacity: [0, 1], transform: [from, to] };
+    if (focus) frames.filter = [`blur(${focus}px)`, 'blur(0px)'];
+    const a = mAnimate(el, frames, { type: motionSpring, ...spring, delay });
+    running.push(a);
+    a.then(() => settle(el));
+  }
+
   /* ── Hero: the opening ─────────────────────────────────────────── */
   if (!late) {
-    const words = splitText(h1, { words: { class: 'w' } }).words;
+    // Each word rises on its own; the headline's text stays what it was.
+    const words = h1.textContent.trim().split(/\s+/).map((word) => {
+      const span = document.createElement('span');
+      span.className = 'w';
+      span.textContent = word;
+      return span;
+    });
+    h1.textContent = '';
+    words.forEach((span, i) => h1.append(...(i ? [' ', span] : [span])));
     words.forEach(hold);
     const copy = ['.c-lede', '.c-hero .cta-row', '.c-meta'].map((s) => hold($(s)));
     const device = ['.c-mon', '.c-phone-in'].map((s) => hold($(s)));   // the phone's own tilt stays on its parent
@@ -68,22 +96,11 @@ function start(anime, motion) {
     panels.forEach(hold);
     release();
 
-    const tl = createTimeline({ defaults: { ease: 'outExpo', duration: 900 } })
-      .add(words, { opacity: [0, 1], translateY: ['0.45em', '0em'], delay: stagger(55) }, 0)
-      .add(copy[0], { opacity: [0, 1], translateY: [16, 0], duration: 700 }, 260)
-      .add(copy[1], { opacity: [0, 1], translateY: [16, 0], duration: 700 }, 340)
-      .add(copy[2], { opacity: [0, 1], translateY: [12, 0], duration: 700 }, 420)
-      .add(device[0], { opacity: [0, 1], translateY: [56, 0], duration: 1100 }, 300)
-      .add(device[1], { opacity: [0, 1], translateY: [64, 0], duration: 1100 }, 460)
-      .add(crew, { opacity: [0, 1], scale: [0.7, 1], duration: 800, delay: stagger(90) }, 700);
-    // Reduced motion switched on mid-opening jumps it to the end.
-    stops.push(() => tl.complete());
-    tl.then(() => {
-      [...words, ...copy, ...device, ...crew].forEach((el) => {
-        el.removeAttribute('data-held');
-        el.style.transform = ''; el.style.opacity = '';
-      });
-    });
+    words.forEach((el, i) => arrive(el, 'translateY(0.45em)', 'translateY(0em)', i * 0.033));
+    const after = words.length * 0.033;   // the rest follows the headline
+    copy.forEach((el, i) => arrive(el, 'translateY(16px)', 'translateY(0px)', after + i * 0.033));
+    device.forEach((el, i) => arrive(el, `translateY(${[56, 64][i]}px)`, 'translateY(0px)', after + i * 0.033));
+    crew.forEach((el, i) => arrive(el, 'scale(0.7)', 'scale(1)', 0.3 + i * 0.09, CREW, 0));
   }
 
   /* ── The working app stands up as you scroll to it ─────────────────
@@ -101,10 +118,7 @@ function start(anime, motion) {
   /* ── Panels spring in as they arrive ───────────────────────────────── */
   panels.forEach((panel) => {
     stops.push(inView(panel, () => {
-      const spring = mAnimate(panel, { opacity: [0, 1], transform: ['translateY(40px)', 'translateY(0px)'] },
-        { type: motionSpring, bounce: 0, duration: 0.7 });
-      running.push(spring);
-      spring.then(() => { panel.removeAttribute('data-held'); panel.style.opacity = ''; panel.style.transform = ''; });
+      arrive(panel, 'translateY(40px)', 'translateY(0px)', 0);
     }, { amount: 0.12 }));
   });
 
@@ -135,7 +149,7 @@ function start(anime, motion) {
     if (!REDUCE.matches) return;
     stops.forEach((s) => { try { typeof s === 'function' ? s() : s && s.stop && s.stop(); } catch (e) { /* already gone */ } });
     running.forEach(halt);
-    $$('#stage, .c-panel').forEach((el) => { el.style.transform = ''; });
+    $$('#stage, .c-panel').forEach((el) => { el.style.transform = ''; el.style.filter = ''; });
     if (cmd) cmd.textContent = cmd.nextElementSibling.textContent;
     unhideAll();
   });

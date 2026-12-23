@@ -8,8 +8,11 @@
  * meet in one place — playing a track from here into a channel there — and
  * keeping them apart keeps that seam honest.
  */
-import { reactive, computed, watch } from 'vue'
-import { useApi, type WireTrack, type WirePlaylist, type MusicLibraryCaps } from './useApi'
+import { reactive, ref, computed, watch } from 'vue'
+import {
+  useApi, type Hit, type MusicSources, type WireTrack, type WirePlaylist, type MusicLibraryCaps,
+} from './useApi'
+import type { MusicSource } from './useMusic'
 import { useAuth, silentRefresh } from './useAuth'
 import { uploadFailure, tooBigToUpload } from './uploadFailure'
 import {
@@ -19,7 +22,12 @@ import {
 import type { Refused } from './bulkRun'
 
 // The wire shapes are defined once, in useApi, beside every other one.
-export type LibTrack = WireTrack
+export interface LibTrack extends WireTrack {
+  /** A search hit nobody has saved: `id` is the private music db's, not a library track's. */
+  hit?: true
+  /** The link an imported song came from, or null. Absent from servers before it. */
+  sourceUrl?: string | null
+}
 export type LibPlaylist = WirePlaylist
 export type LibraryCaps = MusicLibraryCaps
 
@@ -69,19 +77,58 @@ export interface Quiet { quiet?: boolean }
 
 export const clearLibraryError = (): void => { library.error = '' }
 
+/**
+ * Where songs can come from on this instance. Null until it is known, and on a
+ * server too old to say: then there is your library and nothing else.
+ */
+export const musicSources = ref<MusicSources | null>(null)
+let sourcesAsked: Promise<void> | null = null
+
+/** Asked once. A request that failed leaves null, and the next opening asks again. */
+export const loadMusicSources = (): Promise<void> =>
+  sourcesAsked ??= api().musicSources().then(
+    s => { musicSources.value = s },
+    () => { sourcesAsked = null },
+  )
+
 /** What the library list was last asked for, so a reload keeps a search. */
 let lastQuery = ''
+/** How many times it was asked for: an answer to any but the last one is too late. */
+let asks = 0
 
-export const loadLibrary = async (q = ''): Promise<void> => {
+/** For whoever keeps something about songs beside the list: a song deleted here, and a list asked for. */
+export const libraryEvents = {
+  deleted: new Set<(id: string) => void>(),
+  /** Told what is asked for; what it returns is given the answer that became the list. */
+  asked: new Set<(q: string) => ((tracks: LibTrack[]) => void) | undefined>(),
+}
+
+/**
+ * Read the library, or what a search in it finds. The newest request wins: a
+ * search still on its way when the whole library was asked for must not
+ * replace it by answering last. True when what this one read is now the list,
+ * false when it failed or a newer one took over. `quiet`: a failure is not said.
+ */
+export const loadLibrary = async (q = '', opts: Quiet = {}): Promise<boolean> => {
+  const mine = ++asks
   lastQuery = q
+  const answered = [...libraryEvents.asked].map(f => f(q))
+  // The first thing the music room does when it opens.
+  void loadMusicSources()
   library.loading = true
   try {
     const r = await api().listMusicTracks(q)
+    if (mine !== asks) return false
     library.tracks = r.tracks
     library.usage = r.usage
     library.caps = r.caps
     library.error = ''
-  } catch (e) { say(e) } finally { library.loading = false }
+    answered.forEach(f => f?.(r.tracks))
+    return true
+  } catch (e) {
+    if (mine === asks && !opts.quiet) say(e)
+    return false
+  } finally { if (mine === asks) library.loading = false }
 }
 
 export const loadPlaylists = async (): Promise<void> => {
@@ -258,7 +305,8 @@ const { user, accessToken } = useAuth()
  * One try with the session as it is now. A batch can outlast an access token
  * — 25 songs and a wait for the limit take minutes — so each file reads the
  * token as it starts, and a 401 gets one refresh and one more try. A refresh
- * that fails signs the session out, which clears the queue below.
+ * the server turns down signs the session out, which clears the queue below;
+ * one that gets no verdict keeps the session, and this file fails on its 401.
  */
 const sendWithSession = async (
   file: File, progress: (fraction: number) => void, signal: AbortSignal,
@@ -353,10 +401,51 @@ export const importTrack = async (url: string): Promise<LibTrack | null> => {
   } catch (e) { say(e); return null } finally { library.importing = false }
 }
 
+/** A song's new card, everywhere the library shows it. False when it does not list it. */
+const replaceCard = (t: LibTrack): boolean => {
+  if (library.open?.tracks) library.open.tracks = library.open.tracks.map(x => (x.id === t.id ? t : x))
+  const at = library.tracks.findIndex(x => x.id === t.id)
+  if (at < 0) return false
+  library.tracks[at] = t
+  return true
+}
+
+/**
+ * Keep a private music db song in your library, and with `like` give it a
+ * heart. Refusals are thrown, for whoever drew the heart to take it back and
+ * say why.
+ */
+export const saveCatalog = async (id: string, like = false): Promise<LibTrack> => {
+  const who = session()
+  const t = await api().saveCatalog(id, like)
+  // Signed out meanwhile: the song is theirs, not the next person's.
+  if (session() !== who || replaceCard(t)) return t
+  // Not in the list. In the whole library that makes it new; in a searched one
+  // it may be yours already and not match, so the server is asked again.
+  if (lastQuery.trim()) void loadLibrary(lastQuery)
+  else addToLibrary(t)
+  return t
+}
+
+/** Give a song in your library a heart, or take it off. Refusals are thrown, as saveCatalog's are. */
+export const likeTrack = async (id: string, liked: boolean): Promise<LibTrack> => {
+  const who = session()
+  const t = await api().likeTrack(id, liked)
+  if (session() === who) replaceCard(t)
+  return t
+}
+
+/** The songs with a heart, the last one given first. Of what the library list holds: a searched list has only its own. */
+export const likedTracks = computed<LibTrack[]>(() =>
+  library.tracks
+    .filter(t => t.likedAt)
+    .sort((a, b) => Date.parse(b.likedAt!) - Date.parse(a.likedAt!)))
+
 /** Null once it is gone; otherwise how it was refused. */
 export const deleteTrack = async (id: string, opts: Quiet = {}): Promise<Refused | null> => {
   try {
     await api().deleteMusicTrack(id)
+    libraryEvents.deleted.forEach(f => f(id))
     const at = library.tracks.findIndex(t => t.id === id)
     if (at >= 0) {
       library.usage.tracks--
@@ -428,7 +517,44 @@ export const removeFromPlaylist = async (
 export const shownTracks = computed<LibTrack[]>(() =>
   library.open ? (library.open.tracks ?? []) : library.tracks)
 
-export const trackAudioUrl = (id: string): string => `/music/tracks/${id}/audio`
+/** Where a song's audio is. A hit nobody has saved is not in the library, so it has an address of its own. */
+export const trackAudioUrl = (id: string, o: { hit?: boolean } = {}): string =>
+  o.hit ? `/music/catalog/${encodeURIComponent(id)}/audio` : `/music/tracks/${id}/audio`
+
+// ── search ──────────────────────────────────────────────────────────────────
+
+/** A pasted link is played as it is. Only words are ever searched for. */
+export const classifyInput = (text: string): { kind: 'link'; url: string } | { kind: 'query'; q: string } => {
+  const t = text.trim()
+  return /^https?:\/\//i.test(t) ? { kind: 'link', url: t } : { kind: 'query', q: t }
+}
+
+/**
+ * A search hit as a song your own player can play.
+ *
+ * Only a hit of the private music db is marked `hit`: a library one has a
+ * library id. Of a library hit the answer does not say where the song came
+ * from, except that only a saved private music db song has a cover path.
+ */
+export const hitToLibTrack = (h: Hit): LibTrack => ({
+  id: h.id,
+  title: h.title ?? 'Untitled',
+  artist: h.artist ?? '',
+  album: '',
+  durationSec: h.durationSec ?? 0,
+  bytes: 0,
+  cover: h.cover,
+  coverPath: h.coverPath,
+  source: h.source === 'catalog' || h.coverPath ? 'catalog' : 'upload',
+  scan: 'skipped',
+  likedAt: null,
+  createdAt: '',
+  ...(h.source === 'catalog' ? { hit: true as const } : {}),
+})
+
+/** A search hit as what a music channel is asked to play. */
+export const hitSource = (h: Hit): MusicSource =>
+  h.source === 'catalog' ? { source: { kind: 'catalog', id: h.id } } : { trackId: h.id }
 
 // ── formatting ──────────────────────────────────────────────────────────────
 
@@ -440,6 +566,9 @@ export const clock = (sec: number): string => {
   const ss = String(s % 60).padStart(2, '0')
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
 }
+
+/** A song's length, or nothing when nobody said how long it is (0 or null): never "0:00". */
+export const lengthText = (sec: number | null | undefined): string => (sec && sec >= 1 ? clock(sec) : '')
 
 /** "48 minutes", "1 hr 12 min" — a total, read aloud rather than counted. */
 export const totalTime = (tracks: LibTrack[]): string => {

@@ -252,7 +252,7 @@ describe('the desktop call flyout', () => {
   })
 
   it('says Paused before the song on a held row', () => {
-    expect(tpl).toMatch(/isPaused\(c\) \? 'Paused · ' : ''/)
+    expect(flyout).toMatch(/nowLine\(c\.now, isPaused\(c\)\)/)
   })
 
   it('dims the control while a pause is on its way', () => {
@@ -284,7 +284,7 @@ describe('the phone music sheet', () => {
   })
 
   it('says Paused before the song on a held card, as the flyout does', () => {
-    expect(tpl).toMatch(/isPaused\(c\) \? 'Paused · ' : ''/)
+    expect(sheet).toMatch(/isPaused\(c\) \? 'Paused · ' : ''/)
     for (const copy of ['`Pause for everyone in ${c.name}`', '`Resume for everyone in ${c.name}`']) {
       expect(sheet, copy).toContain(copy)
       expect(flyout, copy).toContain(copy)
@@ -335,8 +335,8 @@ describe('the call bar music button', () => {
 describe('the composer note for /pause and /resume', () => {
   it('lets a slow refusal replace the note, waiting as long as a pause can take', () => {
     expect(composer).toMatch(/import \{[^}]*\bPAUSE_SETTLE_MS\b[^}]*\} from '@\/composables\/useMusic'/)
-    expect(composer).toMatch(/refuseWithin = cmd\.name === 'pause' \|\| cmd\.name === 'resume' \? PAUSE_SETTLE_MS : 2500/)
-    expect(composer).toMatch(/Date\.now\(\) - sentAt < refuseWithin/)
+    expect(composer).toMatch(/refusals\.open\(cmd\.name === 'pause' \|\| cmd\.name === 'resume' \? PAUSE_SETTLE_MS : undefined\)/)
+    expect(composer).toMatch(/e && refusals\.accepts\(\)/)
   })
 })
 

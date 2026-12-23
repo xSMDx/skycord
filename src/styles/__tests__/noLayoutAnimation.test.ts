@@ -10,6 +10,11 @@ import { resolve, join, relative, sep } from 'path'
 // motion rules allow transform and opacity. This guard is what keeps the
 // fixed sites fixed: a transition naming a layout property fails here.
 //
+// Three height/width glides were approved after a review on working previews
+// (category fold, member list, tab panels). They run in JS through
+// glideHeight / glideWidth, never in CSS, and src/motion/__tests__/
+// glideAllowList.test.ts keeps that list closed.
+//
 // It reads transitions only — `transition` and `transition-property` — which
 // is where every one of the original eleven was. `transition: all` is not
 // matched: it animates layout only if a layout property happens to change.

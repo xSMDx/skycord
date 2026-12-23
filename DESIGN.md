@@ -453,30 +453,81 @@ Anything tappable is **≥40px** on mobile. Components scale up under
 
 ## Motion
 
-Four bands and three curves. The app previously had 36 ad-hoc durations and 11
-easings, and **169 of 175 live transitions resolved to the browser default
-`ease`** — a curve nobody chose, and the wrong one, since it is slow-in and so
-delays the onset of every hover.
+Measured, not guessed. In December 2026 every action in the app was rebuilt on a
+review page, side by side with today, and the owner chose card by card over three
+passes. The reference look that won is animate-ui's: real springs, things coming
+into focus out of a soft blur, and one surface that follows the pointer. The
+restrained defaults this section used to prescribe (no springs, no blur, a fade
+on every hover) were what made the app feel dry. The verdicts and the reasoning
+live with the review (`skycord-ux-review/feedback-log.md`); the values live in
+code.
+
+### The palette
+
+Springs are stiffness / damping / mass, from `src/motion/palette.json`. Pick by
+role; a new value is a design decision, not a refactor. CSS uses the generated
+tokens (`transform var(--spring-<name>-dur) var(--spring-<name>)`); JS uses
+`PALETTE.<name>` through `src/motion`.
+
+| Role | Spring | Role | Spring |
+|---|---|---|---|
+| shared highlight | highlight 500/40 | press release | press 550/30 |
+| tooltip pop | tooltip 400/29 | toast rise | toast 280/24 |
+| switch knob | switch 300/25 | tab indicator | tabs 300/30 |
+| grow from trigger | grow 300/30 | page push | page 260/30 |
+| rows joining | slide 200/20 | close-up after delete | closeUp 200/16 |
+| rolling digit | digit 200/20/0.4 | dialog settle | dialog 150/25 |
+| badge (no bounce) | badge 520/46 | slider follow | slider 400/25 |
+| avatar lift | lift 300/17 | expressive arrival | expressive 250/19 |
+| call tile | callTile 125/13 | phone sheet | sheet 315/21 |
+| soft arrival | house 180/21.5 | floating button | floatRise 490/35.5 |
+| image viewer | viewer 490/40 | rail press | railPress 990/50 |
+
+The four bands and three curves stay for colour, tints and exits:
 
 ```css
---dur-1: 120ms;    /* hover/press tint, colour        */
---dur-2: 180ms;    /* chevrons, folds, small enters   */
---dur-3: 240ms;    /* popovers, menus, panels         */
---dur-4: 340ms;    /* sheets, modals, big moves       */
---dur-exit: 140ms; /* every dismissal                 */
+--dur-1: 120ms;       /* hover/press tint, colour        */
+--dur-2: 180ms;       /* chevrons, folds, small enters   */
+--dur-3: 240ms;       /* popovers, menus, panels         */
+--dur-4: 340ms;       /* sheets, modals, big moves       */
+--dur-exit: 140ms;    /* every dismissal                 */
+--dur-linger: 1200ms; /* things that stay to be noticed  */
 
---ease-out:   cubic-bezier(.32, .72, 0, 1);  /* arriving — the house curve */
+--ease-out:   cubic-bezier(.32, .72, 0, 1);  /* arriving                    */
 --ease-in:    cubic-bezier(.4, 0, 1, 1);     /* leaving, decisively        */
 --ease-inout: cubic-bezier(.4, 0, .2, 1);    /* on-screen state changes    */
 ```
 
 Rules:
 
-1. **Exits are shorter than entrances.** Always. A dismissal that takes as long
-   as the arrival feels like the UI is arguing with you.
-2. **`--ease-out` is the house curve.** Reach for it unless something is leaving.
-3. **Press feedback has no transition at all.** Feedback that eases in is late
-   feedback; it must land on pointer-down.
+1. **Arrivals spring.** Anything that appears or settles into a new place uses a
+   palette spring. Colour and tint changes stay on the bands.
+2. **One surface per group.** Lists, menus, the settings nav and tabs share one
+   highlight that glides to the hovered or selected item (`useSharedHighlight`),
+   fades in when nothing was lit, and fades out 200ms after the pointer leaves.
+   Mouse and trackpad only; touch never leaves a stuck surface.
+3. **Things come into focus.** Menu rows, tab panels, dialogs, pages and toasts
+   enter from a 4–5px blur and leave into it, quickly (150–200ms). Blur is costly
+   on old machines: anything that blurs carries `.blurs` (CSS) or asks `blurOn()`
+   (JS), and the Light performance level or the Blur switch turns it off.
+4. **Things grow out of what you clicked.** Menus open from the pointer at 90%;
+   full surfaces (settings, the image viewer) grow from their trigger and shrink
+   back into it.
+5. **Press lands on pointer-down and springs back.** No transition on the way
+   down (`v-press`: .97 buttons, .94 icon buttons, .85 send).
+6. **Changing values move as values.** Counts roll per digit (`RollingNumber`);
+   new messages from others type in while you watch the channel.
+7. **Exits are shorter than entrances.** One named exception: the speaking ring
+   comes on fast and lets go slowly, so a sentence with pauses reads as one ring.
+8. **Frequency still caps expression.** Badges are fast and flat; keyboard
+   surfaces (quick switcher, autocomplete) only fade; switching channels stays
+   instant.
+9. **Layout does not animate, with three named exceptions.** Height and width
+   glide only in the category fold, the member list and tab panels, through
+   `glideHeight` / `glideWidth` (`glideAllowList.test.ts` keeps the list closed).
+10. **JS motion obeys the same switches as CSS.** `motionMode()` reads the Motion
+    setting and the OS preference every frame: Reduced halves time, Off snaps
+    without travel.
 
 ### Reduced motion
 
@@ -658,6 +709,8 @@ summary:active {
   box-shadow: inset 0 0 0 100vmax var(--press-veil);
 }
 ```
+
+Icon buttons and other compact controls also shrink on pointer-down with `v-press` (scale through the individual `scale` property, spring back on release); the veil below stays on everything.
 
 An **inset veil**, not a background colour, because it lays over whatever the
 control already is — a neutral row, an accent-filled selected row, a red danger

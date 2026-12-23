@@ -9,13 +9,14 @@ import TimeTokenPicker from './TimeTokenPicker.vue'
 import AttachmentTray from './AttachmentTray.vue'
 import { useAttachmentTray } from '@/composables/useAttachmentTray'
 import { matchCommands, resolveSlash, type SlashCommand } from '@/composables/useChatCommands'
+import { createRefusalWindow } from './commandNoteRules'
 import { suggestTracks } from '@/composables/musicCommands'
 import { music, clearMusicError, PAUSE_SETTLE_MS } from '@/composables/useMusic'
 import { useApi } from '@/composables/useApi'
 import type { LibTrack } from '@/composables/useMusicLibrary'
 import { appearance } from '@/composables/useAppearance'
 
-interface AcItem { key: string; title: string; subtitle?: string; glyph?: string; avatar?: string }
+interface AcItem { key: string; title: string; subtitle?: string; glyph?: string; avatar?: string; dot?: string | null }
 
 const props = defineProps<{
   modelValue:    string
@@ -23,6 +24,9 @@ const props = defineProps<{
   sending:       boolean
   replyTargets?: { id: string; author: string }[]
   members?:      { id: string; name: string; username?: string; avatar?: string }[]
+  /** Roles the author may ping, in rank order. Absent outside a server channel,
+   *  so a DM never offers one. */
+  roles?:        { name: string; color: string | null }[]
   /** The active channel's slowmode in seconds. 0 (or absent) means off — DMs
    *  and groups never have one. */
   slowmode?:      number
@@ -55,6 +59,10 @@ const emit = defineEmits<{
 const tray = useAttachmentTray()
 const fileInput = ref<HTMLInputElement | null>(null)
 const trayItems = computed(() => tray.items(props.convKey))
+// True for the one render where the conversation changes, so the other
+// conversation's tiles appear at once instead of arriving (C-03).
+const convSwitching = ref(false)
+watch(() => props.convKey, () => { convSwitching.value = true; nextTick(() => { convSwitching.value = false }) }, { flush: 'pre' })
 const trayReady = computed(() => tray.ready(props.convKey))
 /** A file still going up, or one that cannot go, holds Send. */
 const trayBlocked = computed(() => trayReady.value === null)
@@ -270,11 +278,22 @@ const acItems = computed<AcItem[]>(() => {
       items.push({ key: `member:${m.name}`, title: m.name, subtitle: m.username ? `@${m.username}` : undefined, avatar: m.avatar })
     }
   }
-  return items.slice(0, 8)
+  // Roles come after the people. Up to three seats are kept for them, or a
+  // server with many members would never show one until you typed its name.
+  const roles: AcItem[] = []
+  for (const r of (props.roles || [])) {
+    if (r.name.toLowerCase().includes(q)) {
+      roles.push({ key: `role:${r.name}`, title: `@${r.name}`, subtitle: 'Notify everyone with this role', dot: r.color })
+    }
+  }
+  const shown = roles.slice(0, 3)
+  return [...items.slice(0, 8 - shown.length), ...shown]
 })
 const acHeader = computed(() => {
   if (ac.value?.kind === 'song') return 'Your music'
-  if (ac.value?.kind !== 'slash') return 'Members'
+  if (ac.value?.kind !== 'slash') {
+    return acItems.value.some(i => i.key.startsWith('role:')) ? 'Members and roles' : 'Members'
+  }
   // Named for the group when every row shown is in it: "/s" listing only
   // music commands is clearer headed "Music" than "Commands".
   const shown = matchCommands(ac.value.query)
@@ -332,6 +351,7 @@ const chooseAc = (key: string) => {
   }
   if (key === 'everyone') { replaceToken('@everyone '); return }
   if (key === 'time') { mentionStart = ac.value.start; ac.value = null; showTimePicker.value = true; return }
+  if (key.startsWith('role:')) { replaceToken(`<@&${key.slice('role:'.length)}> `); return }
   replaceToken(`<@${key.slice('member:'.length)}> `)
 }
 
@@ -398,30 +418,58 @@ const cooldownText = computed(() => {
  */
 const note = ref('')
 let noteT: ReturnType<typeof setTimeout> | null = null
-/** When the last music command was sent, so a refusal can replace its note. */
-let sentAt = 0
 /**
- * How long after it a refusal still answers it. Most refusals come back at
- * once; a pause or resume waits on the music service first, up to the
- * server's five seconds, so its refusal can land long after a quick one.
+ * When a refusal still answers the last command (see commandNoteRules). Most
+ * come back at once; a pause or resume waits on the music service first, up
+ * to the server's five seconds, so its refusal can land long after a quick one.
  */
-let refuseWithin = 2500
+const refusals = createRefusalWindow()
+/** Which command's answer may still be shown: a newer command or a channel change takes it. */
+let asked = 0
+const clearNote = (): void => {
+  note.value = ''
+  if (noteT) { clearTimeout(noteT); noteT = null }
+}
+/**
+ * A one-line note goes after 8 s. A list (more than one line, as /search
+ * answers) stays until the next command, until it is dismissed, or until
+ * you leave the channel: there is no telling how long a list takes to read.
+ */
 const showNote = (text: string, ms = 8000): void => {
   note.value = text
   if (noteT) clearTimeout(noteT)
+  noteT = null
+  const lines = text.trim().split('\n').length
+  if (lines > 1) return
   noteT = setTimeout(() => { note.value = '' }, ms)
+}
+// Another channel is another conversation: its note, and an answer still on
+// the way, belong to the one you left.
+watch(() => props.convKey, () => {
+  asked++
+  refusals.close()
+  clearNote()
+})
+/** Dismissing by keyboard would otherwise take the keyboard's place with it. */
+const dismissNote = (e: MouseEvent): void => {
+  clearNote()
+  // Only when it was the keyboard (a click with no pointer): a tap on a phone must not raise the keyboard.
+  if (e.detail === 0) inputEl.value?.focus()
 }
 const runAct = (cmd: SlashCommand, arg: string): void => {
   emit('update:modelValue', '')
   clearMusicError()
-  sentAt = Date.now()
-  refuseWithin = cmd.name === 'pause' || cmd.name === 'resume' ? PAUSE_SETTLE_MS : 2500
-  cmd.act!(arg).then(t => showNote(t), () => showNote('That did not work.'))
+  refusals.open(cmd.name === 'pause' || cmd.name === 'resume' ? PAUSE_SETTLE_MS : undefined)
+  // The answer replaces the note whenever it arrives, unless a newer command
+  // or a channel change was made first.
+  const mine = ++asked
+  if (note.value.includes('\n')) clearNote()   // a list belongs to the command before this one
+  cmd.act!(arg).then(t => { if (mine === asked) { refusals.answered(); showNote(t) } }, () => { if (mine === asked) { refusals.answered(); showNote('That did not work.') } })
 }
 // The server refuses some things only once it has heard them — too fast,
 // a channel that just closed. Its reason replaces the note it contradicts.
 watch(() => music.error, e => {
-  if (e && Date.now() - sentAt < refuseWithin) showNote(e)
+  if (e && refusals.accepts()) showNote(e)
 })
 onBeforeUnmount(() => { if (noteT) clearTimeout(noteT) })
 
@@ -497,8 +545,8 @@ onMounted(autoGrow)
     <!-- A command's private answer. Above the box, where the eye already is. -->
     <div v-if="note && !(ac && acItems.length)" class="cmd-note" role="status">
       <span class="cmd-note-who">Only you can see this</span>
-      <p class="cmd-note-text">{{ note }}</p>
-      <button class="cmd-note-x" aria-label="Dismiss" @click="note = ''">
+      <p class="cmd-note-text" tabindex="0">{{ note }}</p>
+      <button class="cmd-note-x" aria-label="Dismiss" @click="dismissNote">
         <X :size="13" :stroke-width="2.5" />
       </button>
     </div>
@@ -545,6 +593,9 @@ onMounted(autoGrow)
 
     <!-- Reply strip — visually fused to the top of the input box. One chip per
          targeted message (multi-parent replies). -->
+    <!-- The clip lets the strip slide up out of the input box (owner-approved
+         M-06) instead of fading over the messages above. -->
+    <div class="reply-clip">
     <Transition name="reply-strip">
       <div v-if="replyTargets && replyTargets.length" class="reply-strip">
         <span class="reply-strip-label">Replying to</span>
@@ -562,6 +613,7 @@ onMounted(autoGrow)
         </button>
       </div>
     </Transition>
+    </div>
 
     <div class="input-wrapper" :class="{ sending, 'with-reply': replyTargets && replyTargets.length }">
       <button class="input-attach btn-attach" type="button"
@@ -572,7 +624,7 @@ onMounted(autoGrow)
       </button>
       <input ref="fileInput" type="file" multiple hidden tabindex="-1" @change="onFilesPicked" />
 
-      <AttachmentTray v-if="trayItems.length" :items="trayItems"
+      <AttachmentTray v-if="trayItems.length" :items="trayItems" :animate="!convSwitching"
         @remove="id => tray.remove(convKey, id)" @retry="id => tray.retry(convKey, id)" />
 
       <textarea
@@ -604,6 +656,7 @@ onMounted(autoGrow)
       <button
         v-if="appearance.showSendButton"
         class="send-btn"
+        v-press="0.85"
         :class="{ ready: canSend }"
         @click.stop="submit"
         :disabled="!canSend"
@@ -642,7 +695,11 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
   text-transform: uppercase; color: var(--text-3);
 }
 /* pre-line: /queue answers in lines. */
-.cmd-note-text { grid-column: 1; font-size: 13.5px; line-height: 1.45; color: var(--text-1); white-space: pre-line; }
+.cmd-note-text {
+  grid-column: 1; font-size: 13.5px; line-height: 1.45; color: var(--text-1); white-space: pre-line;
+  /* A /search list can be long: it scrolls inside the note, and a long title wraps instead of widening it. */
+  max-height: min(40vh, 18rem); overflow-y: auto; overflow-wrap: anywhere; overscroll-behavior: contain;
+}
 .cmd-note-x {
   grid-column: 2; grid-row: 1 / span 2; align-self: start;
   display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--edge-sm);
@@ -694,9 +751,10 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
   transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .reply-strip-close:hover { background: var(--hover-strong); color: var(--text-strong); }
-.reply-strip-enter-active { transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
-.reply-strip-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in); }
-.reply-strip-enter-from, .reply-strip-leave-to { opacity: 0; transform: translateY(6px); }
+.reply-clip { overflow: hidden; }
+.reply-strip-enter-active { transition: transform var(--dur-3) var(--ease-out); }
+.reply-strip-leave-active { transition: transform var(--dur-exit) var(--ease-in); }
+.reply-strip-enter-from, .reply-strip-leave-to { transform: translateY(100%); }
 
 .input-wrapper {
   /* wrap: the attachment tray takes a full row of its own above the text. */
@@ -773,18 +831,18 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
 .input-action-btn:active { transform: scale(.94); }
 .gif-label { font-size: 11px; font-weight: 800; letter-spacing: -.3px; }
 
+/* Press is a quick dip to .85 that springs back (v-press, owner-approved
+   C-02); hover only changes the colour, no tilt. */
 .send-btn {
   width: 32px; height: 32px; border-radius: var(--edge-lg);
   display: flex; align-items: center; justify-content: center;
   color: var(--text-faint); background: var(--hover);
   transition: background var(--dur-1) var(--ease-out),
               color      var(--dur-1) var(--ease-out),
-              opacity    var(--dur-1) var(--ease-out),
-              transform  var(--dur-1) var(--ease-out);
+              opacity    var(--dur-1) var(--ease-out);
 }
 .send-btn.ready { background: var(--accent); color: var(--text-on-accent); }
-.send-btn.ready:hover  { background: var(--accent-hover); transform: scale(1.06) rotate(8deg); }
-.send-btn.ready:active { transform: scale(.93); }
+.send-btn.ready:hover  { background: var(--accent-hover); }
 .send-btn:disabled { cursor: not-allowed; }
 
 /* ── Phone ────────────────────────────────────────────────────────────────
@@ -830,7 +888,6 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
      transform that never fired. Press states, on pointer-down. */
   .input-attach:active,
   .input-action-btn:active { color: var(--text-1); transform: scale(.92); }
-  .send-btn:active { transform: scale(.92); }
 
   /* Send, with nothing typed, carried a faint plate (rgba(255,255,255,.04))
      that reads as a subtle affordance at its desktop 32px. Blown up to the
@@ -849,7 +906,6 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
   .send-btn svg { width: 20px; height: 20px; }
 }
 
-@keyframes spin { to { transform: rotate(360deg) } }
 .spin { animation: spin .8s linear infinite; }
 
 /* Selection formatting toolbar (teleported to body, fixed at the cursor) */

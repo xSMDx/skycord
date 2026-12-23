@@ -67,6 +67,11 @@ export const PERMISSIONS = {
   /** Grants everything and bypasses per-channel overrides. Still below the
    *  owner — see `resolve`. */
   Administrator:      1n << 30n,
+
+  // ── Music ──
+  /** Appended after Administrator because the bit order is persisted. Listed
+   *  under Voice in the UI. */
+  ManageMusic:        1n << 31n,
 } as const
 
 export type PermissionName = keyof typeof PERMISSIONS
@@ -80,7 +85,7 @@ export const PERMISSION_GROUPS: { label: string; perms: PermissionName[] }[] = [
   { label: 'Text Channel Permissions',
     perms: ['SendMessages', 'EmbedLinks', 'AttachFiles', 'AddReactions', 'UseExternalEmojis', 'MentionEveryone', 'ManageMessages', 'ReadMessageHistory', 'SendTTSMessages', 'UseSlashCommands'] },
   { label: 'Voice Channel Permissions',
-    perms: ['Connect', 'Speak', 'Video', 'UseVoiceActivity', 'PrioritySpeaker', 'MuteMembers', 'DeafenMembers', 'MoveMembers'] },
+    perms: ['Connect', 'Speak', 'Video', 'UseVoiceActivity', 'PrioritySpeaker', 'MuteMembers', 'DeafenMembers', 'MoveMembers', 'ManageMusic'] },
   { label: 'Advanced',
     perms: ['Administrator'] },
 ]

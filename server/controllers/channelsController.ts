@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express'
 import { Types } from 'mongoose'
+import { MusicHistory } from '../models/MusicHistory'
 import { Channel, MAX_SLOWMODE, MAX_USER_LIMIT, MIN_BITRATE, MAX_BITRATE } from '../models/Channel'
 import { VoiceServer } from '../models/VoiceServer'
 import { findInstanceVoiceServer, isInstanceVoiceId } from '../config/instanceVoice'
@@ -10,11 +11,17 @@ import { User } from '../models/User'
 import { resolveMessages, toReplyPreview } from './messagesController'
 import { createWithAttachments, hasKeys, wireAttachments } from '../services/attachments'
 import { getIO, rememberChannelServer, forgetChannelServer } from '../sockets/chatSocket'
-import { loadAccess, channelBits, has, requirePerm, requireBits, validateOverwrites } from '../utils/access'
+import {
+  loadAccess, channelBits, has, requirePerm, requireBits, validateOverwrites,
+  overwritesKey, STALE_OVERWRITES,
+} from '../utils/access'
 import { parseOverwrites } from '../permissions'
 import { emitChannelEvent, refreshChannelAccess } from '../sockets/visibility'
 import { loadHistoryWindow, type HistoryQuery } from '../utils/historyWindow'
 import { wellFormed } from '../utils/wellFormed'
+import { keyedLock } from '../utils/keyedLock'
+import { roleMentionNames } from '../utils/searchFields'
+import { resolveRoleMentions } from '../utils/roleMentions'
 
 /**
  * Serializes callbacks per server id, within this process only. Guards every
@@ -37,7 +44,7 @@ import { wellFormed } from '../utils/wellFormed'
  * rather than a second, uncoordinated one — two independent locks would not
  * serialize against each other and would defeat the point.
  *
- * PER-PROCESS ONLY: this Map lives in one Node process's memory and
+ * PER-PROCESS ONLY: the lock lives in one Node process's memory and
  * coordinates nothing beyond it. It is enough today because the API runs as
  * a single pm2 process and Mongo here is a standalone instance (no replica
  * set, so no multi-document transactions are available). If the API is ever
@@ -45,18 +52,7 @@ import { wellFormed } from '../utils/wellFormed'
  * invariant would need a distributed lock (e.g. Redis) or a replica-set
  * transaction to close the same race across processes.
  */
-const serverLocks = new Map<string, Promise<void>>()
-
-export function withServerLock<T>(serverId: string, fn: () => Promise<T>): Promise<T> {
-  const prev = serverLocks.get(serverId) ?? Promise.resolve()
-  const run = prev.then(fn)
-  // Settle the chain whether fn resolved or threw, so a failed delete can
-  // never wedge every future delete for this server.
-  const tail = run.then(() => undefined, () => undefined)
-  serverLocks.set(serverId, tail)
-  tail.finally(() => { if (serverLocks.get(serverId) === tail) serverLocks.delete(serverId) })
-  return run
-}
+export const withServerLock = keyedLock()
 
 /**
  * Resolve a channel, prove it belongs to the server in the path, and decide
@@ -234,10 +230,16 @@ export const updateChannel = async (req: Request, res: Response, next: NextFunct
      * unlock #incidents, and the reference splits them the same way.
      */
     let overwrites: Awaited<ReturnType<typeof validateOverwrites>> = null
+    // The list this save was judged against — it must still be the stored one
+    // when the write happens (see overwritesKey).
+    let judged = ''
     if (wantsPerms) {
       if (!requireBits(found.bits, 'ManageRoles', res)) return
       if (req.body.overwrites !== undefined) {
-        overwrites = await validateOverwrites(req.body.overwrites, found.server, found.access, res)
+        judged = overwritesKey(found.channel.overwrites as never)
+        overwrites = await validateOverwrites(
+          req.body.overwrites, found.server, found.access, res, found.channel.overwrites as never,
+        )
         if (!overwrites) return
       }
     }
@@ -307,7 +309,13 @@ export const updateChannel = async (req: Request, res: Response, next: NextFunct
     // category id. Locked with the same per-server mutex only when a category
     // is actually being touched; a name-only rename never reads or writes
     // `category`, so it has nothing to race and no need to queue behind it.
-    const applyUpdate = async (): Promise<{ error: string } | { ok: true }> => {
+    const applyUpdate = async (): Promise<{ error: string; status?: number } | { ok: true }> => {
+      if (overwrites !== null) {
+        const now = await Channel.findOne({ _id: found.channel._id, server: found.server._id })
+          .select('overwrites').lean()
+        if (!now) return { error: 'Channel not found', status: 404 }
+        if (overwritesKey(now.overwrites as never) !== judged) return { error: STALE_OVERWRITES, status: 409 }
+      }
       let category: Types.ObjectId | null | undefined
       if (wantsCategory) {
         const resolved = await resolveCategory(req.body.category, found.server._id)
@@ -328,10 +336,13 @@ export const updateChannel = async (req: Request, res: Response, next: NextFunct
       return { ok: true }
     }
 
-    const result = wantsCategory
+    // Locked for a permission save too: every permission list is written under
+    // this lock, so the stored-list check inside applyUpdate and the write
+    // after it cannot be split by another save.
+    const result = wantsCategory || overwrites !== null
       ? await withServerLock(found.server._id.toString(), applyUpdate)
       : await applyUpdate()
-    if ('error' in result) { res.status(400).json({ message: result.error }); return }
+    if ('error' in result) { res.status(result.status ?? 400).json({ message: result.error }); return }
 
     await emitChannelEvent(found.server._id, 'channel:updated', found.channel)
     // Who may see this channel can just have changed — its own overwrites, or
@@ -366,6 +377,10 @@ export const deleteChannel = async (req: Request, res: Response, next: NextFunct
       // collection by every message of every channel anyone ever deleted.
       // deleteServer already cascades this way; only deleteChannel did not.
       await Message.deleteMany({ conversationId: channelId, kind: 'channel' })
+      // What played in a deleted voice channel is listening data nobody can
+      // reach again (the history route 404s a missing channel), so it goes
+      // with the channel. Harmless for a text channel: nothing matches.
+      await MusicHistory.deleteOne({ voiceChannelId: found.channel._id })
       emitToServer(found.server, 'channel:deleted', {
         serverId: found.server._id.toString(), channelId,
       })
@@ -517,6 +532,18 @@ export const sendChannelMessage = async (req: Request, res: Response, next: Next
     const mentionsEveryone = /@(everyone|here)\b/.test(content ?? '')
       && has(found.bits, 'MentionEveryone')
 
+    /*
+     * Which roles this message really pings, decided once, here, and by the same
+     * principle: the text stays as typed and only the ping is filtered. A role
+     * can be pinged if it is mentionable or the author may mention everyone
+     * (the owner holds every bit). The model's hook turns the roles into the
+     * people who hold them.
+     */
+    const text = wellFormed((content ?? '').trim())
+    const mentionRoles = await resolveRoleMentions(
+      found.server._id, roleMentionNames(text), has(found.bits, 'MentionEveryone'),
+    )
+
     const made = await createWithAttachments(keys, userId, channelId, (_id, attachments) => Message.create({
       _id,
       attachments,
@@ -526,8 +553,9 @@ export const sendChannelMessage = async (req: Request, res: Response, next: Next
       authorName:       sender?.displayName || sender?.username || 'Unknown',
       authorAvatar:     sender?.avatar ?? null,
       authorAvatarCrop: (sender as any)?.avatarCrop ?? null,
-      content:          wellFormed((content ?? '').trim()),
+      content:          text,
       mentionsEveryone,
+      mentionRoles,
       // Persist only the ids that survived the channel-scoped validation
       // above (replyTo.map), never the raw request-body ids. Storing `ids`
       // here let a client name a message from an unrelated channel or a DM
@@ -559,6 +587,9 @@ export const sendChannelMessage = async (req: Request, res: Response, next: Next
       reactions:        [],
       pinned:           false,
       mentionsEveryone,
+      // Who this message pings by name or by role, resolved at send. A client
+      // decides "for me" from this, since a role token names no one.
+      mentionIds:       msg.mentions.map(String),
       edited:           false,
       replyTo,
       createdAt:        msg.createdAt.toISOString(),

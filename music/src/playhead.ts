@@ -219,8 +219,9 @@ const watch = (body: Readable, head: Playhead) => {
  * Play one song to the end, through any number of pauses.
  *
  * 'replaced' when stopped (a skip, a close), which reports no end; 'failed'
- * when a source that closed early cannot be fetched again, or keeps closing
- * without giving any audio; 'ended' otherwise. A sink that throws is the
+ * when a source that closed early cannot be fetched again, keeps closing
+ * without giving any audio, or decodes to no frame at all (a link that
+ * promised audio and was not); 'ended' otherwise. A sink that throws is the
  * caller's to catch.
  */
 export const playThrough = async (o: PlayOptions): Promise<'ended' | 'replaced' | 'failed'> => {
@@ -232,10 +233,15 @@ export const playThrough = async (o: PlayOptions): Promise<'ended' | 'replaced' 
   let src = watch(body, head)
   let openedAt = head.positionMs
   let playingRefetches = 0
+  // Whether any frame was handed on, in any fetch of the song. A song that
+  // gave none did not play, however cleanly the decoder exited: reporting it
+  // as an end would let a loop repeat it for ever.
+  let fed = false
   try {
     for (;;) {
       for await (const frame of frames(dec.pcm)) {
         if (head.stopped) break
+        fed = true
         await head.feed(frame)
         if (head.stopped) break
       }
@@ -267,7 +273,7 @@ export const playThrough = async (o: PlayOptions): Promise<'ended' | 'replaced' 
       src = watch(fresh, head)
       openedAt = head.positionMs
     }
-    const how = head.stopped ? 'replaced' : 'ended'
+    const how = head.stopped ? 'replaced' : fed ? 'ended' : 'failed'
     // Over from here, before ffmpeg has finished exiting: a pause landing in
     // that moment must find nothing to hold (the service answers 409), or the
     // room would sit paused on a song that has already ended.

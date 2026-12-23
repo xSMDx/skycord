@@ -38,7 +38,7 @@ export interface AppWindow {
 
 /** The plain Windows frame: no Skycord bar to draw, no `WebContentsView`, the
  *  page is the window's own `webContents`. One process fewer, for Light. */
-const createFramedWindow = (preload: string, onNavigate: (dir: 'back' | 'forward') => void): AppWindow => {
+const createFramedWindow = (preload: string, onNavigate: (dir: 'back' | 'forward') => void, claimed: (dir: 'back' | 'forward') => boolean): AppWindow => {
   let state: TitleState = { title: 'Skycord', kind: 'app', icon: null, canBack: false, canForward: false }
   const secure = { contextIsolation: true, nodeIntegration: false, sandbox: true, preload }
 
@@ -56,10 +56,10 @@ const createFramedWindow = (preload: string, onNavigate: (dir: 'back' | 'forward
   const page = win.webContents
 
   const navigate = (dir: 'back' | 'forward') => { onNavigate(dir); page.focus() }
-  // The mouse's own back and forward buttons.
+  // The mouse's own back and forward buttons, unless one is bound to an action.
   win.on('app-command', (_e, cmd) => {
-    if (cmd === 'browser-backward') navigate('back')
-    if (cmd === 'browser-forward') navigate('forward')
+    if (cmd === 'browser-backward' && !claimed('back')) navigate('back')
+    if (cmd === 'browser-forward' && !claimed('forward')) navigate('forward')
   })
 
   return {
@@ -90,7 +90,7 @@ const createFramedWindow = (preload: string, onNavigate: (dir: 'back' | 'forward
 
 /** Skycord's own title bar: a local page drawn above the instance's page,
  *  which sits below it in its own `WebContentsView`. */
-const createBarredWindow = (preload: string, onNavigate: (dir: 'back' | 'forward') => void): AppWindow => {
+const createBarredWindow = (preload: string, onNavigate: (dir: 'back' | 'forward') => void, claimed: (dir: 'back' | 'forward') => boolean): AppWindow => {
   let state: TitleState = { title: 'Skycord', kind: 'app', icon: null, canBack: false, canForward: false }
   let colors = DEFAULT_COLORS
   const secure = { contextIsolation: true, nodeIntegration: false, sandbox: true, preload }
@@ -162,10 +162,10 @@ const createBarredWindow = (preload: string, onNavigate: (dir: 'back' | 'forward
     else if (action === 'toggle-maximize') win.isMaximized() ? win.unmaximize() : win.maximize()
     else if (action === 'close') win.close()
   })
-  // The mouse's own back and forward buttons.
+  // The mouse's own back and forward buttons, unless one is bound to an action.
   win.on('app-command', (_e, cmd) => {
-    if (cmd === 'browser-backward') navigate('back')
-    if (cmd === 'browser-forward') navigate('forward')
+    if (cmd === 'browser-backward' && !claimed('back')) navigate('back')
+    if (cmd === 'browser-forward' && !claimed('forward')) navigate('forward')
   })
 
   return {
@@ -201,5 +201,5 @@ const createBarredWindow = (preload: string, onNavigate: (dir: 'back' | 'forward
   }
 }
 
-export const createAppWindow = (preload: string, onNavigate: (dir: 'back' | 'forward') => void, skycordTitleBar: boolean): AppWindow =>
-  skycordTitleBar ? createBarredWindow(preload, onNavigate) : createFramedWindow(preload, onNavigate)
+export const createAppWindow = (preload: string, onNavigate: (dir: 'back' | 'forward') => void, skycordTitleBar: boolean, claimed: (dir: 'back' | 'forward') => boolean = () => false): AppWindow =>
+  skycordTitleBar ? createBarredWindow(preload, onNavigate, claimed) : createFramedWindow(preload, onNavigate, claimed)

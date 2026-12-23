@@ -16,13 +16,21 @@ import { createWithAttachments, hasKeys, wireAttachments, removeAttachmentsOf } 
 import * as presence from '../state/presence'
 import { config }   from '../config/env'
 import { MusicRooms } from './musicState'
+import { canControl, decideSkip, type MusicSettings } from './musicRules'
+import { loadMusicSettings, peekMusicSettings, dropMusicSettings } from '../utils/musicSettings'
+import { hasManageMusic } from '../utils/musicAccess'
+import { recordPlayed } from '../utils/musicHistory'
 import { ActionRate, capsFromEnv, checkChannelName, checkUrlShape } from '../utils/musicLimits'
 import {
-  musicPlay, musicPlayTrack, musicClose, musicPause, musicResume,
-  musicCanPause, onMusicCapabilitiesChange,
+  musicPlay, musicPlayTrack, musicPlayCatalog, musicClose, musicPause, musicResume,
+  musicCanPause, onMusicCapabilitiesChange, catalogStatusFresh,
 } from '../utils/musicService'
+import { lookupCatalog, catalogHit, UNKNOWN_SONG } from '../utils/musicSearch'
 import { Track as LibraryTrack } from '../models/Track'
 import type { Source as MusicSource } from './musicState'
+import { listRoomIdentities } from '../utils/callRoster'
+import { StreamWatchers } from './streamWatchers'
+import { streamPreviews } from '../utils/streamPreviews'
 
 // Presence (who holds a socket, who is away) lives in server/state/presence.ts
 // so the User model can derive a wire-safe status without importing this file,
@@ -72,8 +80,11 @@ const noteCallStarted = (room: string): void => {
 /** Shared across sockets: the limit is per member, not per connection. */
 const musicCaps = capsFromEnv()
 const musicRate = new ActionRate(musicCaps)
+// Edits to a queue and the other changes that cost no fetch: far more generous
+// than the fetching actions above, but still a ceiling per member.
+const musicEditRate = new ActionRate({ ...musicCaps, actionsPerMinute: 60 })
 // Bounded: without this the map keeps a row for everyone who ever queued.
-setInterval(() => musicRate.sweep(), 60_000).unref?.()
+setInterval(() => { musicRate.sweep(); musicEditRate.sweep() }, 60_000).unref?.()
 
 export const musicRooms = new MusicRooms(
   musicCaps,
@@ -83,9 +94,21 @@ export const musicRooms = new MusicRooms(
     // stops the audio, and a failure there must not stop the broadcast.
     broadcastMusic(room)
     void musicClose(room, channelId)
+    // The room's settings are cached for as long as it has music. Dropping on
+    // every close would send its other channels back to the defaults, so only
+    // the last one out forgets them (tearDown has already removed this one).
+    if (musicRooms.channelsHere(room) === 0) dropMusicSettings(room)
   },
   Date.now,
   musicCanPause,
+  {
+    // The server's rules, read as a plain value: the state machine asks in the
+    // middle of deciding things and cannot wait for a database.
+    settings: peekMusicSettings,
+    // Every song that starts goes into the channel's history. Starting the
+    // service is the caller's job; recording never throws and is not awaited.
+    onStarted: (room, _channelId, t) => void recordPlayed(room, t),
+  },
 )
 
 // The service turned out able to pause, or stopped being able to: every room
@@ -111,23 +134,72 @@ onMusicCapabilitiesChange(() => {
  * a URL that has to survive the SSRF guard. Everywhere that advances a queue
  * needs the same branch, so it lives here rather than three times.
  */
+/** Said when the private music db cannot be asked at all, whatever the reason. */
+const CATALOG_DOWN = "The private music db isn't available on this server right now."
+
+/**
+ * A private music db song from what the client sent: `source: { kind:
+ * 'catalog', id }`, or null when this is not one.
+ *
+ * Nested, because the envelope's own `kind` is the call's kind. Only the id is
+ * taken from it, as sent and not yet checked: any other field in it is the
+ * client's own say-so about a song and nothing here reads it.
+ */
+const catalogRequest = (source: unknown): { id: unknown } | null => {
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) return null
+  const s = source as { kind?: unknown; id?: unknown }
+  return s.kind === 'catalog' ? { id: s.id } : null
+}
+
 /**
  * Work out what a member actually asked to play, and whether they may.
  *
- * Two shapes arrive on the same events. `trackId` names something in the
- * caller's own library: it is checked against their ownership here, and the
- * audio is then read by the service from an address the service composes —
- * nothing the member typed reaches the fetcher. `url` is a pasted link, so
- * it gets the cheap text pass and then the real guard inside the service.
+ * Three shapes arrive on the same events. `source: { kind: 'catalog', id }`
+ * names a song in the private music db: the id is looked up here, and the
+ * title, artist, length and cover all come from that lookup, never from the
+ * member, so nothing they typed about a song reaches the room. The lookup is
+ * counted against the search limits when it has to reach the service, like
+ * any other search. `trackId` names something in the caller's own library: it
+ * is checked against their ownership here, and the audio is then read by the
+ * service from an address the service composes — nothing the member typed
+ * reaches the fetcher. `url` is a pasted link, so it gets the cheap text pass
+ * and then the real guard inside the service.
  *
- * The ownership check is the important half. Without it a member could name
- * any track id and have the room play a stranger's file, which is both a
- * privacy leak and a way to read a library you cannot otherwise see.
+ * The ownership check is the important half of the library branch. Without
+ * it a member could name any track id and have the room play a stranger's
+ * file, which is both a privacy leak and a way to read a library you cannot
+ * otherwise see.
  */
 const resolveSource = async (
-  data: { url?: string; trackId?: string },
+  data: { url?: string; trackId?: string; source?: unknown },
   userId: string,
 ): Promise<{ ok: true; value: MusicSource } | { ok: false; reason: string }> => {
+  const asked = catalogRequest(data?.source)
+  if (asked) {
+    // No id, or something that is not text: nothing to look up, and no reason
+    // to ask the service whether it is up (a probe can wait several seconds).
+    if (typeof asked.id !== 'string' || !asked.id) return { ok: false, reason: UNKNOWN_SONG }
+    const song = (await lookupCatalog([asked.id], userId)).get(asked.id)
+    if (!song) {
+      // The lookup says nothing about why. A catalog that is up and does not
+      // know the id is an unknown song; one that is down (or was never there)
+      // is said plainly. A member over the search limit reads as the first.
+      return { ok: false, reason: (await catalogStatusFresh()) === 'ready' ? UNKNOWN_SONG : CATALOG_DOWN }
+    }
+    // Built field by field: a spread would hand this entry the cache's own
+    // object, shared with every other member who adds the same song.
+    return {
+      ok: true,
+      value: {
+        kind: 'catalog', id: song.id, title: song.title, artist: song.artist,
+        durationSec: song.durationSec,
+        // The same test the search results use for offering a cover path.
+        hasCover: catalogHit(song).coverPath !== null,
+        data: song.data,
+      },
+    }
+  }
+
   const trackId = String(data?.trackId ?? '').trim()
   if (trackId) {
     if (!/^[0-9a-f]{24}$/i.test(trackId)) return { ok: false, reason: 'No such track.' }
@@ -135,6 +207,25 @@ const resolveSource = async (
     // Same answer for "does not exist" and "is not yours", so this cannot be
     // used to find out which ids exist.
     if (!owned) return { ok: false, reason: 'No such track.' }
+    // A song saved from the private music db plays as one, under the name it was
+    // saved with. Its opaque value is not stored, so it is looked up now. It is
+    // refused like a catalog id while the catalog cannot be asked; when the
+    // catalog is up and the lookup still finds nothing, it plays without it.
+    if (owned.store.kind === 'catalog') {
+      const id = owned.store.id
+      const song = (await lookupCatalog([id], userId)).get(id)
+      if (!song && (await catalogStatusFresh()) !== 'ready') return { ok: false, reason: CATALOG_DOWN }
+      return {
+        ok: true,
+        value: {
+          kind: 'catalog', id, title: owned.title, artist: owned.artist,
+          // 0 is what a reference keeps for a length nobody gave.
+          durationSec: owned.durationSec || null,
+          hasCover: !!song && catalogHit(song).coverPath !== null,
+          data: song?.data ?? null,
+        },
+      }
+    }
     return {
       ok: true,
       value: {
@@ -164,6 +255,11 @@ const playFrom = (room: string, channelId: string, now: MusicSource, startSec = 
   switch (now.kind) {
     case 'library': return musicPlayTrack(room, channelId, now.trackId, startSec)
     case 'link':    return musicPlay(room, channelId, now.url, startSec)
+    // The token goes to the service, which is what it is for. Not a lookup:
+    // a reopen (a seek, a step back, a loop) must not spend a search.
+    case 'catalog': return musicPlayCatalog(
+      room, channelId, { id: now.id, data: now.data, title: now.title, artist: now.artist }, startSec,
+    )
     default: {
       // Exhaustiveness, and it has to be written down to be true: a switch
       // with no default compiles happily when a new kind appears and then
@@ -180,7 +276,83 @@ const startSource = (room: string, channelId: string, now: MusicSource, startSec
   void playFrom(room, channelId, now, startSec)
 }
 
-export const musicTrackEnded = (room: string, channelId: string): void => {
+/** Start a song the state machine chose, or stop the service when nothing is left. */
+const startOrClose = (room: string, channelId: string, now: MusicSource | null): void => {
+  if (now) startSource(room, channelId, now)
+  else void musicClose(room, channelId)
+}
+
+const NOT_LISTENING = 'Only people listening can change this channel.'
+
+/**
+ * What this person may do to this channel right now. Settings come from the
+ * server (loaded once per room and cached). Manage music comes from their
+ * roles, which costs database reads, so it is asked only when its answer can
+ * change the outcome and at most once per event: `control()` needs it only
+ * when listening or an open channel setting has not already granted control,
+ * and `manage()` is what lets someone skip, play now or go back without a vote.
+ */
+const musicRights = async (
+  room: string,
+  channelId: string,
+  userId: string,
+): Promise<{ control: () => Promise<boolean>; manage: () => Promise<boolean>; settings: MusicSettings }> => {
+  const settings = await loadMusicSettings(room)
+  const listening = musicRooms.get(room, channelId)?.listeners.has(userId) ?? false
+  let asked: Promise<boolean> | null = null
+  const manage = (): Promise<boolean> => (asked ??= hasManageMusic(room, userId))
+  const control = async (): Promise<boolean> =>
+    canControl({ control: settings.control, listening, manageMusic: false }) || manage()
+  return { control, manage, settings }
+}
+
+/**
+ * Whether ending the playing song needs a vote from this person. Asks for
+ * Manage music only when a vote would otherwise be needed and they did not
+ * add the song themselves.
+ */
+const needsVote = async (
+  channel: { listeners: Set<string>; now: { addedBy: string } | null },
+  rights: { manage: () => Promise<boolean>; settings: MusicSettings },
+  userId: string,
+): Promise<boolean> => {
+  const base = decideSkip({
+    listeners: channel.listeners.size,
+    voteSkip: rights.settings.voteSkip,
+    bypass: channel.now?.addedBy === userId,
+  })
+  return base === 'vote' && !(await rights.manage())
+}
+
+/**
+ * Drop votes whose voter no longer has control, and start whatever the rest
+ * now carry past the bar. Someone with Manage music skips without voting, so
+ * they never hold a vote and this stays a synchronous check. True when any
+ * channel skipped.
+ */
+const settleMusicVotes = (room: string): boolean => {
+  const passed = musicRooms.settleVotes(room, (cid, uid) =>
+    activeCalls.get(room)?.has(uid) === true &&
+    canControl({
+      control: peekMusicSettings(room).control,
+      listening: musicRooms.get(room, cid)?.listeners.has(uid) ?? false,
+      manageMusic: false,
+    }))
+  for (const p of passed) startOrClose(room, p.channelId, p.now)
+  return passed.length > 0
+}
+
+/**
+ * Tell a room its music state again after something outside the music
+ * handlers changed the rules (the server's settings). A setting can take
+ * control away from voters, so the votes are settled first.
+ */
+export const rebroadcastMusic = (room: string): void => {
+  settleMusicVotes(room)
+  broadcastMusic(room)
+}
+
+export const musicTrackEnded = (room: string, channelId: string, failed = false): void => {
   const channel = musicRooms.get(room, channelId)
   if (!channel) return
   // The service holds a paused song and reports no end for it, so an end
@@ -189,7 +361,7 @@ export const musicTrackEnded = (room: string, channelId: string): void => {
   // really have lost the song, resume finds out (a 409) and starts it again
   // from the frozen point — see resumeMusic.
   if (channel.pausedAt !== null) return
-  const next = musicRooms.skip(room, channelId)
+  const next = musicRooms.ended(room, channelId, { failed })
   broadcastMusic(room)
   if (next.ok && next.now) startSource(room, channelId, next.now)
 }
@@ -403,9 +575,39 @@ const broadcastMusic = (room: string): void => {
  *
  * Per ROOM, not per user: leaving a channel drops the entry, so nobody
  * carries a stale "sharing" flag into the next one they walk into.
+ *
+ * `preview` is the sharer's "Let others see a preview of my screen" switch:
+ * true unless the client says false, so one from before the switch (which sends
+ * nothing) is on. While it is false the server takes and serves no picture from
+ * that person (see isPreviewOffIn).
  */
-export interface VoiceMemberState { muted: boolean; deafened: boolean; sharing: boolean }
+export interface VoiceMemberState { muted: boolean; deafened: boolean; sharing: boolean; preview: boolean }
 const voiceStates = new Map<string, Map<string, VoiceMemberState>>()
+
+/**
+ * Who is watching each screen share in each call room (see streamWatchers.ts).
+ * Lives and dies with the room, like voiceStates: somebody's last seat going
+ * takes them off every stream and ends their own, and an emptied room
+ * forgets it all.
+ */
+const streamWatchers = new StreamWatchers()
+
+/**
+ * Whether this person has reported that they are sharing their screen in this
+ * room. The preview picture is taken only from someone for whom this is true,
+ * and dropped wherever it stops being so (see streamPreviews.ts).
+ */
+export const isSharingIn = (room: string, userId: string): boolean =>
+  voiceStates.get(room)?.get(userId)?.sharing === true
+
+/**
+ * Whether this person has turned their preview picture off (the switch in
+ * Settings › Voice & Video). Asked before a picture is taken and before one is
+ * served, so a picture can never be handed out after the switch went off even
+ * if some path failed to drop it.
+ */
+export const isPreviewOffIn = (room: string, userId: string): boolean =>
+  voiceStates.get(room)?.get(userId)?.preview === false
 
 /** The states for a room, shaped for the wire. Omitted entirely when empty so
  *  the common case adds nothing to every call:state payload. */
@@ -538,6 +740,308 @@ export const cancelAllCallEnds = (): void => {
 const forgetEmptyRoom = (room: string): void => {
   activeCalls.delete(room)
   voiceStates.delete(room)
+  streamWatchers.forgetRoom(room)
+  streamPreviews.forgetRoom(room)
+  callSeats.delete(room)
+  unanswered.delete(room)
+}
+
+/**
+ * Who vouches for each occupant: room -> userId -> the holders of their seat.
+ *
+ * A holder is a socket id — the connection that joined or rejoined — or
+ * LIVEKIT, when the media server's own roster is what put the person there
+ * (see the roster section below). A person is in the room while ANY holder
+ * vouches for them, and leaves only when the last one lets go.
+ *
+ * Occupancy used to be one entry per person while everything that adds and
+ * removes it is per connection, and that mismatch is what took people out of
+ * the list while they were still in the call. A browser on a shaky network
+ * learns first that its connection died and is back on a new one, rejoined,
+ * within a couple of seconds; the server only gives up on the old connection
+ * when its ping goes unanswered, up to fifteen seconds later. The rejoin found
+ * the person already listed and changed nothing, and the old connection's
+ * disconnect then deleted the only entry there was. The same went for two
+ * devices: either one leaving took the person out while the other was in the
+ * call. presence.ts counts sockets per user for exactly this reason; calls
+ * never did.
+ *
+ * `activeCalls` stays as it was — the people in each room — and is kept in
+ * step here, so the dozen places that read it read the same thing as before.
+ */
+const callSeats = new Map<string, Map<string, Set<string>>>()
+
+/** The holder that stands for the media server's roster rather than a connection. */
+const LIVEKIT = 'livekit'
+
+/** Add one holder's claim. True when the person is new to the room. */
+const takeSeat = (room: string, userId: string, holder: string): boolean => {
+  let byUser = callSeats.get(room)
+  if (!byUser) { byUser = new Map(); callSeats.set(room, byUser) }
+  let holders = byUser.get(userId)
+  const isNew = !holders || holders.size === 0
+  if (!holders) { holders = new Set(); byUser.set(userId, holders) }
+  holders.add(holder)
+  let set = activeCalls.get(room)
+  if (!set) { set = new Set(); activeCalls.set(room, set) }
+  set.add(userId)
+  return isNew
+}
+
+/** Withdraw one holder's claim. True when that was the person's last one. */
+const releaseSeat = (room: string, userId: string, holder: string): boolean => {
+  const byUser = callSeats.get(room)
+  const holders = byUser?.get(userId)
+  if (!byUser || !holders || !holders.delete(holder)) return false
+  if (holders.size > 0) return false
+  byUser.delete(userId)
+  if (byUser.size === 0) callSeats.delete(room)
+  activeCalls.get(room)?.delete(userId)
+  return true
+}
+
+const holdsSeat = (room: string, userId: string, holder: string): boolean =>
+  callSeats.get(room)?.get(userId)?.has(holder) ?? false
+
+/** How many holders vouch for this person in this room. */
+const seatHolders = (room: string, userId: string): number =>
+  callSeats.get(room)?.get(userId)?.size ?? 0
+
+/**
+ * The music half of somebody's last seat going: they stop listening (leaving
+ * the call leaves its music; the channel keeps its own grace period, which
+ * starts if they were its last listener), their vote goes with them, and what
+ * is left may now be enough to skip. Run AFTER they are out of `activeCalls`:
+ * settling a vote asks whether its voter is still in the call, and one who is
+ * still listed would keep it. Shared by every way a seat goes, so a moderator's
+ * removal cannot leave a ghost listener who inflates the votes needed and
+ * keeps a channel from ever arming its empty-close timer.
+ */
+const musicPersonLeft = (room: string, userId: string): void => {
+  const stopped = musicRooms.forget(userId).includes(room)
+  const settled = settleMusicVotes(room)
+  if (stopped || settled) broadcastMusic(room)
+}
+
+/**
+ * The things that follow somebody's last seat in a room going, apart from the
+ * broadcast. Their state goes with them — state outliving its occupant renders
+ * a ghost row — and their music, since leaving the call leaves its music (not
+ * a teardown: the channel keeps its own grace period). A room left empty is
+ * forgotten at once; whether its CALL is over depends on how they went: a
+ * hang-up says so, anything else waits out the grace period (scheduleCallEnd).
+ */
+const personLeft = (room: string, userId: string, conclusive: boolean, author: CallAuthor): void => {
+  musicPersonLeft(room, userId)
+  const st = voiceStates.get(room)
+  if (st) { st.delete(userId); if (st.size === 0) voiceStates.delete(room) }
+  streamPreviews.drop(room, userId)
+  const watchChanged = streamWatchers.dropPerson(room, userId)
+  if ((activeCalls.get(room)?.size ?? 0) > 0) {
+    if (watchChanged) broadcastStreamWatchers(room)
+    return
+  }
+  forgetEmptyRoom(room)
+  if (conclusive) {
+    releaseCallRoom(room)
+    void postCallEnded(room, author)
+  } else {
+    scheduleCallEnd(room, author)
+  }
+}
+
+// ── The media server's roster ─────────────────────────────────────────────
+/**
+ * Who LiveKit has in a call room: their identities, or null when it cannot be
+ * asked. Seats come and go over sockets, and that covers every page that can
+ * talk to the server — not one whose connection is down for longer than a
+ * blip while LiveKit carries on, one frozen in a background tab, or one that
+ * joined with its socket already gone (the token comes over HTTP). Those
+ * people are in the call, heard by everyone, and the list said otherwise. So
+ * the server asks LiveKit, and seats anybody it lists whom no connection
+ * vouches for, under the LIVEKIT holder.
+ *
+ * Its word only ever stands in for a connection: a seat a socket holds is
+ * never taken away because LiveKit did not list the person — they may be
+ * between two of LiveKit's own reconnects — and no answer is no information,
+ * changing nothing either way. Replaceable for the tests.
+ */
+type RosterProbe = (room: string) => Promise<string[] | null>
+const defaultRosterProbe: RosterProbe = room => listRoomIdentities(room, callVoiceServer.get(room))
+let rosterProbe: RosterProbe = defaultRosterProbe
+/** For the tests: answer for the media server. null puts the real one back. */
+export const setRosterProbe = (probe: RosterProbe | null): void => { rosterProbe = probe ?? defaultRosterProbe }
+
+const askRoster = async (room: string): Promise<Set<string> | null> => {
+  try {
+    const ids = await rosterProbe(room)
+    // People only: the music service is in the room as a participant too, and
+    // anything that is not a user id is nobody this server could seat.
+    return ids ? new Set(ids.filter(id => /^[a-f\d]{24}$/i.test(id))) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * People who just hung up or were removed, per room, until when. LiveKit can
+ * still list somebody for a moment after they leave, and that must not seat
+ * them straight back. A connection seating them again clears it.
+ */
+const recentlyLeft = new Map<string, number>()
+const LEFT_QUIET_MS = 20_000
+const leftKey = (room: string, userId: string) => `${room}|${userId}`
+const noteLeft = (room: string, userId: string): void => {
+  recentlyLeft.set(leftKey(room, userId), Date.now() + LEFT_QUIET_MS)
+}
+const leftRecently = (room: string, userId: string): boolean => {
+  const until = recentlyLeft.get(leftKey(room, userId))
+  if (until === undefined) return false
+  if (until > Date.now()) return true
+  recentlyLeft.delete(leftKey(room, userId))
+  return false
+}
+
+/**
+ * Rooms a token was just issued for, until when. A page whose socket is down
+ * can still join (the token comes over HTTP), and its room may hold nobody
+ * this server knows about yet; the sweep looks at it for a while anyway.
+ */
+const tokenWatch = new Map<string, number>()
+const TOKEN_WATCH_MS = 60_000
+export const noteCallTokenIssued = (room: string): void => { tokenWatch.set(room, Date.now() + TOKEN_WATCH_MS) }
+
+/**
+ * What a room name says about joining it, as `userId` would: the arguments
+ * canJoinCall takes. Null for a room this user could not be in at all.
+ */
+const joinSpecFor = (room: string, userId: string): { kind: 'dm' | 'group' | 'channel'; conversationId: string } | null => {
+  if (room.startsWith('voice:')) return { kind: 'channel', conversationId: room.slice(6) }
+  if (room.startsWith('group:')) return { kind: 'group', conversationId: room.slice(6) }
+  if (!room.startsWith('dm:')) return null
+  const ids = room.slice(3).split('_')
+  if (ids.length !== 2 || !ids.includes(userId)) return null
+  return { kind: 'dm', conversationId: ids[0] === userId ? ids[1] : ids[0] }
+}
+
+/**
+ * How many times in a row LiveKit could not say who is in a room. No answer
+ * changes nothing — except that a seat held only on LiveKit's word cannot
+ * outlive LiveKit's silence for ever: after STAND_IN_UNANSWERED_LIMIT checks
+ * (about two minutes at STAND_IN_CHECK_MS) nobody vouches for it any more.
+ */
+const unanswered = new Map<string, number>()
+export const STAND_IN_UNANSWERED_LIMIT = 40
+
+/** Let go of every LIVEKIT seat in a room, as LiveKit not listing them would. */
+const dropStandIns = (room: string): boolean => {
+  let changed = false
+  for (const [userId, holders] of [...(callSeats.get(room) ?? [])]) {
+    if (!holders.has(LIVEKIT)) continue
+    if (releaseSeat(room, userId, LIVEKIT)) {
+      personLeft(room, userId, false, { id: userId, name: '' })
+      changed = true
+    }
+  }
+  return changed
+}
+
+/**
+ * Bring one room's occupancy into line with LiveKit: seat whoever it lists
+ * that nobody seats (and may be there), and let go of LIVEKIT seats for
+ * whoever it no longer lists. Returns false when LiveKit could not be asked.
+ */
+const reconcileRoom = async (room: string): Promise<boolean> => {
+  const present = await askRoster(room)
+  if (!present) {
+    const misses = (unanswered.get(room) ?? 0) + 1
+    unanswered.set(room, misses)
+    if (misses >= STAND_IN_UNANSWERED_LIMIT) {
+      unanswered.delete(room)
+      if (dropStandIns(room)) broadcastCallState(room)
+    }
+    return false
+  }
+  unanswered.delete(room)
+  let changed = false
+  for (const [userId, holders] of [...(callSeats.get(room) ?? [])]) {
+    if (!holders.has(LIVEKIT) || present.has(userId)) continue
+    if (releaseSeat(room, userId, LIVEKIT)) {
+      personLeft(room, userId, false, { id: userId, name: '' })
+      changed = true
+    }
+  }
+  for (const userId of present) {
+    if (activeCalls.get(room)?.has(userId) || leftRecently(room, userId)) continue
+    const spec = joinSpecFor(room, userId)
+    if (!spec || !await canJoinCall(spec.kind, spec.conversationId, userId)) continue
+    // Seated by a connection, or seen leaving, while the check ran.
+    if (activeCalls.get(room)?.has(userId) || leftRecently(room, userId)) continue
+    // Somebody is in it, so this is a call carrying on, not a new one: no
+    // pending end, and the start it already had.
+    cancelCallEnd(room)
+    noteCallStarted(room)
+    takeSeat(room, userId, LIVEKIT)
+    changed = true
+  }
+  if (changed) broadcastCallState(room)
+  return true
+}
+
+let sweeping = false
+const reconcileAll = async (rooms: Iterable<string>): Promise<void> => {
+  if (sweeping) return
+  sweeping = true
+  try {
+    for (const room of rooms) {
+      try { await reconcileRoom(room) } catch (err) { console.error('[WS] roster sweep', room, err) }
+    }
+  } finally {
+    sweeping = false
+  }
+}
+
+/**
+ * Reconcile every room worth asking about: the occupied ones, the ones whose
+ * call end is pending, and the ones a token was just issued for. One room at a
+ * time, and never two sweeps at once. Exported for the tests, which sweep by
+ * hand; the server sweeps every CALL_ROSTER_SWEEP_MS (see initSocket).
+ */
+export const sweepCallRosters = async (): Promise<void> => {
+  const now = Date.now()
+  for (const [room, until] of tokenWatch) if (until <= now) tokenWatch.delete(room)
+  const rooms = new Set<string>([...pendingCallEnd.keys(), ...tokenWatch.keys()])
+  for (const [room, members] of activeCalls) if (members.size > 0) rooms.add(room)
+  await reconcileAll(rooms)
+}
+
+/**
+ * How often rooms holding a LIVEKIT seat are checked, between sweeps. Such a
+ * seat stands in for somebody whose connection dropped while LiveKit still
+ * had them — usually a page about to reconnect, but sometimes a browser that
+ * crashed or a laptop that closed, which LiveKit takes a while to notice. A
+ * quick look keeps the list from holding them much longer than LiveKit does.
+ */
+const STAND_IN_CHECK_MS = 3_000
+
+/** Reconcile only the rooms holding a LIVEKIT seat. Exported for the tests. */
+export const sweepStandInRooms = async (): Promise<void> => {
+  const rooms: string[] = []
+  for (const [room, byUser] of callSeats) {
+    if ([...byUser.values()].some(holders => holders.has(LIVEKIT))) rooms.push(room)
+  }
+  if (rooms.length) await reconcileAll(rooms)
+}
+
+/**
+ * How often the server asks LiveKit about live rooms. 0 turns the sweep off,
+ * which only the tests want; a missing or nonsensical value means the default.
+ */
+const rosterSweepMs = (): number => {
+  const raw = process.env.CALL_ROSTER_SWEEP_MS
+  if (!raw) return 15_000
+  const ms = Number(raw)
+  return Number.isFinite(ms) && ms >= 0 ? ms : 15_000
 }
 
 /**
@@ -699,6 +1203,25 @@ export const broadcastCallState = (room: string): void => {
 }
 
 /**
+ * Who is watching each stream in this room, as `stream:watchers`.
+ *
+ * To the connections seated in the call and nobody else: unlike occupancy,
+ * which a whole server sees in its sidebar, this is the call's own business,
+ * and a voice channel's `chan:` room reaches everyone who can see the channel.
+ * A person LiveKit alone vouches for (their socket is gone) has no connection
+ * to tell; their page hears the current picture when it rejoins.
+ */
+const broadcastStreamWatchers = (room: string): void => {
+  const io = _io
+  if (!io) return
+  const ids: string[] = []
+  for (const holders of callSeats.get(room)?.values() ?? []) {
+    for (const h of holders) if (h !== LIVEKIT) ids.push(h)
+  }
+  if (ids.length) io.to(ids).emit('stream:watchers', { room, streams: streamWatchers.view(room) })
+}
+
+/**
  * The name a call's system lines ("X started a call", "Call ended") go under:
  * the person's display name, else their username — the rule an ordinary message
  * follows for its author. The username on its own is what these lines used to
@@ -759,22 +1282,15 @@ const postCallEnded = async (room: string, author: CallAuthor) => {
 /**
  * Conclude, after the grace period, that the call in an emptied room is over.
  *
- * Scheduled only from the dropped-socket path. A deliberate `call:leave` and a
- * moderator's eviction both end the call on the spot — they are evidence about
- * the person, not about the network — and only a socket vanishing leaves the
- * question genuinely open.
+ * Scheduled only from the paths that are no evidence the person left: a
+ * dropped socket, a device taken over by another, LiveKit no longer listing
+ * somebody it had seated. A deliberate `call:leave` and a moderator's eviction
+ * both end the call on the spot — they are evidence about the person, not
+ * about the network.
  */
 const scheduleCallEnd = (room: string, author: CallAuthor): void => {
   cancelCallEnd(room)
-  const timer = setTimeout(() => {
-    pendingCallEnd.delete(room)
-    // Belt and braces: every path that re-enters a room cancels this timer, so
-    // arriving here with occupants would be a bug — and the cost of being
-    // wrong is a message in somebody's history that nothing ever takes back.
-    if ((activeCalls.get(room)?.size ?? 0) > 0) return
-    releaseCallRoom(room)
-    void postCallEnded(room, author)
-  }, callEndGraceMs())
+  const timer = setTimeout(() => { void concludeCallEnd(room, author, timer) }, callEndGraceMs())
   /*
    * Unref'd deliberately, and not only so a pending end cannot hold a
    * shutdown open for the whole grace period: a process on its way out must
@@ -785,6 +1301,29 @@ const scheduleCallEnd = (room: string, author: CallAuthor): void => {
    */
   timer.unref?.()
   pendingCallEnd.set(room, timer)
+}
+
+/**
+ * The grace period is up. Before anything is written, LiveKit is asked whether
+ * the room really is empty: somebody whose connection has been down for longer
+ * than the grace period can still be in the call, heard by everyone, and a
+ * "Call ended" under a call that carries on is the wrong this exists to
+ * prevent. Anybody it lists is seated again (reconcileRoom) and the end is off.
+ * An answer that cannot be had changes nothing, and the call ends as before.
+ */
+const concludeCallEnd = async (room: string, author: CallAuthor, timer: NodeJS.Timeout): Promise<void> => {
+  if (pendingCallEnd.get(room) !== timer) return
+  if ((activeCalls.get(room)?.size ?? 0) === 0) await reconcileRoom(room)
+  // Cancelled or re-armed while LiveKit answered: somebody came back, or a
+  // newer end is pending.
+  if (pendingCallEnd.get(room) !== timer) return
+  pendingCallEnd.delete(room)
+  // Belt and braces: every path that re-enters a room cancels this timer, so
+  // arriving here with occupants would be a bug — and the cost of being
+  // wrong is a message in somebody's history that nothing ever takes back.
+  if ((activeCalls.get(room)?.size ?? 0) > 0) return
+  releaseCallRoom(room)
+  void postCallEnded(room, author)
 }
 
 /**
@@ -805,9 +1344,19 @@ const scheduleCallEnd = (room: string, author: CallAuthor): void => {
 export const dropFromCall = (room: string, userId: string): boolean => {
   const set = activeCalls.get(room)
   if (!set || !set.has(userId)) return false
+  // Every seat they hold, on every device: the moderator acted on the person.
+  // And LiveKit may still list them for a moment after the eviction.
+  callSeats.get(room)?.delete(userId)
+  if (callSeats.get(room)?.size === 0) callSeats.delete(room)
+  noteLeft(room, userId)
   set.delete(userId)
+  // Their music goes with them, as on every other way out; before the room is
+  // released below, and after the seat is gone (see musicPersonLeft).
+  musicPersonLeft(room, userId)
   const st = voiceStates.get(room)
   if (st) { st.delete(userId); if (st.size === 0) voiceStates.delete(room) }
+  streamPreviews.drop(room, userId)
+  if (streamWatchers.dropPerson(room, userId) && set.size > 0) broadcastStreamWatchers(room)
   if (set.size === 0) {
     forgetEmptyRoom(room)
     /*
@@ -924,8 +1473,14 @@ const allowsInChannel = (bits: bigint | null, perm: PermissionName): boolean =>
  * possibly-different set of rules for the socket path:
  *
  *   - channel: Channel -> Server -> members (same resolution as
- *     `canAccessMessage`'s channel branch above), AND `channel.type ===
- *     'voice'`. Without the type check, a member could name a TEXT channel:
+ *     `canAccessMessage`'s channel branch above), AND ViewChannels and
+ *     Connect through the category and the channel, exactly as the voice
+ *     token route resolves them. A seat is a second door into the call and
+ *     carries the room's live picture of who shares and who watches them
+ *     (`stream:watchers`) and the right to put a preview picture there, so
+ *     it may not be wider than the token: a member who cannot see a private
+ *     channel could otherwise sit in it with a modified client. AND
+ *     `channel.type === 'voice'`. Without the type check, a member could name a TEXT channel:
  *     they could never actually join its LiveKit room, but `voice:<id>` still
  *     entered `activeCalls` and `call:state` fanned out to `chan:<id>` —
  *     every member of the server — as permanent phantom occupancy in a
@@ -952,10 +1507,14 @@ const canJoinCall = async (
 ): Promise<boolean> => {
   try {
     if (kind === 'channel') {
-      const channel = await Channel.findById(conversationId).select('server type').lean()
+      const channel = await Channel.findById(conversationId).select('server type category overwrites').lean()
       if (!channel || channel.type !== 'voice') return false
-      const server = await Server.findById(channel.server).select('members').lean()
-      return !!server && server.members.some(m => m.toString() === userId)
+      const server = await Server.findById(channel.server)
+      if (!server || !server.members.some(m => m.toString() === userId)) return false
+      const access = await loadAccess(server, userId)
+      const cat = channel.category ? await Category.findById(channel.category) : null
+      const bits = channelBits(access, parseOverwrites(cat?.overwrites), parseOverwrites((channel as any).overwrites))
+      return hasPerm(bits, 'ViewChannels') && hasPerm(bits, 'Connect')
     }
     if (kind === 'dm') {
       if (conversationId === userId) return false
@@ -1046,6 +1605,17 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
     pingTimeout: 5000,
   })
   _io = io
+
+  // Ask LiveKit about live rooms every so often: see reconcileRoom. Unref'd, and
+  // stopped with the server, so it holds nothing open on the way out.
+  const sweepMs = rosterSweepMs()
+  if (sweepMs > 0) {
+    const sweep = setInterval(() => { void sweepCallRosters() }, sweepMs)
+    const standIns = setInterval(() => { void sweepStandInRooms() }, Math.min(STAND_IN_CHECK_MS, sweepMs))
+    sweep.unref?.()
+    standIns.unref?.()
+    httpServer.on('close', () => { clearInterval(sweep); clearInterval(standIns) })
+  }
 
   // Connectivity is in-memory, so a restart clears it for free — there is no
   // longer any stale presence to scrub from the database.
@@ -1544,45 +2114,106 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
     const me: CallAuthor = { id: userId, name: username }
 
     /**
-     * Take this socket's user out of a call room.
+     * Everything this connection does to call seats, one at a time, in the
+     * order it was sent.
      *
-     * No membership check here, deliberately: this only ever deletes the
-     * CALLER's own id from the room's Set (`set.has(userId)` guards that), so
-     * it cannot forge or evict anyone else's occupancy. Once call:join is
-     * guarded above, a caller can only ever be in a room they were let into,
-     * so there is nothing left for a leave-side check to catch.
+     * call:join and call:rejoin wait on the database before they seat
+     * anybody; call:leave and voice:state did not wait at all. So a leave
+     * sent right behind a join was handled first — a no-op — and the join
+     * then seated a person who had gone, for every sidebar until their socket
+     * closed. And the mute and deafen useVoice sends right behind every join
+     * and rejoin were dropped as coming from somebody not in a call, so after
+     * each reconnect the person showed as unmuted.
      *
-     * `cause` is the whole of the difference between ending the call now and
-     * ending it after a grace period, and it is a required argument so that a
-     * third caller has to say which it is rather than inherit a default.
-     * A `call:leave` is a person deciding to leave. A `disconnect` is a socket
-     * vanishing, which says nothing at all about whether the person is still
-     * in the LiveKit room — usually they are, and are back in seconds.
+     * The disconnect is not queued: it is no request, and a queue held up by
+     * a slow lookup must not keep a dead connection's seat alive. The seating
+     * handlers check the connection is still up after they wait instead.
      */
-    const leaveCall = (room: string, cause: 'hang-up' | 'socket-lost') => {
-      const set = activeCalls.get(room)
-      if (!set || !set.has(userId)) return
-      set.delete(userId)
-      // Leaving the call leaves its music too. Not a teardown: the channel
-      // keeps its own grace period, so coming straight back finds it playing.
-      if (musicRooms.forget(userId).includes(room)) broadcastMusic(room)
-      // State outliving its occupant would render a ghost row: every client
-      // reads occupancy and state together.
-      const st = voiceStates.get(room)
-      if (st) { st.delete(userId); if (st.size === 0) voiceStates.delete(room) }
+    let callQueue: Promise<unknown> = Promise.resolve()
+    const inOrder = (work: () => unknown): Promise<unknown> => {
+      const run = callQueue.then(work)
+      callQueue = run.catch(() => {})
+      return run
+    }
+
+    /**
+     * Seat this connection's user in `room`, vouched for by this connection.
+     * True when the person is new to the room.
+     *
+     * A connection is in one call at a time — the page holds one LiveKit room
+     * — so joining one leaves any other it was still in. The page always says
+     * so first; this only covers a leave that never arrived.
+     */
+    const seatHere = (room: string): boolean => {
+      for (const other of [...joinedCallRooms]) if (other !== room) leaveCall(other, 'hang-up')
+      const isNew = takeSeat(room, userId, socket.id)
+      // A connection vouches for them now: LiveKit's stand-in goes, and a
+      // recent hang-up no longer holds the roster back.
+      releaseSeat(room, userId, LIVEKIT)
+      recentlyLeft.delete(leftKey(room, userId))
+      joinedCallRooms.add(room)
+      return isNew
+    }
+
+    /**
+     * Give back this connection's seat in a call room.
+     *
+     * Only ever this connection's own seat: another connection of the same
+     * person — the new socket after a blip, the phone after the PC — keeps
+     * theirs, and the person stays in the room until the last one goes. A
+     * leave from a connection that holds no seat in the room changes nothing:
+     * a join cancelled on one device says nothing about the call another
+     * device is in.
+     *
+     * `cause` decides what a person's last seat going means, and is required
+     * so that a new caller has to say which it is:
+     * - 'hang-up': they said they are leaving. LiveKit's stand-in goes too,
+     *   and an emptied call ends now.
+     * - 'socket-lost': the connection vanished, which says nothing about
+     *   whether they are still in the LiveKit room — usually they are, and
+     *   back in seconds.
+     * - 'taken-over': the page left because the same person joined on another
+     *   device, whose own join waits on its microphone and lands a moment later.
+     * For the last two LiveKit is asked first (verifyBeforeRelease), and an
+     * emptied call waits out the grace period.
+     */
+    const leaveCall = (room: string, cause: 'hang-up' | 'socket-lost' | 'taken-over') => {
       joinedCallRooms.delete(room)
-      if (set.size === 0) {
-        // Occupancy goes at once whichever this was. The sidebars have to stay
-        // honest about who is there, and only the CALL's fate is in question.
-        forgetEmptyRoom(room)
-        if (cause === 'hang-up') {
-          releaseCallRoom(room)
-          void postCallEnded(room, me)
-        } else {
-          scheduleCallEnd(room, me)
-        }
+      if (!holdsSeat(room, userId, socket.id)) return
+      if (cause === 'hang-up') {
+        releaseSeat(room, userId, LIVEKIT)
+        noteLeft(room, userId)
+      } else if (seatHolders(room, userId) === 1) {
+        void verifyBeforeRelease(room)
+        return
       }
-      broadcastCall(room)
+      if (releaseSeat(room, userId, socket.id)) {
+        personLeft(room, userId, cause === 'hang-up', me)
+        broadcastCall(room)
+      }
+    }
+
+    /**
+     * The person's last seat is going and nothing says they left. If LiveKit
+     * still has them in the room they are still in the call, and the seat
+     * passes to LiveKit's stand-in instead of going: no gap in anybody's list
+     * while their page reconnects, or while their other device's join lands.
+     * Otherwise — or when LiveKit cannot be asked — it goes, as it always did.
+     */
+    const verifyBeforeRelease = async (room: string) => {
+      const present = await askRoster(room)
+      // Seated again by this same connection meanwhile (a page that was taken
+      // over and joined back), or removed already by a moderator.
+      if (joinedCallRooms.has(room) || !holdsSeat(room, userId, socket.id)) return
+      if (present?.has(userId) && !leftRecently(room, userId)) {
+        takeSeat(room, userId, LIVEKIT)
+        releaseSeat(room, userId, socket.id)
+        return
+      }
+      if (releaseSeat(room, userId, socket.id)) {
+        personLeft(room, userId, false, me)
+        broadcastCall(room)
+      }
     }
 
     /**
@@ -1594,12 +2225,12 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
      * given socket, and taking a room from the payload would let a client
      * write state into a channel it never joined.
      */
-    socket.on('voice:state', (raw: unknown) => {
+    socket.on('voice:state', (raw: unknown) => inOrder(() => {
       if (!raw || typeof raw !== 'object') return
       // The one voice room this socket is actually in. Nothing to describe
       // otherwise, and nowhere to broadcast it.
       const room = [...joinedCallRooms].find(r => r.startsWith('voice:'))
-      if (!room || !activeCalls.get(room)?.has(userId)) return
+      if (!room || !holdsSeat(room, userId, socket.id)) return
 
       const r = raw as Record<string, unknown>
       // Coerced, not trusted: a missing flag means false rather than
@@ -1608,6 +2239,8 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         muted:    !!r.muted,
         deafened: !!r.deafened,
         sharing:  !!r.sharing,
+        // On unless said otherwise: a client from before the switch sends nothing.
+        preview:  r.preview !== false,
       }
       let m = voiceStates.get(room)
       if (!m) { m = new Map(); voiceStates.set(room, m) }
@@ -1615,11 +2248,36 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       // A client that re-reports an unchanged state (a reconnect, a
       // redundant mute) must not fan a payload out to the whole channel.
       if (prev && prev.muted === next.muted && prev.deafened === next.deafened
-          && prev.sharing === next.sharing) return
+          && prev.sharing === next.sharing && prev.preview === next.preview) return
       m.set(userId, next)
       broadcastCall(room)
-    })
-    socket.on('call:join', async (data: { conversationId: string; kind: 'dm' | 'group' | 'channel' }) => {
+      // A share that ended takes its watchers with it: whoever starts the
+      // next one starts with nobody watching (and a fresh "watching you" cue).
+      if (prev?.sharing && !next.sharing && streamWatchers.dropSharer(room, userId)) broadcastStreamWatchers(room)
+      // ...and so does its picture, and the gap before the next one.
+      if (prev?.sharing && !next.sharing) streamPreviews.drop(room, userId)
+      // Turning the preview off drops the picture held at once, mid-share too.
+      // (The PUT handler is synchronous from its check to its store, so a
+      // picture cannot slip in between this and the flag.)
+      if (!next.preview && prev?.preview !== false) streamPreviews.drop(room, userId)
+    }))
+
+    /**
+     * Which streams this person is watching: their whole list, every time.
+     *
+     * Like voice:state it names no room and no user. The room is the one call
+     * this connection holds a seat in, of any kind (a DM or group call has
+     * shares too), and the watcher is the socket's own user.
+     */
+    socket.on('stream:watching', (raw: unknown) => inOrder(() => {
+      const room = [...joinedCallRooms].find(r => holdsSeat(r, userId, socket.id))
+      if (!room) return
+      const sharers = raw && typeof raw === 'object' ? (raw as { sharers?: unknown }).sharers : undefined
+      if (streamWatchers.report(room, userId, sharers, activeCalls.get(room) ?? new Set(), Date.now())) {
+        broadcastStreamWatchers(room)
+      }
+    }))
+    socket.on('call:join', (data: { conversationId: string; kind: 'dm' | 'group' | 'channel' }) => inOrder(async () => {
       // A background connection must not put the person in a call: it would
       // list them as present while every other surface shows them offline.
       // No ack is taken on this event, so there is nothing to answer.
@@ -1629,9 +2287,11 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       // "not allowed" — no ack is expected on this event, so there is nothing
       // to report back beyond simply not joining.
       if (!await canJoinCall(data.kind, data.conversationId, userId)) return
+      // Gone while the check ran: a seat now would be held by a connection
+      // that can never give it back.
+      if (!socket.connected) return
       const room = callRoom(data.kind, data.conversationId)
-      let set = activeCalls.get(room)
-      const wasEmpty = !set || set.size === 0
+      const wasEmpty = (activeCalls.get(room)?.size ?? 0) === 0
       /*
        * A room inside its grace period is not an empty room: its call is still
        * live, it has just lost every socket that was watching it. So somebody
@@ -1647,10 +2307,8 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
        */
       const resuming = callEndPending(room)
       cancelCallEnd(room)
-      if (!set) { set = new Set(); activeCalls.set(room, set) }
       noteCallStarted(room)
-      set.add(userId)
-      joinedCallRooms.add(room)
+      seatHere(room)
       // No "X started a call" for a voice channel: there is no text history
       // there to read it in, so the Message would only ever be dead weight in
       // a conversation nobody can open. Narrowing here is also what keeps
@@ -1664,19 +2322,22 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       // until the song ended. Sent even when nothing plays: an empty list is
       // an answer, and it clears anything stale from a previous call.
       socket.emit('music:state', musicRooms.view(room))
-    })
+      // Who is watching what, for the same reason: it is only sent on change.
+      socket.emit('stream:watchers', { room, streams: streamWatchers.view(room) })
+    }))
 
     /**
      * Put somebody back in the occupancy their socket took with it.
      *
-     * A dropped socket empties this person out of every call: the disconnect
-     * handler runs `leaveCall` for each room it held, and every sidebar in
-     * the instance loses them at once. Their LiveKit connection is a separate
-     * connection to a separate service and survives the blip untouched — they
-     * are still in the call, still audible, still a tile on everyone's stage.
-     * Socket.IO then reconnects with a NEW socket whose `joinedCallRooms` is
-     * empty, and nothing used to refill it. The stage and the sidebar
-     * disagreed from that moment until the person left for real.
+     * A dropped socket used to empty this person out of every call: the
+     * disconnect handler ran `leaveCall` for each room it held, and every
+     * sidebar in the instance lost them at once. Their LiveKit connection is
+     * a separate connection to a separate service and survives the blip
+     * untouched — they are still in the call, still audible, still a tile on
+     * everyone's stage. Socket.IO then reconnects with a NEW socket whose
+     * `joinedCallRooms` is empty, and this is what refills it, with a seat of
+     * its own (see callSeats for why the order those two arrive in no longer
+     * matters).
      *
      * A single `pm2 restart` severs every socket at once, so one deploy could
      * empty every voice channel in the instance while every call carried on.
@@ -1686,12 +2347,13 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
      * call" — after an API restart that would announce every call in the
      * instance a second time, in everybody's history.
      */
-    socket.on('call:rejoin', async (data: { conversationId: string; kind: 'dm' | 'group' | 'channel' }) => {
+    socket.on('call:rejoin', (data: { conversationId: string; kind: 'dm' | 'group' | 'channel' }) => inOrder(async () => {
       // Same as call:join: a background connection never holds a seat in a call.
       if (background) return
       if (!data?.conversationId || (data.kind !== 'dm' && data.kind !== 'group' && data.kind !== 'channel')) return
       // The same gate as call:join: coming back from a blip is not a way in.
       if (!await canJoinCall(data.kind, data.conversationId, userId)) return
+      if (!socket.connected) return
       const room = callRoom(data.kind, data.conversationId)
       // The evidence the grace period was waiting for, arriving before
       // anything was written down. A room whose last occupant is back is not a
@@ -1699,12 +2361,8 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       // dropped before the broadcast below, so no surface ever sees a call
       // that is both occupied and on its way out.
       cancelCallEnd(room)
-      let set = activeCalls.get(room)
-      if (!set) { set = new Set(); activeCalls.set(room, set) }
       noteCallStarted(room)
-      const wasPresent = set.has(userId)
-      set.add(userId)
-      joinedCallRooms.add(room)
+      const isNew = seatHere(room)
       // Tell the caller either way: it may have reconnected before its own
       // `chan:` membership was restored, and a client missing itself from the
       // list is the same fault seen from the other side.
@@ -1712,16 +2370,18 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       // The same for music: a new socket missed every change made while the
       // old one was gone.
       socket.emit('music:state', musicRooms.view(room))
-      // Already listed — a second tab, or a duplicate rejoin. Nothing changed
-      // for anyone else, so nothing is fanned out to them.
-      if (wasPresent) return
+      socket.emit('stream:watchers', { room, streams: streamWatchers.view(room) })
+      // Already listed — the old connection not yet given up on, a second
+      // tab, LiveKit's stand-in, a duplicate rejoin. Nothing changed for
+      // anyone else, so nothing is fanned out to them.
+      if (!isNew) return
       broadcastCall(room)
-    })
+    }))
 
-    socket.on('call:leave', (data: { conversationId: string; kind: 'dm' | 'group' | 'channel' }) => {
+    socket.on('call:leave', (data: { conversationId: string; kind: 'dm' | 'group' | 'channel'; reason?: unknown }) => inOrder(() => {
       if (!data?.conversationId || (data.kind !== 'dm' && data.kind !== 'group' && data.kind !== 'channel')) return
-      leaveCall(callRoom(data.kind, data.conversationId), 'hang-up')
-    })
+      leaveCall(callRoom(data.kind, data.conversationId), data.reason === 'taken-over' ? 'taken-over' : 'hang-up')
+    }))
 
     /**
      * Turn down a call that is ringing.
@@ -1814,9 +2474,9 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
      * One gate serves all of them, and it is the same shape as the call
      * handlers': the member must be IN the call right now, checked against
      * `activeCalls` on the server rather than asserted by the client. A member
-     * who left, or who never joined, cannot queue, skip or close anything —
-     * and since v1 has no roles, this membership check is the whole of the
-     * permission model. What limits the damage is the caps, not who you are.
+     * who left, or who never joined, cannot queue, skip or close anything.
+     * Being in the call is only the first test: changing a channel also needs
+     * control of it (see musicRights), and the caps still bound the damage.
      */
     const musicGate = (data: unknown): { room: string } | null => {
       const d = data as { conversationId?: string; kind?: string } | null
@@ -1833,8 +2493,44 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
     const musicRefuse = (reason: string, channelId?: string) =>
       socket.emit('music:error', channelId === undefined ? { reason } : { reason, channelId })
 
-    socket.on('music:create', (data: { conversationId: string; kind: string; name: string; url?: string; trackId?: string }) => {
-      void (async () => {
+    /**
+     * Async handlers fail loudly in the log and quietly to the member: a
+     * rejected promise nobody awaits would otherwise take the process down.
+     */
+    const runMusic = (work: () => Promise<unknown>): void => {
+      void work().catch(err => console.error('[WS] music', err))
+    }
+
+    /** Still in the call after waiting on the database? The gate was checked before. */
+    const stillHere = (room: string): boolean => activeCalls.get(room)?.has(userId) === true
+
+    /**
+     * Whether the song a press was about is still the one playing, and the
+     * person still here. Asked after anything that waited (needsVote reads the
+     * database for Manage music): a song can end or be voted out meanwhile,
+     * and a press about the old one must not land on its replacement as a vote
+     * against it, a skip, or a play-now that cuts it. Read fresh from the room:
+     * the channel object held across the wait may be stale.
+     */
+    const stillPlaying = (room: string, channelId: string, songId: string): boolean =>
+      stillHere(room) && musicRooms.get(room, channelId)?.now?.entryId === songId
+
+    /**
+     * Cast a skip vote for the playing song. `toggle` is for the Skip button,
+     * where pressing again withdraws it; Play now and Previous only ever add
+     * one, because asking twice must not take the first ask back. A vote that
+     * tips the count skips, and the song that follows is started.
+     */
+    const castVote = (room: string, channelId: string, entryId: string, toggle: boolean): void => {
+      const channel = musicRooms.get(room, channelId)
+      if (!channel) return
+      if (!toggle && channel.votes.has(userId)) return
+      const r = musicRooms.vote(room, channelId, userId, entryId)
+      if (r.ok && r.passed) startOrClose(room, channelId, r.now ?? null)
+    }
+
+    socket.on('music:create', (data: { conversationId: string; kind: string; name: string; url?: string; trackId?: string; source?: unknown }) => {
+      runMusic(async () => {
         const gate = musicGate(data); if (!gate) return
         if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
         const name = checkChannelName(data?.name)
@@ -1843,113 +2539,315 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         const source = await resolveSource(data, userId)
         if (!source.ok) return musicRefuse(source.reason)
 
+        // Loaded before the channel exists, so its first broadcast already
+        // carries the server's rules rather than the defaults.
+        await loadMusicSettings(gate.room)
+        // The song lookup can take seconds: no channel for someone who left.
+        if (!stillHere(gate.room)) return
         const made = musicRooms.create(gate.room, String(data.name).trim(), source.value, userId)
         if (!made.ok) return musicRefuse(made.reason)
         broadcastMusic(gate.room)
         startSource(gate.room, made.id!, source.value)
-      })()
+      })
     })
 
-    socket.on('music:queue', (data: { conversationId: string; kind: string; channelId: string; url?: string; trackId?: string }) => {
-      void (async () => {
+    socket.on('music:queue', (data: { conversationId: string; kind: string; channelId: string; url?: string; trackId?: string; source?: unknown; at?: 'end' | 'next' | 'now' }) => {
+      runMusic(async () => {
         const gate = musicGate(data); if (!gate) return
-        if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
-
-        const source = await resolveSource(data, userId)
-        if (!source.ok) return musicRefuse(source.reason)
 
         const channelId = String(data?.channelId ?? '')
+        if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
+
+        const source = await resolveSource(data, userId)
+        if (!source.ok) return musicRefuse(source.reason, channelId)
+        if (!stillHere(gate.room)) return
+
+        const at = data?.at === 'next' || data?.at === 'now' ? data.at : 'end'
         const wasSilent = musicRooms.get(gate.room, channelId)?.now == null
-        const r = musicRooms.queue(gate.room, channelId, source.value, userId)
-        if (!r.ok) return musicRefuse(r.reason)
+        const r = musicRooms.queue(gate.room, channelId, source.value, userId, at === 'end' ? 'end' : 'next')
+        if (!r.ok) return musicRefuse(r.reason, channelId)
         // A channel whose queue ran dry is stopped, and nothing is going to
         // report an end for it — so the thing just queued has to be started
-        // here or it waits for a skip that nobody will press.
+        // here or it waits for a skip that nobody will press. There is no
+        // song to cut, so "now" needs no vote either.
         if (wasSilent) {
           const next = musicRooms.skip(gate.room, channelId)
           if (next.ok && next.now) startSource(gate.room, channelId, next.now)
+        } else if (at === 'now') {
+          // Pinned at the front already. Cutting the playing song follows the
+          // vote rule: now, or the entry waits and this counts as a skip vote.
+          const playing = musicRooms.get(gate.room, channelId)!
+          const songId = playing.now?.entryId
+          const vote = await needsVote(playing, rights, userId)
+          // The song changed while that was looked up: the entry stays queued
+          // (and is broadcast below), but cutting or voting is about a song
+          // nobody pressed on.
+          if (songId !== undefined && stillPlaying(gate.room, channelId, songId)) {
+            if (!vote) {
+              const p = musicRooms.playNow(gate.room, channelId, r.entryId!)
+              if (p.ok && p.now) startSource(gate.room, channelId, p.now)
+            } else {
+              castVote(gate.room, channelId, songId, false)
+            }
+          }
         }
         broadcastMusic(gate.room)
-      })()
+      })
     })
 
-    socket.on('music:skip', (data: { conversationId: string; kind: string; channelId: string }) => {
-      const gate = musicGate(data); if (!gate) return
-      const skipId = String(data?.channelId ?? '')
-      const r = musicRooms.skip(gate.room, skipId)
-      if (!r.ok) return musicRefuse(r.reason)
-      broadcastMusic(gate.room)
-      if (r.now) startSource(gate.room, skipId, r.now)
-      else void musicClose(gate.room, skipId)
+    socket.on('music:skip', (data: { conversationId: string; kind: string; channelId: string; entryId?: string }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        if (!musicEditRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        const channel = musicRooms.get(gate.room, channelId)
+        if (!channel) return musicRefuse('That music channel is gone.', channelId)
+        const adder = channel.now?.addedBy === userId
+        if (!adder && !(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
+
+        if (channel.now) {
+          // A press made about a song that has since changed is a stale or
+          // doubled one, and must not skip whatever is playing now.
+          if (data?.entryId !== undefined && data.entryId !== channel.now.entryId) return
+          // Taken before the wait, checked after it: vote or skip only the song
+          // this press was about.
+          const songId = channel.now.entryId
+          const vote = await needsVote(channel, rights, userId)
+          if (!stillPlaying(gate.room, channelId, songId)) return
+          if (vote) {
+            castVote(gate.room, channelId, songId, true)
+            broadcastMusic(gate.room)
+            return
+          }
+        }
+        // Instant, or nothing playing: the queued song starts, as it always has.
+        const r = musicRooms.skip(gate.room, channelId)
+        if (!r.ok) return musicRefuse(r.reason, channelId)
+        broadcastMusic(gate.room)
+        startOrClose(gate.room, channelId, r.now ?? null)
+      })
     })
 
-    // Anyone in the call may move the song or play a queued one now, as
-    // anyone may skip: a shared channel has one position, and it belongs to
-    // the room. Rate limited like every other music action.
+    // Seek, pause and resume move the one position a channel has, so they
+    // need control like every other change. Rate limited like every other
+    // music action. Seeking never ends the song, so it is never a vote.
     socket.on('music:seek', (data: { conversationId: string; kind: string; channelId: string; sec: unknown }) => {
-      const gate = musicGate(data); if (!gate) return
-      if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
-      const channelId = String(data?.channelId ?? '')
-      const r = musicRooms.seek(gate.room, channelId, data?.sec)
-      if (!r.ok) return musicRefuse(r.reason)
-      broadcastMusic(gate.room)
-      // Paused, it stays paused at the new point: resume starts it there.
-      if (!r.paused) startSource(gate.room, channelId, r.now!, r.sec)
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
+        const r = musicRooms.seek(gate.room, channelId, data?.sec)
+        if (!r.ok) return musicRefuse(r.reason, channelId)
+        broadcastMusic(gate.room)
+        // Paused, it stays paused at the new point: resume starts it there.
+        if (!r.paused) startSource(gate.room, channelId, r.now!, r.sec)
+      })
     })
 
     /**
-     * Pause and resume, for everyone, as anyone may skip. The service is
-     * asked first and the room told only once it has done it — see
-     * pauseMusic. Rate limited in the same bucket as seek.
+     * Pause and resume, for everyone, with control. The service is asked first
+     * and the room told only once it has done it — see pauseMusic. Rate
+     * limited in the same bucket as seek.
      */
     socket.on('music:pause', (data: { conversationId: string; kind: string; channelId: string }) => {
-      void (async () => {
+      runMusic(async () => {
         const gate = musicGate(data); if (!gate) return
         const channelId = String(data?.channelId ?? '')
         if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
         const r = await pauseMusic(gate.room, channelId)
         if (!r.ok) return musicRefuse(r.reason, channelId)
         if (r.changed) broadcastMusic(gate.room)
-      })()
+      })
     })
 
     socket.on('music:resume', (data: { conversationId: string; kind: string; channelId: string }) => {
-      void (async () => {
+      runMusic(async () => {
         const gate = musicGate(data); if (!gate) return
         const channelId = String(data?.channelId ?? '')
         if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
         const r = await resumeMusic(gate.room, channelId)
         if (!r.ok) return musicRefuse(r.reason, channelId)
         if (r.changed) broadcastMusic(gate.room)
-      })()
+      })
     })
 
     socket.on('music:previous', (data: { conversationId: string; kind: string; channelId: string }) => {
-      const gate = musicGate(data); if (!gate) return
-      if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
-      const channelId = String(data?.channelId ?? '')
-      const r = musicRooms.previous(gate.room, channelId)
-      if (!r.ok) return musicRefuse(r.reason)
-      broadcastMusic(gate.room)
-      // A restart and a step back both start a song from the top.
-      startSource(gate.room, channelId, r.now!)
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
+        const channel = musicRooms.get(gate.room, channelId)
+        if (!channel) return musicRefuse('That music channel is gone.', channelId)
+
+        // A restart ends nothing, and stepping back with nothing playing has
+        // nothing to cut: both are free, like a seek.
+        const cuts = channel.now && !musicRooms.previousRestarts(gate.room, channelId)
+        if (channel.now && cuts) {
+          const songId = channel.now.entryId
+          const vote = await needsVote(channel, rights, userId)
+          if (!stillPlaying(gate.room, channelId, songId)) return
+          if (vote) {
+            // Asking again must not pin another song: each press would pop one
+            // more off the history to the front, in other people's names.
+            if (channel.votes.has(userId)) return
+            // The song before waits as Play next, and this counts as a skip vote.
+            const pinned = musicRooms.pinPrevious(gate.room, channelId)
+            if (!pinned.ok) return musicRefuse(pinned.reason, channelId)
+            castVote(gate.room, channelId, songId, false)
+            broadcastMusic(gate.room)
+            return
+          }
+        }
+        const r = musicRooms.previous(gate.room, channelId)
+        if (!r.ok) return musicRefuse(r.reason, channelId)
+        broadcastMusic(gate.room)
+        // A restart and a step back both start a song from the top.
+        startSource(gate.room, channelId, r.now!)
+      })
     })
 
     socket.on('music:play-now', (data: { conversationId: string; kind: string; channelId: string; entryId: string }) => {
-      const gate = musicGate(data); if (!gate) return
-      if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.')
-      const channelId = String(data?.channelId ?? '')
-      const r = musicRooms.playNow(gate.room, channelId, String(data?.entryId ?? ''))
-      if (!r.ok) return musicRefuse(r.reason)
-      broadcastMusic(gate.room)
-      startSource(gate.room, channelId, r.now!)
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        if (!musicRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const entryId = String(data?.entryId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
+        const channel = musicRooms.get(gate.room, channelId)
+        if (!channel) return musicRefuse('That music channel is gone.', channelId)
+
+        if (channel.now) {
+          const songId = channel.now.entryId
+          const vote = await needsVote(channel, rights, userId)
+          if (!stillPlaying(gate.room, channelId, songId)) return
+          if (vote) {
+            // The chosen song waits as Play next, and this counts as a skip vote.
+            const pinned = musicRooms.pinNext(gate.room, channelId, entryId)
+            if (!pinned.ok) return musicRefuse(pinned.reason, channelId)
+            castVote(gate.room, channelId, songId, false)
+            broadcastMusic(gate.room)
+            return
+          }
+        }
+        const r = musicRooms.playNow(gate.room, channelId, entryId)
+        if (!r.ok) return musicRefuse(r.reason, channelId)
+        broadcastMusic(gate.room)
+        startSource(gate.room, channelId, r.now!)
+      })
     })
 
+    /**
+     * Editing the queue. Each needs control; none costs a fetch, so none is
+     * rate limited, like listen. Remove also lets the person who added the
+     * entry take it back.
+     */
+    socket.on('music:move', (data: { conversationId: string; kind: string; channelId: string; entryId: string; toIndex: number }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        if (!musicEditRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
+        const r = musicRooms.move(gate.room, channelId, String(data?.entryId ?? ''), Number(data?.toIndex))
+        if (!r.ok) return musicRefuse(r.reason, channelId)
+        broadcastMusic(gate.room)
+      })
+    })
+
+    socket.on('music:remove', (data: { conversationId: string; kind: string; channelId: string; entryId: string }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        if (!musicEditRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const entryId = String(data?.entryId ?? '')
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        // Read before removing: afterwards the entry, and who added it, is gone.
+        const addedBy = musicRooms.get(gate.room, channelId)?.queue.find(t => t.entryId === entryId)?.addedBy
+        if (addedBy !== userId && !(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
+        const r = musicRooms.remove(gate.room, channelId, entryId)
+        if (!r.ok) return musicRefuse(r.reason, channelId)
+        broadcastMusic(gate.room)
+      })
+    })
+
+    socket.on('music:clear', (data: { conversationId: string; kind: string; channelId: string }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        if (!musicEditRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
+        const r = musicRooms.clear(gate.room, channelId)
+        if (!r.ok) return musicRefuse(r.reason, channelId)
+        broadcastMusic(gate.room)
+      })
+    })
+
+    socket.on('music:shuffle', (data: { conversationId: string; kind: string; channelId: string; on: boolean }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        if (!musicEditRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
+        const r = musicRooms.setShuffle(gate.room, channelId, data?.on)
+        if (!r.ok) return musicRefuse(r.reason, channelId)
+        broadcastMusic(gate.room)
+      })
+    })
+
+    socket.on('music:loop', (data: { conversationId: string; kind: string; channelId: string; mode: string }) => {
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        if (!musicEditRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        if (!(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
+        const r = musicRooms.setLoop(gate.room, channelId, data?.mode)
+        if (!r.ok) return musicRefuse(r.reason, channelId)
+        broadcastMusic(gate.room)
+      })
+    })
+
+    // Whoever opened a channel can close it, and so can anyone with control.
     socket.on('music:close', (data: { conversationId: string; kind: string; channelId: string }) => {
-      const gate = musicGate(data); if (!gate) return
-      const r = musicRooms.close(gate.room, String(data?.channelId ?? ''))
-      if (!r.ok) return musicRefuse(r.reason)
-      broadcastMusic(gate.room)
+      runMusic(async () => {
+        const gate = musicGate(data); if (!gate) return
+        const channelId = String(data?.channelId ?? '')
+        if (!musicEditRate.take(userId).ok) return musicRefuse('You are doing that too fast. Give it a moment.', channelId)
+        const rights = await musicRights(gate.room, channelId, userId)
+        if (!stillHere(gate.room)) return
+        const channel = musicRooms.get(gate.room, channelId)
+        if (!channel) return musicRefuse('That music channel is gone.', channelId)
+        if (channel.createdBy !== userId && !(await rights.control())) return musicRefuse(NOT_LISTENING, channelId)
+        const r = musicRooms.close(gate.room, channelId)
+        if (!r.ok) return musicRefuse(r.reason, channelId)
+        broadcastMusic(gate.room)
+      })
     })
 
     /**
@@ -1958,12 +2856,16 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
      * Not rate limited: this is the one music action a member does while
      * simply using the feature, and it is free — it moves a name between two
      * sets. The rate limit is on the actions that cost a fetch.
+     *
+     * Who is listening is who has control, so this can change whose votes
+     * count: leaving takes your vote with you, and the rest may now be enough.
      */
     socket.on('music:listen', (data: { conversationId: string; kind: string; channelId: string | null }) => {
       const gate = musicGate(data); if (!gate) return
       const id = data?.channelId == null ? null : String(data.channelId)
       const r = musicRooms.listen(gate.room, userId, id)
-      if (!r.ok) return musicRefuse(r.reason)
+      if (!r.ok) return musicRefuse(r.reason, id ?? undefined)
+      settleMusicVotes(gate.room)
       broadcastMusic(gate.room)
     })
 
@@ -2170,6 +3072,7 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
       // Catch up on calls already in progress. Without this, someone who was
       // offline when the call started sees no ringing/indicator when they come
       // online — call:state is only broadcast on join/leave, which they missed.
+      const live: ReturnType<typeof callStatePayload>[] = []
       for (const [room, participants] of activeCalls) {
         if (participants.size === 0) continue
         // Same three-way shape as broadcastCall, and for the same reason: the
@@ -2185,8 +3088,18 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         // broadcast would have carried: the occupants, their state (without it
         // they see who is there but not who is muted until somebody changes),
         // and when the call started.
-        socket.emit('call:state', callStatePayload(room))
+        const payload = callStatePayload(room)
+        live.push(payload)
+        socket.emit('call:state', payload)
       }
+      // ...and then all of them at once. A room says only what changed and the
+      // loop above skips empty rooms, so a call that ended while this person's
+      // connection was down was never heard to end: it stayed in their voice
+      // list, and a DM or group call stayed "in progress", until a reload. The
+      // snapshot names every live call they may see, so the page can drop the
+      // rest. The per-room events stay for pages and the Android service that
+      // predate it.
+      socket.emit('call:snapshot', { calls: live })
     } catch (err) {
       // A failed setup must not take the connection down — the handlers are
       // already live and usable with their fallback values.

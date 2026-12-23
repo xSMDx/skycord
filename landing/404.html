@@ -5,98 +5,122 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Nothing here — Skycord</title>
 <meta name="robots" content="noindex" />
-<meta name="theme-color" content="#111214" />
-<!-- Inline, so a 404 never fires a second request that could also 404. Sky
-     (#38b6f1), which is the brand since v0.20.0 — index.html still carries the
-     old Blurple here. -->
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20256%20256'%3E%3Cpath%20fill='%2338b6f1'%20fill-rule='evenodd'%20d='M60,150A68,68%200%200%201%20196,150V170A46,46%200%200%201%20150,216H106A46,46%200%200%201%2060,170ZM84,156a19,19%200%201%200%2038,0a19,19%200%201%200%20-38,0ZM134,156a19,19%200%201%200%2038,0a19,19%200%201%200%20-38,0ZM9,172V128A18,18%200%200%201%2023.24,110.4A112,112%200%200%201%20232.76,110.4A18,18%200%200%201%20247,128V172A18,18%200%200%201%20211,172V128A18,18%200%200%201%20212.86,120.03A90,90%200%200%200%2043.14,120.03A18,18%200%200%201%2045,128V172A18,18%200%200%201%209,172Z'/%3E%3C/svg%3E" />
+<meta name="theme-color" content="#0a1a45" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="icon" sizes="any" href="/favicon.ico" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <!--
-  Deliberately self-contained: its own tokens, its own font faces, no shared
-  stylesheet. A 404 is the one page that has to render when something else is
-  missing or half-deployed, so it depends on nothing but itself and two font
-  files — and it keeps working through a redesign of index.html rather than
-  breaking with it. It will want a visual pass when that redesign lands.
+  One self-contained file: its own copy of the sky, the keys and the ghost, and
+  no stylesheet or script. A 404 has to render when something else is missing or
+  half-deployed, at any depth, so every address here starts from the root.
 -->
 <style>
-  @font-face { font-family: 'Archivo'; src: url(fonts/archivo-latin-400-normal.woff2) format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
-  @font-face { font-family: 'Archivo'; src: url(fonts/archivo-latin-600-normal.woff2) format('woff2'); font-weight: 600; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Archivo'; src: url(/fonts/archivo-latin-400-normal.woff2) format('woff2'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: 'Archivo'; src: url(/fonts/archivo-latin-600-normal.woff2) format('woff2'); font-weight: 600; font-display: swap; }
+  @font-face { font-family: 'Chakra Petch'; src: url(/fonts/chakra-petch-latin-700-normal.woff2) format('woff2'); font-weight: 700; font-display: swap; }
 
   :root {
-    --bg-floor: #111214;
-    --bg-panel: #2b2d31;
-    --text-strong: #ffffff;
-    --text-2: #b5bac1;
-    --text-3: #949ba4;
-    --accent: #38b6f1;
-    --accent-hover: #31a0d4;
-    --on-accent: #0e0f11;
-    --ease-out: cubic-bezier(.32, .72, 0, 1);
+    --w1: #0a1a45; --w2: #12307f;
+    --accent: #38b6f1; --accent-hover: #31a0d4; --on-accent: #0e0f11;
+    --spring-press: linear(0, 0.0108, 0.0404, 0.0848, 0.1405, 0.2043, 0.2736, 0.3457, 0.4189, 0.4912, 0.5615, 0.6285, 0.6914, 0.7497, 0.8029, 0.8509, 0.8935, 0.9308, 0.963, 0.9903, 1.0129, 1.0313, 1.0458, 1.0568, 1.0646, 1.0697, 1.0725, 1.0732, 1.0723, 1.0701, 1.0667, 1.0626, 1.0579, 1.0528, 1.0475, 1.0421, 1.0368, 1.0317, 1.0268, 1.0222, 1.018, 1.0141, 1.0107, 1.0076, 1.0049, 1.0025, 1.0006, 0.9989, 0.9976, 0.9966, 0.9958, 0.9952, 0.9949, 0.9947, 0.9946, 0.9947, 0.9949, 0.9951, 0.9954, 0.9958, 0.9962, 0.9966, 0.9969, 0.9973, 1);
+    --spring-press-dur: 414ms;
+    --spring-ghost: linear(0, 0.0122, 0.0457, 0.0959, 0.1586, 0.2302, 0.3074, 0.3873, 0.4677, 0.5465, 0.6221, 0.6933, 0.7593, 0.8192, 0.8729, 0.9201, 0.9609, 0.9954, 1.0239, 1.0469, 1.0646, 1.0777, 1.0867, 1.092, 1.0942, 1.0937, 1.0912, 1.0869, 1.0813, 1.0748, 1.0677, 1.0602, 1.0526, 1.0451, 1.0379, 1.031, 1.0246, 1.0188, 1.0135, 1.0089, 1.0048, 1.0014, 0.9985, 0.9962, 0.9944, 0.993, 0.9921, 0.9915, 0.9912, 0.9911, 0.9913, 0.9917, 0.9922, 0.9927, 0.9934, 0.9941, 0.9948, 0.9955, 0.9962, 0.9969, 0.9975, 0.9981, 0.9986, 0.999, 1);
+    --spring-ghost-dur: 654ms;
   }
 
   * { box-sizing: border-box; }
-  html, body { height: 100%; }
   body {
-    margin: 0;
-    background: var(--bg-floor);
-    color: var(--text-2);
-    font-family: 'Archivo', system-ui, -apple-system, "Segoe UI", sans-serif;
-    display: grid;
-    place-items: center;
-    padding: 48px 16px;
-    line-height: 1.55;
+    margin: 0; min-height: 100vh; min-height: 100svh;
+    display: grid; place-items: center; padding: 48px 16px 96px;
+    background: linear-gradient(180deg, var(--w1) 0%, var(--w2) 100%) fixed var(--w1);
+    color: rgba(255,255,255,.88);
+    font: 400 16px/1.55 'Archivo', system-ui, -apple-system, "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-
-  main { width: 100%; max-width: 440px; text-align: center; }
-
-  .mark {
-    width: 56px; height: 56px; margin: 0 auto 28px;
-    display: grid; place-items: center;
-    border-radius: 16px;
-    background: rgba(56, 182, 241, .12);
-    color: var(--accent);
+  /* Stars: one static tile of dots. Nothing twinkles. */
+  body::before {
+    content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .8;
+    background-size: 360px 300px;
+    background-image:
+      radial-gradient(1.5px 1.5px at 20px 30px, rgba(255,255,255,.9), transparent 60%),
+      radial-gradient(1px 1px at 140px 90px, rgba(255,255,255,.7), transparent 60%),
+      radial-gradient(1.5px 1.5px at 260px 160px, rgba(255,255,255,.8), transparent 60%),
+      radial-gradient(1px 1px at 80px 220px, rgba(255,255,255,.6), transparent 60%),
+      radial-gradient(2px 2px at 330px 40px, rgba(190,220,255,.9), transparent 60%),
+      radial-gradient(1px 1px at 200px 280px, rgba(255,255,255,.55), transparent 60%);
   }
-  .mark svg { width: 30px; height: 30px; }
-
-  .code {
-    font-size: 13px; font-weight: 600; letter-spacing: 1.4px; text-transform: uppercase;
-    color: var(--text-3); margin: 0 0 10px;
+  /* The cloud the visitor has fallen onto. */
+  body::after {
+    content: ''; position: fixed; inset: auto 0 0 0; height: 64px; z-index: -1; pointer-events: none;
+    background:
+      radial-gradient(ellipse 54px 46px at 50% 100%, #2f5fcf 98%, transparent) 0 100% / 150px 64px repeat-x,
+      radial-gradient(ellipse 42px 34px at 50% 100%, #2f5fcf 98%, transparent) 75px 100% / 150px 64px repeat-x;
   }
-  h1 { margin: 0 0 12px; font-size: 26px; line-height: 1.25; font-weight: 600; color: var(--text-strong); }
-  p { margin: 0 0 28px; font-size: 15px; }
 
-  .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  main { width: 100%; max-width: 520px; text-align: center; }
+
+  .ghost { width: 136px; height: 136px; margin: 0 auto 20px; animation: arrive var(--spring-ghost-dur) var(--spring-ghost) backwards; }
+  .ghost svg { display: block; width: 100%; height: 100%; overflow: visible; animation: float 3.6s ease-in-out 1s infinite alternate; }
+  .ghost .body { fill: rgba(255,255,255,.13); }
+  .ghost .eye { transform-box: fill-box; transform-origin: center; animation: blink 5.2s linear 1.4s infinite; }
+  @keyframes arrive { from { opacity: 0; transform: scale(.7); } }
+  @keyframes float { to { transform: translateY(-8px); } }
+  @keyframes blink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(.1); } }
+
+  .code { margin: 0 auto 10px; font-size: 13px; font-weight: 600; letter-spacing: 1.4px; text-transform: uppercase; color: rgba(255,255,255,.75); }
+  h1 {
+    margin: 0 0 14px; color: #fff; text-transform: uppercase; text-wrap: balance;
+    font: 700 clamp(30px, 6vw, 46px)/1.02 'Chakra Petch', 'Archivo', system-ui, sans-serif;
+    text-shadow: 0 4px 0 rgba(5, 11, 31, .55);
+  }
+  p { margin: 0 auto 30px; max-width: 44ch; }
+
+  /* The site's buttons are keys: they sink at once and spring back. */
+  .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 420px; margin: 0 auto; }
   a {
-    display: inline-flex; align-items: center; justify-content: center;
-    padding: 11px 20px; border-radius: 8px;
-    font-size: 14px; font-weight: 600; text-decoration: none;
-    transition: background var(--dur, 180ms) var(--ease-out), transform 140ms var(--ease-out);
+    display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 12px;
+    border-radius: 999px; font-size: 15px; font-weight: 600; text-decoration: none;
+    box-shadow: 0 4px 0 var(--edge);
+    transition: transform var(--spring-press-dur) var(--spring-press), box-shadow var(--spring-press-dur) var(--spring-press), background-color 180ms ease;
   }
-  a:active { transform: scale(.97); }
-  .primary { background: var(--accent); color: var(--on-accent); }
-  .primary:hover { background: var(--accent-hover); }
-  .ghost { background: var(--bg-panel); color: var(--text-strong); }
-  .ghost:hover { background: #35373c; }
+  a:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--edge); transition: none; }
+  a:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  .primary { background: var(--accent); color: var(--on-accent); --edge: #1d6488; }
+  .white { background: #fff; color: #0e0f11; --edge: #9aa0a8; }
+  .quiet { background: rgba(255,255,255,.12); color: #fff; --edge: rgba(5,11,31,.6); }
+  @media (hover: hover) and (pointer: fine) {
+    .primary:hover { background: var(--accent-hover); }
+    .white:hover { background: #e9eaec; }
+    .quiet:hover { background: rgba(255,255,255,.2); }
+  }
 
-  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (max-width: 420px) { a { font-size: 14px; padding: 0 8px; } }
+  @media (max-width: 359px) { .row { grid-template-columns: minmax(0, 1fr); } }
 
-  @media (prefers-reduced-motion: reduce) { a { transition: none; } a:active { transform: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .ghost, .ghost svg, .ghost .eye { animation: none; }
+    a { transition: none; }
+  }
 </style>
 </head>
 <body>
   <main>
-    <div class="mark" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+    <div class="ghost" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path class="body" d="M7.528 20.472a1.6 1.6 0 012.277 0l1.057 1.056a1.6 1.6 0 002.276 0l1.057-1.056a1.6 1.6 0 012.277 0l1.114 1.114a1.4 1.4 0 002.414-1V10a8 8 0 00-16 0v10.586a1.4 1.4 0 002.414 1z"/>
+        <path class="eye" d="M9 10v1"/>
+        <path class="eye" d="M15 10v1"/>
       </svg>
     </div>
     <p class="code">Error 404</p>
     <h1>There's nothing at this address</h1>
     <p>The page may have moved, or the link that brought you here may have been wrong. Everything Skycord has is one click away.</p>
-    <div class="row">
+    <nav class="row" aria-label="Where to next">
       <a class="primary" href="/">Back to skycord.xyz</a>
-      <a class="ghost" href="https://github.com/xSMDx/skycord-desktop-releases/releases/latest">Download the app</a>
-    </div>
+      <a class="white" href="https://github.com/xSMDx/skycord-desktop-releases/releases/latest">Download the app</a>
+      <a class="quiet" href="/changelog/">Changelog</a>
+      <a class="quiet" href="/roadmap/">Roadmap</a>
+    </nav>
   </main>
 </body>
 </html>

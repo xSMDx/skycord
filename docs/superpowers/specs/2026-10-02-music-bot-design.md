@@ -1,5 +1,7 @@
 # Music channels inside a voice channel — design
 
+> Superseded in part by 2026-12-07-music-bot-design.md — see its Supersedes table.
+
 **Goal.** Ten people are in a voice channel. Two of them are listening to one
 thing, two to another, and anyone can start a third. They can all still talk
 to each other.

@@ -68,6 +68,62 @@ notifications, notification settings and the landing page's music demo ship as
 saving on Android) and the desktop app for Linux, with the bundled LiveKit raised to 1.13.11.
 Changelog: `docs/changelog/v0.22.0.md`; plan: `docs/superpowers/plans/2026-11-09-v0.22.0-release.md`.
 
+**v0.22.1 (drafted 2026-11-22):** call fixes and firmer rules, for the server and web client only:
+- people on a shaky connection stay in the voice list;
+- a refused call stops at once and says why, and a lapsed session is renewed once;
+- the header's video button turns the camera on;
+- signing out leaves the call;
+- a server error while renewing your session no longer signs you out;
+- the hardening from PR #23, already live on skycord.xyz since 2026-11-17.
+
+Changelog: `docs/changelog/v0.22.1.md`.
+
+**v0.23.0 (drafted 2026-12-07):** the motion the owner chose card by card on the review page
+(PRs #31 and #32), web client only: springs, soft blur and shared highlights across the app, one
+switch and one slider everywhere, and a Blur effects switch. Changelog: `docs/changelog/v0.23.0.md`.
+
+**v0.23.1 (drafted 2026-12-07):** the owner's two changes after v0.23.0 (PRs #34 and #35), web
+client only: people in a voice channel are rows again and each channel folds to faces, and
+Settings is a card over the app again. Changelog: `docs/changelog/v0.23.1.md`.
+
+**v0.23.2 (drafted 2026-12-13):** a fix for user reports (PR #38), web client only: deafen and
+mute hold through a dropped connection and the app's rejoin, and per-person volume, stream volume
+and mute are remembered on the device. Changelog: `docs/changelog/v0.23.2.md`.
+
+**v0.23.3 (drafted 2026-12-14):** two changes after v0.23.2, two tags (`v0.23.3` and
+`desktop-v0.23.3`): the Windows app can open itself when you sign in to Windows (PR #42), and
+sliders show their number inside the handle while you hold it. Changelog: `docs/changelog/v0.23.3.md`.
+
+**v0.24.0 (drafted 2026-12-18, widened 2026-12-20):** three pieces of work, one tag (`v0.24.0`:
+server, web client and music service). Shared controls for music in a call (PR #44, phase 2 of the
+music design): a queue that takes turns, vote to skip, shuffle and loop, who can change a channel
+with a new Manage music permission, a card and a 50-song history per voice channel, and a Music
+page in Server Settings. Roles, finished (PR #45): reorder by drag, a Members page, a Roles ▸ menu
+and role chips, `@role` mentions. Voice (PR #49): who is watching a screen share, call sounds and
+hover previews. Search, playlists from other services and autoplay behaviour are later phases.
+Changelog: `docs/changelog/v0.24.0.md`.
+
+**v0.24.1 (drafted 2026-12-22):** two tags, `v0.24.1` (server and web client) and
+`desktop-v0.24.1` (the Windows and Linux apps, for the bitrate row in their share picker). A bitrate
+for screen shares (PR #52: the app's picker and Voice & Video settings, and browser shares no longer
+held to 15 fps), unread DM and group chats under the Skycord logo with a louder message chime
+(PR #53, with a server change: read markers), a switch for the screen share preview picture (PR #55,
+also a server change), and a server deafen that silences the call sounds (PR #51). Changelog: `docs/changelog/v0.24.1.md`.
+
+**v0.24.2 (drafted 2026-12-22):** one tag, `v0.24.2` (server and web client; the apps load the web
+client). Dropdowns that look and move like the rest of Skycord (PR #56): Skycord's own list in place
+of the browser's, phones and touch screens keeping the system picker, and the + on a music row opening
+the app's menu. No server change. Changelog: `docs/changelog/v0.24.2.md`.
+
+**v0.25.0 (drafted 2026-12-22):** two tags, `v0.25.0` (server, web client and music service) and
+`desktop-v0.25.0` (the Windows and Linux apps, for keybinds that work in the background). Music
+search, phase 1 of the music design (PR #58): search in the call panel, on the phone sheet, in the
+music room and in chat, hearts and Liked songs, drag to reorder, replay from History, and the new
+channel card and phone sheet. Also ways a voice could slip past Deafen, closed (PR #59, reported by a
+user, cause still unknown), no sound received at all while deafened (PR #63), and custom keybinds for
+mute and deafen (PR #60). Copying playlists and what Autoplay does are later phases.
+Changelog: `docs/changelog/v0.25.0.md`.
+
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
 (server `v0.20.99` and Windows `desktop-v0.20.99`): the phone call screen in the browser, hold
 to talk on phones, the new logo, the music and screen-share batch, and the phone UI fixes.
@@ -251,6 +307,25 @@ state, voice occupant menus).
 - ✅ **Roles and permissions** — shipped v0.17.0 (2026-09-05). 31-bit model, roles with
   position-based hierarchy, channel and category overwrites, live category inheritance,
   enforcement at five points.
+- ✅ **Roles, finished (PR #45, merged 2026-12-20; ships in v0.24.0).** Drag a role (or
+  Alt+↑/↓) to reorder it, with the other rows gliding aside; deleting a role asks first; a
+  **Roles ▸** submenu on a member and role chips on the profile card; Server Settings →
+  **Members** page (search, role filter, add and remove roles); `@Role` mentions
+  (`<@&Name>`, pings the holders; a role is pingable if it allows mentions or the author has
+  Mention @everyone; edits never widen who was pinged). Still **Soon**: member-list colours
+  and groups ("Show members separately"), transfer ownership. Open follow-ups: Android does
+  not highlight role pings yet (its own `NotifyRules` matches on text), and the missed-mentions
+  endpoint's events carry no per-person flag for role pings.
+- ✅ **Voice: who is watching, call sounds, hover previews (PR #49, merged 2026-12-20; ships in
+  v0.24.0).** The server keeps who watches each share in a call; the stream tile shows the
+  watchers' faces (four, then a count) and a phone chip opens a "Watching" list. Sounds for a share
+  starting, someone watching your share, and a message in the call's chat, with three switches in
+  Settings › Notifications › In calls. A "Streaming now" card on a live person's row (a still
+  picture the sharer's client uploads about every 20 s, held in server memory only) and a rail card
+  that says who is in voice and who is streaming. Open: whether the picture needs a first-time
+  notice or a switch (today everyone who can see the channel sees it), and whether an explicit
+  "Only @mentions" should silence plain call-chat chimes. Not tried on real phones, the desktop app
+  or Android, and nobody has listened to the sounds.
 - ✅ **Moderation in voice — mute, deafen, disconnect** (2026-09-06). `Server.memberVoice`
   side-car, `PATCH /servers/:sid/members/:uid/voice`, `POST …/voice/disconnect`. Enforced in
   TWO places and both are needed: the LiveKit token grant (`canPublish`/`canSubscribe`,

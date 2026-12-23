@@ -33,23 +33,23 @@ defineProps<{ typers: string[] }>()
   gap: 4px;
 }
 
-/* Each dot pulses in sequence: . → .. → ... → loop */
+/* The dots wave: each lifts 3px and brightens in turn (owner-approved M-07). */
 .dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
-  opacity: 0.3;
-  animation: dot-pulse 1.4s ease-in-out infinite;
+  opacity: .35;
+  animation: dot-wave 1.4s var(--ease-inout) infinite;
 }
 /* Offsets between the three dots of one loop, not durations. */
 .d1 { animation-delay: 0s;    }
 .d2 { animation-delay: 0.22s; }
 .d3 { animation-delay: 0.44s; }
 
-@keyframes dot-pulse {
-  0%,  60%, 100% { opacity: 0.25; transform: scale(0.8);  }
-  30%            { opacity: 1;    transform: scale(1.25); }
+@keyframes dot-wave {
+  0%, 60%, 100% { opacity: .35; transform: none; }
+  30%           { opacity: .95; transform: translateY(-3px); }
 }
 
 .ti-text {

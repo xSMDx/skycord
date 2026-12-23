@@ -383,24 +383,29 @@ describe('stream audio has its own element rules', () => {
   })
 
   it('deafen silences the stream', async () => {
-    const { room, voiceEl, streamEl } = await watchingU1()
+    const { room, m, a, voiceEl, streamEl } = await watchingU1()
     V.setUserPref('u1', { muted: true })
 
     V.useVoice().toggleDeafen()
     expect(streamEl.muted).toBe(true)
     expect(voiceEl.muted).toBe(true)
 
-    // A stream that arrives while deafened starts silent too.
+    // A stream whose media was already on its way starts silent too.
     const late = screenAudio()
     room.publish('u1', late)
     const lateEl = room.subscribe('u1', late)
     expect(lateEl.muted).toBe(true)
 
+    // And nothing with sound is asked for while you are deafened.
+    await nextTick()
+    expect([m.isDesired, a.isDesired, late.isDesired]).toEqual([false, false, false])
+
     V.useVoice().toggleDeafen()
-    expect(streamEl.muted).toBe(false)
-    expect(lateEl.muted).toBe(false)
+    await nextTick()
+    expect([m.isDesired, a.isDesired, late.isDesired]).toEqual([true, true, true])
+    expect(room.subscribe('u1', a).muted).toBe(false)
     // Undeafening is not a blanket unmute: the person you muted stays muted.
-    expect(voiceEl.muted).toBe(true)
+    expect(room.subscribe('u1', m).muted).toBe(true)
   })
 })
 
@@ -723,10 +728,14 @@ describe('User Volume above 100 %', () => {
     let lateEl!: FakeEl
     expect(() => { lateEl = room.subscribe('u1', m2) }).not.toThrow()
     expect(lateEl.inDom).toBe(true)
-    // So turning them down and muting them reaches it again.
-    V.setUserPref('u1', { volume: 50, muted: true })
+    // So turning them down and muting them reaches it again. Muted, it is
+    // held at volume 0 as well, which LiveKit's startAudio cannot undo
+    // (voiceSelfAudio.test.ts).
+    V.setUserPref('u1', { volume: 50 })
     expect(lateEl.volume).toBeCloseTo(0.5)
+    V.setUserPref('u1', { muted: true })
     expect(lateEl.muted).toBe(true)
+    expect(lateEl.volume).toBe(0)
   })
 
   it('with no Web Audio there is nothing to amplify with: the slider stops at 100', () => {

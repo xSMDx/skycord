@@ -386,6 +386,28 @@ describe('a 401 to the token request: the session lapsed', () => {
     expect(bearers()).toEqual(['Bearer stale', 'Bearer stale', 'Bearer fresh'])
   })
 
+  // Only a 401 is the server turning the renewal down. These are the API
+  // restarting behind the dev proxy or a reverse proxy, and the limiter.
+  it.each([500, 502, 429])('a refresh answered %i leaves the session as it was too, and the next try renews it', async (status) => {
+    answers(401, LAPSED)
+    refreshes(status, {})
+    await useVoice().connect('c1', 'channel', 'Lounge')
+    await settle()
+
+    expect(voice.connectStage).toBe('no-route')
+    expect(voice.connecting).toBe(true)
+    expect(useAuth().accessToken.value).toBe('stale')
+    expect(tokenRequests()).toBe(1)
+
+    // The API is back: the next try renews the session and joins.
+    refreshes(200, { accessToken: 'fresh' })
+    answersInTurn([401, LAPSED], [200, GRANTED])
+    await vi.advanceTimersByTimeAsync(1_600)
+    expect(voice.connected).toBe(true)
+    expect(refreshRequests()).toBe(2)
+    expect(bearers()).toEqual(['Bearer stale', 'Bearer stale', 'Bearer fresh'])
+  })
+
   it('a session that cannot be renewed has been signed out, and the join ends with it, quietly', async () => {
     answers(401, LAPSED)
     refreshes(401, { message: 'Invalid or expired refresh token' })

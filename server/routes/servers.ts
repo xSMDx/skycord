@@ -14,7 +14,7 @@ import {
 } from '../controllers/categoriesController'
 import { createInvite, listInvites, revokeInvite } from '../controllers/invitesController'
 import {
-  listRoles, createRole, updateRole, deleteRole, setMemberRoles,
+  listRoles, createRole, updateRole, deleteRole, reorderRoles, setMemberRoles,
 } from '../controllers/rolesController'
 import {
   listVoiceServers, createVoiceServer, updateVoiceServer, deleteVoiceServer,
@@ -83,6 +83,7 @@ router.delete('/:sid/categories/:cid',              deleteCategory)
 // this codebase to use the permission model rather than an ownership check.
 router.get('/:sid/roles',                           listRoles)
 router.post('/:sid/roles',            writeLimit,   createRole)
+router.put('/:sid/roles/order',       writeLimit,   reorderRoles)
 router.patch('/:sid/roles/:rid',      writeLimit,   updateRole)
 router.delete('/:sid/roles/:rid',                   deleteRole)
 // PUT, not PATCH: the body is the member's complete role set, so sending it

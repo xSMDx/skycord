@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import SlashIcon from '@/components/ui/SlashIcon.vue'
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import { Mic, MicOff, PhoneOff, Video, VideoOff, MonitorUp, Ellipsis, ChevronDown, Phone, X, Maximize2, Minimize2, Music2 } from 'lucide-vue-next'
+import { Mic, PhoneOff, Video, MonitorUp, Ellipsis, ChevronDown, Phone, X, Maximize2, Minimize2, Music2 } from 'lucide-vue-next'
 import { useVoice } from '@/composables/useVoice'
 import CallStage from './CallStage.vue'
 import MicFlyout from './MicFlyout.vue'
@@ -34,6 +35,11 @@ import PhoneCallScreen from './phone/PhoneCallScreen.vue'
 import PhoneCallSheet from './phone/PhoneCallSheet.vue'
 import PhoneMusicSheet from './phone/PhoneMusicSheet.vue'
 import PhonePersonSheet from './phone/PhonePersonSheet.vue'
+import PhoneWatchersSheet from './phone/PhoneWatchersSheet.vue'
+import { streamWatchers } from '@/composables/useSocket'
+import { currentCallRoom } from '@/composables/useVoice'
+import { shareTip } from './shareTip'
+import { watchersFor, facesOf } from '@/composables/streamWatchers'
 import { phoneCall, minimizePhoneCall } from '@/composables/phoneCall'
 import { callSubtitle, type FocusKind } from '@/composables/phoneCallRules'
 import { joinProgress, failedCallId } from '@/composables/callStatus'
@@ -534,6 +540,17 @@ const openPerson = (id: string) => {
   personOpen.value = true
 }
 
+/**
+ * Everyone watching a stream, as a sheet (spec, "UI: phones"): a tap on the
+ * faces in the stage's slot. Kept live from the server's list for this call,
+ * and closed when nobody is left watching (the share ended, or they all left).
+ */
+const watchersOpen = ref(false)
+const watchingOf = ref<string | null>(null)
+const watchingList = computed(() => facesOf(watchersFor(streamWatchers.value, currentCallRoom.value, watchingOf.value), stageTiles.value))
+const openWatchers = (sharerId: string) => { watchingOf.value = sharerId; watchersOpen.value = true }
+watch(() => watchingList.value.length, n => { if (!n) watchersOpen.value = false })
+
 // The person whose sheet is open has left the call: its controls would act on
 // nobody, so it closes. Someone still here keeps their name and face current.
 watch(phonePeople, list => {
@@ -610,6 +627,7 @@ onBeforeUnmount(() => {
     @ring-again="ringAgain"
     @focus="phoneFocus = $event"
     @person="openPerson"
+    @watchers="openWatchers"
   >
     <template #default="{ hidden }">
       <PhoneCallSheet
@@ -641,6 +659,13 @@ onBeforeUnmount(() => {
         :person="person"
         @close="personOpen = false"
       />
+      <PhoneWatchersSheet
+        :open="watchersOpen"
+        :watchers="watchingList"
+        :self-id="selfId"
+        @close="watchersOpen = false"
+        @person="openPerson"
+      />
     </template>
   </PhoneCallScreen>
 
@@ -654,7 +679,7 @@ onBeforeUnmount(() => {
       <!-- stage wrapper is the positioning context for the ⛶ overlay, so the
            button sits over the video area (not down at the control-bar row) -->
       <div class="cb-stagewrap">
-        <CallStage class="cb-callstage" :tiles="stageTiles" :videos="videoList" :show-filmstrip="showFilmstrip" @tile-ctx="onTileCtx" />
+        <CallStage class="cb-callstage" :tiles="stageTiles" :videos="videoList" :show-filmstrip="showFilmstrip" @profile="emit('profile', $event)" @tile-ctx="onTileCtx" />
       </div>
 
       <!-- Discord-style grouped pill controls -->
@@ -662,33 +687,34 @@ onBeforeUnmount(() => {
         <div class="cb-group">
           <!-- mic/camera + their ▾ read as ONE control: hovering either lights the pair -->
           <div class="cb-split" :class="{ menuopen: openMenu === 'mic' }">
-            <button class="cb-b cb-mic" :class="{ off: voice.localMuted }" v-tip="voice.localMuted ? 'Unmute' : 'Mute'" @click="toggleMute" @contextmenu="onCtrlCtx($event, 'mic')">
-              <component :is="voice.localMuted ? MicOff : Mic" :size="20" :stroke-width="2.25" />
+            <button v-press="0.94" class="cb-b cb-mic" :class="{ off: voice.localMuted }" v-tip="voice.localMuted ? 'Unmute' : 'Mute'" @click="toggleMute" @contextmenu="onCtrlCtx($event, 'mic')">
+              <SlashIcon :icon="Mic" :off="voice.localMuted" :size="20" :stroke-width="2.25" />
             </button>
-            <button class="cb-chev" :class="{ open: openMenu === 'mic' }" v-tip="'Audio settings'" @click="toggleMenu('mic')"><ChevronDown :size="12" :stroke-width="2.25" /></button>
+            <button v-press="0.94" class="cb-chev" :class="{ open: openMenu === 'mic' }" v-tip="'Audio settings'" @click="toggleMenu('mic')"><ChevronDown :size="12" :stroke-width="2.25" /></button>
             <MicFlyout v-if="openMenu === 'mic'" @close="openMenu = ''" @open-settings="emit('openSettings')" />
           </div>
           <div class="cb-split" :class="{ menuopen: openMenu === 'cam' }">
-            <button class="cb-b cb-cam" :disabled="!joinedHere" :class="{ on: media.localCamOn }" v-tip="!joinedHere ? 'Connecting…' : (media.localCamOn ? 'Turn off camera' : 'Turn on camera')" @click="onCamera" @contextmenu="onCtrlCtx($event, 'cam')">
-              <component :is="media.localCamOn ? Video : VideoOff" :size="20" :stroke-width="2.25" />
+            <button v-press="0.94" class="cb-b cb-cam" :disabled="!joinedHere" :class="{ on: media.localCamOn }" v-tip="!joinedHere ? 'Connecting…' : (media.localCamOn ? 'Turn off camera' : 'Turn on camera')" @click="onCamera" @contextmenu="onCtrlCtx($event, 'cam')">
+              <SlashIcon :icon="Video" :off="!media.localCamOn" :size="20" :stroke-width="2.25" />
             </button>
-            <button class="cb-chev" :class="{ open: openMenu === 'cam' }" :disabled="!joinedHere" v-tip="'Video settings'" @click="toggleMenu('cam')"><ChevronDown :size="12" :stroke-width="2.25" /></button>
+            <button v-press="0.94" class="cb-chev" :class="{ open: openMenu === 'cam' }" :disabled="!joinedHere" v-tip="'Video settings'" @click="toggleMenu('cam')"><ChevronDown :size="12" :stroke-width="2.25" /></button>
             <CameraFlyout v-if="openMenu === 'cam'" @close="openMenu = ''" @open-settings="emit('openSettings')" @preview-camera="emit('previewCamera')" />
           </div>
         </div>
         <div class="cb-group">
           <button
+            v-press="0.94"
             class="cb-b cb-share"
             :disabled="!joinedHere || !shareSupported"
             :class="{ on: media.localScreenOn }"
             v-tip="!shareSupported ? 'Screen sharing needs the desktop app — a phone browser cannot capture its screen'
                    : !joinedHere ? 'Connecting…'
-                   : (media.localScreenOn ? 'Stop sharing' : 'Share your screen')"
+                   : shareTip(kind, media.localScreenOn, voiceSettings.sharePreview)"
             @click="onShare">
             <MonitorUp :size="20" :stroke-width="2.25" />
           </button>
           <div class="cb-split" :class="{ menuopen: openMenu === 'more' }">
-            <button class="cb-b cb-more" v-tip="'More'" @click="toggleMenu('more')"><Ellipsis :size="20" :stroke-width="2.25" /></button>
+            <button v-press="0.94" class="cb-b cb-more" v-tip="'More'" @click="toggleMenu('more')"><Ellipsis :size="20" :stroke-width="2.25" /></button>
             <MoreFlyout v-if="openMenu === 'more'" @close="openMenu = ''" @open-settings="emit('openSettings')" />
           </div>
         </div>
@@ -703,6 +729,7 @@ onBeforeUnmount(() => {
         <div v-if="musicAvailable" class="cb-group">
           <div class="cb-split" :class="{ menuopen: openMenu === 'music' }">
             <button
+              v-press="0.94"
               class="cb-b cb-music" :class="{ listening: !!music.listeningTo }"
               v-tip="musicTip" :aria-label="musicTip"
               @click="toggleMenu('music')"
@@ -738,7 +765,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <button class="cb-leave" v-tip="connectingHere ? 'Cancel' : 'Leave Call'" @click="leave"><PhoneOff :size="20" :stroke-width="2.25" /></button>
+        <button v-press="0.94" class="cb-leave" v-tip="connectingHere ? 'Cancel' : 'Leave Call'" @click="leave"><PhoneOff :size="20" :stroke-width="2.25" /></button>
       </div>
 
       <!-- Drag the bottom edge to resize; past the top it becomes hide-chat.
@@ -763,7 +790,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="cb-ongoing-label">{{ ongoingLabel }}</div>
       <div class="cb-join-row">
-        <button class="cb-join" @click="join">
+        <button v-press="0.97" class="cb-join" @click="join">
           <Phone :size="18" :stroke-width="2.25" /> {{ kind === 'channel' ? 'Join Voice' : 'Join Call' }}
         </button>
         <!-- Dismissible only for a DM, and only a DM. A group call and a voice
@@ -783,9 +810,7 @@ onBeforeUnmount(() => {
    animation was a second answer at 3–5x the duration hover feedback should
    take, in an app people keep open all day. Replaced by the press response
    they never had. */
-.cb-b:active:not(:disabled),
-.cb-chev:active:not(:disabled),
-.cb-leave:active { transform: scale(.94); }
+/* Pressed through v-press (owner-approved K-01). */
 .cb-b, .cb-chev, .cb-leave { transition:
   background var(--dur-1) var(--ease-out),
   color      var(--dur-1) var(--ease-out),
@@ -944,7 +969,6 @@ onBeforeUnmount(() => {
   transition: background var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out);
 }
 .cb-join:hover { background: var(--green-hover); transform: translateY(-1px); }
-.cb-join:active { transform: scale(.96); }
 .cb-dismiss {
   width: 40px; height: 40px; border-radius: var(--edge-lg);
   background: var(--hover); color: var(--text-1);
@@ -962,7 +986,6 @@ onBeforeUnmount(() => {
 .callbar.is-touch-phone .cb-join-row { gap: 12px; }
 .callbar.is-touch-phone .cb-join { height: 44px; padding: 0 24px; font-size: 15px; }
 .callbar.is-touch-phone .cb-join:hover { transform: none; }
-.callbar.is-touch-phone .cb-join:active { transform: scale(.96); }
 .callbar.is-touch-phone .cb-dismiss { width: 44px; height: 44px; }
 .callbar.is-touch-phone .cb-dismiss:active { background: var(--press-veil); }
 

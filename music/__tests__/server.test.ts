@@ -16,6 +16,8 @@ const SECRET = 'a-shared-secret-of-some-length'
 
 const calls: string[] = []
 const ended: string[] = []
+/** What the last end for each channel said about failing: true, or absent. */
+const endedFailed = new Map<string, boolean | undefined>()
 /** The channels the stub says have a song it can hold. */
 const playingHere = new Set<string>()
 
@@ -40,7 +42,7 @@ beforeAll(async () => {
     host: '127.0.0.1',
     secret: SECRET,
     maxBytes: 1024,
-    onEnded: (room: string, id: string) => ended.push(`${room}/${id}`),
+    onEnded: (room: string, id: string, failed?: boolean) => { ended.push(`${room}/${id}`); endedFailed.set(`${room}/${id}`, failed) },
   })
   await new Promise<void>(r => server.listening ? r() : server.once('listening', () => r()))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -107,6 +109,21 @@ describe('/play', () => {
     await post('/play', { room: 'voice:2', channelId: 'c2', url: 'http://192.168.1.1/a.mp3' }, SECRET)
     await new Promise(r => setTimeout(r, 400))
     expect(ended).toContain('voice:2/c2')
+  })
+
+  it('says the end failed when the URL is refused', async () => {
+    endedFailed.clear()
+    await post('/play', { room: 'voice:2', channelId: 'c3', url: 'http://192.168.1.1/a.mp3' }, SECRET)
+    await new Promise(r => setTimeout(r, 400))
+    expect(endedFailed.get('voice:2/c3')).toBe(true)
+  })
+
+  it('says the end failed when a library track cannot be read', async () => {
+    endedFailed.clear()
+    // No API address configured on this server: there is nothing to read.
+    await post('/play-track', { room: 'voice:2', channelId: 'c4', trackId: 'c'.repeat(24) }, SECRET)
+    await new Promise(r => setTimeout(r, 200))
+    expect(endedFailed.get('voice:2/c4')).toBe(true)
   })
 })
 
@@ -252,10 +269,11 @@ describe('a play whose fetch lands after a newer one', () => {
     })
     await new Promise<void>(r => api.listen(0, '127.0.0.1', () => r()))
     const endedHere: string[] = []
+    const flags: (boolean | undefined)[] = []
     const svc = createMusicServer(stubPublisher, {
       port: 0, host: '127.0.0.1', secret: SECRET, maxBytes: 1024,
       apiInternalUrl: `http://127.0.0.1:${(api.address() as AddressInfo).port}`,
-      onEnded: (room, id) => endedHere.push(`${room}/${id}`),
+      onEnded: (room, id, failed) => { endedHere.push(`${room}/${id}`); flags.push(failed) },
     })
     await new Promise<void>(r => svc.listening ? r() : svc.once('listening', () => r()))
     const at = `http://127.0.0.1:${(svc.address() as AddressInfo).port}`
@@ -269,7 +287,7 @@ describe('a play whose fetch lands after a newer one', () => {
       api.closeAllConnections()
       await new Promise<void>(r => api.close(() => r()))
     }
-    return { held, endedHere, send, close }
+    return { held, endedHere, flags, send, close }
   }
   const waitFor = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise(r => setTimeout(r, 20)) }
   const plays = () => calls.filter(c => c === 'play voice:7/c').length
@@ -304,6 +322,17 @@ describe('a play whose fetch lands after a newer one', () => {
       held[0].answer(500)
       await new Promise(r => setTimeout(r, 200))
       expect(endedHere.length).toBe(endsBefore)
+    } finally { await close() }
+  })
+
+  it('a song that plays out reports an end that did not fail', async () => {
+    const { endedHere, flags, send, close } = await setup()
+    try {
+      await send('/play-track', { room: 'voice:7', channelId: 'c', trackId: NEW })
+      await waitFor(() => endedHere.length === 1)
+      expect(endedHere).toEqual(['voice:7/c'])
+      // Absent or false, never true: only "nothing to play" is a failure.
+      expect(flags[0] === true).toBe(false)
     } finally { await close() }
   })
 

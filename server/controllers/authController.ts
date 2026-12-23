@@ -135,12 +135,16 @@ export const refresh = async (req: Request, res: Response, next: NextFunction): 
     const accessToken = signAccessToken(user._id, user.username)
     res.status(200).json({ accessToken })
   } catch (err) {
-    clearRefreshCookie(res)
     const name = (err as Error).name
     if (name === 'JsonWebTokenError' || name === 'TokenExpiredError') {
+      clearRefreshCookie(res)
       res.status(401).json({ message: 'Invalid or expired refresh token' })
       return
     }
+    // Anything else is the server's own failure, most likely the database,
+    // and says nothing about the cookie. Clearing it here turned a hiccup
+    // into a sign-out: the client keeps its session on a 500 and tries
+    // again, and that try found no cookie.
     next(err)
   }
 }

@@ -62,7 +62,8 @@ if (local && page === 'share.html') {
     changeInstance: () => ipcRenderer.invoke('desktop:changeInstance'),
     // Opens the share picker before the page captures. Resolves with the
     // stream settings chosen, or null if the member closed it.
-    pickShare: (hints?: { dark?: boolean }) => ipcRenderer.invoke('desktop:pickShare', { dark: hints?.dark !== false }),
+    pickShare: (hints?: { dark?: boolean; bitrate?: boolean }) =>
+      ipcRenderer.invoke('desktop:pickShare', { dark: hints?.dark !== false, bitrate: hints?.bitrate === true }),
     // Ends the native capture of a shared app's sound. Send, not invoke:
     // stopping is never refused and nothing waits on the answer.
     stopShareAudio: () => ipcRenderer.send('desktop:shareAudioStop'),
@@ -100,6 +101,19 @@ if (local && page === 'share.html') {
       applied: () => ipcRenderer.invoke('desktop:perfApplied'),
       restart: () => ipcRenderer.send('desktop:perfRestart'),
     },
+    // Keys that work wherever the person is. The shell listens and decides what
+    // may be bound; the page hears only which action fired.
+    keybinds: {
+      get: () => ipcRenderer.invoke('desktop:keybindsGet'),
+      set: (action: string, chord: unknown) => ipcRenderer.invoke('desktop:keybindsSet', action, chord),
+      listen: (on: boolean) => ipcRenderer.send('desktop:keybindsListen', on),
+      recording: (on: boolean) => ipcRenderer.send('desktop:keybindsRecording', on),
+      onFired: (cb: (action: unknown) => void) => {
+        const h = (_e: unknown, action: unknown) => cb(action)
+        ipcRenderer.on('desktop:keybind', h)
+        return () => { ipcRenderer.off('desktop:keybind', h) }
+      },
+    },
     // Notifications the app shows itself. Interactions come back here.
     notifications: {
       show: (notice: unknown) => ipcRenderer.send('desktop:notify', notice),
@@ -129,6 +143,8 @@ if (local && page === 'share.html') {
       },
       keepInTray: () => ipcRenderer.invoke('desktop:keepInTray'),
       setKeepInTray: (on: boolean) => ipcRenderer.send('desktop:setKeepInTray', on),
+      opensAtLogin: () => ipcRenderer.invoke('desktop:opensAtLogin'),
+      setOpensAtLogin: (on: boolean) => ipcRenderer.invoke('desktop:setOpensAtLogin', on),
     },
   })
 

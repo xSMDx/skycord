@@ -1,5 +1,7 @@
 # Music and screen-share batch — design (v0.21)
 
+> Superseded in part by 2026-12-07-music-bot-design.md — see its Supersedes table.
+
 ## Why
 
 Users asked for these, and the owner approved this list on 2026-10-26:

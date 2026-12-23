@@ -15,9 +15,34 @@ const AT_30: Record<string, number> = { 720: 2_500_000, 1080: 5_000_000, 1440: 8
 /** Each frame rate's share of that. Frames that follow each other cost less. */
 const FPS_SHARE: Record<number, number> = { 5: 0.3, 15: 0.6, 30: 1, 60: 1.6 }
 
-export const shareOptions = (c: DesktopShareChoice): { capture: ScreenShareCaptureOptions; publish: TrackPublishOptions } => {
+/**
+ * The least a share can be given before it stops being worth sending, as a
+ * fraction of what Auto gives that size and frame rate. Below it the picture
+ * does not hold, so a lower choice is raised to it (and the member is told).
+ * A higher choice is only a ceiling and is left alone.
+ */
+const FLOOR_OF_AUTO = 0.3
+const floorOf = (auto: number) => Math.ceil(auto * FLOOR_OF_AUTO / 100_000) * 100_000
+
+/** 1_500_000 → "1.5", 4_000_000 → "4". */
+const mbps = (bps: number) => String(Math.round(bps / 100_000) / 10)
+
+/** What the member is told when a bitrate was raised, in the picker's own words for size and rate. */
+export const raisedNotice = (raisedTo: number, c: DesktopShareChoice) => {
+  const size = typeof c.resolution === 'number' && AT_30[c.resolution] ? `${c.resolution}p` : 'source size'
+  const fps = FPS_SHARE[c.frameRate] ? c.frameRate : 30
+  return `Bitrate raised to ${mbps(raisedTo)} Mbps, the least that holds ${size} at ${fps} fps`
+}
+
+export const shareOptions = (c: DesktopShareChoice): { capture: ScreenShareCaptureOptions; publish: TrackPublishOptions; raisedTo?: number } => {
   const frameRate = FPS_SHARE[c.frameRate] ? c.frameRate : 30
   const height = typeof c.resolution === 'number' && AT_30[c.resolution] ? c.resolution : null
+  const auto = Math.round(AT_30[height ?? 'source'] * FPS_SHARE[frameRate])
+  // A number that is not a positive finite one, or no number at all, is Auto.
+  const chosen = typeof c.bitrate === 'number' && Number.isFinite(c.bitrate) && c.bitrate > 0 ? Math.round(c.bitrate * 1000) : null
+  const floor = floorOf(auto)
+  const raisedTo = chosen !== null && chosen < floor ? floor : undefined
+  const maxBitrate = chosen === null ? auto : Math.max(chosen, floor)
   const capture = {
       /**
        * Only a whole screen's sound comes through LiveKit's own capture, and
@@ -52,7 +77,7 @@ export const shareOptions = (c: DesktopShareChoice): { capture: ScreenShareCaptu
   return {
     capture,
     publish: {
-      screenShareEncoding: { maxBitrate: Math.round(AT_30[height ?? 'source'] * FPS_SHARE[frameRate]), maxFramerate: frameRate },
+      screenShareEncoding: { maxBitrate, maxFramerate: frameRate },
       /**
        * One layer, and keep its size.
        *
@@ -70,6 +95,7 @@ export const shareOptions = (c: DesktopShareChoice): { capture: ScreenShareCaptu
       simulcast: false,
       degradationPreference: 'maintain-resolution',
     },
+    ...(raisedTo ? { raisedTo } : {}),
   }
 }
 

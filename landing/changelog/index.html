@@ -6,30 +6,136 @@
 <title>Changelog — Skycord</title>
 <meta name="description" content="Every Skycord update, big and small. What's new and what's fixed, release by release." />
 <meta name="theme-color" content="#0a0b0d" />
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20256%20256'%3E%3Cpath%20fill='%2338b6f1'%20fill-rule='evenodd'%20d='M60,150A68,68%200%200%201%20196,150V170A46,46%200%200%201%20150,216H106A46,46%200%200%201%2060,170ZM84,156a19,19%200%201%200%2038,0a19,19%200%201%200%20-38,0ZM134,156a19,19%200%201%200%2038,0a19,19%200%201%200%20-38,0ZM9,172V128A18,18%200%200%201%2023.24,110.4A112,112%200%200%201%20232.76,110.4A18,18%200%200%201%20247,128V172A18,18%200%200%201%20211,172V128A18,18%200%200%201%20212.86,120.03A90,90%200%200%200%2043.14,120.03A18,18%200%200%201%2045,128V172A18,18%200%200%201%209,172Z'/%3E%3C/svg%3E" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="icon" sizes="any" href="/favicon.ico" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <link rel="canonical" href="https://skycord.xyz/changelog/" />
+<script>document.documentElement.classList.add('js')</script>
 <link rel="stylesheet" href="/site.css" />
+<link rel="stylesheet" href="/world.css" />
 <link rel="stylesheet" href="/pages.css" />
+<link rel="stylesheet" href="/vendor/persona-icons-0.1.css" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "CollectionPage",
+      "@id": "https://skycord.xyz/changelog/#page",
+      "url": "https://skycord.xyz/changelog/",
+      "name": "Skycord changelog",
+      "description": "Every Skycord update, big and small. What is new and what is fixed, release by release.",
+      "inLanguage": "en",
+      "isPartOf": {
+        "@id": "https://skycord.xyz/#website"
+      },
+      "about": {
+        "@id": "https://skycord.xyz/#app"
+      },
+      "breadcrumb": {
+        "@id": "https://skycord.xyz/changelog/#breadcrumb"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Skycord",
+          "item": "https://skycord.xyz/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Changelog",
+          "item": "https://skycord.xyz/changelog/"
+        }
+      ],
+      "@id": "https://skycord.xyz/changelog/#breadcrumb"
+    },
+    {
+      "@type": "Organization",
+      "@id": "https://skycord.xyz/#organization",
+      "name": "Skycord",
+      "url": "https://skycord.xyz/",
+      "logo": "https://skycord.xyz/apple-touch-icon.png",
+      "sameAs": [
+        "https://github.com/xSMDx/skycord",
+        "https://github.com/xSMDx/skycord-desktop-releases/releases",
+        "https://github.com/xSMDx/skycord-android-releases/releases"
+      ]
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://skycord.xyz/#website",
+      "url": "https://skycord.xyz/",
+      "name": "Skycord",
+      "description": "Voice, video, screen share and text chat for people who already know each other. Free, open source (AGPL-3.0) and self-hostable.",
+      "inLanguage": "en",
+      "publisher": {
+        "@id": "https://skycord.xyz/#organization"
+      }
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://skycord.xyz/#app",
+      "name": "Skycord",
+      "url": "https://skycord.xyz/",
+      "description": "Voice, video, screen share and text chat for people who already know each other. Free, open source (AGPL-3.0) and self-hostable.",
+      "applicationCategory": "CommunicationApplication",
+      "operatingSystem": "Windows, Linux, Android, Web",
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+      "downloadUrl": "https://github.com/xSMDx/skycord-desktop-releases/releases",
+      "image": "https://skycord.xyz/og.jpg",
+      "author": {
+        "@id": "https://skycord.xyz/#organization"
+      },
+      "publisher": {
+        "@id": "https://skycord.xyz/#organization"
+      },
+      "sameAs": [
+        "https://github.com/xSMDx/skycord",
+        "https://github.com/xSMDx/skycord-desktop-releases/releases",
+        "https://github.com/xSMDx/skycord-android-releases/releases"
+      ]
+    }
+  ]
+}
+</script>
 </head>
 <body class="page-changelog">
 <a class="skip" href="#main">Skip to content</a>
-<header class="topbar" id="topbar"></header>
+<header class="topbar on-night" id="topbar"><!--ssr--></header>
 
 <main id="main">
-  <section class="page-hero">
-    <div class="shell">
-      <h1>Changelog</h1>
-      <p id="changelog-lede">Every update, big and small. Here's what's new and what's fixed.</p>
+  <section class="page-hero c-night">
+    <div class="shell hero-row">
+      <div class="hero-text">
+        <h1>Changelog</h1>
+        <p id="changelog-lede">Every update, big and small. Here's what's new and what's fixed.</p>
+        <p class="glance" id="changelog-glance"></p>
+      </div>
+      <span class="hero-mark" data-persona="skycord" data-personality="curious" data-size="112" data-stroke="1.5"><svg viewBox="0 0 256 256" aria-hidden="true"><mask id="hero-eyes" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g class="eyes"><circle class="eye" cx="104" cy="156" r="14"/><circle class="eye" cx="152" cy="156" r="14"/></g></mask><path fill="currentColor" mask="url(#hero-eyes)" d="M56,150A72,72 0 0 1 200,150V170A48,48 0 0 1 152,218H104A48,48 0 0 1 56,170ZM12,170V130A17,17 0 0 1 26.47,113.19A108,108 0 0 1 229.53,113.19A17,17 0 0 1 244,130V170A17,17 0 0 1 210,170V130A17,17 0 0 1 212.99,120.38A90,90 0 0 0 43.01,120.38A17,17 0 0 1 46,130V170A17,17 0 0 1 12,170Z"/></svg></span>
     </div>
+    <div class="c-cloud-edge" aria-hidden="true"></div>
   </section>
   <div class="page-body">
-    <div class="shell" id="changelog-feed"></div>
+    <div class="shell" id="changelog-feed"><!--ssr--></div>
   </div>
 </main>
 
-<footer class="foot" id="foot"></footer>
+<footer class="foot" id="foot"><!--ssr--></footer>
 
 <script src="/content.js"></script>
+<script src="/render.js"></script>
+<script src="/world.js"></script>
 <script src="/pages.js"></script>
 <script src="/site.js"></script>
 </body>

@@ -22,6 +22,10 @@ import { perf } from '@/composables/usePerformance'
 import type { VideoTrackInfo } from '@/composables/useVoiceMedia'
 import { participantName } from '@/composables/voiceRoom'
 import { focusedVideo, type FocusState, type ShareSlot } from '@/composables/phoneCallRules'
+import VoiceAvatarGroup from '../VoiceAvatarGroup.vue'
+import { streamWatchers } from '@/composables/useSocket'
+import { currentCallRoom } from '@/composables/useVoice'
+import { watchersFor, facesOf } from '@/composables/streamWatchers'
 
 /** CallStage's tile. `ring` = someone being called who has not picked up. */
 type Tile = { id: string; name: string; avatar: string; speaking: boolean; muted: boolean; ring?: 'ringing' | 'no-answer' }
@@ -57,6 +61,8 @@ const emit = defineEmits<{
   leave: [id: string]
   /** A long-press on a stream you joined: that person's sheet. */
   person: [id: string]
+  /** A tap on who is watching the share in the slot: the list of them. */
+  watchers: [sharerId: string]
 }>()
 
 defineSlots<{
@@ -71,6 +77,18 @@ const avatarOf = (t: Tile): string => t.avatar || defaultAvatar(t.name)
 
 // ── The big slot ────────────────────────────────────────────────────────────
 const bigVideo = computed<VideoTrackInfo | null>(() => focusedVideo(props.videos, props.focus))
+
+/**
+ * Whose share holds the slot, when one does: its picture, or the sharer's
+ * tile with Join stream. Who is watching it shows at the top left (spec,
+ * "UI: phones"), the same faces as on a computer, four at most.
+ */
+const shareOwner = computed<string | null>(() => {
+  if (!props.share) return null
+  if (bigVideo.value?.source === 'screen') return bigVideo.value.participantId
+  return bigPerson.value?.id ?? null
+})
+const watchers = computed(() => facesOf(watchersFor(streamWatchers.value, currentCallRoom.value, shareOwner.value), props.tiles))
 
 // Someone in the slot with no tile yet (their video, or their share, arrived
 // before presence) still has a name to show: their video's, or — for a share
@@ -241,6 +259,20 @@ const onHold = (e: MouseEvent) => {
 
     <!-- Yours, and it stays when the controls hide: it is how you know what
          the others see. -->
+    <!-- Who is watching the share in the slot. No hover on touch, so a tap
+         anywhere on the faces opens the list of them (the capture keeps a face
+         from taking it as its own). Hides with the controls.
+         After the main slot on purpose: that slot covers the whole stage and this stage
+         has no z-index, so a tap only reaches what comes later in the markup. -->
+    <div
+      v-if="share && shareOwner && watchers.length" class="ps-watchers" :class="{ 'is-hidden': hidden }"
+      role="button" tabindex="0" :aria-label="`${watchers.length} watching. Show who`"
+      @click.capture.stop="emit('watchers', shareOwner)"
+      @keydown.enter.prevent="emit('watchers', shareOwner)" @keydown.space.prevent="emit('watchers', shareOwner)"
+    >
+      <VoiceAvatarGroup :occupants="watchers" :max="4" :tabbable="false" more-mode="emit" />
+    </div>
+
     <div v-if="selfVideo" class="ps-self">
       <VideoTile class="is-own" :track="selfVideo.track" fit="cover" />
     </div>
@@ -334,8 +366,7 @@ const onHold = (e: MouseEvent) => {
 .ps-share-line svg { flex: none; }
 /* Turning means work is under way, so it keeps turning for anyone who asked
    for less movement too (the `spin` carve-out in tokens.css). */
-.ps-spin { animation: ps-rot .8s linear infinite; }
-@keyframes ps-rot { to { transform: rotate(360deg); } }
+.ps-spin { animation: spin .8s linear infinite; }
 
 /* The way in, in the accent: on this screen the one thing asking to be done.
    The measure of the screen's other pill, Ring again. While the stream
@@ -393,9 +424,23 @@ const onHold = (e: MouseEvent) => {
 }
 .ps-more { font-size: 13px; font-weight: 600; color: var(--text-2); }
 
+/* Who is watching: top left, under the call screen's top text. On the media
+   veil, faces ringed in it, as on a computer; a finger-sized pill. */
+.ps-watchers {
+  position: absolute; left: 12px; top: calc(var(--pcs-top-h) + 4px);
+  display: flex; align-items: center; min-height: 44px; padding: 0 12px;
+  border-radius: var(--edge-pill);
+  background: var(--media-veil-strong); color: var(--on-media);
+  --vag-ring: var(--media-veil-strong);
+  --vag-size: 24px;
+}
+.ps-watchers :deep(.vag-more) { color: var(--on-media); }
+.ps-watchers:focus { outline: none; }
+.ps-watchers:focus-visible { outline: 2px solid var(--active-ring); outline-offset: 2px; }
+
 /* Fades with the top text and the sheet, and lets taps through while gone. */
-.ps-scrim, .ps-ringing, .ps-row { transition: opacity var(--dur-3) var(--ease-inout), visibility 0s; }
-.ps-scrim.is-hidden, .ps-ringing.is-hidden, .ps-row.is-hidden {
+.ps-scrim, .ps-ringing, .ps-row, .ps-watchers { transition: opacity var(--dur-3) var(--ease-inout), visibility 0s; }
+.ps-scrim.is-hidden, .ps-ringing.is-hidden, .ps-row.is-hidden, .ps-watchers.is-hidden {
   opacity: 0; visibility: hidden; pointer-events: none;
   transition: opacity var(--dur-3) var(--ease-inout), visibility 0s linear var(--dur-3);
 }
@@ -421,7 +466,7 @@ const onHold = (e: MouseEvent) => {
   /* Join turns into Leave at once. The spinner is left turning: it is
      information, not decoration. */
   .ps-join { transition: none; }
-  .ps-scrim, .ps-ringing, .ps-row,
-  .ps-scrim.is-hidden, .ps-ringing.is-hidden, .ps-row.is-hidden { transition: none; }
+  .ps-scrim, .ps-ringing, .ps-row, .ps-watchers,
+  .ps-scrim.is-hidden, .ps-ringing.is-hidden, .ps-row.is-hidden, .ps-watchers.is-hidden { transition: none; }
 }
 </style>

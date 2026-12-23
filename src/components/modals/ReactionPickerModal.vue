@@ -119,8 +119,6 @@ const select = (emoji: string) => {
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 button { background: none; border: none; cursor: pointer; color: inherit; font: inherit; }
 input  { background: none; border: none; outline: none; color: inherit; font: inherit; }
-@keyframes fade { from{opacity:0} to{opacity:1} }
-@keyframes pop { from{opacity:0;transform:scale(.92) translateY(12px)} to{opacity:1;transform:scale(1) translateY(0)} }
 
 .rp-header {
   display: flex; align-items: center; justify-content: space-between;

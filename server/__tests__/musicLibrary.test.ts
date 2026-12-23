@@ -35,7 +35,7 @@ beforeEach(async () => {
 
 /** A track with real bytes behind it, owned by whoever is asked for. */
 const giveTrack = async (owner: TestUser, over: Partial<{
-  title: string; artist: string; album: string; bytes: number; scan: string
+  title: string; artist: string; album: string; bytes: number; scan: string; sourceUrl: string
 }> = {}): Promise<string> => {
   const ownerId = new Types.ObjectId(owner.id)
   const stored = await trackStore.put(Readable.from([AUDIO]), { ownerId, mimeType: 'audio/webm' })
@@ -47,7 +47,8 @@ const giveTrack = async (owner: TestUser, over: Partial<{
     durationSec: 270,
     bytes: over.bytes ?? stored.bytes,
     store: stored.ref,
-    source: 'upload',
+    source: over.sourceUrl ? 'link' : 'upload',
+    ...(over.sourceUrl ? { sourceUrl: over.sourceUrl } : {}),
     scan: over.scan ?? 'skipped',
   })
   return String(doc._id)
@@ -112,6 +113,17 @@ describe('listing a library', () => {
     await giveTrack(someoneElse, { title: 'Secret' })
     const r = await app().get('/music/tracks?q=Secret').set(auth(me)).expect(200)
     expect(r.body.tracks).toEqual([])
+  })
+})
+
+describe('a track card carries the link it was imported from', () => {
+  it('has sourceUrl for an imported link and null for an upload', async () => {
+    await giveTrack(me, { title: 'Up' })
+    await giveTrack(me, { title: 'Linked', sourceUrl: 'https://example.com/a.mp3' })
+    const r = await app().get('/music/tracks').set(auth(me)).expect(200)
+    const by = Object.fromEntries(r.body.tracks.map((t: { title: string }) => [t.title, t]))
+    expect(by.Linked.sourceUrl).toBe('https://example.com/a.mp3')
+    expect(by.Up.sourceUrl).toBeNull()
   })
 })
 

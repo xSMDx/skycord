@@ -11,6 +11,11 @@ export interface DesktopShareChoice {
   kind: 'screen' | 'window'
   resolution: number | 'source'
   frameRate: number
+  /**
+   * The most the stream may use, in kbps, or 'auto' to let the resolution and
+   * frame rate decide. Absent from app builds before the bitrate control.
+   */
+  bitrate?: number | 'auto' | null
   audio: boolean
   /**
    * The application whose sound is being captured, for a window share. Null
@@ -39,6 +44,15 @@ export interface UpdateState {
   error: string
 }
 
+/** Whether a bound chord can fire. Mirrors desktop/src/keybindService.ts. */
+export type BindStatus = 'ok' | 'taken' | 'unsupported' | 'unavailable'
+/** The app's keybinds, as the shell reports them. */
+export interface ShellKeybindState {
+  binds: import('./keybinds').Keybinds
+  status: Partial<Record<import('./keybinds').KeybindAction, BindStatus>>
+  mouse: boolean
+}
+
 /** Versions and capability facts. Mirrors desktop/src/about.ts. */
 export interface AboutFacts {
   app: string
@@ -60,7 +74,7 @@ export interface DesktopBridge {
    * Absent in app builds from before the picker, which answer getDisplayMedia
    * on their own.
    */
-  pickShare?(hints: { dark: boolean }): Promise<DesktopShareChoice | null>
+  pickShare?(hints: { dark: boolean; bitrate?: boolean }): Promise<DesktopShareChoice | null>
   /** Stop capturing a shared app's sound. Absent in builds before it. */
   stopShareAudio?(): void
   /** Open the app's Servers window. Absent in app builds before it. */
@@ -90,6 +104,17 @@ export interface DesktopBridge {
     check(): void
     install(): void
   }
+  /**
+   * Keys that work wherever the person is: the shell listens and fires. Absent
+   * in app builds before them, and in the Android app.
+   */
+  keybinds?: {
+    get(): Promise<ShellKeybindState | null>
+    set(action: string, chord: import('./keybinds').Chord | null): Promise<{ state: ShellKeybindState; refused: import('./keybinds').Refusal | null } | null>
+    listen(on: boolean): void
+    recording(on: boolean): void
+    onFired(cb: (action: unknown) => void): () => void
+  }
   /** Versions and capability facts. Absent in app builds before this. */
   about?(): Promise<AboutFacts | null>
   /**
@@ -111,6 +136,10 @@ export interface DesktopBridge {
     onWindowFocus(cb: (inFront: boolean) => void): () => void
     keepInTray(): Promise<boolean>
     setKeepInTray(on: boolean): void
+    /** Absent in desktop builds from before this switch. `null` means not offered here. */
+    opensAtLogin?(): Promise<boolean | null>
+    /** Answers with the state read back from Windows, which is not always what was asked: a refused change comes back as it was. */
+    setOpensAtLogin?(on: boolean): Promise<boolean | null>
   }
   /**
    * Android only: the back button, offered to the page first. A handler

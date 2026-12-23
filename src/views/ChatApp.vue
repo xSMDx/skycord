@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import {
   ref, computed, nextTick, onMounted, onBeforeUnmount, watch, watchEffect } from 'vue'
+import type { Directive } from 'vue'
+// layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
+import { glideHeight, glideWidth, springAnimate, tweenAnimate, EASE_CONTENT, PALETTE, createSpring, type SpringHandle } from '@/motion'
 import {
-  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, MicOff, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, HeadphoneOff, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
+  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
 } from 'lucide-vue-next'
 
 import { useAuth }                          from '@/composables/useAuth'
@@ -10,8 +13,9 @@ import { useViewport }                      from '@/composables/useViewport'
 import { useMobileNav }                     from '@/composables/useMobileNav'
 import { useEdgeSwipe }                     from '@/composables/useEdgeSwipe'
 import { useMessages, type ConvKind }       from '@/composables/useMessages'
+import { createHistoryLoad }                from '@/composables/historyLoad'
 import { useApi, type ApiUser, type PendingRequest, type ApiMessage, type WireChannel, type WireServer , type WireCategory, type HistoryCursor, type HistoryPage, type SearchScope } from '@/composables/useApi'
-import { avatarFor } from '@/composables/useAvatar'
+import { avatarFor, colorForUsername } from '@/composables/useAvatar'
 import { useUpdates } from '@/composables/useUpdates'
 import { shouldPrompt } from '@/composables/updatePrompt'
 import { appBridge } from '@/composables/desktopBridge'
@@ -28,8 +32,12 @@ import { toClientMessage } from '@/composables/useMessageAdapter'
 import { ownEcho } from '@/composables/ownEcho'
 import { statusLabel, setChosenStatus, chosenStatus, startIdleWatch, stopIdleWatch, applyPresence, livePresence, resetPresenceMap, type ChosenStatus } from '@/composables/usePresence'
 import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundSocket'
-import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline } from '@/composables/useSocket'
+import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
+import { installVoiceSeatWatch } from '@/composables/voiceSeat'
+import { installWatcherCue } from '@/composables/watcherCue'
 import { useServers, resetServers, fallBackToInitials } from '@/composables/useServers'
+import { useServerRoles } from '@/composables/serverRoles'
+import { pingableRoles } from '@/composables/roleMentions'
 import { filterMembers } from '@/composables/memberFilter'
 import { canActOnMemberUI } from '@/composables/permissionMeta'
 import { hideTip, OPEN_DELAY as TIP_OPEN_DELAY } from '@/composables/useTooltip'
@@ -90,7 +98,7 @@ import { familyOf, type DarkVariant, type LightVariant } from '@/composables/the
 import { resolveAccentHex } from '@/composables/onAccent'
 import { THEME_OPTS, STUDIO_OPTS, ALL_PRESETS, type ThemeOpt } from '@/composables/themePresets'
 import { savedThemes, applySavedTheme, type SavedTheme } from '@/composables/useSavedThemes'
-import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream } from '@/composables/useVoice'
+import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream, chosenStream, isDeafened } from '@/composables/useVoice'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
 import { useVoiceMedia }     from '@/composables/useVoiceMedia'
 import { whenJoined, type JoinWait } from '@/composables/whenJoined'
@@ -100,7 +108,10 @@ import AppContextMenu        from '@/components/ui/ContextMenu.vue'
 import ConnectionBanner      from '@/components/ui/ConnectionBanner.vue'
 import { openMenu, closeMenu, menu } from '@/composables/useContextMenu'
 import { useShortcuts } from '@/composables/useShortcuts'
+import { startKeybinds, isCustomPress } from '@/composables/useKeybinds'
 import { userMenu, type MenuUser } from '@/composables/contextMenus/userMenu'
+import { memberRolesItems, canEditMemberRoles, nextRoleSet } from '@/composables/contextMenus/memberRolesMenu'
+import { setMemberRolesOptimistic, memberRoleWritePending } from '@/composables/memberRoleWrites'
 import { dmMenu, groupMenu }    from '@/composables/contextMenus/conversationMenu'
 import { buildServerMenu, buildSidebarMenu, buildRailMenu } from '@/composables/contextMenus/serverMenu'
 import { voiceOccupantMenu, voiceSelfMenu } from '@/composables/contextMenus/voiceOccupantMenu'
@@ -113,19 +124,35 @@ import { formatChannelName } from '@/utils/channelName'
 // aborted ChatApp's update entirely, taking the sidebar and the incoming-call
 // modal down with it.
 import { convPref, isPinned, isMuted as isConvMuted, levelOf, hidesMuted, setAllConvPrefs, setConvPrefLocal, type ConvPref } from '@/composables/useConvPrefs'
-import { decide, chime, classify, unreadCount, everyoneMuteKey, type ConvRef, type Incoming, type RuleState } from '@/composables/notifyRules'
+import { decide, chime, classify, unreadCount, everyoneMuteKey, callChats, createRateGate, inCallChat, type ConvRef, type Incoming, type RuleState } from '@/composables/notifyRules'
 import { placeMuted, type LevelChoice } from '@/composables/notifyLevels'
 import {
   notify, ringFor, setUnread, setCallTray, onNoticeActivated, onCallAction, onTrayCommand,
   alertedChannels, noteAlert, clearAlert, desktopDelivers, windowInFront,
 } from '@/composables/useNotifications'
 import { soundMessage, soundNotification } from '@/composables/useSounds'
+import { homeUnread, countLabel, BADGE_CAP } from '@/composables/homeUnread'
+import { createReadSync } from '@/composables/readSync'
+import { createSeenIds } from '@/composables/seenIds'
 import { notificationPrefs } from '@/composables/notificationPrefs'
 import { stripMarkers } from '@/utils/richText'
 
 import type { DM, Server, Channel, Category, Message, ReplyGraph, Group, AvatarCrop } from '@/types'
 import EditCategoryModal from '@/components/modals/EditCategoryModal.vue'
 import StatusDot from '@/components/ui/StatusDot.vue'
+import UnreadBadge from '@/components/ui/UnreadBadge.vue'
+import SlashIcon from '@/components/ui/SlashIcon.vue'
+import ToastStack from '@/components/ui/ToastStack.vue'
+import { pushToast, dismissToast } from '@/composables/useToasts'
+import VoiceAvatarGroup from '@/components/voice/VoiceAvatarGroup.vue'
+import type { GroupOccupant } from '@/components/voice/VoiceAvatarGroup.vue'
+import LiveStreamCard from '@/components/voice/LiveStreamCard.vue'
+import { createHoverCard } from '@/composables/hoverCard'
+import { railSummary } from '@/composables/railSummary'
+import { createPreviewFetcher, isPreviewOff } from '@/composables/streamPreviewFetch'
+import { createPendingWatch } from '@/composables/pendingWatch'
+import { watchersFor } from '@/composables/streamWatchers'
+import VoiceOccupantList from '@/components/voice/VoiceOccupantList.vue'
 import { useDesktopTitleBar } from '@/composables/desktopTitleBar'
 
 // A /join/<code> link opened while logged out is captured by App.vue before
@@ -144,7 +171,7 @@ const joinPromptCode = ref<string | null>(props.pendingJoinCode ?? null)
 if (joinPromptCode.value) emit('joinCodeConsumed')
 
 // ── Auth ───────────────────────────────────────────────────────────────────
-const { user: authUser, authFetch, updateUser } = useAuth()
+const { user: authUser, authFetch, updateUser, accessToken } = useAuth()
 
 // ── Mobile ─────────────────────────────────────────────────────────────────
 // The desktop shell can't fit a phone: the rail (68px) plus the sidebar (234px)
@@ -181,6 +208,8 @@ watch(() => mobileNav.screen.value, () => {
 
 // ── API ────────────────────────────────────────────────────────────────────
 const api = useApi()
+// The shared role store: opened servers load into it, socket events patch it.
+const serverRoles = useServerRoles()
 const {
   getFriends, getPending, acceptFriendRequest, declineFriendRequest,
   getDMMessages: fetchDMMessages, sendDMRest,
@@ -218,18 +247,18 @@ const {
 // categories, not as render groups.
 const {
   servers, activeServerId, activeChannelId, unreadChannels, channelsByServer, membersByServer,
-  activeServer, activeChannel, activeCategories, groupedChannels, collapsedCategories, activeMembers,
+  activeServer, activeChannel, activeCategories, groupedChannels, collapsedCategories, collapsedVoice, activeMembers,
   voiceActivityByServer,
   selectLanding, openChannel, upsertServer, removeServer, upsertChannel, removeChannel, markUnread, serverUnread,
   viewedVoiceId, viewVoiceChannel,
-  upsertCategory, removeCategory, toggleCategory,
+  upsertCategory, removeCategory, toggleCategory, toggleVoiceCollapsed,
   clearUnread,
   loadingServerDetail,
   upsertMember, removeMember,
   loadServers, loadServerDetail, loadServerMembers, openServer: enterServer, moveChannel,
   myAccessIn, canInServer, voiceRestrictionOf, applyVoiceRestriction, refreshServerAccess,
   reorderCategories,
-  reorderChannels, applyMemberRoles,
+  reorderChannels, applyMemberRoles, applyRolePositions,
 } = useServers()
 
 // ── Socket ─────────────────────────────────────────────────────────────────
@@ -256,6 +285,10 @@ const {
 
 const { voice, connect: vConnect, leave: vLeave, voiceRoomName } = useVoice()
 const { media, toggleCamera } = useVoiceMedia()
+// While this page is in a call, the voice list must have it: see voiceSeat.ts.
+onBeforeUnmount(installVoiceSeatWatch())
+// Someone starting to watch your stream chimes for you: see watcherCue.ts.
+onBeforeUnmount(installWatcherCue())
 
 // ── Incoming DM call ─────────────────────────────────────────────────────────
 // Derived from call presence: a DM room (stable per friend-pair id) where the
@@ -545,14 +578,8 @@ const memberQuery = ref('')
 const shownMembers = computed(() => filterMembers(activeMembers.value, memberQuery.value))
 watch(activeServerId, () => { memberQuery.value = '' })
 
-// Lightweight toast (e.g. @everyone pings)
-const toast = ref('')
-let _toastT: ReturnType<typeof setTimeout> | null = null
-const showToast = (msg: string) => {
-  toast.value = msg
-  if (_toastT) clearTimeout(_toastT)
-  _toastT = setTimeout(() => { toast.value = '' }, 3500)
-}
+// Every toast goes into the one stack (owner-approved O-07, ToastStack).
+const showToast = (msg: string) => { pushToast(msg) }
 
 /*
  * "An update is ready" — the one prompt the app raises on its own.
@@ -566,14 +593,19 @@ const showToast = (msg: string) => {
 const { state: updateState, install: installUpdate } = useUpdates()
 // On Android the button hands the update to Android's installer; there is no restart.
 const onAndroid = appBridge()?.platform === 'android'
-const updateReady = ref('')
+// A sticky toast in the same stack: it waits for an answer.
+let updateToastId = ''
 let promptedVersion = ''
 // Watches the call too: an update that lands mid-call must still be offered
 // once the call ends, and nothing about the update itself changes then.
 watch([updateState, () => voice.connected], ([s, inCall]) => {
   if (!shouldPrompt(s, promptedVersion, inCall)) return
   promptedVersion = s.version
-  updateReady.value = s.version
+  if (updateToastId) dismissToast(updateToastId)
+  updateToastId = pushToast(`Skycord ${s.version} is ready to install.`, { sticky: true, actions: [
+    { label: onAndroid ? 'Install' : 'Restart now', primary: true, run: () => installUpdate() },
+    { label: 'Later', run: () => dismissToast(updateToastId) },
+  ] })
 }, { immediate: true })
 
 // Hidden conversations (Close/Hide) — persisted so they stay hidden across
@@ -592,6 +624,14 @@ const hideConv = (id: string) => {
 }
 const unhideConv = (id: string) => {
   const s = new Set(hiddenIds.value); s.delete(id); hiddenIds.value = s; persistHidden()
+}
+/**
+ * Someone writing to a chat you closed brings it back, unless you muted it.
+ * A closed chat is not on the rail or in the sidebar, so a message that chimes
+ * and counts with nowhere to click would be a badge you cannot clear.
+ */
+const unhideOnNews = (id: string) => {
+  if (hiddenIds.value.has(id) && !isConvMuted(id)) unhideConv(id)
 }
 const deleteDM = (id: string) => { initDM(id, []); hideConv(id) }
 const sidebarOpen   = ref(true)
@@ -1088,29 +1128,64 @@ const HEADER_VOICE_FACES = 3
  * where some items answer a hover in 400ms and others instantly reads as
  * broken, not as two features.
  */
-const railPreviewAnchor = ref<{ serverId: string; x: number; y: number; w: number; h: number } | null>(null)
+type RailAnchor = { serverId: string; x: number; y: number; w: number; h: number }
+const railPreviewAnchor = ref<RailAnchor | null>(null)
 const railPreviewEl     = ref<HTMLElement | null>(null)
-const railPreviewTop    = ref(0)
-let railPreviewTimer: ReturnType<typeof setTimeout> | null = null
+/** The rail item each hover is on, kept so the card can be measured when it opens. */
+const railIcons = new Map<string, HTMLElement>()
 
-const closeRailPreview = () => {
-  if (railPreviewTimer) { clearTimeout(railPreviewTimer); railPreviewTimer = null }
-  railPreviewAnchor.value = null
-}
+/**
+ * How long the card waits after the pointer leaves an icon before it closes,
+ * so crossing the gap to the next icon moves the card instead of closing it
+ * and making you wait the open delay again. Nothing inside the card takes the
+ * pointer, so this is the only grace there is. (my pick)
+ */
+const RAIL_CLOSE_GRACE = 120
 
-const onRailHover = (e: MouseEvent, serverId: string) => {
-  closeRailPreview()
-  const el = e.currentTarget as HTMLElement
-  railPreviewTimer = setTimeout(() => {
+/**
+ * When the card is open and for which server: the same controller as the LIVE
+ * card, because resting on an icon, moving to the next one and leaving are the
+ * same three moves. Not a menu, so nothing calls enterCard.
+ */
+const railCard = createHoverCard<string>({
+  openDelay: TIP_OPEN_DELAY, closeGrace: RAIL_CLOSE_GRACE,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+  onChange: st => {
+    const el = st.open && st.key ? railIcons.get(st.key) ?? null : null
+    if (!el || !st.key) { railPreviewAnchor.value = null; railIcons.clear(); return }
     const r = el.getBoundingClientRect()
-    if (r.width === 0 && r.height === 0) return        // scrolled out from under the pointer
-    // Belt and braces for "one hover, one thing": the rail item that opened
-    // this has no v-tip text, but a tooltip from whatever the pointer crossed
-    // on the way in may still be up and warm.
+    if (r.width === 0 && r.height === 0) { railCard.close(); return }   // scrolled out from under the pointer
+    // Belt and braces for "one hover, one thing": a tooltip from whatever the
+    // pointer crossed on the way in may still be up and warm.
     hideTip()
-    railPreviewAnchor.value = { serverId, x: r.left, y: r.top, w: r.width, h: r.height }
-  }, TIP_OPEN_DELAY)
+    railPreviewAnchor.value = { serverId: st.key, x: r.left, y: r.top, w: r.width, h: r.height }
+  },
+})
+const onRailHover = (e: MouseEvent, serverId: string) => {
+  railIcons.set(serverId, e.currentTarget as HTMLElement)
+  railCard.enterAnchor(serverId)
 }
+
+/** Who in these people is sharing, by the server-wide voice state (sent with call:state). */
+const sharingIn = (channelId: string, userIds: string[]): string[] => {
+  const states = voiceStates.value[`voice:${channelId}`]
+  return states ? userIds.filter(id => states[id]?.sharing) : []
+}
+/** "4 in voice · 1 streaming" for a server; '' when nobody is in voice. */
+const railSummaryOf = (serverId: string): string =>
+  railSummary((voiceActivityByServer.value[serverId] ?? []).map(v => ({ userIds: v.userIds, sharing: sharingIn(v.channelId, v.userIds) })))
+/** The rail item's accessible name: the server, and the same line the card shows. */
+const railLabel = (srv: { id: string; name: string }): string => {
+  const line = railSummaryOf(srv.id)
+  return line ? `${srv.name} — ${line}` : srv.name
+}
+
+/** A face for the card: no audio state, which is not what it shows. */
+const railFace = (o: VoiceOccupant): GroupOccupant => ({
+  id: o.id, name: o.name, avatar: o.avatar, avatarCrop: o.avatarCrop,
+  speaking: false, muted: false, deafened: false,
+})
 
 /**
  * What the panel draws, recomputed from live state rather than captured at
@@ -1123,53 +1198,87 @@ const railPreview = computed(() => {
   const srv = servers.value.find(s => s.id === a.serverId)
   if (!srv) return null
   const activity = voiceActivityByServer.value[a.serverId] ?? []
+  const summary = railSummaryOf(srv.id)
   return {
     anchor: a,
+    serverId: srv.id,
     name:   srv.name,
     /**
      * The state line under the name, or null when there is nothing true to
-     * say. The reference shows "Muted" here; this app has no server mute, so
-     * that particular line is not available to be shown — inventing it would
-     * be a label that lies. These are the states we actually hold.
+     * say. Unread first, then that you are in voice, then who is. The
+     * reference shows "Muted" here; this app has no server mute, so that
+     * particular line is not available to be shown — inventing it would be a
+     * label that lies. These are the states we actually hold.
      */
     sub: serverUnread(srv.id, channelMuted)
       ? `${serverUnread(srv.id, channelMuted)} unread`
       : liveVoiceChannel.value?.serverId === srv.id
         ? 'You are in voice'
-        : activity.length ? 'Someone is in voice' : null,
-    channels: activity.map(v => ({
-      id:   v.channelId,
-      // null when we hold no channel list for this server — see
-      // `voiceActivityByServer`. The template renders that case as a plain
-      // "In a voice channel" rather than guessing at a name or dropping the
-      // row, because we genuinely know someone is in voice and genuinely do
-      // not know where.
-      name: v.channelName,
-      occupants: v.userIds.map(resolveVoiceUser),
-    })),
+        : (summary || null),
+    channels: activity.map(v => {
+      const sharing = new Set(sharingIn(v.channelId, v.userIds))
+      const occupants = v.userIds.map(resolveVoiceUser).map(railFace)
+      return {
+        id:   v.channelId,
+        // null when we hold no channel list for this server — see
+        // `voiceActivityByServer`. The template renders that case as a plain
+        // "In a voice channel" rather than guessing at a name or dropping the
+        // row, because we genuinely know someone is in voice and genuinely do
+        // not know where.
+        name: v.channelName,
+        occupants,
+        sharers: occupants.filter(o => sharing.has(o.id)),
+      }
+    }),
   }
 })
 
-/**
- * Vertically centre the panel on the rail item, then keep it on screen —
- * measured rather than estimated, the same as TooltipLayer, because the height
- * depends on how many people are in the call.
- */
-watch(railPreview, async (p) => {
-  if (!p) return
-  await nextTick()
-  const h  = railPreviewEl.value?.offsetHeight ?? 0
-  const vh = window.innerHeight
-  railPreviewTop.value = Math.max(8, Math.min(p.anchor.y + p.anchor.h / 2 - h / 2, vh - h - 8))
-})
+// ── Where the card sits, and how it moves ───────────────────────────────────
+// Right of the icon, centred on it, kept on screen — measured, because the
+// height depends on how many are in the call. Moving to another icon glides
+// `top` on the tooltip spring while the content swaps through a blur.
+let railGlide: SpringHandle | null = null
+let railTopNow = 0
+const railTargetTop = (): number => {
+  const p = railPreview.value
+  const h = railPreviewEl.value?.offsetHeight ?? 0
+  if (!p) return railTopNow
+  return Math.max(8, Math.min(p.anchor.y + p.anchor.h / 2 - h / 2, window.innerHeight - h - 8))
+}
+/** top, and the origin it grows from: the icon's centre, which is not the card's when it is kept on screen. */
+const putRailTop = (v: number | number[]) => {
+  const top = v as number
+  railTopNow = top
+  const el = railPreviewEl.value
+  const p = railPreview.value
+  if (!el) return
+  el.style.top = `${top}px`
+  if (p) el.style.setProperty('--rvp-oy', `${p.anchor.y + p.anchor.h / 2 - top}px`)
+}
+const placeRail = () => {
+  const top = railTargetTop()
+  railGlide?.stop()
+  railGlide = createSpring(PALETTE.tooltip, putRailTop, top)
+  putRailTop(top)
+}
+const settleRail = () => { if (railGlide && railPreview.value) railGlide.to(railTargetTop()) }
+const stopRailGlide = () => { railGlide?.stop(); railGlide = null }
+watch(railPreview, () => { void nextTick(settleRail) })
+
+// Another server's content takes the card's place through a short blur.
+const railSwapOut = (node: Element, done: () => void) => {
+  tweenAnimate(node, [{ opacity: 1, filter: 'blur(0px)' }, { opacity: 0, filter: 'blur(4px)' }],
+    { duration: 150, easing: 'cubic-bezier(0,0,.58,1)', fill: 'forwards' }).finished.then(done, done)
+}
+const railSwapIn = (node: Element, done: () => void) => {
+  void nextTick(settleRail)
+  tweenAnimate(node, [{ opacity: 0, filter: 'blur(4px)' }, { opacity: 1, filter: 'blur(0px)' }],
+    { duration: 300, easing: EASE_CONTENT }).finished.then(done, done)
+}
 
 const railPreviewStyle = computed(() => ({
   left: `${(railPreview.value?.anchor.x ?? 0) + (railPreview.value?.anchor.w ?? 0) + 8}px`,
-  top:  `${railPreviewTop.value}px`,
 }))
-
-/** Faces before the panel stops listing them one per row. */
-const PREVIEW_FACES = 6
 
 /**
  * Join a voice channel AND look at it. Instant on desktop — no confirmation,
@@ -1210,6 +1319,177 @@ const joinVoiceChannel = (ch: Channel) => {
   viewVoiceChannel(ch.id)
   void vConnect(ch.id, 'channel', voiceChannelLabel(ch))
 }
+
+// ── The LIVE card (spec, Part 3A) ────────────────────────────────────────────
+// Rest the pointer on someone who is sharing, in an open voice channel's list
+// or on their face in a folded one, and one card (LiveStreamCard) shows a still
+// of what they share and a Watch button. createHoverCard decides when it is
+// open; this holds who it is about, their picture, and what Watch does.
+type LiveTarget = { channelId: string; o: GroupOccupant; anchor: HTMLElement }
+const liveKeyOf = (channelId: string, userId: string) => `${channelId}:${userId}`
+const liveCandidates = new Map<string, LiveTarget>()
+/** Who the card is about. Kept after it closes: the card leaves with its content. */
+const liveTarget = ref<LiveTarget | null>(null)
+const liveOpen = ref(false)
+const liveImage = ref<string | null>(null)
+const liveLoading = ref(false)
+let liveFetching: string | null = null
+
+const previewFetcher = createPreviewFetcher({
+  fetch: (input, init) => fetch(input, init),
+  token: () => accessToken.value,
+  url: api.streamPreviewUrl,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+  toUrl: b => URL.createObjectURL(b),
+  revoke: u => URL.revokeObjectURL(u),
+})
+
+const liveCard = createHoverCard<string>({
+  openDelay: TIP_OPEN_DELAY, closeGrace: 200,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+  onChange: s => {
+    const t = s.open && s.key ? liveCandidates.get(s.key) ?? null : null
+    if (t) {
+      liveTarget.value = t
+      liveOpen.value = true
+      // A request goes out only for a card that opened, and a new one only for a new person.
+      // Not at all for someone who has turned their preview off: the card shows
+      // a plain placeholder and there is nothing to ask the server for.
+      if (liveFetching !== s.key) {
+        liveFetching = s.key
+        liveImage.value = null
+        liveLoading.value = !isPreviewOff(voiceStates.value, t.channelId, t.o.id)
+        if (!isPreviewOff(voiceStates.value, t.channelId, t.o.id)) previewFetcher.open(t.channelId, t.o.id, url => { liveLoading.value = false; liveImage.value = url })
+      }
+    } else {
+      liveOpen.value = false
+      liveFetching = null
+      liveCandidates.clear()
+      previewFetcher.close()
+      liveImage.value = null
+      liveLoading.value = false
+    }
+  },
+})
+const closeLiveCard = () => liveCard.close()
+
+/** The person the card is about has "Let others see a preview of my screen" off. */
+const livePreviewOff = computed(() => {
+  const t = liveTarget.value
+  return !!t && isPreviewOff(voiceStates.value, t.channelId, t.o.id)
+})
+// The switch can change while the card is open: off lets go of the picture and
+// stops asking for another; on starts asking again.
+watch(livePreviewOff, off => {
+  const t = liveTarget.value
+  if (!t || !liveOpen.value) return
+  if (off) {
+    previewFetcher.close()
+    liveImage.value = null
+    liveLoading.value = false
+  } else {
+    liveLoading.value = true
+    previewFetcher.open(t.channelId, t.o.id, url => { liveLoading.value = false; liveImage.value = url })
+  }
+})
+const onLiveHover = (channelId: string, anchor: HTMLElement, o: GroupOccupant) => {
+  if (o.id === authUser.value?.id) return          // your own row never opens one
+  const key = liveKeyOf(channelId, o.id)
+  liveCandidates.set(key, { channelId, o, anchor })
+  liveCard.enterAnchor(key)
+}
+
+/**
+ * The people on the stream, when you are in that call. The server tells nobody
+ * else, and leaving a call does not clear its entry in streamWatchers, so the
+ * guard is here: outside the call the line is absent, not stale.
+ */
+const liveWatchers = computed<GroupOccupant[]>(() => {
+  const t = liveTarget.value
+  if (!t || !liveOpen.value) return []
+  if (!(voice.connected && voice.activeConvId === t.channelId)) return []
+  const ids = watchersFor(streamWatchers.value, `voice:${t.channelId}`, t.o.id)
+  const here = voiceOccupants(t.channelId)
+  return ids.flatMap(id => { const o = here.find(x => x.id === id); return o ? [o] : [] })
+})
+
+// The card never stays up for a stream that has gone: the share ended or the
+// person left. (The row unmounting with the channel's fold closes it too.)
+watch(() => {
+  const t = liveTarget.value
+  if (!t || !liveOpen.value) return true
+  return voiceOccupants(t.channelId).some(x => x.id === t.o.id && x.sharing)
+}, still => {
+  const t = liveTarget.value
+  if (!still && t) liveCard.anchorGone(liveKeyOf(t.channelId, t.o.id))
+})
+watch(activeServerId, closeLiveCard)
+// Folding a channel to faces (or opening it back) swaps the rows for faces under the pointer.
+watch(collapsedVoice, closeLiveCard, { deep: true })
+
+// Esc, or a press anywhere that is neither the card nor the row it belongs to.
+const onLiveKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && liveOpen.value) liveCard.close() }
+const onLiveDown = (e: PointerEvent) => {
+  if (!liveOpen.value) return
+  const n = e.target as Node
+  if ((n as Element).closest?.('.lsc') || liveTarget.value?.anchor.contains(n)) return
+  liveCard.close()
+}
+onMounted(() => {
+  document.addEventListener('keydown', onLiveKey, true)
+  document.addEventListener('pointerdown', onLiveDown, true)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onLiveKey, true)
+  document.removeEventListener('pointerdown', onLiveDown, true)
+  liveCard.close()
+})
+
+/**
+ * Watch stream / Go to stream. Bring the stage up first, then join: joining
+ * brings the stream to the front of a stage that is already there (CallStage
+ * follows chosenStream), so a stage that is not mounted yet gets it a tick
+ * later, and a stream you already joined is joined again from the top.
+ */
+const goToStream = async (channelId: string, id: string) => {
+  viewVoiceChannel(channelId)
+  await nextTick()
+  if (chosenStream.value === id) { chosenStream.value = null; await nextTick() }
+  joinStream(id)
+}
+const voiceChannelById = (id: string): Channel | null => {
+  for (const list of Object.values(channelsByServer.value)) {
+    const ch = list.find(c => c.id === id && c.type === 'voice')
+    if (ch) return ch
+  }
+  return null
+}
+// Not in their call yet: join the channel, then their stream once their share
+// is in the room. Gives up quietly after 15 seconds (pendingWatch).
+const pendingWatch = createPendingWatch(() => Date.now())
+let pendingChannel: string | null = null
+const onLiveWatch = () => {
+  const t = liveTarget.value
+  if (!t) return
+  liveCard.close()
+  if (voice.connected && voice.activeConvId === t.channelId) { void goToStream(t.channelId, t.o.id); return }
+  const ch = voiceChannelById(t.channelId)
+  if (!ch) return
+  pendingChannel = t.channelId
+  pendingWatch.want(t.o.id)
+  joinVoiceChannel(ch)
+}
+watch(() => [voice.connected, voice.activeConvId, [...media.streamsAvailable].join('\n')] as const, () => {
+  if (!pendingChannel) return
+  if (!voice.connected || voice.activeConvId !== pendingChannel) return
+  const id = pendingWatch.check(media.streamsAvailable)
+  if (!id) return
+  const channelId = pendingChannel
+  pendingChannel = null
+  void goToStream(channelId, id)
+})
 
 /**
  * When the call you were watching ends, land somewhere real.
@@ -1325,7 +1605,6 @@ watch([currentCall, activeCalls, appFocused], () => {
 const newMessage    = ref('')
 const friendsTab    = ref<'online' | 'all' | 'pending'>('online')
 const friendSearch  = ref('')
-const loadingMsgs   = ref(false)
 /** An older page is in flight (MessageList asked from the top of the list). */
 const loadingOlder  = ref(false)
 /** A newer page is in flight, for a window that is back in history. */
@@ -1354,16 +1633,18 @@ const settingsPage      = ref<'account' | 'profile' | 'appearance' | 'voice'>('a
 const profilePopout = ref<{
   id: string; anchor: HTMLElement; seed: Record<string, any> | null
   placement: 'above' | 'left'
+  serverId?: string | null
 } | null>(null)
 
 const openProfilePopout = (
   e: MouseEvent, id: string,
   seed: Record<string, any> | null = null,
   placement: 'above' | 'left' = 'above',
+  serverId: string | null = null,
 ) => {
   // Clicking the same row again closes it rather than re-opening in place.
   if (profilePopout.value?.id === id) { profilePopout.value = null; return }
-  profilePopout.value = { id, anchor: e.currentTarget as HTMLElement, seed, placement }
+  profilePopout.value = { id, anchor: e.currentTarget as HTMLElement, seed, placement, serverId }
 }
 const toggleSelfPopout = (e: MouseEvent) =>
   openProfilePopout(e, authUser.value?.id || '', authUser.value as any, 'above')
@@ -1635,8 +1916,13 @@ const { profile: instanceProfile } = useInstance()
 // actually opened rather than running for everyone on every page load.
 watch(musicModal, (open) => { if (open) void resolveRoomPeople() })
 
-const openSettings = (p: 'account' | 'profile' | 'appearance' | 'voice' = 'account') => {
+// The element Settings grows out of (owner-approved O-03): the gear that was
+// clicked. Opened any other way (a shortcut, a profile card) it has none and
+// opens as before.
+const settingsOrigin = ref<Element | null>(null)
+const openSettings = (p: 'account' | 'profile' | 'appearance' | 'voice' = 'account', from: Element | null = null) => {
   settingsPage.value = p
+  settingsOrigin.value = from
   showSettings.value = true
 }
 // Call "hide chat" mode — CallBar's expand button hands the whole chat column
@@ -1779,8 +2065,8 @@ const groupSubtitle = computed(() => {
 const otherUnread = computed(() => {
   const openId = activeDM.value?.id ?? activeGroup.value?.id ?? null
   let n = 0
-  for (const d of dmsData.value)    if (d.id !== openId) n += d.unread ?? 0
-  for (const g of groupsData.value) if (g.id !== openId) n += g.unread ?? 0
+  for (const d of dmsData.value)    if (d.id !== openId && !hiddenIds.value.has(d.id)) n += d.unread ?? 0
+  for (const g of groupsData.value) if (g.id !== openId && !hiddenIds.value.has(g.id)) n += g.unread ?? 0
   return n
 })
 
@@ -1915,6 +2201,81 @@ const shownUnread = (c: Channel): number => (channelMuted(c) ? 0 : unreadChannel
  *  uncategorised group, which has nothing to fold and no header to click. */
 const toggleGroup = (g: SidebarGroup) => {
   if (g.category) toggleCategory(g.category.serverId, g.category.id)
+}
+
+/**
+ * v-fold: a row glides shut or open when its folded state changes, instead of
+ * jumping (owner-approved N-06). Runs after the class has flipped, so it
+ * measures the row's content rather than the row. First render never animates.
+ */
+const vFold: Directive<HTMLElement, boolean> = {
+  updated(el, b) {
+    if (b.value === b.oldValue) return
+    const inner = el.firstElementChild as HTMLElement | null
+    const h = inner?.scrollHeight ?? 0
+    // Toggled again mid-glide: carry on from the height it has now, before the
+    // running glide is cancelled, rather than jumping back to the start.
+    const now = el.getBoundingClientRect().height
+    const running = el.getAnimations().length > 0
+    el.getAnimations().forEach(a => a.cancel())
+    inner?.getAnimations().forEach(a => a.cancel())
+    // layout glide: category fold (owner-approved N-06)
+    glideHeight(el, running ? now : (b.value ? h : 0), b.value ? 0 : h, { duration: 350, easing: EASE_CONTENT })
+    if (inner) tweenAnimate(inner, b.value
+      ? [{ opacity: 1, filter: 'blur(0px)' }, { opacity: 0, filter: 'blur(2px)' }]
+      : [{ opacity: 0, filter: 'blur(2px)' }, { opacity: 1, filter: 'blur(0px)' }],
+    { duration: 350, easing: EASE_CONTENT, fill: b.value ? 'forwards' : 'none' })
+  },
+}
+
+/**
+ * A voice channel folded down to faces. The people in a channel are rows by
+ * default (the owner, 2026-12-07: "like the old times"); the chevron on the
+ * row folds them into the avatar group, remembered per channel on this device.
+ */
+const voiceFolded = (cid: string): boolean => !!collapsedVoice.value[cid]
+
+/**
+ * The faces (and the room's LIVE) arriving on a voice row as its list folds
+ * away: the slide spring a newcomer joins the group on (N-08), so the people
+ * read as moving up into the row. Opening fades them in 140ms while the list
+ * unfolds below.
+ */
+const facesIn = (el: Element, done: () => void) => {
+  // Let go once it lands, as VoiceOccupantList's rows do.
+  const a = springAnimate(el, [{ transform: 'translateX(-14px)', opacity: 0 }, { transform: 'none', opacity: 1 }], PALETTE.slide)
+  a.finished.then(() => { a.cancel(); done() }, done)
+}
+const facesOut = (el: Element, done: () => void) => {
+  tweenAnimate(el, [{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
+    .finished.then(done, done)
+}
+
+/**
+ * v-drawer-glide: the chat column eases narrower as the member list slides in,
+ * and wider as it leaves (owner-approved N-07). CSS moves the panel itself
+ * (transform and shadow on --dur-drawer / --ease-drawer); this animates only
+ * the width it takes from the chat, on the same curves. Measures only when the
+ * open state changes, so ordinary re-renders of the view cost nothing. The
+ * phone sheet keeps its own slide.
+ */
+const DRAWER_IN = { duration: 400, easing: 'cubic-bezier(.34, 1.2, .64, 1)' }
+const DRAWER_OUT = { duration: 160, easing: 'cubic-bezier(.4, 0, 1, 1)' }
+const drawerFrom = new WeakMap<HTMLElement, number>()
+const drawerGlide = new WeakMap<HTMLElement, Animation>()
+const vDrawerGlide: Directive<HTMLElement, boolean> = {
+  beforeUpdate(el, b) {
+    if (b.value !== b.oldValue) drawerFrom.set(el, el.getBoundingClientRect().width)
+  },
+  updated(el, b) {
+    if (b.value === b.oldValue || el.closest('.shell.mobile')) return
+    drawerGlide.get(el)?.cancel()
+    const to = el.getBoundingClientRect().width
+    const from = drawerFrom.get(el) ?? (b.value ? 0 : to)
+    if (from === to) return
+    // layout glide: member list (owner-approved N-07)
+    drawerGlide.set(el, glideWidth(el, from, to, b.value ? DRAWER_IN : DRAWER_OUT))
+  },
 }
 
 /**
@@ -2215,6 +2576,55 @@ const conversations = computed<Convo[]>(() => {
     (Number(isPinned(b.id)) - Number(isPinned(a.id))) || (b.ts - a.ts))
 })
 
+// ── Unread DMs and group chats ──────────────────────────────────────────────
+// The count on a DM or group row is only worth showing if it is still there
+// after a reload, so "read" is a marker the server keeps (readSync.ts) and the
+// counts come back with the two lists (loadFriends, loadMyGroups).
+const readSync = createReadSync((kind, id) => (kind === 'dm' ? api.markDMRead(id) : api.markGroupRead(id)))
+/** One message, one sound and one count, however often the wire hands it over. */
+const firstSight = createSeenIds()
+/**
+ * The only way a DM or group chat becomes read. Every place that used to clear
+ * the count by hand (opening it, the window coming back to it, "Mark as read"
+ * on a notice) comes through here, so none of them can forget the server.
+ */
+const readConversation = (kind: 'dm' | 'group', id: string): void => {
+  const row = kind === 'dm' ? dmsData.value.find(x => x.id === id) : groupsData.value.find(x => x.id === id)
+  if (row) row.unread = undefined
+  readSync.now(kind, id)
+}
+/** Whether the chat is the one on screen with the window in front: nothing arriving there is news. */
+const lookingAt = (kind: 'dm' | 'group', id: string): boolean =>
+  appFocused.value && (kind === 'dm'
+    ? view.value === 'dm' && activeDM.value?.id === id
+    : view.value === 'group' && activeGroup.value?.id === id)
+
+/**
+ * What the rail lists under the Skycord logo: the unread chats the sidebar
+ * lists (a closed one stays closed), muted ones left out, newest first.
+ */
+const homeUnreadView = computed(() => homeUnread(
+  conversations.value.map(c => c.kind === 'dm'
+    ? { kind: 'dm' as const, id: c.id, ts: c.ts, unread: c.dm.unread, name: c.dm.name, avatar: c.dm.avatar, crop: c.dm.avatarCrop ?? null }
+    : { kind: 'group' as const, id: c.id, ts: c.ts, unread: c.group.unread, name: groupDisplayName(c.group), avatar: c.group.avatar, crop: null }),
+  isConvMuted,
+))
+const openHomeUnread = (u: { kind: 'dm' | 'group'; id: string }): void => {
+  if (u.kind === 'dm') { const dm = dmsData.value.find(d => d.id === u.id); if (dm) void openDM(dm) }
+  else { const g = groupsData.value.find(x => x.id === u.id); if (g) void openGroup(g) }
+}
+// The badge's own motion (UnreadBadge): a flat pop on 520/46, a quicker shrink
+// out. Reduced motion drops the scale and keeps the fade (motion/dom.ts).
+const onHomeUnreadEnter = (el: Element, done: () => void) => {
+  springAnimate(el, [{ transform: 'scale(.5)', opacity: 0 }, { transform: 'none', opacity: 1 }], PALETTE.badge)
+    .finished.then(done, done)
+}
+const onHomeUnreadLeave = (el: Element, done: () => void) => {
+  tweenAnimate(el, [{ transform: 'none', opacity: 1 }, { transform: 'scale(.5)', opacity: 0 }],
+    { duration: 140, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' })
+    .finished.then(done, done)
+}
+
 /**
  * The message list currently on screen — the single answer to "which list?".
  *
@@ -2248,6 +2658,17 @@ const chatMembers = computed<{ id: string; name: string; username?: string; avat
   return []
 })
 
+// The roles the composer's @ list may offer: a server channel only (a DM or a
+// group has no roles), those that allow mentions, or all of them for someone
+// holding Mention @everyone. Presentation only: the server decides who is pinged.
+const composerRoles = computed(() => {
+  if (view.value !== 'server' || !activeServerId.value) return undefined
+  return pingableRoles(
+    serverRoles.rolesByServer.value[activeServerId.value],
+    canInServer(activeServerId.value, 'MentionEveryone'),
+  ).map(r => ({ name: r.name, color: r.color }))
+})
+
 // Who's typing in the current DM (not self)
 const currentTypers = computed(() => {
   if (view.value !== 'dm' || !activeDM.value) return []
@@ -2276,6 +2697,8 @@ const mergeDMs = (incoming: DM[]) => {
     cur.name   = next.name
     cur.avatar = next.avatar
     cur.status = next.status
+    // The server's count, once: never over a live one, never for the chat on screen.
+    if (next.unread && cur.unread === undefined && !lookingAt('dm', next.id)) cur.unread = next.unread
     if (next.lastMsg) cur.lastMsg = next.lastMsg
     if (next.lastActiveAt) cur.lastActiveAt = next.lastActiveAt
   }
@@ -2313,6 +2736,7 @@ const loadFriends = async () => {
         status:   d.status as any,
         lastMsg:  previewText({ content: d.lastMessage, summary: d.lastAttachments }),
         lastActiveAt: d.lastMessageAt ? +new Date(d.lastMessageAt) : 0,
+        unread:   d.unread && d.unread > 0 ? d.unread : undefined,
       }))))
       .catch(e => console.warn('[dms] history unavailable — showing friends only', e))
 
@@ -2333,29 +2757,29 @@ const loadFriends = async () => {
   }
 }
 
-const loadDMHistory = async (partnerId: string) => {
-  loadingMsgs.value = true
-  try {
-    const data = await fetchDMMessages(partnerId)
-    const msgs: Message[] = data.messages.map((m: ApiMessage) => toClientMessage(m, authUser.value?.id))
-    // Always overwrite from DB — and this is the newest page, so the window is live.
-    setWindow('dm', partnerId, msgs, { hasOlder: !!data.hasOlder, hasNewer: false })
-    // Resolve any reply previews that came back unresolved from REST
-    await resolveReplyPreviews(partnerId)
-  } catch (e) {
-    console.error('[loadDMHistory]', e)
-    initDM(partnerId, [])
-  } finally {
-    loadingMsgs.value = false
-    await nextTick()
-    msgListRef.value?.scrollToBottom()
-  }
-}
-
-// The REST history + socket paths now both resolve reply previews server-side
-// (resolveMessages returns a full { id, author, content }[] array), so there's
-// nothing left to patch up client-side. Kept as a no-op for the call site.
-const resolveReplyPreviews = async (_partnerId: string) => { /* resolved server-side */ }
+/*
+ * A conversation's newest page, and opening one (load, then keep the store
+ * inside its memory limit). One sequence for DMs, groups and channels: see
+ * historyLoad.ts. Reply previews arrive resolved from the server, so nothing
+ * is patched up here after a load.
+ */
+const history = createHistoryLoad({
+  fetchNewest: async (c) => {
+    const page = c.kind === 'dm' ? await fetchDMMessages(c.id)
+      : c.kind === 'group' ? await fetchGroupMessages(c.id)
+      : await getChannelMessagesApi(activeServerId.value!, c.id)
+    return { messages: page.messages.map((m: ApiMessage) => toClientMessage(m, authUser.value?.id)), hasOlder: !!page.hasOlder }
+  },
+  setWindow,
+  clear: c => (c.kind === 'dm' ? initDM : c.kind === 'group' ? initGroup : initChannel)(c.id, []),
+  touch: touchConversation,
+  evict,
+  scrollToBottom: () => { msgListRef.value?.scrollToBottom() },
+  // Read when a load lands, by which time activeConv (declared below) exists.
+  onScreen: () => activeConv.value,
+})
+const loadingMsgs = history.loading
+const loadDMHistory = (partnerId: string) => history.load({ kind: 'dm', id: partnerId })
 
 // ── Group helpers ──────────────────────────────────────────────────────────
 const groupDisplayName = (g: Group) =>
@@ -2375,46 +2799,25 @@ const toGroup = (g: any): Group => ({
 const loadMyGroups = async () => {
   try {
     const data = await getMyGroups()
-    groupsData.value = data.groups.map(toGroup)
+    // The count is added here and not in toGroup: a group:updated goes through
+    // toGroup too, and it carries no count, so it must not be able to erase one.
+    groupsData.value = data.groups.map(g => ({
+      ...toGroup(g),
+      ...(g.unread > 0 && !lookingAt('group', g.id) ? { unread: g.unread as number } : {}),
+    }))
   } catch (e) { console.error('[loadMyGroups]', e) }
 }
 
-const loadGroupHistory = async (groupId: string) => {
-  loadingMsgs.value = true
-  try {
-    const data = await fetchGroupMessages(groupId)
-    const msgs: Message[] = data.messages.map((m: ApiMessage) => toClientMessage(m, authUser.value?.id))
-    setWindow('group', groupId, msgs, { hasOlder: !!data.hasOlder, hasNewer: false })
-  } catch (e) {
-    console.error('[loadGroupHistory]', e)
-    initGroup(groupId, [])
-  } finally {
-    loadingMsgs.value = false
-    await nextTick()
-    msgListRef.value?.scrollToBottom()
-  }
-}
+const loadGroupHistory = (groupId: string) => history.load({ kind: 'group', id: groupId })
 
-// Mirrors loadGroupHistory. Declared here (a sibling of it) rather than beside
-// the socket handlers below that call it: setupSocket() only runs on mount, by
-// which point this const is long since defined, but a definition placed after
-// the call site would read as forward-referencing something that isn't hoisted.
+// Declared here (a sibling of the other loaders) rather than beside the socket
+// handlers below that call it: setupSocket() only runs on mount, by which
+// point this const is long since defined, but a definition placed after the
+// call site would read as forward-referencing something that isn't hoisted.
+// A channel's history is read through its server, so there is none without one.
 const loadChannelHistory = async (channelId: string) => {
-  const sid = activeServerId.value
-  if (!sid) return
-  loadingMsgs.value = true
-  try {
-    const data = await getChannelMessagesApi(sid, channelId)
-    setWindow('channel', channelId, data.messages.map(m => toClientMessage(m, authUser.value?.id)),
-      { hasOlder: !!data.hasOlder, hasNewer: false })
-  } catch (e) {
-    console.error('[loadChannelHistory]', e)
-    initChannel(channelId, [])
-  } finally {
-    loadingMsgs.value = false
-    await nextTick()
-    msgListRef.value?.scrollToBottom()
-  }
+  if (!activeServerId.value) return
+  await history.load({ kind: 'channel', id: channelId })
 }
 
 /** The conversation on screen, as the message store and the history API name it. */
@@ -2514,13 +2917,8 @@ const openGroup = async (group: Group) => {
   // greeted you with the member list and an "Invite to Group DM" button
   // covering the messages you came to read.
   membersOpen.value = !isMobile.value
-  const g = groupsData.value.find(x => x.id === group.id)
-  if (g) g.unread = undefined
-  await loadGroupHistory(group.id)
-  // After, not before: evicting first could drop the conversation being
-  // opened, since it isn't "current" from the store's point of view until now.
-  touchConversation('group', group.id)
-  evict({ kind: 'group', id: group.id })
+  readConversation('group', group.id)
+  await history.open({ kind: 'group', id: group.id })
 }
 
 /**
@@ -2538,11 +2936,7 @@ const selectChannel = async (ch: Channel) => {
   // messages behind a list screen that never got out of the way.
   mobileNav.openConversation()
   openChannel(ch.id)
-  await loadChannelHistory(ch.id)
-  // After, not before: evicting first could drop the conversation being
-  // opened, since it isn't "current" from the store's point of view until now.
-  touchConversation('channel', ch.id)
-  evict({ kind: 'channel', id: ch.id })
+  if (activeServerId.value) await history.open({ kind: 'channel', id: ch.id })
 }
 
 // CreateChannelModal's `created` emit — select the channel the user just
@@ -2697,6 +3091,13 @@ const doDeleteServer = (sid: string) => {
 const setupSocket = () => {
   // Incoming DM from another user
   socketOn('onMessage', (payload: any) => {
+    // The same message twice (a replay, an echo through a second room) must not
+    // count or sound twice.
+    if (!firstSight(payload._id ?? payload.id)) return
+    // A call line ("Call ended") is written into the thread but is not a message
+    // someone sent: it is never unread and never chimes. The server's own count
+    // leaves it out too, which is what keeps a reload showing the same badge.
+    const system = payload.kind === 'system'
     // Find partner: the side that is NOT us
     const parts = (payload.conversationId as string).split('_')
     const partnerId = parts.find(p => p !== authUser.value?.id) || payload.authorId
@@ -2724,12 +3125,16 @@ const setupSocket = () => {
     if (!holdIfAway('dm', partnerId)) pushDMMessage(partnerId, msg)
 
     // Update sidebar
+    if (!system) unhideOnNews(partnerId)
     const dm = dmsData.value.find(d => d.id === partnerId)
     if (dm) {
       dm.lastMsg = previewText(payload)
       dm.lastActiveAt = Date.now()
-      if (!(view.value === 'dm' && activeDM.value?.id === partnerId && appFocused.value)) {
-        dm.unread = (dm.unread || 0) + 1
+      if (!system) {
+        // Away: it is news. Reading it as it lands: it is not, and the server's
+        // marker follows it, or a reload would bring it back as unread.
+        if (!lookingAt('dm', partnerId)) dm.unread = (dm.unread || 0) + 1
+        else readSync.soon('dm', partnerId)
       }
     } else {
       // New person messaged us — add to DM list
@@ -2740,11 +3145,11 @@ const setupSocket = () => {
         avatarCrop: payload.authorAvatarCrop ?? null,
         status:  'online' as any,
         lastMsg: previewText(payload),
-        unread:  1,
+        unread:  system ? undefined : 1,
         lastActiveAt: Date.now(),
       })
     }
-    consider({
+    if (!system) consider({
       type: 'dm', messageId: String(payload._id ?? payload.id ?? ''), partnerId,
       authorId: payload.authorId, authorName: payload.authorName ?? 'Someone', content: previewText(payload),
     }, payload.authorAvatar || avatarFor(payload.authorName ?? ''))
@@ -2819,6 +3224,9 @@ const setupSocket = () => {
     // Defense against echoes/reconnect replays — if we already have this DB id
     // (e.g. our own optimistic message that got stamped via the send ack), skip.
     if (payload._id && getGroupMsgs(groupId).some(m => (m as any).dbId === payload._id)) return
+    if (!firstSight(payload._id)) return
+    // A rename, an add or a call line is not a message: never unread, never a chime.
+    const system = payload.kind === 'system'
     const msg: Message = toClientMessage(payload, authUser.value?.id)
     // A REST group send is announced to every member, the sender included (a
     // phone answering a notification). Having got this far it is mine from
@@ -2826,13 +3234,17 @@ const setupSocket = () => {
     const mine = ownEcho(payload, authUser.value?.id, getGroupMsgs(groupId)) !== null
     if (mine) { if (windowOf('group', groupId).live) pushGroupMessage(groupId, msg) }
     else if (!holdIfAway('group', groupId)) pushGroupMessage(groupId, msg)
+    if (!mine && !system) unhideOnNews(groupId)
     const g = groupsData.value.find(x => x.id === groupId)
     if (g) {
       g.lastMsg = previewText(payload)
       g.lastMessageAt = payload.createdAt || new Date().toISOString()
-      if (!mine && !(view.value === 'group' && activeGroup.value?.id === groupId && appFocused.value)) g.unread = (g.unread || 0) + 1
+      if (!mine && !system) {
+        if (!lookingAt('group', groupId)) g.unread = (g.unread || 0) + 1
+        else readSync.soon('group', groupId)
+      }
     }
-    consider({
+    if (!system) consider({
       type: 'group', messageId: String(payload._id ?? ''), groupId,
       groupName: g ? groupDisplayName(g) : 'a group',
       authorId: payload.authorId, authorName: payload.authorName ?? 'Someone', content: previewText(payload),
@@ -2863,6 +3275,7 @@ const setupSocket = () => {
         serverName: home?.srv.name ?? servers.value.find(s => s.id === serverId)?.name ?? 'a server',
         authorId: payload.authorId, authorName: payload.authorName ?? 'Someone', content: previewText(payload),
         mentionsEveryone: !!payload.mentionsEveryone,
+        mentionIds: Array.isArray(payload.mentionIds) ? payload.mentionIds : undefined,
       }
     }
     let home = channelHome(channelId)
@@ -2947,7 +3360,29 @@ const setupSocket = () => {
   // and nothing listened, so an assignment made in one tab reached no other —
   // including the voice moderation rows, which gate on the rank this carries.
   socketOn('onMemberRoles', (p: any) => {
+    // Our own write's echo arrives before its answer; while writes for this
+    // member are queued the optimistic set is the truth, and the chain applies
+    // the confirmed one when it drains.
+    if (memberRoleWritePending(p.serverId, p.userId)) return
     applyMemberRoles(p.serverId, p.userId, p.roles ?? [], p.highestPosition ?? -1)
+  })
+
+  // A role was made, edited or deleted — into the shared role store, which
+  // the Roles page draws from. Emitted since roles shipped; nothing listened.
+  socketOn('onRoleCreated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
+  socketOn('onRoleUpdated', (p: any) => serverRoles.applyRole(p.serverId, p.role))
+  // A deleted role moves the rank of everyone who held it; their remaining
+  // roles and new rank ride in the deletion itself.
+  socketOn('onRoleDeleted', (p: any) => {
+    serverRoles.removeRole(p.serverId, p.roleId)
+    for (const h of p.holders ?? []) applyMemberRoles(p.serverId, h.userId, h.roles, h.highestPosition)
+  })
+  // Roles moved — a new one slotted in, or the list was reordered. Positions
+  // into the role store, ranks into the member list. This client's own rank
+  // arrives separately, as a server:accessChanged refetch.
+  socketOn('onRolesReordered', (p: any) => {
+    serverRoles.applyPositions(p.serverId, p.positions ?? {})
+    applyRolePositions(p.serverId, p.positions ?? {})
   })
 
   // Who may see or do what here changed for this user — a channel locked or
@@ -3081,15 +3516,8 @@ const openDM = async (dm: DM) => {
   activeDM.value = dm
   view.value = 'dm'
   mobileNav.openConversation()   // no-op on desktop; pushes the screen on a phone
-  // Clear unread
-  const d = dmsData.value.find(x => x.id === dm.id)
-  if (d) d.unread = undefined
-  // Load history from DB
-  await loadDMHistory(dm.id)
-  // After, not before: evicting first could drop the conversation being
-  // opened, since it isn't "current" from the store's point of view until now.
-  touchConversation('dm', dm.id)
-  evict({ kind: 'dm', id: dm.id })
+  readConversation('dm', dm.id)
+  await history.open({ kind: 'dm', id: dm.id })
 }
 
 // ── Context menus ───────────────────────────────────────────────────────────
@@ -3121,13 +3549,50 @@ const userMenuHandlers = {
 const openUserMenu = (e: MouseEvent, u: MenuUser, ctx: { isSelf?: boolean; isCurrentDM?: boolean } = {}) =>
   openMenu(e, userMenu(u, userMenuHandlers, { isSelf: u.id === authUser.value?.id, ...ctx }))
 
-/** The server member list. A builder, so the Kick and Ban rows follow live access and rank. */
-const openMemberMenu = (e: MouseEvent, m: MenuUser) => {
+/**
+ * The Roles ▸ rows for one member of the active server, or null when the
+ * viewer may not edit them. A builder, read live: the ticks, the viewer's own
+ * rank and the member's roles are all current each time the menu re-runs.
+ *
+ * Each tick builds its next set from the member's roles AT CLICK TIME, never
+ * from what the menu was drawn with, so two quick ticks keep both roles.
+ */
+const memberRolesFor = (sid: string, uid: string) => {
+  const live = () => membersByServer.value[sid]?.find(x => x.id === uid)
+  const member = live()
+  if (!member || !canEditMemberRoles(myAccessIn(sid), member)) return null
+  return () => memberRolesItems({
+    roles:  serverRoles.rolesByServer.value[sid] ?? [],
+    held:   live()?.roles ?? [],
+    viewer: myAccessIn(sid),
+    onToggle: (roleId, on) => {
+      const cur = live()
+      if (!cur) return
+      setMemberRolesOptimistic(sid, uid, nextRoleSet(cur.roles, roleId, on))
+        .catch((err: any) => showToast(err?.message || 'That change did not save'))
+    },
+  })
+}
+
+/**
+ * A server's member list row: the person menu plus Roles ▸, Kick and Ban where
+ * allowed. A builder, so Kick and Ban follow live access and rank.
+ */
+const openMemberMenu = (e: MouseEvent, u: MenuUser) => {
   const sid = activeServerId.value
+  if (!sid) { openUserMenu(e, u); return }
+  const isSelf = u.id === authUser.value?.id
+  const roles = memberRolesFor(sid, u.id)
   openMenu(e, () => {
-    const mod = sid && m.id !== authUser.value?.id ? voiceModerationFor(sid, m.id) : null
-    return userMenu(m, { ...userMenuHandlers, kick: u => askKick(sid!, u), ban: u => askBan(sid!, u) }, {
-      isSelf: m.id === authUser.value?.id,
+    const mod = isSelf ? null : voiceModerationFor(sid, u.id)
+    return userMenu(u, {
+      ...userMenuHandlers,
+      ...(roles ? { roles } : {}),
+      kick: t => askKick(sid, t),
+      ban:  t => askBan(sid, t),
+    }, {
+      isSelf,
+      roles: !!roles,
       moderation: mod ? { canKick: mod.canKick, canBan: mod.canBan } : undefined,
     })
   })
@@ -3913,10 +4378,17 @@ const openServer = async (srv: Server) => {
   // than bouncing the user back to Friends — same treatment as
   // loadChannelHistory below: the channel view they came here for already
   // loaded fine, and losing the member sidebar is not worth losing that too.
-  if (!membersByServer.value[srv.id]) {
-    try { await loadServerMembers(srv.id) }
-    catch (e) { console.error('[openServer members]', e) }
-  }
+  // Roles ride along with members (the role submenu, profile chips and @role
+  // mentions read them from the shared store) and load beside them, not after
+  // them. Each catches its own failure, so one cannot block the other or the
+  // history.
+  const membersLoad = membersByServer.value[srv.id]
+    ? undefined
+    : loadServerMembers(srv.id).catch(e => console.error('[openServer members]', e))
+  const rolesLoad = serverRoles.rolesByServer.value[srv.id]
+    ? undefined
+    : serverRoles.loadServerRoles(srv.id).catch(e => console.error('[openServer roles]', e))
+  await Promise.all([membersLoad, rolesLoad])
   if (activeChannelId.value) await loadChannelHistory(activeChannelId.value)
 }
 
@@ -3930,10 +4402,13 @@ const onServerCreated = async (serverId: string) => {
   showInvite.value = false
   showCreateChannel.value = false
   await enterServer(serverId)
-  if (!membersByServer.value[serverId]) {
-    try { await loadServerMembers(serverId) }
-    catch (e) { console.error('[onServerCreated members]', e) }
-  }
+  const membersLoad = membersByServer.value[serverId]
+    ? undefined
+    : loadServerMembers(serverId).catch(e => console.error('[onServerCreated members]', e))
+  const rolesLoad = serverRoles.rolesByServer.value[serverId]
+    ? undefined
+    : serverRoles.loadServerRoles(serverId).catch(e => console.error('[onServerCreated roles]', e))
+  await Promise.all([membersLoad, rolesLoad])
   if (activeChannelId.value) await loadChannelHistory(activeChannelId.value)
 }
 
@@ -4464,6 +4939,12 @@ watch(() => menu.open, (open) => {
 // ── Global key / click handlers ────────────────────────────────────────────
 const onKey = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
+    // An open context menu owns this press: ContextMenu's own handler closes
+    // the flyout first, then the menu, and marks the press handled. This
+    // listener is on `document`, so it runs before every window listener; if
+    // it closed the menu itself the press would reach the layer under it
+    // (Server Settings) looking unhandled, and that would close too.
+    if (menu.open) return
     showSettings.value = showAddFriend.value = showQuickSwitcher.value =
     showEmojiPicker.value = showPinned.value = showReactionPicker.value =
     showNewDM.value = showEditGroup.value = showInviteGroup.value =
@@ -4496,6 +4977,7 @@ useShortcuts({
   quickSwitcher: () => { showQuickSwitcher.value = true },
   toggleMute:    () => onToggleMute(),
   toggleDeafen:  () => onToggleDeafen(),
+  isCustomBound: isCustomPress,
 
   // Walks the flattened text channels in the order the sidebar draws them,
   // so Alt+Down goes to what is visually next rather than to whatever the
@@ -4566,7 +5048,7 @@ onBeforeUnmount(() => {
   // A hover in flight when the component goes away — logging out with the
   // pointer resting on a rail server — would otherwise fire its timer into a
   // dead component and leave a teleported panel over the auth page.
-  closeRailPreview()
+  railCard.close()
   document.removeEventListener('keydown', onKey)
   document.removeEventListener('click',   onClick)
 })
@@ -4638,13 +5120,40 @@ const ruleState = (): RuleState => ({
   levelOf,
   open: onScreen(),
   sounds: { messages: notificationPrefs.messageSound, reading: notificationPrefs.readingSound },
+  // The call's chat chimes wherever you are looking. In a DM call the call's id
+  // is the partner's id, which is how onScreen() names that DM too.
+  call: voice.connected ? {
+    chats: callChats({
+      kind: voice.activeKind,
+      convId: voice.activeConvId,
+      viewServerId: view.value === 'server' ? activeServerId.value : null,
+      voiceServerId: liveVoiceChannel.value?.serverId ?? null,
+      activeChannelId: activeChannelId.value,
+    }),
+    deafened: isDeafened(),
+    sound: notificationPrefs.callChatSound,
+  } : null,
 })
+/** The call's chat chimes at most once a second: a burst of messages is one ding. */
+const callChatGate = createRateGate(1000)
+/**
+ * Any two chimes start at least 300 ms apart. One chime peaks near 0.33 after the
+ * master gain, so two started within a few hundred ms of each other stack past
+ * full scale and clip: a burst of messages is one ding, not a stack of them.
+ */
+const chimeGate = createRateGate(300)
 /** Everything that might notify comes through here: its sound, then its notice. */
 function consider(e: Incoming, iconSrc: string | null): void {
   // In the Android app's background its service has the sound and the notice.
   if (!pageAlerts.value) return
   const s = ruleState()
-  const sound = chime(e, s)
+  // The gate is asked only when a chime would play, so a silent message (your
+  // own, DND) never uses up the second.
+  const chimed = chime(e, s)
+  // Only the call chat's own chime is held to the second; with its switch off
+  // a message there is an ordinary one.
+  let sound = chimed && s.call?.sound && inCallChat(e, s) && !callChatGate() ? null : chimed
+  if (sound && !chimeGate()) sound = null
   if (sound === 'message') soundMessage()
   else if (sound === 'notification') soundNotification()
   void notify(decide(e, s), iconSrc)
@@ -4690,8 +5199,7 @@ const openConversationRef = async (c: ConvRef): Promise<boolean> => {
 
 const markConversationRead = (c: ConvRef | null): void => {
   if (!c) return
-  if (c.kind === 'dm') { const d = dmsData.value.find(x => x.id === c.id); if (d) d.unread = undefined }
-  else if (c.kind === 'group') { const g = groupsData.value.find(x => x.id === c.id); if (g) g.unread = undefined }
+  if (c.kind === 'dm' || c.kind === 'group') readConversation(c.kind, c.id)
   else { clearUnread(c.id); clearAlert(c.id) }
 }
 
@@ -4723,7 +5231,13 @@ const stopCallActions = onCallAction(a => {
   }
 })
 const stopTray = onTrayCommand(cmd => { if (cmd === 'mute') onToggleMute(); else onToggleDeafen() })
-onBeforeUnmount(() => { stopNotices(); stopCallActions(); stopTray() })
+// The keys the person chose, which in the desktop app work from anywhere. The
+// same calls the buttons make.
+const stopKeybinds = startKeybinds({
+  toggleMute:   () => onToggleMute(),
+  toggleDeafen: () => onToggleDeafen(),
+})
+onBeforeUnmount(() => { stopNotices(); stopCallActions(); stopTray(); stopKeybinds() })
 
 // ── Android: what the app asks of the page ──────────────────────────────────
 // Tapping a notification opens its conversation; Answer on a call joins it; and
@@ -4905,7 +5419,12 @@ watch(
 )
 
 // The badge and the tray dot: conversations holding something that would notify.
-watchEffect(() => setUnread(unreadCount(dmsData.value, groupsData.value, alertedChannels, isConvMuted, channelMutedById)))
+// A chat you closed is on no list, so it is not counted here either.
+watchEffect(() => setUnread(unreadCount(
+  dmsData.value.filter(d => !hiddenIds.value.has(d.id)),
+  groupsData.value.filter(g => !hiddenIds.value.has(g.id)),
+  alertedChannels, isConvMuted, channelMutedById,
+)))
 // The tray menu's Mute and Deafen, only while in a call.
 watchEffect(() => setCallTray({ inCall: voice.connected, muted: !!micOff.value, deafened: !!deafOff.value }))
 
@@ -4914,9 +5433,9 @@ watchEffect(() => setCallTray({ inCall: voice.connected, muted: !!micOff.value, 
 watch(appFocused, inFront => {
   if (!inFront) return
   if (view.value === 'dm' && activeDM.value) {
-    const d = dmsData.value.find(x => x.id === activeDM.value!.id); if (d) d.unread = undefined
+    readConversation('dm', activeDM.value.id)
   } else if (view.value === 'group' && activeGroup.value) {
-    const g = groupsData.value.find(x => x.id === activeGroup.value!.id); if (g) g.unread = undefined
+    readConversation('group', activeGroup.value.id)
   } else if (view.value === 'server' && activeChannelId.value && !voiceStageOpen.value) {
     clearUnread(activeChannelId.value); clearAlert(activeChannelId.value)
   }
@@ -4990,7 +5509,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       @close="showInviteGroup = false"
       @added="handleGroupUpdated"
     />
-    <SettingsModal    v-if="showSettings"      :initial-page="settingsPage" @close="showSettings = false" />
+    <SettingsModal    v-if="showSettings"      :initial-page="settingsPage" :origin="settingsOrigin" @close="showSettings = false" />
     <CameraPreviewModal v-if="showCameraPreview" @close="showCameraPreview = false" @confirm="onCameraConfirmed" />
     <InviteToVoice
       v-if="inviteVoiceModal"
@@ -5039,6 +5558,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       :anchor="profilePopout.anchor"
       :seed="profilePopout.seed"
       :placement="profilePopout.placement"
+      :server-id="profilePopout.serverId"
       @close="profilePopout = null"
       @edit-profile="profilePopout = null; openSettings('profile')"
       @set-status="profilePopout = null; openSettings('profile')"
@@ -5145,9 +5665,6 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       @close="confirmState = null"
     />
 
-    <!-- Asked by the music room before playing something just for you would
-         take you out of the channel you are tuned into. It always opens after
-         the room has, and both teleport to body, so it draws on top. -->
     <KickMemberModal
       v-if="modAction?.kind === 'kick'"
       :name="modAction.name"
@@ -5163,6 +5680,9 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       @confirm="runBan"
       @close="modBusy ? undefined : (modAction = null)"
     />
+    <!-- Asked by the music room before playing something just for you would
+         take you out of the channel you are tuned into. It always opens after
+         the room has, and both teleport to body, so it draws on top. -->
     <ConfirmModal
       v-if="leavePrompt.open"
       :title="`Leave ${leavePrompt.channel}?`"
@@ -5181,21 +5701,9 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       @openGroup="(g) => { showQuickSwitcher = false; unhideConv(g.id); openGroup(g) }"
     />
 
-    <!-- Toast (e.g. @everyone ping) -->
+    <!-- Toasts, and the update notice as a sticky one (owner-approved O-07). -->
     <Teleport to="body">
-      <Transition name="toast-pop">
-        <div v-if="toast" class="app-toast">{{ toast }}</div>
-      </Transition>
-
-      <!-- An update that reached the disk and was never applied is the failure
-           this ends, so unlike the toast it waits for an answer. -->
-      <Transition name="toast-pop">
-        <div v-if="updateReady" class="app-update" role="status">
-          <span class="app-update-text">Skycord {{ updateReady }} is ready to install.</span>
-          <button type="button" class="app-update-btn primary" @click="installUpdate()">{{ onAndroid ? 'Install' : 'Restart now' }}</button>
-          <button type="button" class="app-update-btn" @click="updateReady = ''">Later</button>
-        </div>
-      </Transition>
+      <ToastStack />
     </Teleport>
 
     <!--
@@ -5209,31 +5717,49 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       to have; as it stands the panel simply cannot be aimed at, and leaving the
       rail item closes it.
     -->
+    <LiveStreamCard
+      :anchor="liveOpen ? liveTarget?.anchor ?? null : null"
+      :person-id="liveTarget?.o.id ?? ''"
+      :name="liveTarget?.o.name ?? ''"
+      :avatar="liveTarget?.o.avatar ?? ''"
+      :color="colorForUsername(liveTarget?.o.name ?? '')"
+      :image="liveImage" :loading="liveLoading" :preview-off="livePreviewOff"
+      :watchers="liveWatchers"
+      :watching="!!liveTarget && joinedStreams.has(liveTarget.o.id)"
+      @watch="onLiveWatch"
+      @enter="liveCard.enterCard()" @leave="liveCard.leaveCard()"
+    />
     <Teleport to="body">
-      <Transition name="rvp">
-        <div v-if="railPreview" ref="railPreviewEl" class="rvp" :style="railPreviewStyle">
-          <div class="rvp-name">{{ railPreview.name }}</div>
-          <div v-if="railPreview.sub" class="rvp-sub">{{ railPreview.sub }}</div>
-          <div v-for="ch in railPreview.channels" :key="ch.id" class="rvp-ch">
-            <div class="rvp-ch-head">
-              <Volume2 :size="14" :stroke-width="2.25" class="rvp-ch-ic"/>
-              <!--
-                A server whose channel list we have never fetched gives us
-                occupancy without a name (see `voiceActivityByServer`). Saying
-                so is the honest option: an invented name would be wrong and an
-                empty row would throw away the fact that someone IS in there.
-              -->
-              <span v-if="ch.name" class="rvp-ch-name">{{ ch.name }}</span>
-              <span v-else class="rvp-ch-name unnamed">In a voice channel</span>
+      <Transition name="rvp" @enter="placeRail" @after-leave="stopRailGlide">
+        <div v-if="railPreview" ref="railPreviewEl" class="rvp blurs" :style="railPreviewStyle">
+          <Transition :css="false" mode="out-in" @enter="railSwapIn" @leave="railSwapOut">
+            <div :key="railPreview.serverId" class="rvp-body">
+              <div class="rvp-name">{{ railPreview.name }}</div>
+              <div v-if="railPreview.sub" class="rvp-sub">{{ railPreview.sub }}</div>
+              <div v-for="ch in railPreview.channels" :key="ch.id" class="rvp-ch">
+                <div class="rvp-ch-head">
+                  <Volume2 :size="14" :stroke-width="2.25" class="rvp-ch-ic"/>
+                  <!--
+                    A server whose channel list we have never fetched gives us
+                    occupancy without a name (see `voiceActivityByServer`). Saying
+                    so is the honest option: an invented name would be wrong and an
+                    empty row would throw away the fact that someone IS in there.
+                  -->
+                  <span v-if="ch.name" class="rvp-ch-name">{{ ch.name }}</span>
+                  <span v-else class="rvp-ch-name unnamed">In a voice channel</span>
+                </div>
+                <!-- Faces, not a row per person: the card cannot be hovered, so names would
+                     be a list nobody can act on. The sidebar has them once the server is open. -->
+                <VoiceAvatarGroup
+                  :occupants="ch.occupants" :max="6" :tabbable="false"
+                  class="rvp-faces" />
+                <div v-if="ch.sharers.length" class="rvp-live">
+                  <span class="rvp-live-pill">LIVE</span>
+                  <VoiceAvatarGroup :occupants="ch.sharers" :max="6" :tabbable="false" class="rvp-faces" />
+                </div>
+              </div>
             </div>
-            <div v-for="o in ch.occupants.slice(0, PREVIEW_FACES)" :key="o.id" class="rvp-occ">
-              <span class="rvp-occ-av"><Avatar :src="o.avatar" :alt="o.name" :crop="o.avatarCrop" /></span>
-              <span class="rvp-occ-name">{{ o.name }}</span>
-            </div>
-            <div v-if="ch.occupants.length > PREVIEW_FACES" class="rvp-more">
-              +{{ ch.occupants.length - PREVIEW_FACES }} more
-            </div>
-          </div>
+          </Transition>
         </div>
       </Transition>
     </Teleport>
@@ -5345,6 +5871,37 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <SkycordIcon mode="lucky" :color="homeActive ? accentHex : 'currentColor'" :size="26" />
           </div>
         </div>
+        <!--
+          Unread DMs and group chats, directly under the logo: one round avatar
+          each, newest first, with the same red count badge a server gets. A
+          click opens the chat, and it leaves the rail as soon as it is read.
+          Past a handful the rest fold into one "+N" that goes Home, so a flood
+          cannot push the servers off the rail. A TransitionGroup with no tag
+          renders no wrapper, so these stay plain children of the flex rail.
+        -->
+        <TransitionGroup :css="false" @enter="onHomeUnreadEnter" @leave="onHomeUnreadLeave">
+          <div v-for="u in homeUnreadView.shown" :key="u.kind + ':' + u.id" class="ri ri-dm"
+            role="button" tabindex="0"
+            :aria-label="`${u.name}, ${countLabel(u.unread ?? 0)} unread`"
+            v-tip:right="u.name"
+            @keydown.self.enter.prevent="openHomeUnread(u)" @keydown.self.space.prevent="openHomeUnread(u)"
+            @click.stop="openHomeUnread(u)">
+            <div class="ri-pip" />
+            <div class="ri-icon" :class="{ 'grp-av': u.kind === 'group' && !u.avatar }">
+              <Avatar v-if="u.avatar" :src="u.avatar" :alt="u.name" :crop="u.crop" />
+              <UsersRound v-else :size="20" :stroke-width="2" />
+            </div>
+            <UnreadBadge class="ri-badge-pos" :count="u.unread ?? 0" :cap="BADGE_CAP" ring="var(--bg-floor)" />
+          </div>
+          <div v-if="homeUnreadView.more" key="more" class="ri ri-more"
+            role="button" tabindex="0"
+            :aria-label="`${homeUnreadView.more} more unread chats`"
+            v-tip:right="'More unread chats'"
+            @keydown.self.enter.prevent="openFriends" @keydown.self.space.prevent="openFriends"
+            @click.stop="openFriends">
+            <div class="ri-icon">+{{ homeUnreadView.more }}</div>
+          </div>
+        </TransitionGroup>
         <div class="ri-divider" />
         <!-- Servers -->
         <!--
@@ -5363,19 +5920,19 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         <div v-for="srv in servers" :key="srv.id"
           class="ri" :class="{ active: view==='server' && activeServerId===srv.id }"
           role="button" tabindex="0"
-          :aria-label="voiceActivityByServer[srv.id] ? srv.name + ' — someone is in voice' : srv.name"
+          :aria-label="railLabel(srv)"
           :aria-current="view==='server' && activeServerId===srv.id ? 'page' : undefined"
           @keydown.self.enter.prevent="openServer(srv)"
           @keydown.self.space.prevent="openServer(srv)"
           @mouseenter="onRailHover($event, srv.id)"
-          @mouseleave="closeRailPreview"
-          @pointerdown="closeRailPreview"
+          @mouseleave="railCard.leaveAnchor()"
+          @pointerdown="railCard.close()"
           @contextmenu.prevent.stop="openRailMenu($event, srv)"
           @click.stop="openServer(srv)">
           <div class="ri-pip" />
           <div class="ri-icon"><img :src="srv.img" :alt="srv.name" @error="fallBackToInitials($event, srv.name)" /></div>
           <!--
-            Lower-LEFT, deliberately: `.ri-badge` (unread) already owns the
+            Lower-LEFT, deliberately: the unread badge (.ri-badge-pos) already owns the
             lower-right of every rail icon, and the two must never stack. They
             are told apart by three things at once so a glance is enough —
             side, colour (voice green vs unread red) and content (a glyph vs a
@@ -5387,7 +5944,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :class="{ mine: myVoiceServerId === srv.id }" aria-hidden="true">
             <Volume2 :size="11" :stroke-width="2.75"/>
           </span>
-          <span v-if="serverUnread(srv.id, channelMuted)" class="ri-badge">{{ serverUnread(srv.id, channelMuted) }}</span>
+          <UnreadBadge class="ri-badge-pos" :count="serverUnread(srv.id, channelMuted)" ring="var(--bg-floor)" />
         </div>
         <div class="ri-divider" />
         <button class="ri add"     v-tip:right="'Add server'" @click.stop="showCreateServer = true">  <div class="ri-pip"/><div class="ri-icon add-icon"><Plus :size="20" :stroke-width="1.5"/></div></button>
@@ -5456,7 +6013,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <span v-if="isPinned(c.dm.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
               <span v-if="isConvMuted(c.dm.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
               <span v-if="convHasCall('dm', c.dm.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <span v-if="c.dm.unread" class="dm-unread" :class="{ muted: isConvMuted(c.dm.id) }">{{ c.dm.unread }}</span>
+              <UnreadBadge :count="c.dm.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.dm.id)" />
               <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
                 <X :size="14" :stroke-width="1.5" />
               </button>
@@ -5479,7 +6036,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <span v-if="isPinned(c.group.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
               <span v-if="isConvMuted(c.group.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
               <span v-if="convHasCall('group', c.group.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <span v-if="c.group.unread" class="dm-unread" :class="{ muted: isConvMuted(c.group.id) }">{{ c.group.unread }}</span>
+              <UnreadBadge :count="c.group.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.group.id)" />
               <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
                 <X :size="14" :stroke-width="1.5" />
               </button>
@@ -5509,21 +6066,20 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           </div>
           <div class="up-btns">
             <div class="up-split">
-              <button class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
-                <MicOff v-if="micOff" :size="16" :stroke-width="1.5"/>
-                <Mic v-else :size="16" :stroke-width="1.5"/>
+              <button v-press="{ depth: 0.94, spring: PALETTE.expressive }" class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
+                <SlashIcon :icon="Mic" :off="micOff" />
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'mic' }" v-tip="'Input device'" @click.stop="upMenu = upMenu === 'mic' ? '' : 'mic'" @contextmenu.prevent.stop="upMenu = 'mic'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'mic'" mode="input" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
             <div class="up-split">
-              <button class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
-                <Headphones :size="16" :stroke-width="1.5"/>
+              <button v-press="{ depth: 0.94, spring: PALETTE.expressive }" class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
+                <SlashIcon :icon="Headphones" :off="deafOff" />
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'out' }" v-tip="'Output device'" @click.stop="upMenu = upMenu === 'out' ? '' : 'out'" @contextmenu.prevent.stop="upMenu = 'out'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'out'" mode="output" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
-            <button class="up-btn btn-settings" @click.stop="openSettings()" v-tip="'User Settings'">
+            <button v-press="0.94" class="up-btn btn-settings" @click.stop="openSettings('account', $event.currentTarget as Element)" v-tip="'User Settings'">
               <Settings :size="16" :stroke-width="1.5"/>
             </button>
           </div>
@@ -5572,7 +6128,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         <!-- Right-click anywhere the channel rows are not. Rows and category
              headers stop propagation on their own contextmenu, so this only
              ever fires on empty space. -->
-        <div class="sb-body" @contextmenu.prevent="openSidebarMenu($event)"
+        <div class="sb-body" @scroll.passive="closeLiveCard" @contextmenu.prevent="openSidebarMenu($event)"
           @dragover="onCategoryDragOverBody" @drop="onCategoryDrop">
           <!-- The sidebar rendered nothing at all while a server's channel
                list was in flight, so opening an uncached server looked like an
@@ -5642,7 +6198,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <button class="ch-add-btn" v-tip="'More'"
                 @click.stop="openCategoryMenu($event, group.category)"><Ellipsis :size="14" :stroke-width="1.5"/></button>
             </div>
-            <div v-for="ch in group.text" :key="ch.id" class="ch-fold" :class="{ folded: rowFolded(group, ch) }">
+            <div v-for="ch in group.text" :key="ch.id" class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
             <div class="ch-fold-in">
             <!-- The insertion line. A sibling rather than a border on the row so
                  it sits BETWEEN two rows visually, and so showing it never
@@ -5671,9 +6227,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               </button>
               <!-- Outside the button: a count is a description of the row, not
                    part of the name of the control that opens it. -->
-              <span v-if="shownUnread(ch)" class="ch-unread"
-                :aria-label="`${shownUnread(ch)} unread`">{{ shownUnread(ch) }}</span>
-              <span v-else-if="channelMuted(ch)" class="ch-muted" v-tip="'Muted'" aria-label="Muted"><BellOff :size="12" :stroke-width="2.25"/></span>
+              <UnreadBadge :count="shownUnread(ch)" :label="`${shownUnread(ch)} unread`" />
+              <span v-if="!shownUnread(ch) && channelMuted(ch)" class="ch-muted" v-tip="'Muted'" aria-label="Muted"><BellOff :size="12" :stroke-width="2.25"/></span>
               <button class="ch-more" type="button" :tabindex="rowFolded(group, ch) ? -1 : 0"
                 @click.stop="openChannelMenu($event, ch)" v-tip="'More'"
                 :aria-label="`More options for ${ch.name}`">
@@ -5698,7 +6253,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                  the stage owns the pane (`&& !voiceStageOpen`), this row is
                  already the one lit — no second selected-look needed. -->
             <template v-for="ch in group.voice" :key="ch.id">
-              <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }">
+              <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
               <div class="ch-fold-in">
               <div v-if="dragChannelId && dropBeforeId === ch.id" class="ch-drop-line" aria-hidden="true" />
               <div class="ch-item voice" :class="{ active: liveVoiceChannel?.id === ch.id, dragging: dragChannelId===ch.id }"
@@ -5717,6 +6272,37 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                   <Volume2 class="ch-icon" :class="{ occupied: voiceOccupants(ch.id).length > 0 }" :size="16" :stroke-width="1.5"/>
                   <span class="ch-name">{{ ch.name }}</span>
                 </button>
+                <!-- A folded channel shows who is in it as faces on the row itself
+                     (owner-approved N-08). Siblings of the label, not inside it:
+                     each face is its own button. LIVE stays a word, once per room;
+                     who is sharing is in that face's tooltip. An open channel
+                     lists everyone below instead, each row with its own LIVE. -->
+                <Transition :css="false" @enter="facesIn" @leave="facesOut">
+                  <span v-if="voiceFolded(ch.id) && voiceOccupants(ch.id).length" class="vc-faces">
+                    <span v-if="voiceOccupants(ch.id).some(o => o.sharing)" class="vc-live" v-tip="'Someone is sharing their screen'">LIVE</span>
+                    <VoiceAvatarGroup
+                      :occupants="voiceOccupants(ch.id)"
+                      :tabbable="!rowFolded(group, ch)"
+                      live-card
+                      @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar }, 'above', activeServerId)"
+                      @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
+                      @live-hover="(anchor, o) => onLiveHover(ch.id, anchor, o)"
+                      @live-leave="liveCard.leaveAnchor()"
+                    />
+                  </span>
+                </Transition>
+                <!-- Folds this channel's people into the faces, or opens them
+                     back into a list (owner's pick, 2026-12-07). Only when
+                     someone is in; shown with the row like "…", always on a
+                     phone. Points down while the list is open, like a category. -->
+                <button v-if="voiceOccupants(ch.id).length" v-press="0.94" class="vc-fold-btn" type="button"
+                  :tabindex="rowFolded(group, ch) ? -1 : 0"
+                  :aria-expanded="!voiceFolded(ch.id)"
+                  :aria-label="voiceFolded(ch.id) ? `Show everyone in ${ch.name}` : `Fold ${ch.name} to faces`"
+                  v-tip="voiceFolded(ch.id) ? 'Show as list' : 'Fold to faces'"
+                  @click.stop="toggleVoiceCollapsed(ch.id)">
+                  <ChevronRight class="vc-fold-chev" :class="{ open: !voiceFolded(ch.id) }" :size="14" :stroke-width="2"/>
+                </button>
                 <button class="ch-more" type="button" :tabindex="rowFolded(group, ch) ? -1 : 0"
                   @click.stop="openChannelMenu($event, ch)" v-tip="'More'"
                   :aria-label="`More options for ${ch.name}`">
@@ -5725,20 +6311,23 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               </div>
               </div>
               </div>
-              <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }">
+              <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
               <div class="ch-fold-in">
-              <button v-for="o in voiceOccupants(ch.id)" :key="ch.id + ':' + o.id"
-                class="vc-occ" @click.stop="openProfilePopout($event, o.id, { id: o.id, displayName: o.name, avatar: o.avatar })"
-                @contextmenu.prevent.stop="openVoiceOccupantMenu($event, ch.id, o)">
-                <span class="vc-occ-av"><Avatar :src="o.avatar" :alt="o.name" :crop="o.avatarCrop" :ring="o.speaking ? 'var(--green-text)' : null" /></span>
-                <span class="vc-occ-name">{{ o.name }}</span>
-                <!-- Deafened implies muted, so only the stronger of the two is
-                     shown: a row wearing both icons says the same thing twice
-                     and leaves less room for the name. -->
-                <span v-if="o.deafened" class="vc-occ-ic" v-tip="'Deafened'"><HeadphoneOff :size="14" :stroke-width="2.25"/></span>
-                <span v-else-if="o.muted" class="vc-occ-ic" v-tip="'Muted'"><MicOff :size="14" :stroke-width="2.25"/></span>
-                <span v-if="o.sharing" class="vc-live" v-tip="'Sharing their screen'">LIVE</span>
-              </button>
+              <!-- The people in the room, one row each (the owner, 2026-12-07).
+                   Their own fold, inside the category's, so folding the channel
+                   to faces glides the list shut the way a category does. -->
+              <div class="ch-fold vc-fold" :class="{ folded: voiceFolded(ch.id) }" v-fold="voiceFolded(ch.id)">
+              <div class="ch-fold-in">
+                <VoiceOccupantList
+                  :occupants="voiceOccupants(ch.id)"
+                  :tabbable="!rowFolded(group, ch) && !voiceFolded(ch.id)"
+                  @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar }, 'above', activeServerId)"
+                  @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
+                  @live-hover="(anchor, o) => onLiveHover(ch.id, anchor, o)"
+                  @live-leave="liveCard.leaveAnchor()"
+                />
+              </div>
+              </div>
               <!-- Only for the channel you are actually in: an invite to a
                    room you are not sitting in is a link to an empty room,
                    and Discord scopes it the same way. Inside the occupant
@@ -5789,21 +6378,20 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           </div>
           <div class="up-btns">
             <div class="up-split">
-              <button class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
-                <MicOff v-if="micOff" :size="16" :stroke-width="1.5"/>
-                <Mic v-else :size="16" :stroke-width="1.5"/>
+              <button v-press="{ depth: 0.94, spring: PALETTE.expressive }" class="up-btn btn-mic" :class="{ danger: micOff }" @click.stop="onToggleMute" @contextmenu.prevent.stop="upMenu = 'mic'" v-tip="micOff ? 'Unmute' : 'Mute'">
+                <SlashIcon :icon="Mic" :off="micOff" />
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'mic' }" v-tip="'Input device'" @click.stop="upMenu = upMenu === 'mic' ? '' : 'mic'" @contextmenu.prevent.stop="upMenu = 'mic'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'mic'" mode="input" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
             <div class="up-split">
-              <button class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
-                <Headphones :size="16" :stroke-width="1.5"/>
+              <button v-press="{ depth: 0.94, spring: PALETTE.expressive }" class="up-btn btn-headphones" :class="{ danger: deafOff }" @click.stop="onToggleDeafen" @contextmenu.prevent.stop="upMenu = 'out'" v-tip="deafOff ? 'Undeafen' : 'Deafen'">
+                <SlashIcon :icon="Headphones" :off="deafOff" />
               </button>
               <button class="up-chev" :class="{ open: upMenu === 'out' }" v-tip="'Output device'" @click.stop="upMenu = upMenu === 'out' ? '' : 'out'" @contextmenu.prevent.stop="upMenu = 'out'"><ChevronDown :size="9" :stroke-width="2.25" class="up-chev-ic"/></button>
               <MicFlyout v-if="upMenu === 'out'" mode="output" dir="up" @close="upMenu = ''" @open-settings="upMenu = ''; openSettings('voice')" />
             </div>
-            <button class="up-btn btn-settings" @click.stop="openSettings()" v-tip="'User Settings'">
+            <button v-press="0.94" class="up-btn btn-settings" @click.stop="openSettings('account', $event.currentTarget as Element)" v-tip="'User Settings'">
               <Settings :size="16" :stroke-width="1.5"/>
             </button>
           </div>
@@ -5816,7 +6404,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       <div v-if="view==='friends'" class="main-content">
         <div class="friends-header">
           <!-- Friends is a pushed screen on mobile, so it needs its own way back. -->
-          <button v-if="isMobile" class="icon-btn m-back" aria-label="Back to conversations" @click.stop="mobileNav.backToList()">
+          <button v-press="0.94" v-if="isMobile" class="icon-btn m-back" aria-label="Back to conversations" @click.stop="mobileNav.backToList()">
             <ChevronLeft :size="20" :stroke-width="2.25"/>
           </button>
           <Users :size="20" :stroke-width="1.5" class="fh-icon"/>
@@ -5951,7 +6539,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
            suggestion step that could surface a private one. -->
       <div v-else-if="view==='discover'" class="main-content dsc">
         <div class="friends-header">
-          <button v-if="isMobile" class="icon-btn m-back" aria-label="Back to conversations" @click.stop="mobileNav.backToList()">
+          <button v-press="0.94" v-if="isMobile" class="icon-btn m-back" aria-label="Back to conversations" @click.stop="mobileNav.backToList()">
             <ChevronLeft :size="20" :stroke-width="2.25"/>
           </button>
           <Compass :size="20" :stroke-width="1.5" class="fh-icon"/>
@@ -6101,11 +6689,11 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                    tab the OS owns that edge), so in a tab this is the only way
                    back. It's also the platform-conventional affordance — a
                    gesture with no visible control is undiscoverable. -->
-              <button v-if="isMobile" class="icon-btn m-back" :aria-label="otherUnread ? `Back to conversations, ${otherUnread} unread` : 'Back to conversations'" @click.stop="mobileNav.backToList()">
+              <button v-press="0.94" v-if="isMobile" class="icon-btn m-back" :aria-label="otherUnread ? `Back to conversations, ${otherUnread} unread` : 'Back to conversations'" @click.stop="mobileNav.backToList()">
                 <span v-if="otherUnread" class="m-back-badge">{{ otherUnread > 99 ? '99+' : otherUnread }}</span>
                 <ChevronLeft :size="20" :stroke-width="2.25"/>
               </button>
-              <button v-if="view==='server'" class="icon-btn icon-btn-sidebar" :aria-label="sidebarOpen ? 'Hide member list' : 'Show member list'" @click.stop="sidebarOpen=!sidebarOpen">
+              <button v-press="0.94" v-if="view==='server'" class="icon-btn icon-btn-sidebar" :aria-label="sidebarOpen ? 'Hide member list' : 'Show member list'" @click.stop="sidebarOpen=!sidebarOpen">
                 <PanelLeft :size="18" :stroke-width="1.5"/>
               </button>
               <template v-if="view==='dm' && activeDM">
@@ -6177,12 +6765,12 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <div class="chat-header-right">
               <!-- Voice / video call -->
               <template v-if="view==='dm' || view==='group'">
-                <button class="icon-btn call-btn" :class="{ calling: callActiveHere }" v-tip="callActiveHere ? 'Leave Call' : 'Start Voice Call'" @click.stop="toggleCall">
+                <button v-press="0.94" class="icon-btn call-btn" :class="{ calling: callActiveHere }" v-tip="callActiveHere ? 'Leave Call' : 'Start Voice Call'" @click.stop="toggleCall">
                   <!-- Phone, not PhoneCall: the waves read as "ringing", which is
                        wrong for a button that starts a call. -->
                   <component :is="callActiveHere ? PhoneOff : Phone" :size="18" :stroke-width="2.25"/>
                 </button>
-                <button
+                <button v-press="0.94"
                   class="icon-btn call-btn video"
                   :class="{ calling: callActiveHere && media.localCamOn }"
                   v-tip="callActiveHere && media.localCamOn ? 'Turn Camera Off' : 'Start Video Call'"
@@ -6190,14 +6778,14 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                   <component :is="callActiveHere && media.localCamOn ? CameraOff : Camera" :size="18" :stroke-width="2.25"/>
                 </button>
               </template>
-              <button v-if="view==='group' && activeGroup" class="icon-btn icon-btn-invite" v-tip="'Add friends to DM'" @click.stop="showInviteGroup = true">
+              <button v-press="0.94" v-if="view==='group' && activeGroup" class="icon-btn icon-btn-invite" v-tip="'Add friends to DM'" @click.stop="showInviteGroup = true">
                 <UserPlus :size="18" :stroke-width="1.5"/>
               </button>
               <!-- Not while the stage owns the column: `.chat.call-expanded ~
                    .members-panel` already hides the panel, so the toggle would
                    be a button with no visible outcome — the same reason the
                    CallBar's hide-chat control is suppressed for a channel. -->
-              <button v-if="(view==='server' || view==='group') && !voiceStageOpen" class="icon-btn icon-btn-members" :class="{ active: membersShown, 'members-in-group': view==='group' }" :aria-label="membersShown ? 'Hide Member List' : 'Show Member List'" v-tip="isMobile ? '' : (membersShown ? 'Hide Member List' : 'Show Member List')" @click.stop="toggleMembers">
+              <button v-press="0.94" v-if="(view==='server' || view==='group') && !voiceStageOpen" class="icon-btn icon-btn-members" :class="{ active: membersShown, 'members-in-group': view==='group' }" :aria-label="membersShown ? 'Hide Member List' : 'Show Member List'" v-tip="isMobile ? '' : (membersShown ? 'Hide Member List' : 'Show Member List')" @click.stop="toggleMembers">
                 <Users :size="18" :stroke-width="1.5"/>
               </button>
 
@@ -6208,7 +6796,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                 :placeholder="searchPlaceholder" :members="searchMembers" :channels="searchChannels"
                 @more-filters="showSearchFilters = true"
               />
-              <button v-else-if="searchScope" class="icon-btn icon-btn-search" v-tip="'Search'" @click.stop="onSearchTap">
+              <button v-press="0.94" v-else-if="searchScope" class="icon-btn icon-btn-search" v-tip="'Search'" @click.stop="onSearchTap">
                 <Search :size="18" :stroke-width="1.5"/>
               </button>
             </div>
@@ -6266,6 +6854,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :dmPartner="activeDM ? { name: activeDM.name, avatar: activeDM.avatar } : undefined"
             :group="view==='group' && activeGroup ? { name: groupDisplayName(activeGroup), avatar: activeGroup.avatar } : undefined"
             :loadingMsgs="loadingMsgs"
+            :serverId="view==='server' ? activeServerId : null"
             :hasOlder="activeWindow?.hasOlder ?? false"
             :live="activeWindow?.live ?? true"
             :awayCount="activeWindow?.awayCount ?? 0"
@@ -6298,6 +6887,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :sending="sendingMsg"
             :replyTargets="replyTargetMeta"
             :members="chatMembers"
+            :roles="composerRoles"
             :slowmode="slowmodeSeconds"
             :slowmode-exempt="slowmodeExempt"
             :cooldown-until="activeCooldownUntil"
@@ -6327,7 +6917,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           :channels="searchChannels" :active-id="openedResultId"
           @open="openSearchResult" @close="closeSearch()"
         />
-        <aside v-if="view==='server' && !searchPanelShown" class="members-panel" :class="{ closed: !membersOpen }" v-bind="membersSheetAttrs" @keydown.esc="closeMembersSheet">
+        <aside v-if="view==='server' && !searchPanelShown" class="members-panel" :class="{ closed: !membersOpen }" v-drawer-glide="membersOpen" v-bind="membersSheetAttrs" @keydown.esc="closeMembersSheet">
           <div class="mp-header"><h3>Members <span class="mp-count">{{ activeMembers.online.length + activeMembers.offline.length }}</span></h3></div>
           <div class="mp-search">
             <Search :size="14" :stroke-width="1.5"/>
@@ -6339,7 +6929,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                  happens to be offline should not announce "Online — 0". -->
             <template v-if="shownMembers.online.length">
             <div class="mp-section-label">Online — {{ shownMembers.online.length }}</div>
-            <div v-for="m in shownMembers.online" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left')"
+            <div v-for="m in shownMembers.online" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left', activeServerId)"
                  @contextmenu="openMemberMenu($event, m)">
               <div class="mp-av">
                 <Avatar :src="m.avatar || avatarFor(m.username)" :alt="m.displayName || m.username" :crop="m.avatarCrop" />
@@ -6355,7 +6945,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
 
             <template v-if="shownMembers.offline.length">
               <div class="mp-section-label">Offline — {{ shownMembers.offline.length }}</div>
-              <div v-for="m in shownMembers.offline" :key="m.id" class="mp-member mp-offline" @click.stop="openProfilePopout($event, m.id, m, 'left')"
+              <div v-for="m in shownMembers.offline" :key="m.id" class="mp-member mp-offline" @click.stop="openProfilePopout($event, m.id, m, 'left', activeServerId)"
                    @contextmenu="openMemberMenu($event, m)">
                 <div class="mp-av">
                   <Avatar :src="m.avatar || avatarFor(m.username)" :alt="m.displayName || m.username" :crop="m.avatarCrop" />
@@ -6371,7 +6961,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         </aside>
 
         <!-- Members sidebar (group DM) -->
-        <aside v-if="view==='group' && activeGroup && !searchPanelShown" class="members-panel" :class="{ closed: !membersOpen }" v-bind="membersSheetAttrs" @keydown.esc="closeMembersSheet">
+        <aside v-if="view==='group' && activeGroup && !searchPanelShown" class="members-panel" :class="{ closed: !membersOpen }" v-drawer-glide="membersOpen" v-bind="membersSheetAttrs" @keydown.esc="closeMembersSheet">
           <div class="mp-header"><h3>Members <span class="mp-count">{{ activeGroup.memberCount }}</span></h3></div>
           <div class="mp-list">
             <div v-for="m in activeGroup.members" :key="m.id" class="mp-member" @click.stop="openProfilePopout($event, m.id, m, 'left')"
@@ -6517,20 +7107,36 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    `inset 0 0 0 100vmax` across the whole rectangle — white into the four
    corners around the circle, with no border-radius to clip it. That read as a
    white block appearing behind the server on every click, which is what it
-   was mistaken for. style.css opts the rail out; this is what replaces it. */
-.ri:active .ri-icon{transform:scale(.94)}
-.ri-icon{width:44px;height:44px;border-radius: 50%;overflow:hidden;background:var(--bg-panel);transition: border-radius var(--dur-3) var(--ease-out), transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);display:flex;align-items:center;justify-content:center}
+   was mistaken for. style.css opts the rail out; this is what replaces it.
+
+   Hover changes the corners only (N-02: growing every icon the cursor swept
+   past made the rail bob). The press rule sits AFTER the hover rule: at equal
+   specificity the later one wins, and the press used to come first, so with a
+   mouse the hover's scale(1.05) won and pressing showed nothing (N-03). It
+   lands at once (`transform 0s`) and the release springs back. */
+.ri-icon{width:44px;height:44px;border-radius: 50%;overflow:hidden;background:var(--bg-panel);transition: border-radius var(--dur-2) var(--ease-out), transform var(--spring-rail-press-dur) var(--spring-rail-press), box-shadow var(--dur-3) var(--ease-out);display:flex;align-items:center;justify-content:center}
 .ri-icon img{width:100%;height:100%}
-.ri:hover .ri-icon{border-radius: var(--edge-xl);transform:scale(1.05)}
+.ri:hover .ri-icon{border-radius: var(--edge-xl)}
 .ri.active .ri-icon{border-radius: var(--edge-xl);box-shadow:0 4px 16px rgba(var(--accent-rgb),.4)}
+.ri:active .ri-icon{transform:scale(.94);transition: border-radius var(--dur-2) var(--ease-out), transform 0s, box-shadow var(--dur-3) var(--ease-out)}
 /* Home logo colour is driven by the SkycordIcon `color` prop (accent in the
    friend zone, currentColor=--text-1 in a channel), so the icon colour is NOT
    set here — only the surrounding circle's surface changes. */
 .ri.home .ri-icon{background:var(--bg-chat);color:var(--text-1)}
 .ri.home:hover .ri-icon{background:var(--bg-panel)}
 .ri.home.active .ri-icon{background:rgba(var(--accent-rgb),.15)}
-.ri-badge{position:absolute;bottom:6px;right:8px;min-width:16px;height:16px;padding: 0 4px;background:var(--danger);color:var(--text-on-danger);font-size:10px;font-weight:700;border-radius: var(--edge-lg);border:2px solid var(--bg-floor);display:flex;align-items:center;justify-content:center}
-/* Voice-activity mark. Opposite corner from .ri-badge above, so a server that
+.ri-badge-pos{position:absolute;bottom:4px;right:6px}
+/* Unread chats under the logo. The same 44px round button as a server: an
+   avatar where the server has its icon, and the count badge in the same lower
+   right corner. A group without a picture shows the group glyph; "+N" is the
+   overflow button. */
+.ri-dm .ri-icon{color:var(--text-2)}
+/* A group with no picture is the same gradient circle as its sidebar row: it
+   takes .grp-av (declared further down) and only its size is set here. */
+.ri-dm .ri-icon.grp-av{width:44px;height:44px}
+.ri-more .ri-icon{color:var(--text-2);font-size:12px;font-weight:800;font-variant-numeric:tabular-nums}
+.ri-more:hover .ri-icon{background:var(--bg-chat);color:var(--text-1)}
+/* Voice-activity mark. Opposite corner from .ri-badge-pos above, so a server that
    is both unread and occupied shows two marks that never touch: this one at
    x 10–28, that one at x 44–60, with the 4px pip at x 0–4 clear of both.
    Same 18px circle + 2px floor-coloured ring as .dm-call in the DM list, so a
@@ -6545,7 +7151,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    Surfaces and shadows deliberately match TooltipLayer's `.tip`, one z-index
    below it: the two are the same gesture answered at two levels of detail, and
    they should not look like they came from different apps. */
-.rvp{position:fixed;z-index:9999;pointer-events:none;width:214px;padding: 10px 12px;border-radius: var(--edge-xl);background:var(--bg-floor,var(--bg-floor));border:1px solid var(--border);box-shadow:var(--shadow-md)}
+.rvp{position:fixed;z-index:9999;pointer-events:none;width:214px;padding: 10px 12px;border-radius: var(--edge-xl);background:var(--bg-floor,var(--bg-floor));border:1px solid var(--border);box-shadow:var(--shadow-md);
+  /* Grows out of the icon it belongs to: left edge, at the icon's centre (--rvp-oy is set as the card is placed). */
+  transform-origin: 0 var(--rvp-oy, 50%);--vag-ring:var(--bg-floor);--vag-size:24px}
 .rvp-name{font-size:13px;font-weight:700;color:var(--text-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rvp-sub{font-size:11.5px;color:var(--text-3);margin-top: 1px}
 .rvp-ch{margin-top: 8px}
@@ -6555,19 +7163,22 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 /* The row we could not name. Same slot, visibly not a channel name — it is not
    uppercased like one, and it does not pretend to be a title. */
 .rvp-ch-name.unnamed{text-transform:none;letter-spacing:0;font-weight:500;font-style:italic;color:var(--text-faint,var(--text-3))}
-.rvp-occ{display:flex;align-items:center;gap: 8px;margin-top: 6px;padding-left: 2px}
-.rvp-occ-av{display:flex;width:20px;height:20px;border-radius: 50%;overflow:hidden;flex-shrink:0}
-.rvp-occ-name{font-size:12.5px;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rvp-more{font-size:11px;font-weight:600;color:var(--text-3);margin-top: 6px;padding-left: 30px}
-/* Slides out of the rail rather than fading in place, so the panel reads as
-   belonging to the icon the pointer is on. */
-.rvp-enter-active{transition: opacity var(--dur-1) var(--ease-out),transform var(--dur-1) var(--ease-out)}
-.rvp-leave-active{transition: opacity var(--dur-exit) var(--ease-in)}
-.rvp-enter-from{opacity:0;transform:translateX(-4px) scale(.97)}
-.rvp-leave-to{opacity:0}
+/* The faces overlap leftwards by their own margin, so the row starts a little in. */
+.rvp-faces{margin-top: 6px;padding-left: 8px}
+/* Who is sharing in that channel, under its faces: the same red LIVE as the rows. */
+.rvp-live{display:flex;align-items:center;gap: 8px}
+.rvp-live .rvp-faces{padding-left: 8px}
+.rvp-live-pill{flex-shrink:0;margin-top: 6px;font-size:9.5px;font-weight:800;letter-spacing:.4px;line-height:1.4;padding:1px 4px;border-radius: var(--edge-sm);background:var(--danger);color:var(--text-on-danger)}
+/* Grows out of the rail icon the way menus grow (owner-approved O-04): from .9,
+   coming into focus. The leave is shorter, into the same blur. --blur-pop is 0
+   when blur is off, and .blurs takes the filter away outright. */
+.rvp-enter-active{transition: opacity var(--dur-menu) var(--ease-dialog-in),transform var(--dur-menu) var(--ease-dialog-in),filter var(--dur-menu) var(--ease-dialog-in)}
+.rvp-leave-active{transition: opacity var(--dur-exit) cubic-bezier(0,0,.58,1),transform var(--dur-exit) cubic-bezier(0,0,.58,1),filter var(--dur-exit) cubic-bezier(0,0,.58,1)}
+.rvp-enter-from{opacity:0;transform:scale(.9);filter:blur(var(--blur-pop))}
+.rvp-leave-to{opacity:0;transform:scale(.96);filter:blur(var(--blur-pop))}
 @media (prefers-reduced-motion: reduce){
   .rvp-enter-active,.rvp-leave-active{transition: opacity var(--dur-1) var(--ease-out)}
-  .rvp-enter-from{transform:none}
+  .rvp-enter-from,.rvp-leave-to{transform:none;filter:none}
 }
 .ri-divider{width:32px;height:2px;background:var(--bg-panel);border-radius: 1px;margin: 4px 0}
 .add-icon,.exp-icon{display:flex;align-items:center;justify-content:center;color:var(--green)}
@@ -6593,7 +7204,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .sb-nav{padding: 4px 8px}
 .sb-nav-item{display:flex;align-items:center;gap: 10px;width:100%;padding: 8px 10px;border-radius: var(--edge-md);font-size:14px;font-weight:500;color:var(--text-3);transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
 .sb-nav-item:hover{background:var(--hover);color:var(--text-1)}
-.sb-nav-item.active{color:var(--text-strong);outline:1px solid var(--active-ring);outline-offset:-1px}
+/* Selected rows show it by fill and white text, never a line (owner-approved N-05:
+   the outline read as a box drawn around the row). Same for DMs and channels. */
+.sb-nav-item.active{color:var(--text-strong);background:var(--hover)}
 
 .sb-section-label{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--text-3);padding: 12px 16px 4px;white-space:nowrap}
 .sb-add-btn{color:var(--icon);opacity:0;transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
@@ -6608,8 +7221,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    a mic wiggling 15, a magnifier scaling 1.22. Every one of these controls
    already reported hover with a tint in 120ms. Deleted; the press response
    they never had takes their place. */
-.icon-btn:active:not(:disabled),
-.up-btn:active:not(:disabled) { transform: scale(.94); }
+/* Icon buttons press through v-press (.94, springs back; owner-approved K-01). */
 .icon-btn, .up-btn { transition:
   background var(--dur-1) var(--ease-out),
   color      var(--dur-1) var(--ease-out),
@@ -6633,31 +7245,30 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .sb-hvoice-avs{display:flex;align-items:center}
 /* Overlapped, each ringed in the sidebar's own background so the stack reads
    as separate faces rather than one smeared one. */
-/* display:flex, matching .vc-occ-av: Avatar's own span is inline-block at
+/* display:flex: Avatar's own span is inline-block at
    100%/100%, and an inline-block in a block box picks up a baseline gap. */
-.sb-hvoice-av{position:relative;display:flex;width:20px;height:20px;border-radius: 50%;overflow:hidden;flex-shrink:0;margin-left: -6px;box-shadow:0 0 0 2px var(--bg-raised)}
+.sb-hvoice-av{position:relative;display:flex;width:20px;height:20px;border-radius: 50%;overflow:hidden;flex-shrink:0;margin-left: -6px;box-shadow:0 0 0 2px var(--bg-raised);transition: box-shadow var(--dur-3) var(--ease-out) var(--dur-2)}
 .sb-hvoice-av:first-child{margin-left: 0}
 /* Speaking ring, same green as the sidebar occupant rows' Avatar `ring`. Done
    with box-shadow rather than that prop because these faces overlap: the prop
    draws inside the image, which the neighbour would then cover. The z-index
    lifts a speaking face above the one stacked on top of it, so its ring is a
    whole ring rather than a crescent. */
-.sb-hvoice-av.speaking{z-index:1;box-shadow:0 0 0 2px var(--bg-raised),0 0 0 3.5px var(--green)}
+/* Speaking: on at once, off slowly after a beat (owner-approved V-02). */
+.sb-hvoice-av.speaking{z-index:1;box-shadow:0 0 0 2px var(--bg-raised),0 0 0 3.5px var(--green);transition: box-shadow var(--dur-1) var(--ease-out)}
 .sb-hvoice-more{font-size:10px;font-weight:700;color:var(--text-3);flex-shrink:0}
 .sb-body{flex:1;overflow: hidden auto;padding: 8px 0}
 
 .dm-item{display:flex;align-items:center;gap: 10px;padding: 6px 10px;margin: 0 6px;border-radius: var(--edge-md);cursor:pointer;transition: background var(--dur-1) var(--ease-out);position:relative}
 .dm-item:hover{background:var(--hover)}
-.dm-item.active{outline:1px solid var(--active-ring);outline-offset:-1px}
+.dm-item.active{background:var(--hover)}
 .dm-av{position:relative;width:32px;height:32px;flex-shrink:0}
 .dm-av img{border-radius: 50%}
 .dm-dot{background:var(--bg-raised);position:absolute;bottom:-1px;right:-1px;width:10px;height:10px;border-radius: 50%;border:2px solid var(--bg-raised)}
 .dm-info{flex:1;min-width:0}
 .dm-name{display:block;font-size:14px;font-weight:500;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dm-last{display:block;font-size:12px;color:var(--text-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dm-unread{min-width:18px;height:18px;padding: 0 6px;background:var(--danger);color:var(--text-on-danger);font-size:11px;font-weight:700;border-radius: var(--edge-lg);display:flex;align-items:center;justify-content:center;flex-shrink:0}
 /* Muted: the count still matters, it just stops shouting. */
-.dm-unread.muted{background:var(--text-3);opacity:.6}
 .dm-pin{display:flex;align-items:center;color:var(--text-3);flex-shrink:0}
 .dm-muted{display:flex;align-items:center;color:var(--text-3);flex-shrink:0}
 /* The NAME also reads back a shade, so muted state is legible while scanning the
@@ -6697,21 +7308,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .icon-btn-leave{color:var(--danger-text) !important}
 .icon-btn-leave:hover{background:rgba(var(--danger-rgb), .12) !important}
 
-/* @everyone toast */
-.app-toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:1600;background:var(--green);color: var(--text-strong);font-size:14px;font-weight:600;padding: 10px 18px;border-radius: var(--edge-lg);box-shadow:var(--shadow-md)}
-.toast-pop-enter-active{transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out)}
-.toast-pop-leave-active{transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in)}
-.toast-pop-enter-from,.toast-pop-leave-to{opacity:0;transform:translateX(-50%) translateY(10px)}
-
-/* The update prompt. Same place and same entrance as the toast, but it stays
-   until it is answered. */
-.app-update{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:1600;display:flex;align-items:center;gap:10px;max-width:min(560px,calc(100vw - 32px));flex-wrap:wrap;justify-content:center;background:var(--bg-raised);color:var(--text-1);border:1px solid var(--border);font-size:14px;padding:10px 12px 10px 16px;border-radius:var(--edge-xl);box-shadow:var(--shadow-md)}
-.app-update-text{font-weight:600}
-.app-update-btn{border:0;border-radius: var(--edge-md);padding:7px 12px;background:transparent;color:var(--text-2);font:inherit;font-weight:600;cursor:pointer;transition:background var(--dur-1) var(--ease-out),color var(--dur-1) var(--ease-out)}
-.app-update-btn:hover{background:var(--hover);color:var(--text-1)}
-.app-update-btn:active{transform:scale(.97)}
-.app-update-btn.primary{background:var(--accent);color:var(--text-on-accent)}
-.app-update-btn.primary:hover{background:var(--accent-hover);color:var(--text-on-accent)}
 
 /* Search results hide with the member list when a call takes the pane. */
 .chat.call-expanded ~ .search-panel{display:none}
@@ -6759,20 +7355,14 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .ch-group-chev{flex-shrink:0;transition: transform var(--dur-2) var(--ease-out)}
 .ch-group-chev.open{transform:rotate(90deg)}
 /* Folding a category is a class, not a v-if, so the rows keep their state.
-   The height no longer animates: animating it laid out the whole channel list
-   on every frame, which is the cost the motion rules exist to avoid (audit
-   finding 19). The rows fade instead: opening on --dur-2, which is the
-   chevron's own timing, so the two read as one motion; closing on --dur-exit,
-   because a departure is quicker than an arrival, while the chevron keeps
-   --dur-2 in both directions. They no longer match on the way out, and that
-   is deliberate. (The grid 0fr/1fr trick is not an option either way: in this
-   Chromium it settles on the wrong endpoint, verified in isolation.) */
-.ch-fold{overflow:hidden;height:auto;transition: opacity var(--dur-2) var(--ease-out), height 0s}
-/* pointer-events from the landing frame, as .sidebar.collapsed and
-   .members-panel.closed already do. The height snap is held back for the
-   length of the fade, so without this a folded group's rows stay full-height,
-   clickable and focusable for 140ms after they have visually gone. */
-.ch-fold.folded{height:0;opacity:0;pointer-events:none;transition: opacity var(--dur-exit) var(--ease-in), height 0s var(--dur-exit)}
+   The rows glide shut and open (owner-approved N-06, after a review on working
+   previews): the vFold directive in this file's script animates each row's
+   height over 350ms while its content fades through a 2px blur. That is
+   layout animation, which the motion rules ban elsewhere; this is one of the
+   three named exceptions (DESIGN.md "Motion", glideAllowList.test.ts). A
+   folded row rests at zero height and out of the pointer's way. */
+.ch-fold{overflow:hidden}
+.ch-fold.folded{height:0;pointer-events:none}
 
 /* Where the drag would land. min-height keeps the headerless uncategorised
    group hittable while it is empty — during a drag it is the only visible
@@ -6848,7 +7438,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    every frame of the hover. */
 .ch-open{transition: transform var(--dur-1) var(--ease-out)}
 .ch-item:hover .ch-open{transform:translateX(4px)}
-.ch-item.active{color:var(--text-strong);background:var(--active-bg);outline:1px solid var(--active-ring);outline-offset:-1px}
+.ch-item.active{color:var(--text-strong);background:var(--hover)}
 /* Hover still has somewhere to go on a selected row: without this the
    active fill would swallow the hover tint, since both are (0,2,0) and
    .active is declared later. */
@@ -6878,13 +7468,22 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .ch-more{opacity:0;color:var(--text-faint);width:18px;height:18px;display:flex;align-items:center;justify-content:center;border-radius: var(--edge-sm);transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);flex-shrink:0}
 .ch-item:hover .ch-more,.ch-item:focus-within .ch-more{opacity:1}
 .ch-more:hover{color:var(--text-strong)}
+/* The voice row's fold control: a sibling of "…", revealed the same way. */
+.vc-fold-btn{opacity:0;color:var(--text-faint);width:18px;height:18px;display:flex;align-items:center;justify-content:center;border-radius: var(--edge-sm);flex-shrink:0;position:relative;transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
+.ch-item:hover .vc-fold-btn,.ch-item:focus-within .vc-fold-btn{opacity:1}
+.vc-fold-btn:hover{color:var(--text-strong)}
+.vc-fold-btn:focus{outline:none}
+.vc-fold-btn:focus-visible{opacity:1;outline:2px solid var(--active-ring);outline-offset:1px}
+.vc-fold-chev{flex-shrink:0;transition: transform var(--dur-2) var(--ease-out)}
+.vc-fold-chev.open{transform:rotate(90deg)}
+/* LIVE and the faces travel together on a folded row. */
+.vc-faces{display:inline-flex;align-items:center;gap: 6px;flex-shrink:0}
 .ch-icon{flex-shrink:0;color:var(--icon)}
 /* At rest a channel icon takes --icon, a step darker than its label on the
    light themes; once the row is hovered, active or unread it follows the
    row again, as it always did. The occupied voice icon keeps its green. */
 .ch-item:hover .ch-icon:not(.occupied),.ch-item.active .ch-icon:not(.occupied),.ch-item.unread .ch-icon:not(.occupied){color:inherit}
 .ch-name{flex:1;overflow:hidden;text-overflow:ellipsis}
-.ch-unread{min-width:16px;height:16px;padding: 0 4px;background:var(--danger);color:var(--text-on-danger);font-size:10px;font-weight:700;border-radius: var(--edge-lg);display:flex;align-items:center;justify-content:center}
 /* Who is sitting in a voice channel. Indented under its row so the nesting is
    read from the left edge, and deliberately quieter than the channel name —
    these are occupants of the row above, not siblings of it. The reference also
@@ -6892,19 +7491,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    (a per-server setting, or a count threshold) and is not built here. */
 .vc-invite{display:flex;align-items:center;gap: 6px;width:calc(100% - 22px);margin-left: 22px;padding: 4px 8px;border-radius: var(--edge-sm);background:none;border:none;cursor:pointer;color:var(--text-3);font-size:12.5px;text-align:left}
 .vc-invite:hover{background:var(--hover);color:var(--text-1)}
-.vc-occ-ic{display:flex;flex-shrink:0;color:var(--text-3)}
 /* Not an icon: the reference uses a word, and a word survives being the
    only red thing in a list of grey ones. */
 .vc-live{flex-shrink:0;font-size:9.5px;font-weight:800;letter-spacing:.4px;color:var(--text-on-danger);background:var(--danger);border-radius: var(--edge-sm);padding: 1px 4px;line-height:1.4}
-.vc-occ{display:flex;align-items:center;gap: 8px;width:100%;padding: 6px 8px 6px 26px;border:none;background:none;border-radius: var(--edge-md);cursor:pointer;text-align:left;color:var(--text-3);transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
-.vc-occ:hover{background:var(--hover);color:var(--text-2)}
-.vc-occ-av{width:20px;height:20px;flex-shrink:0;display:flex}
-.vc-occ-name{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* Occupants are a group hanging off the channel above them, not more rows in
-   the same list. Without this they butt straight against the channel name and
-   against the next channel, and the hierarchy disappears. */
-.ch-item.voice + .vc-occ{margin-top: 4px}
-.vc-occ:last-child{margin-bottom: 6px}
 
 /* User Panel */
 .user-panel{flex-shrink:0;height:52px;background:var(--bg-deep);border-top:1px solid var(--seam);display:flex;align-items:center;justify-content:space-between;padding: 0 8px}
@@ -6933,7 +7522,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .up-btns{display:flex;gap: 1px;flex-shrink:0}
 .up-btn{width:30px;height:30px;border-radius: var(--edge-md);display:flex;align-items:center;justify-content:center;color:var(--icon);transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out)}
 .up-btn:hover{background:var(--hover);color:var(--text-1)}
-.up-btn:active{transform:scale(.88)}
 .up-btn.danger{color:var(--danger-text);background:rgba(var(--danger-rgb), .12)}
 /* relative: anchors the upward device flyout to this control pair */
 .up-split{display:flex;align-items:center;position:relative}
@@ -7039,7 +7627,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    min-height rather than padding so a wrapping name still grows the row
    instead of overflowing it. */
 .shell.mobile .ch-item{min-height:44px}
-.shell.mobile .vc-occ{min-height:44px}
 .shell.mobile .vc-invite{min-height:44px}
 .shell.mobile .ch-group-label{min-height:44px}
 .shell.mobile .dm-item{min-height:44px}
@@ -7052,6 +7639,13 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    advertises long-press. They are permanent on touch instead. */
 .shell.mobile .ch-add-btn{opacity:1}
 .shell.mobile .ch-more{opacity:1}
+/* The fold chevron stays when "…" goes (long-press reaches the menu, but
+   nothing else folds a channel). The glyph keeps its size so an occupied row
+   is no taller than an empty one; the hit area grows to the 40px every phone
+   target gets. 11px above and below; sideways it leans left (14px + 18px + 8px),
+   because the row's fold clips anything past its 8px right padding. */
+.shell.mobile .vc-fold-btn{opacity:1}
+.shell.mobile .vc-fold-btn::before{content:'';position:absolute;inset:-11px -8px -11px -14px;border-radius: var(--edge-md)}
 
 .shell.mobile .sb-header{padding-top: env(safe-area-inset-top)}
 .shell.mobile .user-panel{padding-bottom: env(safe-area-inset-bottom)}
@@ -7385,12 +7979,12 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   box-shadow:var(--shadow-sheet);
   padding-bottom: env(safe-area-inset-bottom);
   transform:translate3d(0,0,0);
-  transition: transform var(--dur-4) var(--ease-out);
+  transition: transform var(--dur-4) var(--ease-out), box-shadow var(--dur-4) var(--ease-out);
 }
 /* .closed is the desktop collapse (width:0). On mobile it has to mean
    "off the bottom" instead, or the sheet would still occupy the screen. */
 .shell.mobile .members-panel.closed{
-  width:100%;transform:translate3d(0,100%,0);
+  width:100%;transform:translate3d(0,100%,0);box-shadow:none;
 }
 /* Grab handle, so it reads as a sheet rather than a panel that appeared. */
 .shell.mobile .members-panel::before{
@@ -7460,7 +8054,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 
 .icon-btn{width:32px;height:32px;border-radius: var(--edge-md);display:flex;align-items:center;justify-content:center;color:var(--icon);transition: background var(--dur-1) var(--ease-out), color var(--dur-2) var(--ease-out)}
 .icon-btn:hover{background:var(--hover);color:var(--text-1)}
-.icon-btn:active{transform:scale(.88)}
 .icon-btn.active{color:var(--accent-text);background:rgba(var(--accent-rgb),.15)}
 
 /* Pinned sidebar */
@@ -7468,8 +8061,13 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 @keyframes slide-in{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:translateX(0)}}
 
 /* Members panel */
-.members-panel{width:234px;flex-shrink:0;background:var(--bg-panel);border-left:1px solid var(--seam);display:flex;flex-direction:column;transition: opacity var(--dur-3) var(--ease-out), width 0s;overflow:hidden}
-.members-panel.closed{width:0;opacity:0;pointer-events:none;transition: opacity var(--dur-exit) var(--ease-in), width 0s var(--dur-exit)}
+/* A drawer (owner-approved N-07): it slides in from the right edge with a 1%
+   overshoot while its shadow grows, and leaves in 160ms. The width it takes
+   from the chat glides in v-drawer-glide on the same curves. The contents
+   keep their full width throughout, so names do not re-wrap mid-slide. */
+.members-panel{width:234px;flex-shrink:0;background:var(--bg-panel);border-left:1px solid var(--seam);display:flex;flex-direction:column;box-shadow:var(--shadow-drawer);transition: transform var(--dur-drawer) var(--ease-drawer), box-shadow var(--dur-drawer) var(--ease-drawer), border-color var(--dur-drawer) var(--ease-drawer);overflow:hidden}
+.members-panel.closed{width:0;transform:translateX(100%);box-shadow:none;border-left-color:transparent;pointer-events:none;transition: transform var(--dur-drawer-exit) var(--ease-drawer-exit), box-shadow var(--dur-drawer-exit) var(--ease-drawer-exit), border-color var(--dur-drawer-exit) var(--ease-drawer-exit)}
+.members-panel > *{min-width:234px}
 .mp-header{height:48px;flex-shrink:0;border-bottom:1px solid var(--seam);display:flex;align-items:center;padding: 0 14px}
 .mp-header h3{font-size:13px;font-weight:700;color: var(--text-strong);display:flex;align-items:center;gap: 6px}
 .mp-count{font-size:11px;background:var(--hover-strong);padding: 1px 6px;border-radius: var(--edge-lg);color:var(--text-3)}
@@ -7538,7 +8136,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 }
 
 /* Spin utility */
-@keyframes spin{to{transform:rotate(360deg)}}
 .spin{animation:spin .8s linear infinite}
 
 /* Scrollbars */
@@ -7581,14 +8178,15 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 }
 .reply-banner-close:hover { background: var(--hover-strong); color: var(--text-strong); }
 
-/* Jump-to-message highlight flash. Its 1.2s is how long the highlight stays
-   readable, not a UI duration, so it stays a literal. */
+/* Jump-to-message flash (owner-approved M-05): the tint and a 2px accent edge
+   hold for the first 30% so the eye finds the row, then let go over the rest
+   of --dur-linger. */
 :global(.msg-flash) {
-  animation: msg-flash-anim 1.2s ease;
+  animation: msg-flash-anim var(--dur-linger) var(--ease-out);
 }
 @keyframes msg-flash-anim {
-  0%   { background: rgba(var(--accent-rgb),.18); }
-  100% { background: transparent; }
+  0%, 30% { background: rgba(var(--accent-rgb),.18); box-shadow: inset 2px 0 0 var(--accent); }
+  100%    { background: transparent; box-shadow: inset 2px 0 0 transparent; }
 }
 </style>
 

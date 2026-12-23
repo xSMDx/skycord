@@ -9,6 +9,8 @@
  * an absolutely-positioned panel and renders it squashed inside the rail.
  */
 import { ref, onMounted, onBeforeUnmount, nextTick, computed, watch } from 'vue'
+import { springAnimate, nearestCorner, PALETTE } from '@/motion'
+import { lastClickOrigin } from '@/composables/useClickOrigin'
 import { useDismissal } from '@/composables/useDismissal'
 import {
   Pencil, ChevronRight, IdCard, Check, UserRoundCog,
@@ -20,6 +22,10 @@ import { useAuth } from '@/composables/useAuth'
 import { useApi } from '@/composables/useApi'
 import { chosenStatus } from '@/composables/usePresence'
 import StatusDot from '@/components/ui/StatusDot.vue'
+import SwapText from '@/components/ui/SwapText.vue'
+import RoleChip from '@/components/roles/RoleChip.vue'
+import { useServerRoles, byRank } from '@/composables/serverRoles'
+import { useServers } from '@/composables/useServers'
 
 const props = withDefaults(defineProps<{
   /** Whose profile. When it matches the signed-in user, the self rows show. */
@@ -29,7 +35,9 @@ const props = withDefaults(defineProps<{
    *  instead of flashing empty while the fetch lands. */
   seed?:   Record<string, any> | null
   placement?: 'above' | 'left'
-}>(), { seed: null, placement: 'above' })
+  /** The server this card was opened in. Only then are their roles shown. */
+  serverId?: string | null
+}>(), { seed: null, placement: 'above', serverId: null })
 
 const emit = defineEmits<{
   close: []; editProfile: []; setStatus: []; message: [user: Record<string, any>]
@@ -65,6 +73,19 @@ const load = async () => {
 }
 watch(() => props.userId, () => { data.value = props.seed; void load() })
 
+// Their roles in this server, highest first, @everyone left out. Read from the
+// shared stores so a role renamed or recoloured elsewhere changes here too.
+const { rolesByServer } = useServerRoles()
+const { membersByServer } = useServers()
+const memberRoles = computed(() => {
+  const sid = props.serverId
+  if (!sid) return []
+  const ids = membersByServer.value[sid]?.find(m => m.id === props.userId)?.roles ?? []
+  return (rolesByServer.value[sid] ?? [])
+    .filter(r => !r.isEveryone && ids.includes(r.id))
+    .sort(byRank)
+})
+
 const panel = ref<HTMLElement | null>(null)
 const pos   = ref<{ left: number; top: number } | null>(null)
 const GAP = 10, EDGE = 8
@@ -92,6 +113,9 @@ const place = async () => {
   top  = Math.min(Math.max(EDGE, top),  window.innerHeight - h - EDGE)
   pos.value = { left, top }
 }
+
+// The row appears (or empties) after the card is placed, so place it again.
+watch(() => memberRoles.value.length, () => { void place() })
 
 /**
  * The four statuses you can CHOOSE.
@@ -214,6 +238,18 @@ const onDocDown = (e: PointerEvent) => {
 }
 const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') requestClose() }
 
+/*
+ * The card springs in from whichever of its corners is nearest the click
+ * (owner-approved O-05, the expressive spring: a little bounce). It waits for
+ * its position, which is worked out after mount, so it never plays unseen.
+ */
+watch(pos, (p, was) => {
+  const el = panel.value
+  if (!p || was || !el) return
+  el.style.transformOrigin = nearestCorner(el.getBoundingClientRect(), lastClickOrigin())
+  springAnimate(el, [{ transform: 'scale(.94)', opacity: 0 }, { transform: 'none', opacity: 1 }], PALETTE.expressive, { fill: 'none' })
+}, { flush: 'post' })
+
 onMounted(() => {
   void place(); void load()
   document.addEventListener('pointerdown', onDocDown, true)
@@ -255,6 +291,12 @@ onBeforeUnmount(() => {
         @open-profile="isSelf ? emit('editProfile') : emit('viewFull', userId)"
       >
         <template #footer>
+          <div v-if="serverId && memberRoles.length" class="pp-roles">
+            <div class="pp-roles-label">Roles</div>
+            <div class="pp-roles-list">
+              <RoleChip v-for="r in memberRoles" :key="r.id" :name="r.name" :color="r.color" />
+            </div>
+          </div>
           <!-- ── your own ── -->
           <div v-if="isSelf" class="pp-rows">
             <button class="pp-row" @click="emit('editProfile')">
@@ -263,7 +305,7 @@ onBeforeUnmount(() => {
 
             <button class="pp-row" @click="togglePresence($event)">
               <StatusDot class="pp-dot" :status="currentPresence.id" :named="false" />
-              <span>{{ currentPresence.label }}</span>
+              <SwapText :text="currentPresence.label" />
               <ChevronRight :size="14" :stroke-width="2.25" class="pp-chev" :class="{ open: showPresence }" />
             </button>
             <!-- Beside the popout, not inside it. The reference cascades: the
@@ -355,24 +397,22 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
   position: fixed; z-index: 1200; width: 300px;
   border-radius: var(--edge-xl); overflow: hidden;
   box-shadow: var(--shadow-lg);
-  animation: pp-in var(--dur-1) var(--ease-out);
-  /* Opens out of the avatar that spawned it, not out of its own middle. */
+  /* Opens out of the corner nearest the click (set per open, see the watch on
+     pos); this is the fallback. */
   transform-origin: top left;
 }
-@keyframes pp-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-/* Same path back out. `animation: none` is load-bearing — an animation beats
-   a transition on the same property, so the entrance keyframes would pin
-   opacity and transform and the leave would never move. */
+/* Back into the same corner, quickly. */
 .pp-leave-active {
-  animation: none;
   transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in);
 }
-.pp-leave-to { opacity: 0; transform: translateY(6px); }
-
-@media (prefers-reduced-motion: reduce) { .pp { animation: none; } }
+.pp-leave-to { opacity: 0; transform: scale(.94); }
 
 .pp :deep(.pc) { width: 100%; box-shadow: none; border-radius: 0; }
 
+.pp-roles { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--divider); }
+.pp-roles-label { font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
+.pp-roles-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.pp-roles + .pp-rows { margin-top: 12px; }
 .pp-rows {
   margin-top: 14px; padding-top: 12px;
   border-top: 1px solid var(--divider);

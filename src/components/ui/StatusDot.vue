@@ -49,16 +49,25 @@ const maskId = nextMaskId()
              header): the crescent's bite has to clear the anti-aliased edge
              or it reads as a slightly dented circle, and the bar has to stay
              thick enough not to disappear into the ring around it. -->
-        <circle v-if="shape === 'crescent'" cx="2.4" cy="2.4" r="3.7" fill="black" />
-        <rect v-else-if="shape === 'bar'" x="1.9" y="4.05" width="6.2" height="1.9" rx=".95" fill="black" />
-        <circle v-else-if="shape === 'ring'" cx="5" cy="5" r="2.6" fill="black" />
+        <!-- All three cuts stay in the mask, scaled to nothing unless they are
+             the status's shape, so a change grows the new cut while the old
+             one shrinks (owner-approved S-01). Online has none showing. -->
+        <circle class="cut crescent" :class="{ on: shape === 'crescent' }" cx="2.4" cy="2.4" r="3.7" fill="black" />
+        <rect class="cut bar" :class="{ on: shape === 'bar' }" x="1.9" y="4.05" width="6.2" height="1.9" rx=".95" fill="black" />
+        <circle class="cut ring" :class="{ on: shape === 'ring' }" cx="5" cy="5" r="2.6" fill="black" />
       </mask>
-      <circle cx="5" cy="5" r="5" fill="currentColor" :mask="shape === 'filled' ? undefined : `url(#${maskId})`" />
+      <circle cx="5" cy="5" r="5" fill="currentColor" :mask="`url(#${maskId})`" />
     </svg>
   </span>
 </template>
 
 <style scoped>
-.sd { display: inline-block; line-height: 0; }
+/* A status change (S-01, pass 3: the card at the owner's tempo ×1.45): the
+   colour fades over --dur-status while the cut-out springs into its shape.
+   Both are transitions, so a dot that first appears is simply drawn. */
+.sd { display: inline-block; line-height: 0; transition: color var(--dur-status) var(--ease-out); }
 .sd svg { display: block; }
+.cut { transform-box: fill-box; transform-origin: center; transform: scale(0); transition: transform var(--spring-status-dot-dur) var(--spring-status-dot); }
+.cut.on { transform: scale(1); }
+.crescent { transform-origin: 0% 0%; }
 </style>

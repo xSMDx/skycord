@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AnimatedTabs from '@/components/ui/AnimatedTabs.vue'
 /**
  * Conversation details — the screen behind the header's chevron on a phone.
  *
@@ -69,6 +70,8 @@ const countLabel = computed(() => {
 
 const initial = (n: string) => (n || '?').charAt(0).toUpperCase()
 const pick = (t: DetailsTab, ready: boolean) => { if (ready) emit('update:tab', t) }
+const tabDefs = TABS.map(t => ({ id: t.id, label: t.label, disabled: !t.ready, title: t.ready ? undefined : 'Coming with channels' }))
+const onTab = (id: string) => { const t = TABS.find(x => x.id === id); if (t) pick(t.id, t.ready) }
 
 // ── Search ──────────────────────────────────────────────────────────────────
 /**
@@ -173,20 +176,14 @@ if (props.startSearching) nextTick(() => inputEl.value?.focus())
       </div>
     </div>
 
-    <!-- Tabs -->
-    <nav class="cd-tabs" role="tablist">
-      <button
-        v-for="t in TABS" :key="t.id"
-        class="cd-tab"
-        :class="{ on: tab === t.id, soon: !t.ready }"
-        role="tab" :aria-selected="tab === t.id" :disabled="!t.ready"
-        :title="t.ready ? undefined : 'Coming with channels'"
-        @click="pick(t.id, t.ready)"
-      >{{ t.label }}</button>
-    </nav>
-
-    <div class="cd-body">
-      <template v-if="tab === 'members'">
+    <!-- Tabs (owner-approved K-04): a pill glides to the tab you pick and the
+         panel swaps softly; tabs without data yet stay visible, dimmed. -->
+    <AnimatedTabs
+      class="cd-tabwrap" panels-class="cd-body" label="Conversation details"
+      :tabs="tabDefs" :model-value="tab" @update:model-value="onTab"
+    >
+      <template #panel="{ id }">
+      <template v-if="id === 'members'">
         <button v-if="kind === 'group'" class="cd-row cd-add" @click="emit('addMembers')">
           <span class="cd-row-ico"><UserPlus :size="20" :stroke-width="2" /></span>
           <span class="cd-row-label">Add Members</span>
@@ -217,10 +214,11 @@ if (props.startSearching) nextTick(() => inputEl.value?.focus())
       <!-- Disabled tabs can still be reached by keyboard; say why rather than
            showing an empty pane that reads as a loading failure. -->
       <p v-else class="cd-soon">
-        {{ TABS.find(t => t.id === tab)?.label }} arrives with channels, which brings the
+        {{ TABS.find(t => t.id === id)?.label }} arrives with channels, which brings the
         indexing this needs.
       </p>
-    </div>
+      </template>
+    </AnimatedTabs>
   </div>
 </template>
 
@@ -319,30 +317,10 @@ if (props.startSearching) nextTick(() => inputEl.value?.focus())
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-/* Tabs */
-.cd-tabs {
-  flex-shrink: 0; display: flex; gap: 4px;
-  padding: 0 12px; border-bottom: 1px solid var(--border);
-  overflow-x: auto; scrollbar-width: none;
-}
-.cd-tabs::-webkit-scrollbar { display: none; }
-.cd-tab {
-  position: relative; flex-shrink: 0;
-  min-height: 44px; padding: 0 10px;
-  border: none; background: none; cursor: pointer;
-  color: var(--text-3); font-size: 15px; font-weight: 600;
-  transition: color var(--dur-1) var(--ease-out);
-}
-.cd-tab.on { color: var(--accent); }
-.cd-tab.on::after {
-  content: ''; position: absolute; left: 8px; right: 8px; bottom: -1px;
-  height: 2px; background: var(--accent); border-radius: 2px 2px 0 0;
-}
-/* Dimmed, not hidden: the shape of the screen is a promise about what's
-   coming, and hiding tabs means redesigning this header when they land. */
-.cd-tab.soon { color: var(--text-faint); opacity: .55; cursor: default; }
-
-.cd-body { flex: 1; min-height: 0; overflow: hidden auto; padding: 16px 12px 32px; }
+/* Tabs and their panel (AnimatedTabs); the panel area is the scrolling body. */
+.cd-tabwrap { flex: 1; min-height: 0; }
+.cd-tabwrap :deep(.at-list) { padding: 4px 12px; border-bottom: 1px solid var(--border); }
+.cd-tabwrap :deep(.cd-body) { flex: 1; min-height: 0; overflow: hidden auto; padding: 16px 12px 32px; }
 
 /* Rows */
 .cd-row {
@@ -400,6 +378,6 @@ if (props.startSearching) nextTick(() => inputEl.value?.focus())
 .cd-soon { padding: 32px 16px; text-align: center; color: var(--text-3); font-size: 14px; line-height: 1.5; }
 
 @media (prefers-reduced-motion: reduce) {
-  .cd-icon, .cd-row, .cd-member, .cd-tab { transition:none; }
+  .cd-icon, .cd-row, .cd-member { transition:none; }
 }
 </style>

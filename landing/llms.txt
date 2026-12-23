@@ -34,8 +34,32 @@ central service that self-hosters depend on.
 - Licence: AGPL-3.0
 - Source: https://github.com/xSMDx/skycord
 - Self-host: `curl -fsSL https://skycord.xyz/install.sh | sudo bash`
-- Latest release: v0.22.0 (9 November 2026) — files in chat, with previews for
-  photos, videos, files and GIFs, and the desktop app for Linux
+- Latest release: v0.25.0 (22 December 2026) — search your own music from the
+  call, the phone sheet, the music room or the chat (/search), hearts with a
+  Liked songs page, songs dragged into order, replay from History, a new music
+  sheet for phones, keys of your own for mute and deafen that the Windows app hears
+  in the background too, and a stricter Deafen: while it is on, the app receives
+  nobody’s sound. Before it,
+  v0.24.2 (22 December 2026) made dropdowns open Skycord’s own
+  list instead of the browser’s, with phones and touch screens keeping their own
+  picker, and the + on a music row open a menu of playlists. Before that, v0.24.1
+  (22 December 2026) added a bitrate choice for screen shares, put unread DM and
+  group chats under the Skycord logo, made the message sound louder, stopped
+  holding a share from a browser to 15 frames a second, and added a switch to
+  share your screen without a preview picture.
+  Before that, v0.24.0 (20 December 2026) made music in a call
+  controlled by the whole call: a shared queue that takes turns, vote to skip, shuffle and
+  loop, a history of the last 50 songs, and a Music page in Server Settings.
+  Roles are finished: drag a role to reorder it, a Members page in Server
+  Settings, roles on members, and @role mentions. Screen shares show who is
+  watching, with sounds for a share starting, someone watching it and a message
+  in the call's chat, and hover previews on people who are live and on server
+  icons.
+  Before that, v0.23.3 (14 December 2026) let Skycord for Windows open itself
+  when you sign in to Windows and made sliders show their number inside the
+  handle while you hold it; v0.23.2 (13 December 2026) made deafen and mute
+  hold when your connection drops and Skycord rejoins the call, and remembered
+  the volume, stream volume and mute you set for each person on that device
 - Desktop app (Windows and Linux): https://github.com/xSMDx/skycord-desktop-releases/releases/latest
 - Android app: https://github.com/xSMDx/skycord-android-releases/releases/latest
 - Hosted instance: https://app.skycord.xyz

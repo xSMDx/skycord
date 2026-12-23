@@ -1,0 +1,153 @@
+/* ── The shared world: night sky, top bar, phone menu, button release ───
+   Loaded after site.css on the home page, the changelog and the roadmap, so
+   the three read as one site. (404.html is one self-contained file and
+   carries its own copy of what it needs.)
+
+   The sky uses fixed colours, never --accent: the themes demo rewrites the
+   accent, and the sky must not change colour when someone tries it. */
+:root {
+  --w1: #0a1a45; --w2: #12307f; --w3: #1b46a8;
+  --on-world: #ffffff; --on-world-2: rgba(255, 255, 255, .88);
+  --ground: #2f5fcf;
+  --bar-h: 68px;
+
+  /* One switch for every blur-in. Off under reduced motion, and for people who
+     turned transparency effects off, who are often on weak hardware. */
+  --fx-blur: 4px;
+
+  /* Springs from the owner's motion palette, sampled into linear() so CSS can
+     run them without a library: a button's release (550/30), and a soft
+     landing (180/21.5). */
+  --spring-press: linear(0, 0.0108, 0.0404, 0.0848, 0.1405, 0.2043, 0.2736, 0.3457, 0.4189, 0.4912, 0.5615, 0.6285, 0.6914, 0.7497, 0.8029, 0.8509, 0.8935, 0.9308, 0.963, 0.9903, 1.0129, 1.0313, 1.0458, 1.0568, 1.0646, 1.0697, 1.0725, 1.0732, 1.0723, 1.0701, 1.0667, 1.0626, 1.0579, 1.0528, 1.0475, 1.0421, 1.0368, 1.0317, 1.0268, 1.0222, 1.018, 1.0141, 1.0107, 1.0076, 1.0049, 1.0025, 1.0006, 0.9989, 0.9976, 0.9966, 0.9958, 0.9952, 0.9949, 0.9947, 0.9946, 0.9947, 0.9949, 0.9951, 0.9954, 0.9958, 0.9962, 0.9966, 0.9969, 0.9973, 1);
+  --spring-press-dur: 414ms;
+  --spring-arrive: linear(0, 0.0069, 0.0258, 0.0543, 0.0905, 0.1323, 0.1784, 0.2273, 0.2778, 0.3291, 0.3802, 0.4306, 0.4797, 0.5271, 0.5724, 0.6154, 0.6559, 0.6939, 0.7292, 0.762, 0.7921, 0.8197, 0.8448, 0.8675, 0.888, 0.9064, 0.9228, 0.9373, 0.9501, 0.9613, 0.971, 0.9794, 0.9866, 0.9927, 0.9979, 1.0021, 1.0056, 1.0084, 1.0105, 1.0122, 1.0134, 1.0142, 1.0147, 1.0149, 1.0148, 1.0146, 1.0142, 1.0137, 1.0131, 1.0125, 1.0117, 1.011, 1.0102, 1.0095, 1.0087, 1.008, 1.0073, 1.0066, 1.0059, 1.0053, 1.0047, 1.0042, 1.0037, 1.0032, 1);
+  --spring-arrive-dur: 578ms;
+
+  /* Stars: one static tile of dots. Nothing twinkles. */
+  --stars:
+    radial-gradient(1.5px 1.5px at 20px 30px, rgba(255,255,255,.9), transparent 60%),
+    radial-gradient(1px 1px at 140px 90px, rgba(255,255,255,.7), transparent 60%),
+    radial-gradient(1.5px 1.5px at 260px 160px, rgba(255,255,255,.8), transparent 60%),
+    radial-gradient(1px 1px at 80px 220px, rgba(255,255,255,.6), transparent 60%),
+    radial-gradient(2px 2px at 330px 40px, rgba(190,220,255,.9), transparent 60%),
+    radial-gradient(1px 1px at 200px 280px, rgba(255,255,255,.55), transparent 60%);
+}
+
+/* The top bar is fixed or sticky: anything focused or jumped to clears it. */
+html { scroll-padding-top: 88px; }
+
+/* ── The night sky ─────────────────────────────────────────────────── */
+.c-world::before, .c-night::before {
+  content: ''; position: absolute; inset: 0 0 auto 0; height: 2200px; pointer-events: none;
+  background-image: var(--stars);
+  background-size: 360px 300px;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 50%, transparent 100%);
+          mask-image: linear-gradient(180deg, #000 0%, #000 50%, transparent 100%);
+  opacity: .8;
+}
+/* The header band of an inner page: night, going down into the reading area
+   through a cloud edge in the page's own ink. */
+.c-night {
+  position: relative; overflow: clip; isolation: isolate; color: var(--on-world);
+  background: linear-gradient(180deg, var(--w1) 0%, var(--w2) 100%);
+  padding-top: var(--bar-h);
+}
+.c-night::before { height: 100%; z-index: -1; }
+.c-cloud-edge {
+  height: 56px; margin-top: -8px; pointer-events: none;
+  background:
+    radial-gradient(ellipse 54px 44px at 50% 100%, var(--ink) 98%, transparent) 0 100% / 150px 56px repeat-x,
+    radial-gradient(ellipse 42px 32px at 50% 100%, var(--ink) 98%, transparent) 75px 100% / 150px 56px repeat-x;
+}
+
+/* ── Top bar over the sky ──────────────────────────────────────────── */
+/* It floats over the sky, and takes a body once you leave the top. */
+.c-world .topbar, .topbar.on-night {
+  position: fixed; top: 0; left: 0; right: 0;
+  background: transparent; backdrop-filter: none; border-bottom-color: transparent;
+}
+.c-world .topbar.stuck, .topbar.on-night.stuck {
+  background: rgba(10, 26, 69, .82); backdrop-filter: blur(14px) saturate(140%);
+  border-bottom-color: rgba(255,255,255,.12);
+}
+.c-world .links, .on-night .links { color: var(--on-world-2); }
+.c-world .brand-mark, .on-night .brand-mark { color: #fff; }
+
+/* ── One surface that glides between the links ─────────────────────── */
+/* world.js moves it for a mouse or a pen. Without script the links still
+   brighten on hover; there is no per-link underline any more. */
+.links { position: relative; }
+.links a { z-index: 1; }
+.links a::after { content: none; }
+.links a[aria-current="page"] { color: var(--text-strong); }
+.hl {
+  position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none;
+  border-radius: 999px; background: rgba(255,255,255,.11);
+  opacity: 0; transition: opacity 200ms ease;
+}
+.hl.on { opacity: 1; }
+
+/* ── Buttons: the key sinks at once, and springs back ──────────────── */
+.btn {
+  transition: transform var(--spring-press-dur) var(--spring-press),
+              box-shadow var(--spring-press-dur) var(--spring-press),
+              background-color var(--dur-ui) ease,
+              border-color var(--dur-ui) ease,
+              color var(--dur-ui) ease;
+}
+.btn:active { transition: none; }
+
+/* ── The phone menu ────────────────────────────────────────────────── */
+/* A <details>, so it works with no script. world.js adds the way out. */
+.menu { display: none; }
+.menu-btn {
+  display: grid; place-items: center; width: 44px; height: 44px; border-radius: 999px;
+  list-style: none; cursor: pointer; background: rgba(255,255,255,.1); color: #fff;
+}
+.menu-btn::-webkit-details-marker { display: none; }
+.menu-btn svg { width: 22px; height: 22px; }
+.menu-sheet {
+  position: absolute; top: calc(var(--bar-h) - 4px); right: 16px;
+  width: min(260px, calc(100vw - 32px)); padding: 8px;
+  border-radius: 16px; background: #12204f; border: 1px solid rgba(255,255,255,.14);
+  box-shadow: 0 18px 40px rgba(3, 8, 26, .55);
+  transform-origin: top right;
+}
+.menu-sheet a {
+  display: flex; align-items: center; min-height: 48px; padding: 0 14px;
+  border-radius: 10px; font-size: 16px; font-weight: 500; color: #fff;
+}
+.menu-sheet a[aria-current="page"] { background: rgba(255,255,255,.12); }
+.menu-sheet a:active { background: rgba(255,255,255,.18); }
+.menu[open] .menu-sheet { animation: menuIn 220ms cubic-bezier(.215,.61,.355,1) both; }
+.menu[open] .menu-sheet a { animation: menuRow 300ms cubic-bezier(.215,.61,.355,1) both; }
+.menu[open] .menu-sheet a:nth-child(2) { animation-delay: 33ms; }
+.menu[open] .menu-sheet a:nth-child(3) { animation-delay: 66ms; }
+.menu[open] .menu-sheet a:nth-child(4) { animation-delay: 99ms; }
+.menu[open] .menu-sheet a:nth-child(5) { animation-delay: 132ms; }
+@keyframes menuIn { from { opacity: 0; transform: scale(.9); filter: blur(var(--fx-blur)); } }
+@keyframes menuRow { from { opacity: 0; transform: translateX(8px); filter: blur(var(--fx-blur)); } }
+@keyframes menuFade { from { opacity: 0; } }
+
+@media (max-width: 900px) {
+  .menu { display: block; }
+  .bar { gap: 12px; }
+}
+
+/* ── Reduced motion and reduced transparency ───────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  :root { --fx-blur: 0px; }
+  .btn {
+    transition: background-color var(--dur-ui) ease,
+                border-color var(--dur-ui) ease,
+                color var(--dur-ui) ease;
+  }
+  .menu[open] .menu-sheet, .menu[open] .menu-sheet a { animation: menuFade 150ms ease both; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root { --fx-blur: 0px; }
+}
+
+/* A label mid-swap: old and new letter share one cell. */
+.swap { display: inline-grid; justify-items: center; vertical-align: bottom; white-space: pre; }
+.swap > span { grid-area: 1 / 1; }

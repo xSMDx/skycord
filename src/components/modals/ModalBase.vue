@@ -14,7 +14,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, provide } from 'vue'
 import { useViewport } from '@/composables/useViewport'
 import { useSheetDrag } from '@/composables/useSheetDrag'
-import { applyClickOrigin } from '@/composables/useClickOrigin'
+import { motionMode, springCurve, PALETTE } from '@/motion'
 
 const props = defineProps<{
   title?: string
@@ -30,6 +30,10 @@ const props = defineProps<{
    *  — to step out of a mode of its own, like the music room's selection — and
    *  the dialog stays open. Without one, or when it answers false, Escape closes. */
   escapeGuard?: () => boolean
+  /** How it opens on a desktop (owner-approved O-01, O-02). 'dialog' tips
+   *  upright out of the screen on a spring; 'fade' only fades and sharpens,
+   *  for keyboard surfaces like the quick switcher. Phones use the sheet. */
+  motion?: 'dialog' | 'fade'
 }>()
 const emit = defineEmits<{ close: [] }>()
 
@@ -144,16 +148,18 @@ onBeforeUnmount(() => {
 })
 
 /**
- * Grow out of whatever was clicked.
- *
- * The dialog is a fresh element every open, so the origin is set per-open
- * rather than in the stylesheet. Sheets are exempt — they rise from the bottom
- * edge, and a point origin would fight that.
+ * How long Vue keeps the enter and leave classes: as long as the slowest part
+ * runs (the dialog spring, the 400ms fade, the phone sheet), so the classes
+ * never come off mid-motion, and never forever (see the template).
  */
-const onBeforeEnter = (el: Element) => {
-  const modal = (el as HTMLElement).querySelector<HTMLElement>('.modal')
-  if (modal && !modal.classList.contains('sheet')) applyClickOrigin(modal)
-}
+const durations = computed(() => {
+  const m = motionMode()
+  if (m.snap) return { enter: 1, leave: 1 }
+  const ms = isMobile.value
+    ? { enter: 340, leave: 240 }
+    : { enter: Math.max(400, props.motion === 'fade' ? 0 : springCurve(PALETTE.dialog).durationMs), leave: 200 }
+  return { enter: Math.round(ms.enter * m.timeScale), leave: Math.round(ms.leave * m.timeScale) }
+})
 </script>
 
 <template>
@@ -164,8 +170,8 @@ const onBeforeEnter = (el: Element) => {
          would mean @after-leave never runs and the modal stays mounted
          forever. Stuck open is a worse failure than no animation. -->
     <Transition
-      name="mb" appear :duration="{ enter: 200, leave: 150 }"
-      @before-enter="onBeforeEnter" @after-leave="emit('close')"
+      name="mb" appear :duration="durations"
+      @after-leave="emit('close')"
     >
     <div
       v-if="shown"
@@ -177,7 +183,7 @@ const onBeforeEnter = (el: Element) => {
       <div
         ref="sheet"
         class="modal"
-        :class="{ sheet: isMobile, dragging: drag.dragging.value }"
+        :class="{ sheet: isMobile, dragging: drag.dragging.value, 'm-dialog': !isMobile && motion !== 'fade', 'm-fade': !isMobile && motion === 'fade' }"
         :style="[isMobile ? sheetStyle : (width ? { width } : {})]"
         role="dialog"
         aria-modal="true"
@@ -210,16 +216,29 @@ const onBeforeEnter = (el: Element) => {
    Enter and exit travel the SAME path — a sheet that rises from the bottom
    leaves to the bottom, a dialog that lifts settles back down. Anything else
    reads as two unrelated events. */
-.mb-enter-active            { transition: opacity var(--dur-2) var(--ease-out); }
-.mb-leave-active            { transition: opacity var(--dur-exit) var(--ease-in); }
-.mb-enter-from, .mb-leave-to{ opacity: 0; }
+/* The room behind dims and softens (owner-approved O-01): tint plus a 4px
+   backdrop blur, in over 400ms, out in 200ms. Phones keep a plain scrim. */
+.mb-enter-active            { transition: opacity var(--dur-dialog-in) var(--ease-dialog-in), backdrop-filter var(--dur-dialog-in) var(--ease-dialog-in), -webkit-backdrop-filter var(--dur-dialog-in) var(--ease-dialog-in); }
+.mb-leave-active            { transition: opacity var(--dur-dialog-out) var(--ease-dialog-out), backdrop-filter var(--dur-dialog-out) var(--ease-dialog-out), -webkit-backdrop-filter var(--dur-dialog-out) var(--ease-dialog-out); }
+.mb-enter-from, .mb-leave-to{ opacity: 0; -webkit-backdrop-filter: blur(0px); backdrop-filter: blur(0px); }
 
-.mb-enter-active .modal { transition:
-  transform var(--dur-2) var(--ease-out), opacity var(--dur-2) var(--ease-out); }
-.mb-leave-active .modal { transition:
-  transform var(--dur-exit) var(--ease-in), opacity var(--dur-exit) var(--ease-in); }
-.mb-enter-from .modal,
-.mb-leave-to   .modal   { opacity: 0; transform: translateY(4px) scale(.95); }
+/* Dialog: tips upright out of the screen. It starts tilted 20° in
+   perspective at 80% and a little blurred, rises on the dialog spring while
+   opacity and blur clear over 400ms, and returns to that pose in 200ms. */
+.mb-enter-active .modal.m-dialog { transition:
+  transform var(--spring-dialog-dur) var(--spring-dialog),
+  opacity var(--dur-dialog-in) var(--ease-dialog-in), filter var(--dur-dialog-in) var(--ease-dialog-in); }
+.mb-leave-active .modal.m-dialog { transition:
+  transform var(--dur-dialog-out) var(--ease-dialog-out),
+  opacity var(--dur-dialog-out) var(--ease-dialog-out), filter var(--dur-dialog-out) var(--ease-dialog-out); }
+.mb-enter-from .modal.m-dialog,
+.mb-leave-to   .modal.m-dialog { opacity: 0; filter: blur(var(--blur-pop)); transform: perspective(500px) rotateX(-20deg) rotateY(0deg) scale(.8); }
+
+/* Fade (owner-approved O-02): keyboard surfaces only fade and sharpen. */
+.mb-enter-active .modal.m-fade { transition: opacity var(--dur-dialog-in) var(--ease-dialog-in), filter var(--dur-dialog-in) var(--ease-dialog-in); }
+.mb-leave-active .modal.m-fade { transition: opacity var(--dur-dialog-out) var(--ease-dialog-out), filter var(--dur-dialog-out) var(--ease-dialog-out); }
+.mb-enter-from .modal.m-fade,
+.mb-leave-to   .modal.m-fade { opacity: 0; filter: blur(var(--blur-pop)); }
 
 /* The sheet keeps its own path: straight down, no scale. */
 .mb-enter-from .modal.sheet,
@@ -238,6 +257,8 @@ const onBeforeEnter = (el: Element) => {
 .overlay {
   position: fixed; inset: 0;
   background: var(--scrim);
+  -webkit-backdrop-filter: blur(var(--blur-pop));
+  backdrop-filter: blur(var(--blur-pop));
   display: flex; align-items: center; justify-content: center;
   z-index: 1000;
 }
@@ -258,7 +279,7 @@ const onBeforeEnter = (el: Element) => {
 
 /* ── Phone: bottom sheet ──────────────────────────────────────────────── */
 .overlay.top { align-items: flex-start; padding-top: 15vh; }
-.overlay.mobile { align-items: flex-end; padding-top: 0; }
+.overlay.mobile { align-items: flex-end; padding-top: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .modal.sheet {
   width: 100%; max-width: none;
   /* Not 100%: leaving the top of the screen uncovered keeps the app visible
@@ -268,7 +289,8 @@ const onBeforeEnter = (el: Element) => {
   border-radius: 18px 18px 0 0;
   /* The sheet owns the bottom edge, so it owns the home indicator inset. */
   padding-bottom: env(safe-area-inset-bottom);
-  transition:transform .26s cubic-bezier(.2,.8,.3,1);
+  /* Let go after a drag, it settles on the sheet spring (owner-approved O-08). */
+  transition: transform var(--spring-sheet-dur) var(--spring-sheet);
 }
 /* While a finger is down the drag IS the position — easing it would put the
    sheet behind the thumb. */

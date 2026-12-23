@@ -24,6 +24,10 @@ import { getSocket } from './useSocket'
 import { soundMusicOpen, soundMusicTune, soundMusicLeave } from './useSounds'
 import { onYield, takeAudio, release } from './audioFocus'
 import { isPaused, canPause, canPauseOrResume } from './musicPause'
+import { musicNotices } from './musicNotices'
+import type { LoopMode } from './musicControl'
+import type { CallPerson } from './callMusic'
+import { pushToast } from './useToasts'
 
 // Starting a local preview leaves whatever channel you were tuned into:
 // the two are the same ear. See audioFocus.ts.
@@ -63,16 +67,31 @@ export const musicAvailable = ref(false)
 export interface MusicEntryView {
   /** Stable for as long as the entry is queued. What "play now" names. */
   id: string
-  kind: 'link' | 'library'
+  kind: 'link' | 'library' | 'catalog'
   title: string | null
   artist: string | null
   durationSec: number | null
+  /**
+   * Where a private music db song's cover is, behind the sign-in: load it with
+   * useAuthedImage. Null or absent for any other kind (an older server sends none).
+   */
+  coverPath?: string | null
+  /**
+   * What the entry is, to key on: the private music db id of a `catalog` song,
+   * the library track id of a `library` one, null for a link (its address is
+   * `now.url`). Absent from servers before it.
+   */
+  ref?: string | null
   addedBy: string
+  /** Held in its place by a person: shuffle and turns leave it alone. */
+  pinned: boolean
 }
 
 export interface MusicChannelView {
   id: string
   name: string
+  /** Who opened it. */
+  createdBy: string
   now: (MusicEntryView & {
     url: string | null
     cover: string | null
@@ -96,6 +115,21 @@ export interface MusicChannelView {
    * without it. Read it through canPause.
    */
   pausable?: boolean
+  shuffle: boolean
+  loop: LoopMode
+  /** The server's Take turns setting; still true while shuffle suspends it. */
+  fairOrder: boolean
+  /** Who may change the channel: the people listening, or anyone in the call. */
+  control: 'listeners' | 'call'
+  /** An open skip vote, or null. needed is today's threshold. */
+  vote: { voters: string[]; needed: number } | null
+  /** Why the song last changed; failed is the toast text for a song that could not play. */
+  lastChange: {
+    why: 'start' | 'end' | 'failed' | 'skip' | 'vote' | 'play' | 'previous'
+    votes: number
+    listeners: number
+    failed: string | null
+  } | null
 }
 
 export { isPaused, canPause, canPauseOrResume }
@@ -109,6 +143,8 @@ export const music = reactive({
   volume: 0.6,
   /** The last refusal, for showing next to the control that caused it. */
   error: '' as string,
+  /** Which channel the last refusal was about, when the server said. Null otherwise, and whenever `error` is cleared. */
+  errorChannelId: null as string | null,
   /** When the last state arrived, by this machine's clock. See channelElapsed. */
   receivedAt: 0,
 })
@@ -190,18 +226,32 @@ let targetRoom: string | null = null
  */
 const byRoom = new Map<string, MusicChannelView[]>()
 
+/**
+ * Who is in the call, for naming people in notices. Registered once by
+ * useVoice, which owns the participant list (useMusic cannot import it
+ * without a cycle). Notices are made here, once per state, never in
+ * useCallMusic: two panels would toast twice.
+ */
+let musicPeople: () => readonly CallPerson[] = () => []
+export const setMusicPeople = (get: () => readonly CallPerson[]): void => { musicPeople = get }
+
+/** Whether the current target has had its first state; that one is not news. */
+let seeded = false
+
 export const setMusicTarget = (t: typeof target, room: string | null = null): void => {
   if (t?.conversationId === target?.conversationId && t?.kind === target?.kind && room === targetRoom) return
   target = t
   targetRoom = t ? room : null
+  seeded = false
   // A pause asked in one call is no business of the next.
   settleAllPauses()
   // Leaving a call leaves its music. The server forgets us too; this is the
   // half the client owns, so a stale panel never outlives the call.
-  if (!t) { music.channels = []; untune(); syncTick(); music.error = ''; return }
+  if (!t) { music.channels = []; untune(); syncTick(); music.error = ''; music.errorChannelId = null; return }
   if (room && byRoom.has(room)) {
     music.receivedAt = Date.now()
     music.channels = byRoom.get(room)!
+    seeded = true
     syncTick()
   }
 }
@@ -210,6 +260,16 @@ const send = (event: string, extra: Record<string, unknown> = {}): void => {
   if (!target) return
   getSocket()?.emit(event, { ...target, ...extra })
 }
+
+/**
+ * What a channel can be asked to play. A private music db song is its id and
+ * nothing else: the server looks up what it is. It travels one level down,
+ * because `kind` beside the target is the kind of call.
+ */
+export type MusicSource =
+  | { trackId: string }
+  | { url: string }
+  | { source: { kind: 'catalog'; id: string } }
 
 /**
  * Start a channel from a library track, or from a pasted link.
@@ -230,15 +290,19 @@ let tuneIntoNext = false
 
 export const createMusicChannel = (
   name: string,
-  source: { trackId: string } | { url: string },
+  source: MusicSource,
   thenListen = true,
 ): void => {
   tuneIntoNext = thenListen
   send('music:create', { name, ...source })
 }
 
-export const queueMusic = (channelId: string, source: { trackId: string } | { url: string }): void =>
-  send('music:queue', { channelId, ...source })
+export const queueMusic = (
+  channelId: string,
+  source: MusicSource,
+  at?: 'end' | 'next' | 'now',
+): void =>
+  send('music:queue', { channelId, ...source, ...(at ? { at } : {}) })
 
 /**
  * Put one of your tracks on a channel, and listen to that channel.
@@ -248,12 +312,31 @@ export const queueMusic = (channelId: string, source: { trackId: string } | { ur
  * apart — which sounds like a fault, not like sharing.
  */
 export const shareToChannel = (channelId: string, trackId: string): void => {
-  queueMusic(channelId, { trackId })
+  // Listen first: the server judges a queue by who is listening, and one
+  // judged before the listen lands is refused.
   if (music.listeningTo !== channelId) listenToMusic(channelId)
+  queueMusic(channelId, { trackId })
 }
 
-export const skipMusic = (channelId: string): void =>
-  send('music:skip', { channelId })
+/** With the playing song's id, a repeat press withdraws your vote. */
+export const skipMusic = (channelId: string, entryId?: string): void =>
+  send('music:skip', { channelId, ...(entryId ? { entryId } : {}) })
+
+/** Move a queued song to a place in Up next. By id, so a shifting queue cannot misfire it. */
+export const moveMusic = (channelId: string, entryId: string, toIndex: number): void =>
+  send('music:move', { channelId, entryId, toIndex })
+
+export const removeMusic = (channelId: string, entryId: string): void =>
+  send('music:remove', { channelId, entryId })
+
+export const clearMusic = (channelId: string): void =>
+  send('music:clear', { channelId })
+
+export const setMusicShuffle = (channelId: string, on: boolean): void =>
+  send('music:shuffle', { channelId, on })
+
+export const setMusicLoop = (channelId: string, mode: LoopMode): void =>
+  send('music:loop', { channelId, mode })
 
 /** Move the channel's song for everyone. Whole seconds: the server floors anyway. */
 export const seekMusic = (channelId: string, sec: number): void =>
@@ -387,7 +470,14 @@ export const onMusicState = (payload: { room?: string; channels: MusicChannelVie
   music.receivedAt = Date.now()
   musicNow.value = music.receivedAt
   const before = new Set(music.channels.map(c => c.id))
+  const prev = music.channels
   music.channels = payload?.channels ?? []
+  if (seeded) {
+    for (const n of musicNotices(prev, music.channels, music.listeningTo, musicPeople())) {
+      pushToast(n.text, { image: n.image })
+    }
+  }
+  seeded = true
   syncTick()
   settlePausesFrom(music.channels)
 
@@ -431,7 +521,9 @@ export const onMusicError = (payload: { reason: string; channelId?: string }): v
   const id = typeof payload?.channelId === 'string' ? payload.channelId : null
   if (id !== null) settlePause(id)
   else if (pauseWaits.size === 1) settleAllPauses()
+  // The channel first, so whoever watches `error` sees both.
+  music.errorChannelId = id
   music.error = payload?.reason ?? 'That did not work.'
 }
 
-export const clearMusicError = (): void => { music.error = '' }
+export const clearMusicError = (): void => { music.error = ''; music.errorChannelId = null }

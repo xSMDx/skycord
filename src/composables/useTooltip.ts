@@ -19,6 +19,9 @@ export const tip = reactive({
   /** Anchor rect, in viewport coordinates. The component positions from this. */
   x: 0, y: 0, w: 0, h: 0,
   placement: 'top' as TipPlacement,
+  /** Shown at once because another tip was just up (see WARM_FOR): the layer
+   *  skips the entrance for it (owner-approved O-06). */
+  warm: false,
 })
 
 /*
@@ -46,6 +49,7 @@ const clearTimer = () => { if (openTimer) { clearTimeout(openTimer); openTimer =
 export const showTip = (el: HTMLElement, text: string, placement: TipPlacement) => {
   if (!text) return
   clearTimer()
+  const warm = Date.now() < warmUntil
   const paint = () => {
     const r = el.getBoundingClientRect()
     // A trigger that has scrolled out of view shouldn't leave a tooltip
@@ -54,9 +58,10 @@ export const showTip = (el: HTMLElement, text: string, placement: TipPlacement) 
     tip.text = text
     tip.x = r.left; tip.y = r.top; tip.w = r.width; tip.h = r.height
     tip.placement = placement
+    tip.warm = warm
     tip.open = true
   }
-  if (Date.now() < warmUntil) paint()
+  if (warm) paint()
   else openTimer = setTimeout(paint, OPEN_DELAY)
 }
 

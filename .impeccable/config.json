@@ -31,6 +31,12 @@
         ],
         "createdAt": "2026-10-25T04:42:45.550Z",
         "reason": "Claude: the only motion matched is .bar's sweep, the startup splash's indeterminate loading bar (pre-existing, commented 'Indeterminate on purpose'), not scrolling content; reduced motion already stops it"
+      },
+      {
+        "rule": "bounce-easing",
+        "value": "cubic-bezier(.34, 1.2, .64, 1)",
+        "createdAt": "2026-12-06T14:49:05.372Z",
+        "reason": "Owner-approved member-list drawer curve (card N-07, pass-2 verdict 'use the new', recorded in H:/projects/skycord-ux-review/feedback-log.md); a 1% overshoot on a drawer, chosen on a working preview"
       }
     ]
   }

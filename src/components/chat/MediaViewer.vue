@@ -13,13 +13,21 @@
  * a bare image — so wherever an app bridge is present, download is the way
  * out. Videos do not play on their own here either.
  */
-import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { X, Download, ExternalLink, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import type { Attachment } from '@/types'
 import { formatBytes } from '@/utils/attachments'
 import { appBridge } from '@/composables/desktopBridge'
+import { growFrom, tweenAnimate, PALETTE } from '@/motion'
 
-const props = defineProps<{ items: Attachment[]; start: number; author: string }>()
+/**
+ * `originOf(i)` is the thumbnail item i was opened from, if it is on the page.
+ * The picture grows out of it on the viewer spring and shrinks back into it on
+ * the grow spring (owner-approved M-10); the thumbnail is hidden meanwhile, so
+ * there is only ever one copy. Without one (an item past the "+N" tile, or a
+ * thumbnail scrolled away) the viewer fades as before.
+ */
+const props = defineProps<{ items: Attachment[]; start: number; author: string; originOf?: (i: number) => HTMLElement | null }>()
 const emit = defineEmits<{ close: [] }>()
 
 const index = ref(Math.min(Math.max(0, props.start), props.items.length - 1))
@@ -27,7 +35,51 @@ const current = computed(() => props.items[index.value])
 const inApp = appBridge() !== null
 const many = computed(() => props.items.length > 1)
 
-const close = () => emit('close')
+const root = ref<HTMLElement | null>(null)
+const stage = ref<HTMLElement | null>(null)
+const media = () => stage.value?.querySelector<HTMLElement>('img, video') ?? null
+const thumb = (i: number) => props.originOf?.(i) ?? null
+const hideThumb = (i: number | null | undefined, on: boolean) => {
+  const t = i == null ? null : thumb(i)
+  if (t) t.style.visibility = on ? 'hidden' : ''
+}
+const grows = !!thumb(index.value)
+/** Wait until the picture has a size to grow into (a cached image decodes at once). */
+const ready = (m: HTMLElement) => Promise.race([
+  m instanceof HTMLImageElement
+    ? m.decode().catch(() => {})
+    : new Promise<void>(r => ((m as HTMLVideoElement).readyState >= 1 ? r() : m.addEventListener('loadedmetadata', () => r(), { once: true }))),
+  new Promise<void>(r => setTimeout(r, 300)),
+])
+const growIn = async () => {
+  const m = media(), t = thumb(index.value)
+  if (!m || !t) return
+  hideThumb(index.value, true)
+  m.style.opacity = '0'
+  await ready(m)
+  m.style.opacity = ''
+  const box = m.getBoundingClientRect()
+  if (!box.width || !box.height) return
+  growFrom(m, t, { spring: PALETTE.viewer, fromRadius: '8px', toRadius: '6px' })
+}
+watch(index, (i, old) => { hideThumb(old, false); hideThumb(i, true) })
+
+let closing = false
+const close = async () => {
+  if (closing) return
+  closing = true
+  const m = media(), t = thumb(index.value)
+  if (m && t && root.value) {
+    // The chrome and the backdrop go while the picture returns to its place.
+    const fade = { duration: 140, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' as const }
+    root.value.querySelectorAll<HTMLElement>('.bar, .nav, .count').forEach(n => tweenAnimate(n, [{ opacity: 1 }, { opacity: 0 }], fade))
+    tweenAnimate(root.value, [{}, { backgroundColor: 'transparent' }], fade)
+    await growFrom(m, t, { reverse: true, spring: PALETTE.grow, fromRadius: '8px', toRadius: '6px' }).finished.catch(() => {})
+    m.style.visibility = 'hidden'
+  }
+  hideThumb(index.value, false)
+  emit('close')
+}
 const step = (by: number) => {
   if (!many.value) return
   index.value = (index.value + by + props.items.length) % props.items.length
@@ -57,9 +109,11 @@ onMounted(() => {
   returnTo = document.activeElement as HTMLElement | null
   closeBtn.value?.focus()
   document.addEventListener('keydown', onKey)
+  void growIn()
 })
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKey)
+  hideThumb(index.value, false)
   returnTo?.focus?.()
 })
 </script>
@@ -67,7 +121,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <Transition name="mv" appear>
-      <div class="mv" role="dialog" aria-modal="true" :aria-label="current.name"
+      <div ref="root" class="mv" :class="{ grows }" role="dialog" aria-modal="true" :aria-label="current.name"
         @click.self="close" @pointerdown="onPointerDown" @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
         <header class="bar">
           <div class="who">
@@ -85,7 +139,7 @@ onBeforeUnmount(() => {
           </button>
         </header>
 
-        <div class="stage" :style="dragY ? { transform: `translateY(${dragY}px)`, opacity: String(Math.max(.4, 1 - dragY / 400)) } : undefined"
+        <div ref="stage" class="stage" :style="dragY ? { transform: `translateY(${dragY}px)`, opacity: String(Math.max(.4, 1 - dragY / 400)) } : undefined"
           @click.self="close">
           <img v-if="current.kind === 'image'" :key="current.key" :src="current.url" :alt="current.name" draggable="false" />
           <video v-else :key="current.key" :src="current.url" controls playsinline preload="metadata" :aria-label="current.name" />
@@ -153,7 +207,8 @@ button { background: none; border: none; padding: 0; font: inherit; color: inher
 .mv-enter-active .stage { transition: transform var(--dur-3) var(--ease-out); }
 .mv-leave-active { transition: opacity var(--dur-exit) var(--ease-in); }
 .mv-enter-from, .mv-leave-to { opacity: 0; }
-.mv-enter-from .stage { transform: scale(.97); }
+/* Without a thumbnail to grow from, the stage settles in as before. */
+.mv-enter-from:not(.grows) .stage { transform: scale(.97); }
 
 @media (max-width: 768px) {
   .stage { inset: 60px 8px 56px; }

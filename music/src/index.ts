@@ -13,6 +13,7 @@
 import { MusicPublisher } from './publisher.js'
 import { createMusicServer } from './server.js'
 import { clamConfigFromEnv } from './clamav.js'
+import { loadProvider } from './provider.js'
 
 const req = (key: string): string => {
   const v = process.env[key]
@@ -48,12 +49,12 @@ const publisher = new MusicPublisher({
  */
 const apiUrl = process.env.API_INTERNAL_URL ?? ''
 const secret = req('MUSIC_INTERNAL_SECRET')
-const onEnded = (room: string, channelId: string): void => {
+const onEnded = (room: string, channelId: string, failed = false): void => {
   if (!apiUrl) return
   void fetch(`${apiUrl.replace(/\/$/, '')}/internal/music/ended`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-music-secret': secret },
-    body: JSON.stringify({ room, channelId }),
+    body: JSON.stringify({ room, channelId, failed }),
     signal: AbortSignal.timeout(5_000),
   }).catch(e => log(`could not report the end of ${room}/${channelId}: ${String(e).slice(0, 120)}`))
 }
@@ -68,6 +69,19 @@ log(clam
   ? `virus scanning via clamd at ${clam.host}:${clam.port}; uploads are refused if it stops answering`
   : 'no virus scanner configured (MUSIC_CLAMD_HOST unset) — uploads are re-encoded but not scanned')
 
+/**
+ * The catalog provider is optional and arrives as a module named by the
+ * environment; the public image has none. Said at boot either way, so "why is
+ * there no catalog" has an answer in the log. A module that fails to load is
+ * logged by the loader and the service carries on without it.
+ */
+const provider = await loadProvider(process.env.MUSIC_PROVIDER_MODULE, process.env.MUSIC_DATA_DIR || '/data', log)
+log(provider
+  ? 'catalog provider loaded'
+  : process.env.MUSIC_PROVIDER_MODULE
+    ? 'no catalog provider (the module named by MUSIC_PROVIDER_MODULE did not load)'
+    : 'no catalog provider (MUSIC_PROVIDER_MODULE unset)')
+
 const server = createMusicServer(publisher, {
   port: num('PORT', 3060),
   host: process.env.BIND_HOST ?? '0.0.0.0',
@@ -78,6 +92,7 @@ const server = createMusicServer(publisher, {
     maxDurationSec: num('MUSIC_MAX_DURATION_SEC', 30 * 60),
   },
   clam,
+  provider,
   apiInternalUrl: apiUrl,
   onEnded,
   log,

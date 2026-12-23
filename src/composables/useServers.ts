@@ -15,6 +15,7 @@ import type {
   WireMyAccess, WireVoiceRestriction,
 } from './useApi'
 import { useApi } from './useApi'
+import { useServerRoles, resetServerRoles } from './serverRoles'
 import { colorForUsername } from './useAvatar'
 import { livePresence } from './usePresence'
 import { PERMISSION_BIT, parseWireBits, type PermissionName } from './permissionMeta'
@@ -107,6 +108,30 @@ const writeCollapsedCategories = (value: Record<string, boolean>) => {
 const collapsedCategories = ref<Record<string, boolean>>(readCollapsedCategories())
 
 const collapseKey = (sid: string, cid: string) => `${sid}:${cid}`
+
+/**
+ * Voice channels folded down to faces (the owner, 2026-12-07: the people in a
+ * voice channel are a list again, and each channel can collapse to the avatar
+ * group). A view concern stored exactly like collapsed categories, one JSON
+ * blob under one key, keyed by channel id, which is unique on its own. Only
+ * folded channels are kept, so the blob holds what someone chose and nothing
+ * else.
+ */
+export const COLLAPSED_VOICE_KEY = 'sykord_collapsed_voice'
+
+const readCollapsedVoice = (): Record<string, boolean> => {
+  // Same two failure modes as readCollapsedCategories: bad JSON, or no
+  // localStorage at all. Either way, nothing is folded.
+  try { return JSON.parse(localStorage.getItem(COLLAPSED_VOICE_KEY) || '{}') }
+  catch { return {} }
+}
+
+const writeCollapsedVoice = (value: Record<string, boolean>) => {
+  try { localStorage.setItem(COLLAPSED_VOICE_KEY, JSON.stringify(value)) }
+  catch { /* localStorage unavailable — the fold just won't survive a reload */ }
+}
+
+const collapsedVoice = ref<Record<string, boolean>>(readCollapsedVoice())
 
 const XML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }
 
@@ -272,6 +297,9 @@ export const resetServers = () => {
   membersByServer.value    = {}
   myAccessByServer.value   = {}
   voiceRestrictionsByServer.value = {}
+  // Roles are per-server and module-level too: the next account must not read
+  // the last one's.
+  resetServerRoles()
   activeServerId.value     = null
   activeChannelId.value    = null
   viewedVoiceId.value      = null
@@ -287,6 +315,11 @@ export const resetServers = () => {
   // which gets the same treatment for the same reason.
   collapsedCategories.value = {}
   writeCollapsedCategories(collapsedCategories.value)
+  // Folded voice channels too, for the same reason: channel ids are
+  // membership-scoped, and the next account on this device should not
+  // inherit the last one's folds.
+  collapsedVoice.value = {}
+  writeCollapsedVoice(collapsedVoice.value)
 }
 
 export const useServers = () => {
@@ -314,10 +347,15 @@ export const useServers = () => {
     delete channelsByServer.value[sid]
     delete categoriesByServer.value[sid]
     delete membersByServer.value[sid]
+    useServerRoles().forgetServerRoles(sid)
     delete lastChannelIn.value[sid]
     cats.forEach(c => { delete collapsedCategories.value[collapseKey(sid, c.id)] })
     if (cats.length) writeCollapsedCategories(collapsedCategories.value)
     channels.forEach(c => { delete unreadChannels.value[c.id] })
+    // Its voice channels' folds too, for the same reason as the category keys.
+    const folded = channels.filter(c => collapsedVoice.value[c.id])
+    folded.forEach(c => { delete collapsedVoice.value[c.id] })
+    if (folded.length) writeCollapsedVoice(collapsedVoice.value)
     // You cannot be looking at a voice stage in a server that is gone.
     // Inert in practice today — every caller navigates away, and that clears
     // it — but that is an assumption about callers, and this is cheap to
@@ -383,6 +421,12 @@ export const useServers = () => {
     // channel that no longer exists.
     if (viewedVoiceId.value === cid) viewedVoiceId.value = null
     delete unreadChannels.value[cid]
+    // A channel id is never reissued, so a fold left behind could never be
+    // reached again (the same reasoning as removeCategory's collapse key).
+    if (collapsedVoice.value[cid]) {
+      delete collapsedVoice.value[cid]
+      writeCollapsedVoice(collapsedVoice.value)
+    }
   }
 
   const upsertCategory = (w: WireCategory) => {
@@ -459,6 +503,22 @@ export const useServers = () => {
     m.highestPosition = highestPosition
   }
 
+  /**
+   * Roles moved, so ranks moved: a member's rank is the highest position among
+   * the roles they hold. Recomputed here from the positions the event carries,
+   * for every member this client has loaded — the payload names every role, so
+   * this needs no role list of its own. A role id the payload does not name no
+   * longer exists and counts for nothing.
+   */
+  const applyRolePositions = (sid: string, positions: Record<string, number>) => {
+    const list = membersByServer.value[sid]
+    if (!list || !positions) return
+    for (const m of list) {
+      const held = m.roles.map(id => positions[id]).filter((p): p is number => typeof p === 'number')
+      m.highestPosition = held.length ? Math.max(...held) : -1
+    }
+  }
+
   /** Fold/unfold a category in the sidebar. A view concern only — it never
    *  touches which channel is active, even if that channel sits inside the
    *  category being collapsed. */
@@ -466,6 +526,14 @@ export const useServers = () => {
     const key = collapseKey(sid, cid)
     collapsedCategories.value[key] = !collapsedCategories.value[key]
     writeCollapsedCategories(collapsedCategories.value)
+  }
+
+  /** Fold a voice channel's people down to faces on its row, or open them
+   *  back into a list. A view concern only, like toggleCategory. */
+  const toggleVoiceCollapsed = (cid: string) => {
+    if (collapsedVoice.value[cid]) delete collapsedVoice.value[cid]
+    else collapsedVoice.value[cid] = true
+    writeCollapsedVoice(collapsedVoice.value)
   }
 
   /**
@@ -948,7 +1016,7 @@ export const useServers = () => {
     resetServers,
     servers, channelsByServer, categoriesByServer, membersByServer, activeServerId, activeChannelId,
     viewedVoiceId,
-    unreadChannels, lastChannelIn, collapsedCategories,
+    unreadChannels, lastChannelIn, collapsedCategories, collapsedVoice,
     // No flat `textChannels`/`voiceChannels` any more: the sidebar renders
     // `groupedChannels`, which already splits each group into text and voice,
     // and a whole-server flat list alongside it could only ever draw every
@@ -956,14 +1024,14 @@ export const useServers = () => {
     activeServer, activeChannel, activeCategories, groupedChannels, activeMembers,
     voiceActivityByServer,
     upsertServer, removeServer, receiveDetail, upsertChannel, removeChannel,
-    upsertCategory, removeCategory, toggleCategory,
+    upsertCategory, removeCategory, toggleCategory, toggleVoiceCollapsed,
     upsertMember, removeMember,
     markUnread, clearUnread, serverUnread, selectLanding, openChannel, viewVoiceChannel,
     loadingServerDetail,
     loadServers, loadServerDetail, loadServerMembers, openServer, refreshServerAccess, moveChannel,
     myAccessIn, canInServer, voiceRestrictionOf, applyVoiceRestriction,
     applyChannelOrder, applyCategoryOrder, reorderChannels, reorderCategories,
-    applyMemberRoles,
+    applyMemberRoles, applyRolePositions,
   }
 }
 

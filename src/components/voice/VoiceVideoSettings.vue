@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import SpringSlider from '@/components/ui/SpringSlider.vue'
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
-import { useVoiceSettings, micCaptureOptions, gateThreshold as sharedGateThreshold, noPushToTalkKey } from '@/composables/useVoiceSettings'
+import { useVoiceSettings, SHARE_BITRATES, micCaptureOptions, gateThreshold as sharedGateThreshold, noPushToTalkKey } from '@/composables/useVoiceSettings'
 import { createRnnoiseNode } from '@/composables/rnnoiseProcessor'
 import { useVoice } from '@/composables/useVoice'
 import { soundDeafen, soundUndeafen } from '@/composables/useSocket'
@@ -196,6 +199,11 @@ const stopCamTest = () => {
 
 const onOutputVolume = (v: number) => { setVoiceSettings({ outputVolume: v }); applyOutput() }
 const onOutputDevice = (id: string) => { setVoiceSettings({ outputDeviceId: id }); applyOutput() }
+const bitrateOptions = [
+  { value: 'auto', label: 'Auto' },
+  ...SHARE_BITRATES.map(kbps => ({ value: kbps, label: `${kbps / 1000} Mbps` })),
+]
+
 const onReset = () => { stopMicTest(); stopCamTest(); resetVoiceSettings() }
 
 const capturingPtt = ref(false)
@@ -217,6 +225,22 @@ const capturePtt = () => {
 const myVoiceServers = ref<WireMyVoiceServer[]>([])
 const instanceServers = computed(() => myVoiceServers.value.filter(v => v.scope === 'instance'))
 const guildServers    = computed(() => myVoiceServers.value.filter(v => v.scope === 'server'))
+
+// ── What the dropdowns list ────────────────────────────────────────────────
+const deviceOptions = (list: MediaDeviceInfo[], kind: string) => [
+  { value: '', label: 'Default' },
+  ...list.map((d, i) => ({ value: d.deviceId, label: label(d, `${kind} ${i + 1}`) })),
+]
+const micOptions     = computed(() => deviceOptions(mics.value, 'Microphone'))
+const speakerOptions = computed(() => deviceOptions(speakers.value, 'Speaker'))
+const cameraOptions  = computed(() => deviceOptions(cameras.value, 'Camera'))
+const serverOptions  = computed(() => [
+  { value: '', label: 'Automatic' },
+  ...(instanceServers.value.length
+    ? [{ label: 'This instance', options: instanceServers.value.map(v => ({ value: v.id, label: v.name })) }] : []),
+  ...(guildServers.value.length
+    ? [{ label: 'Your servers', options: guildServers.value.map(v => ({ value: v.id, label: `${v.name} — ${v.serverName}` })) }] : []),
+])
 const { listMyVoiceServers } = useApi()
 const loadVoiceServers = async () => {
   try { myVoiceServers.value = (await listMyVoiceServers()).voiceServers }
@@ -236,20 +260,16 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
       <label class="vv-field">
         <span class="vv-label">Microphone</span>
         <div class="vv-selwrap">
-          <select class="vv-select" :value="voiceSettings.inputDeviceId" @change="setVoiceSettings({ inputDeviceId: ($event.target as HTMLSelectElement).value })">
-            <option value="">Default</option>
-            <option v-for="(d,i) in mics" :key="d.deviceId" :value="d.deviceId">{{ label(d, `Microphone ${i+1}`) }}</option>
-          </select>
+          <AppSelect class="vv-select" :chevron="false" :options="micOptions"
+            :model-value="voiceSettings.inputDeviceId" @update:model-value="v => setVoiceSettings({ inputDeviceId: v })" />
           <ChevronDown class="vv-selchev" :size="14" :stroke-width="2.25" />
         </div>
       </label>
       <label class="vv-field">
         <span class="vv-label">Speaker</span>
         <div class="vv-selwrap">
-          <select class="vv-select" :value="voiceSettings.outputDeviceId" :disabled="!supportsSinkId" @change="onOutputDevice(($event.target as HTMLSelectElement).value)">
-            <option value="">Default</option>
-            <option v-for="(d,i) in speakers" :key="d.deviceId" :value="d.deviceId">{{ label(d, `Speaker ${i+1}`) }}</option>
-          </select>
+          <AppSelect class="vv-select" :chevron="false" :options="speakerOptions"
+            :model-value="voiceSettings.outputDeviceId" :disabled="!supportsSinkId" @update:model-value="onOutputDevice" />
           <ChevronDown class="vv-selchev" :size="14" :stroke-width="2.25" />
         </div>
       </label>
@@ -258,11 +278,11 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
     <div class="vv-row2">
       <label class="vv-field">
         <span class="vv-label">Input Volume — {{ voiceSettings.inputVolume }}%</span>
-        <input class="vv-slider" aria-label="Input volume" type="range" min="0" max="100" :value="voiceSettings.inputVolume" @input="setVoiceSettings({ inputVolume: +($event.target as HTMLInputElement).value })" />
+        <SpringSlider class="vv-slider" aria-label="Input volume" min="0" max="100" :format="v => `${v}%`" :value="voiceSettings.inputVolume" @input="setVoiceSettings({ inputVolume: +($event.target as HTMLInputElement).value })" />
       </label>
       <label class="vv-field">
         <span class="vv-label">Output Volume — {{ voiceSettings.outputVolume }}%</span>
-        <input class="vv-slider" aria-label="Output volume" type="range" min="0" max="100" :value="voiceSettings.outputVolume" @input="onOutputVolume(+($event.target as HTMLInputElement).value)" />
+        <SpringSlider class="vv-slider" aria-label="Output volume" min="0" max="100" :format="v => `${v}%`" :value="voiceSettings.outputVolume" @input="onOutputVolume(+($event.target as HTMLInputElement).value)" />
       </label>
     </div>
 
@@ -270,16 +290,8 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
       <label class="vv-field">
         <span class="vv-label">Default Voice Server</span>
         <div class="vv-selwrap">
-          <select class="vv-select" :value="voiceSettings.defaultVoiceServer"
-                  @change="setVoiceSettings({ defaultVoiceServer: ($event.target as HTMLSelectElement).value })">
-            <option value="">Automatic</option>
-            <optgroup v-if="instanceServers.length" label="This instance">
-              <option v-for="v in instanceServers" :key="v.id" :value="v.id">{{ v.name }}</option>
-            </optgroup>
-            <optgroup v-if="guildServers.length" label="Your servers">
-              <option v-for="v in guildServers" :key="v.id" :value="v.id">{{ v.name }} — {{ v.serverName }}</option>
-            </optgroup>
-          </select>
+          <AppSelect class="vv-select" :chevron="false" :options="serverOptions"
+            :model-value="voiceSettings.defaultVoiceServer" @update:model-value="v => setVoiceSettings({ defaultVoiceServer: v })" />
           <ChevronDown class="vv-selchev" :size="14" :stroke-width="2.25" />
         </div>
         <span class="vv-hint">
@@ -313,7 +325,7 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
 
     <template v-if="shownMode==='voice'">
       <h3 class="vv-sub">Input Sensitivity — {{ voiceSettings.sensitivity }}</h3>
-      <input class="vv-slider" aria-label="Input sensitivity" type="range" min="0" max="100" :value="voiceSettings.sensitivity" @input="setVoiceSettings({ sensitivity: +($event.target as HTMLInputElement).value })" />
+      <SpringSlider class="vv-slider" aria-label="Input sensitivity" min="0" max="100" :format="v => `${v}%`" :value="voiceSettings.sensitivity" @input="setVoiceSettings({ sensitivity: +($event.target as HTMLInputElement).value })" />
     </template>
     <template v-else>
       <h3 class="vv-sub">Push-to-Talk Key</h3>
@@ -334,7 +346,7 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
     </label>
     <div class="vv-toggle-row">
       <div class="vv-toggle-text"><span class="vv-label">Echo Cancellation</span><span class="vv-hint">Cancel echo from your speakers.</span></div>
-      <button class="vv-tog" :class="{ on: voiceSettings.echoCancellation }" role="switch" :aria-checked="voiceSettings.echoCancellation" aria-label="Echo cancellation" @click="setVoiceSettings({ echoCancellation: !voiceSettings.echoCancellation })"><span/></button>
+      <ToggleSwitch :model-value="voiceSettings.echoCancellation" label="Echo cancellation" @update:model-value="setVoiceSettings({ echoCancellation: !voiceSettings.echoCancellation })" />
     </div>
 
     <div class="vv-divider" />
@@ -348,15 +360,33 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
     <label class="vv-field vv-cam-field">
       <span class="vv-label">Camera</span>
       <div class="vv-selwrap">
-        <select class="vv-select" :value="voiceSettings.cameraDeviceId" @change="setVoiceSettings({ cameraDeviceId: ($event.target as HTMLSelectElement).value })">
-          <option value="">Default</option>
-          <option v-for="(d,i) in cameras" :key="d.deviceId" :value="d.deviceId">{{ label(d, `Camera ${i+1}`) }}</option>
-        </select>
+        <AppSelect class="vv-select" :chevron="false" :options="cameraOptions"
+          :model-value="voiceSettings.cameraDeviceId" @update:model-value="v => setVoiceSettings({ cameraDeviceId: v })" />
         <ChevronDown class="vv-selchev" :size="14" :stroke-width="2.25" />
       </div>
     </label>
     <button v-if="camTesting" class="vv-btn vv-stopcam" @click="stopCamTest">Stop Test</button>
     <p class="vv-hint">This preview only checks that your camera works.</p>
+
+    <div class="vv-divider" />
+
+    <h2 class="vv-h">Screen share</h2>
+    <label class="vv-field vv-cam-field">
+      <span class="vv-label">Bitrate</span>
+      <div class="vv-selwrap">
+        <AppSelect class="vv-select" :chevron="false" :options="bitrateOptions"
+          :model-value="voiceSettings.shareBitrate" @update:model-value="v => setVoiceSettings({ shareBitrate: v })" />
+        <ChevronDown class="vv-selchev" :size="14" :stroke-width="2.25" />
+      </div>
+    </label>
+    <p class="vv-hint">The most a screen share sends. Lower it if people watching see it stutter on a slow connection. Takes effect the next time you share. The desktop app sets its own in its share window.</p>
+    <div class="vv-toggle-row">
+      <div class="vv-toggle-text">
+        <span class="vv-label">Let others see a preview of my screen</span>
+        <span class="vv-hint">People who hover you in the voice list see a small still picture of your screen, refreshed about every 20 seconds. Turn this off to share without it. People can still watch your share.</span>
+      </div>
+      <ToggleSwitch :model-value="voiceSettings.sharePreview" label="Let others see a preview of my screen" @update:model-value="setVoiceSettings({ sharePreview: !voiceSettings.sharePreview })" />
+    </div>
 
     <div class="vv-divider" />
     <div class="vv-toggle-row">
@@ -375,7 +405,7 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
 .vv-label { font-size: 12px; font-weight: 700; color: var(--text-2); }
 .vv-hint { display: block; font-size: 12px; color: var(--text-faint); margin-top: 2px; }
 
-/* Custom select — themed, with our own chevron instead of the native control */
+/* The dropdowns (AppSelect, or the phone's own <select>), under our own chevron */
 .vv-selwrap { position: relative; }
 .vv-select {
   -webkit-appearance: none; appearance: none;
@@ -384,7 +414,6 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
 }
 .vv-select:focus { outline: none; border-color: var(--accent); }
 .vv-select:disabled { opacity: .6; cursor: not-allowed; }
-.vv-select option { background: var(--bg-panel); color: var(--text-1); }
 .vv-selchev { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--icon); pointer-events: none; }
 
 .vv-slider { width: 100%; accent-color: var(--accent); cursor: pointer; }
@@ -399,10 +428,6 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
 .sm-modal.mobile .vv-btn { min-height: 44px; }
 /* The same switch as the rest of settings on a phone (48 x 28), with a 44px tall
    hit area from a transparent box rather than a bigger control. */
-.sm-modal.mobile .vv-tog { width: 48px; height: 28px; }
-.sm-modal.mobile .vv-tog span { width: 22px; height: 22px; }
-.sm-modal.mobile .vv-tog.on span { transform: translateX(20px); }
-.sm-modal.mobile .vv-tog::after { content: ''; position: absolute; inset: -8px -4px; }
 /* Hints and option descriptions at 12px are the densest text on a phone. */
 .sm-modal.mobile .vv-hint, .sm-modal.mobile .vv-radio em { font-size: 13px; line-height: 1.45; }
 /* Rows that sit side by side on a desktop share a line only if each can have
@@ -440,16 +465,6 @@ onBeforeUnmount(() => { stopMicTest(); stopCamTest() })
 
 .vv-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; }
 .vv-toggle-text { display: flex; flex-direction: column; min-width: 0; }
-.vv-tog {
-  flex-shrink: 0; width: 44px; height: 24px; border-radius: var(--edge-xl); border: none; padding: 0;
-  background: var(--toggle-off); position: relative; cursor: pointer; transition: background var(--dur-2) var(--ease-out);
-  box-sizing: border-box;
-}
-.vv-tog.on { background: var(--accent); }
-.vv-tog span { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--toggle-knob); transition: transform var(--dur-2) var(--ease-out), background var(--dur-2) var(--ease-out); }
-/* On the accent the knob takes the accent's own measured ink: --toggle-knob
-   is tuned to the grey track, and the member may set any accent. */
-.vv-tog.on span { transform: translateX(20px); background: var(--text-on-accent); }
 
 .vv-btn { padding: 8px 16px; border-radius: var(--edge-md); border: none; font-size: 14px; font-weight: 600; background: var(--hover-strong); color: var(--text-1); cursor: pointer; }
 .vv-btn:hover { background: var(--hover); }

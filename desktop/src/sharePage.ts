@@ -12,10 +12,14 @@
   type Res = number | 'source'
   interface Tile { id: string; kind: Kind; name: string; detail: string | null; thumb: string | null; icon: string | null }
   interface Quality { resolution: Res; frameRate: number }
+  /** 'auto', or the most the stream may use, in kbps. */
+  type Bitrate = 'auto' | number
   interface Init {
     quality: boolean
     audio: boolean
-    last: Quality & { windowAudio: boolean; screenAudio: boolean; hidePreview: boolean }
+    /** Whether the page that asked will apply a bitrate. Without it the row is not shown. */
+    bitrate: boolean
+    last: Quality & { bitrate: Bitrate; windowAudio: boolean; screenAudio: boolean; hidePreview: boolean }
     /** Whether this Windows can capture one application's sound. */
     perAppAudio: boolean
     /** Whether a whole screen can carry sound: Windows only. */
@@ -25,6 +29,7 @@
     presets: Record<string, Quality>
     resolutions: Res[]
     frameRates: number[]
+    bitrates: number[]
   }
   interface ShareApi {
     init(): Promise<Init | null>
@@ -48,12 +53,12 @@
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
   let settings: Init = {
-    quality: false, audio: false,
-    last: { resolution: 720, frameRate: 60, windowAudio: true, screenAudio: false, hidePreview: false },
+    quality: false, audio: false, bitrate: false,
+    last: { resolution: 720, frameRate: 60, bitrate: 'auto', windowAudio: true, screenAudio: false, hidePreview: false },
     perAppAudio: false,
     screenAudio: true,
     audioCopy: { windowOn: '', windowOff: '', screenOn: '', screenOff: '' },
-    presets: {}, resolutions: [], frameRates: [],
+    presets: {}, resolutions: [], frameRates: [], bitrates: [],
   }
   let tab: Kind = 'window'
   let tiles: Tile[] = []
@@ -67,11 +72,14 @@
   // match a preset.
   let q: Quality = { resolution: 720, frameRate: 60 }
   let custom = false
+  // Not part of a preset or of Custom: it is a ceiling on top of either.
+  let bitrate: Bitrate = 'auto'
   let audio = false
   let hidePreview = false
 
   const resLabel = (r: Res) => (r === 'source' ? 'Source' : `${r}p`)
   const fpsLabel = (f: number) => `${f}fps`
+  const bitLabel = (b: Bitrate) => (b === 'auto' ? 'Auto' : `${b / 1000} Mbps`)
   const presetOf = (x: Quality) =>
     Object.keys(settings.presets).find(k => settings.presets[k].resolution === x.resolution && settings.presets[k].frameRate === x.frameRate) ?? null
   const mode = () => (custom ? 'custom' : presetOf(q) ?? 'custom')
@@ -82,13 +90,17 @@
   const sync = () => {
     const m = mode()
     $('sum-mode').textContent = m === 'custom' ? 'Custom' : PRESET_NAMES[m] ?? m
-    $('sum-detail').textContent = `${resLabel(q.resolution)} · ${fpsLabel(q.frameRate)}`
+    // A remembered bitrate shows here, so it is never a hidden reason for a soft stream.
+    $('sum-detail').textContent = `${resLabel(q.resolution)} · ${fpsLabel(q.frameRate)}${settings.bitrate && bitrate !== 'auto' ? ` · ${bitLabel(bitrate)}` : ''}`
     $('sd').setAttribute('aria-pressed', String(q.resolution === 720))
     $('hd').setAttribute('aria-pressed', String(q.resolution === 1080))
 
     for (const k of [...Object.keys(settings.presets), 'custom']) setChecked(`mode-${k}`, k === m)
     for (const r of settings.resolutions) setChecked(`res-${r}`, r === q.resolution)
     for (const f of settings.frameRates) setChecked(`fps-${f}`, f === q.frameRate)
+    for (const b of ['auto', ...settings.bitrates]) setChecked(`bit-${b}`, b === bitrate)
+    const bitValue = document.getElementById('bit-value')
+    if (bitValue) bitValue.textContent = bitLabel(bitrate)
     const resValue = document.getElementById('res-value')
     if (resValue) resValue.textContent = resLabel(q.resolution)
     const fpsValue = document.getElementById('fps-value')
@@ -133,6 +145,7 @@
       }
       parts.push(radio('menuitemradio', 'mode-custom', 'Custom'), '</div><div class="sep" role="separator"></div>')
       parts.push(opener('open-res', 'menu-res', 'Screen resolution', 'res-value'), opener('open-fps', 'menu-fps', 'Frame rate', 'fps-value'))
+      if (settings.bitrate) parts.push(opener('open-bit', 'menu-bit', 'Bitrate', 'bit-value'))
     }
     if (settings.audio) {
       if (parts.length) parts.push('<div class="sep" role="separator"></div>')
@@ -145,6 +158,11 @@
         settings.resolutions.map(r => radio('menuitemradio', `res-${r}`, resLabel(r))).join('')}</div>`)
       parts.push(`<div class="submenu" id="menu-fps" role="menu" aria-label="Frame rate" hidden>${
         settings.frameRates.map(f => radio('menuitemradio', `fps-${f}`, fpsLabel(f))).join('')}</div>`)
+      if (settings.bitrate) {
+        parts.push(`<div class="submenu" id="menu-bit" role="menu" aria-label="Bitrate" hidden>${
+          radio('menuitemradio', 'bit-auto', 'Auto', 'From size and frame rate')}${
+          settings.bitrates.map(b => radio('menuitemradio', `bit-${b}`, bitLabel(b))).join('')}</div>`)
+      }
       parts.push(`<div class="submenu" id="menu-adv" role="menu" aria-label="Advanced" hidden>${
         item('menuitemcheckbox', 'hide-preview', `<span class="text">Hide stream preview<span class="desc">Others still see it</span></span><span class="box">${CHECK}</span>`)}</div>`)
     }
@@ -203,6 +221,9 @@
     } else if (id.startsWith('fps-')) {
       q = { ...q, frameRate: Number(id.slice(4)) }
       custom = true
+    } else if (id.startsWith('bit-')) {
+      const v = id.slice(4)
+      bitrate = v === 'auto' ? 'auto' : Number(v)
     } else if (id === 'audio-item') audio = !audio
     else if (id === 'hide-preview') hidePreview = !hidePreview
     sync()
@@ -416,7 +437,7 @@
     // Both kinds can carry sound now — a window sends its application, a
     // screen sends everything except this call. The main process is what
     // decides whether the machine can honour it.
-    void api.choose({ sourceId, resolution: q.resolution, frameRate: q.frameRate, audio, hidePreview })
+    void api.choose({ sourceId, resolution: q.resolution, frameRate: q.frameRate, bitrate, audio, hidePreview })
       .finally(() => { sharing = false })
   }
 
@@ -461,6 +482,7 @@
     if (init) settings = init
     q = { resolution: settings.last.resolution, frameRate: settings.last.frameRate }
     custom = !presetOf(q)
+    bitrate = settings.bitrate ? settings.last.bitrate : 'auto'
     hidePreview = settings.last.hidePreview
     setupMenu()
     syncFooter()

@@ -119,6 +119,9 @@ const boxStyle = computed(() => {
     height: s ? `${s}px` : '100%',
     borderRadius: props.square ? (s ? `${Math.max(4, s * 0.22)}px` : '30%') : '50%',
     ...(props.ring ? { boxShadow: `0 0 0 2px ${props.ring}` } : {}),
+    // A ring (the speaking one) comes on at once and lets go slowly after a
+    // beat (owner-approved V-02), so a sentence with pauses reads as one ring.
+    transition: props.ring ? 'box-shadow var(--dur-1) var(--ease-out)' : 'box-shadow var(--dur-3) var(--ease-out) var(--dur-2)',
   }
 })
 

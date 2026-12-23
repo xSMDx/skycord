@@ -7,7 +7,7 @@
  * than by forking the menu.
  */
 import {
-  User, MessageCircle, Phone, Copy, UserX, Gavel,
+  User, MessageCircle, Phone, Copy, Shield, UserX, Gavel,
 } from 'lucide-vue-next'
 import type { MenuItem } from '../useContextMenu'
 
@@ -26,6 +26,10 @@ export interface UserMenuHandlers {
   openDM:      (u: MenuUser) => void | Promise<void>
   startCall:   (u: MenuUser) => void | Promise<void>
   copyId:      (id: string) => void
+  /** The Roles ▸ submenu rows. Only used when `ctx.roles` is set. Handed to
+   *  the menu as a function (not called here), so the open flyout re-reads it
+   *  and its ticks follow the store. */
+  roles?:      () => MenuItem[]
   /** Moderation. Both open a confirm dialog first; neither acts directly. */
   kick?:       (u: MenuUser) => void
   ban?:        (u: MenuUser) => void
@@ -36,6 +40,8 @@ export interface UserMenuCtx {
   isCurrentDM?: boolean
   /** Yourself — no point offering to DM or call yourself. */
   isSelf?:      boolean
+  /** Show Roles ▸ — a server member the viewer may edit. Needs `h.roles` too. */
+  roles?:       boolean
   /** What THIS viewer may do to this person, resolved in ChatApp from the
    *  permission model plus role position. Absent while the server's access or
    *  the member row is not loaded: unknown rank reads as no rows, not as rank -1. */
@@ -58,6 +64,10 @@ export const userMenu = (
       { label: 'Call', icon: Phone,
         onSelect: () => void h.startCall(u) },
     )
+  }
+
+  if (ctx.roles && h.roles) {
+    items.push({ label: 'Roles', icon: Shield, submenu: h.roles })
   }
 
   items.push(

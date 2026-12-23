@@ -121,6 +121,100 @@
 ];
 
   var RELEASES = [{
+    v: 'v0.25.0', date: 'Dec 22, 2026', time: '20:00 UTC+1', title: 'Search your music, and your own keys for mute',
+    items: [
+      ['add', 'Search your music where you play it. The call’s music panel, the music sheet on a phone and your music room now have a search field. Type a title or an artist and pick what happens: Add, Play next or Play now. A pasted link works in the same field.'],
+      ['add', 'Search from the chat. /search lists what it finds, /pick 2 plays the second one and /picknext 2 puts it next.'],
+      ['add', 'Hearts, and a Liked songs page. Tap the heart on a song of yours, or on a link that is playing, and it is kept under Liked songs in your music room. The heart on a link saves that song to your music first.'],
+      ['add', 'Drag songs into order. With a mouse, take a song in Up next by its handle and the others make room. On a touch screen or a keyboard, Move up and Move down still do it.'],
+      ['add', 'Play something again from History. A song you added from your own music has a replay arrow there, and on a computer a heart too. History now shows covers.'],
+      ['add', 'Your own keys for mute and deafen. In Settings › Keybinds, record a key for each. In the Windows app they work with Skycord in the background, minimised, in the tray or behind a game, the key still reaches the game, and a mouse side button can be one. In the Linux app other programs stop receiving the key, and mouse buttons can’t be used. In a browser they work while the tab is focused. Nothing is set until you record one. The Windows and Linux apps need their v0.25.0 update for this. It has not been tried in a real game yet, so please tell us how it goes.'],
+      ['imp', 'The card of a music channel has more to look at. The top takes its colour from the cover, Up next shows who added each song and how many are waiting, and a new title changes letter by letter.'],
+      ['imp', 'A music sheet made for phones. A big cover in the middle, with Save and Add under the controls. In the Android app, Back goes back one step instead of closing everything.'],
+      ['imp', 'A menu on each music channel. On a computer, right-click a channel in the call’s music panel, or use its ⋯ button, for Pause, Skip, Add a link and Close for everyone, which asks first.'],
+      ['imp', 'Long titles slide. A title that doesn’t fit slides across and back when you point at it, and every 30 seconds on a phone. It stays still if you turned motion down.'],
+      ['imp', 'Deafened, nobody’s sound reaches you. While you are deafened, by yourself or by a moderator, the app no longer receives any voices, music or screen share sound. Before, it received them and kept them silent. Cameras and shared screens still show. When you undeafen, the sound takes a short moment to come back, with your music channel, streams and volumes as you left them.'],
+      ['fix', 'Deafen could miss a voice. Someone told us they still heard a few people while deafened. Reading through the code, we found ways a voice could keep playing past Deafen, such as when a call reconnects, and closed them. We still don’t know what caused it for them, so if you still hear someone while deafened, please tell us.'],
+    ]
+  }, {
+    v: 'v0.24.2', date: 'Dec 22, 2026', time: '13:00 UTC+1', title: 'Dropdowns that look like Skycord',
+    items: [
+      ['imp', 'Dropdowns look and move like the rest of Skycord. In Settings, Server Settings, channel settings, search filters, your status, the camera preview and the call’s connection panel, a dropdown now opens Skycord’s own list instead of the browser’s. The list grows out of its field, the highlight follows your mouse, and your choice has a tick. From the keyboard, the arrows, Home, End, typing and Enter work, and Escape closes only the list. It follows your Motion and Blur effects settings. Phones and touch screens keep their own picker.'],
+      ['imp', 'The + on a music row opens a menu of your playlists, like the other menus in the app, on every screen that shows it.'],
+    ]
+  }, {
+    v: 'v0.24.1', date: 'Dec 22, 2026', time: '12:00 UTC+1', title: 'Screen share bitrate, unread chats under the logo',
+    items: [
+      ['add', 'Choose how much a screen share sends. In Settings › Voice & Video, under Screen share, Bitrate is Auto or a ceiling from 1 to 12 Mbps. Lower it if the people watching see your share stutter on a slow connection. It takes effect the next time you share. The Windows and Linux apps have the same choice in their share window, under Frame rate, and remember it. Auto sends what it always has.'],
+      ['add', 'Unread chats under the logo. A DM or group chat with unread messages shows as a small round avatar with a red count under the Skycord logo, up to five and then a +N chip that opens Home. Click one to open the chat. The counts now come from the server, so they are still there after a reload. Muted and closed chats are left out.'],
+      ['add', 'Share your screen without a preview. Settings › Voice & Video has a new switch, Let others see a preview of my screen. Turn it off to share your screen without showing people a still picture of it.'],
+      ['imp', 'A louder message sound. The new message chime is about 8 dB louder, and a burst of messages gives one chime instead of a pile of them. A call line, a rename or someone being added no longer counts as unread or chimes, and a chat you closed opens again when someone writes to it, unless it is muted.'],
+      ['fix', 'Screen shares from a browser were held to 15 frames a second. Whatever your screen was doing, a share started in a browser sent 15 fps at up to 2.5 Mbps. It now sends 30 fps at up to 5 Mbps, the same as the apps do for 1080p at 30 fps.'],
+      ['fix', 'A server deafen silences the call sounds too. When a moderator server deafened you, the voices in the room stopped but the join and leave sounds and the call chat sound kept playing. Now they are silent as well.'],
+    ]
+  }, {
+    v: 'v0.24.0', date: 'Dec 20, 2026', time: '22:00 UTC+1', title: 'Music the whole call controls, roles finished, and who is watching',
+    items: [
+      ['add', 'A queue the whole call shares. Songs take turns between the people who added them, so one person cannot fill the queue. Play next and Move up or Move down still go ahead of the turn order, and Clear empties what is waiting and leaves the song that is playing.'],
+      ['add', 'Vote to skip. With three or more people listening, a skip needs half of them, and whoever added the song can always skip it. A banner shows the vote, with a Skip too button.'],
+      ['add', 'Shuffle and loop. Off, one song or the whole queue, shown on the channel card.'],
+      ['add', 'Who can change the music. By default the people listening to it, or everyone in the call if the server chooses. A new Manage music permission can always change it.'],
+      ['add', 'A card for the channel music, and its history. In the call flyout and on a phone: what is playing, who is listening, the vote, Up next, and History, the last 50 songs played in that voice channel. Notices tell you when a song starts, when one is skipped by vote and when one could not be played.'],
+      ['add', 'Server Settings › Music. Take turns, Songs per person, Who can change a channel and Vote to skip, for each server.'],
+      ['add', 'Roles, finished. Drag a role on the Roles page, or use Alt and the up or down arrow, to put it in order, and the other rows glide aside. Deleting a role asks first and says how many people have it. You cannot move a role at or above your own.'],
+      ['add', 'Roles on people. A Roles menu on a member in the member list ticks roles on and off while it is open, and the profile card shows the roles someone has. A new Members page in Server Settings lets you search people, filter by a role and add or remove roles, and it is read-only without the Manage Roles permission.'],
+      ['add', 'Mention a role. Type @ and pick a role after the people, and everyone who has it gets the ping. A role can be pinged if it allows mentions, or if you may mention @everyone. Editing a message can take a ping away but never adds one.'],
+      ['add', 'See who is watching a screen share. The faces of the people watching sit at the top left of the stream, four of them and then a count, and a name shows under a face when you hover it. On a phone a small chip opens a Watching list.'],
+      ['add', 'Call sounds. A sound when someone starts sharing their screen, when someone starts watching your share (only you hear that) and when a message arrives in the chat of your call. Each has a switch in Settings › Notifications › In calls, and being deafened silences them.'],
+      ['add', 'Hover previews. Hover someone who is live in the voice list for a Streaming now card with a still picture of their screen, who is watching and a Watch button. Hover a server icon to see who is in voice and who is streaming.'],
+      ['imp', 'Escape closes only the menu. With a right-click menu open, Escape now closes the menu and nothing underneath it, such as Server Settings.'],
+      ['fix', 'A song that cannot be played no longer loops forever. With Loop song on, a link that could not be played was tried again without end. Now it counts as a failed song and is skipped.'],
+      ['fix', 'Roles are safer to edit. Changing the same role from two places at once no longer clashes, and a role colour is checked before it is saved.'],
+    ]
+  }, {
+    v: 'v0.23.3', date: 'Dec 14, 2026', time: '16:00 UTC+1', title: 'Sliders show their number, Skycord opens with Windows',
+    items: [
+      ['add', 'Open Skycord when you sign in to Windows. A new switch in Settings › Notifications, in the Windows app, opens Skycord by itself after you sign in, so calls and messages reach you without opening it. It starts off. It follows Windows: if you turn Skycord off in Task Manager, under Startup apps, the switch shows off. Uninstalling Skycord removes it.'],
+      ['imp', 'Sliders show their number. The handle on a slider is a small circle until you hold it. Then it opens into a pill with the value inside, and the unit with it: a percentage, minutes, pixels or kbps. On a phone the handle is bigger and the number also shows above your finger, so it is never hidden under it. The music seek bar shows minutes and seconds the same way.'],
+    ]
+  }, {
+    v: 'v0.23.2', date: 'Dec 13, 2026', time: '07:00 UTC+1', title: 'Deafen stays deafened',
+    items: [
+      ['fix', 'Deafen holds when your connection drops. If your connection dropped while you were deafened, Skycord rejoined the call with your microphone on, and you could hear everyone again while the button still said deafened. Now a rejoin keeps you deafened and your microphone off. Mute holds the same way.'],
+      ['fix', 'Your sound settings are remembered. The volume you set for each person, their stream volume and muting someone just for you now stay after you leave the call or reload the app, on that device. Your own Mute and Deafen stay as you left them too, and the next call you join starts that way.'],
+    ]
+  }, {
+    v: 'v0.23.1', date: 'Dec 7, 2026', time: '23:00 UTC+1', title: 'Names in voice, Settings as a card',
+    items: [
+      ['add', 'Fold a voice channel to faces. A chevron on a voice channel folds its list down to a row of faces on the channel, and opens it again. Skycord remembers which channels you folded, on that device. On a phone the chevron is always there.'],
+      ['imp', 'Names are back in voice channels. Everyone in a voice channel has their own row again, with their avatar, their name, a muted or deafened icon, and LIVE while they share their screen. Click a row for their profile. Someone who joins slides in; someone who leaves fades out.'],
+      ['imp', 'Settings is a card again. On a computer, Settings opens as a large card over the dimmed app instead of filling the screen, and still grows out of the gear. Click outside it or press Esc to close it. On a phone it still fills the screen.'],
+    ]
+  }, {
+    v: 'v0.23.0', date: 'Dec 7, 2026', time: '18:00 UTC+1', title: 'A smoother Skycord',
+    items: [
+      ['add', 'The app moves. Things used to jump into place. Now buttons press and spring back, panels and menus come into focus out of a soft blur, and menus and Settings grow out of whatever you clicked. All of it follows the Motion setting (Full, Less or None) and your system’s reduce-motion setting, which always wins.'],
+      ['add', 'A Blur effects switch in Settings, Performance, Advanced. Off is lighter on older machines. The Light level turns it off for you.'],
+      ['imp', 'Getting around. Server icons press and spring back, and unread badges roll their digits. Categories glide shut, and the member list slides in as a drawer. A voice channel shows who is in it as a row of faces; a busy one folds the rest into a count that opens to show everyone. In Settings, one highlight glides down the list and pages swap softly. On a phone, a settings page pushes the list aside.'],
+      ['imp', 'Messages. One highlight follows your pointer down the conversation, with the action bar riding on it. Reaction counts roll. Messages from other people type themselves out as they arrive. A deleted message squeezes out while the gap closes, and an image grows out of its thumbnail. The reply bar slides up out of the composer, the typing dots wave, and the jump-to-new button floats.'],
+      ['imp', 'Menus, dialogs and notices. Dialogs tip upright and the quick switcher fades in. Menus grow from the pointer, their rows unfold, and one highlight follows the arrow keys. Tooltips spring in. Notices stack three high, unfold when you hover them, and can be swiped away; the update notice is one of them. On a phone, sheets settle on a spring.'],
+      ['imp', 'Switches, sliders and tabs. Every switch and every slider in the app is now the same one. A switch’s knob stretches while you hold it. A slider’s thumb swells, its fill trails and a bubble shows the value. Tabs get a pill that glides between them, and the main button on sign-in and Create Server fills like liquid.'],
+      ['imp', 'Calls. Mute, deafen and camera draw a slash through the same icon. The speaking ring comes on fast and lets go slowly. Tiles spring in and out while the others slide over, and the connection bars rise on a spring.'],
+      ['imp', 'Files and status. A file you attach comes into focus as its tile grows in, and one you remove shrinks away while the others slide over. When your status changes, every status dot fades to its new colour as its cut-out springs into shape, and the status on your profile card swaps only the letters that change.'],
+      ['imp', 'Themes. Changing the theme or the accent colour cross-fades.'],
+    ]
+  }, {
+    v: 'v0.22.1', date: 'Dec 6, 2026', time: '23:00 UTC+1', title: 'Calls that say why, and firmer rules',
+    items: [
+      ['fix', 'People on a shaky connection stay in the voice list. Someone whose connection dropped and came back could stay in a call, heard by everyone, and still vanish from the voice channel’s list until they left and joined again. The list now stays right however the connection drops, and the server checks it against the call itself. Joining on a second tab or device hands the call over cleanly, and muted and deafened icons survive a reconnect. A call that ended while you were offline leaves your list, and “Call ended” is no longer written into a call that hasn’t ended.'],
+      ['fix', 'A refused call says why. When the server turns a call down, a full voice channel for example, the call now stops at once and shows the server’s reason. On a computer it appears on the connection strip and in the toast; on a phone, on the call screen. Before, it tried again for about 20 seconds, flashed “No route” between tries and ended on a plain “Couldn’t connect”. A full channel now turns you away at once, instead of the retries squeezing you in if someone left meanwhile.'],
+      ['fix', 'Joining a call after your computer slept. If your session had lapsed meanwhile, joining now renews it once and carries on, instead of failing on the way in.'],
+      ['fix', 'The video button turns your camera on. Starting a video call from a conversation’s header, with no call up, joined the call but left the camera off. The camera now goes live once the call is up, even when the join takes a second try.'],
+      ['fix', 'Signing out leaves the call. Signing out in the middle of a call kept you in it: your microphone stayed on, you still heard the call from the sign-in page, and your tile stayed on everyone’s stage. Signing out, or being signed out from another device, now leaves the call with the leave chime, and cancels a call that was still joining.'],
+      ['fix', 'A server restart no longer signs you out. The app renews your session in the background, and any answer to that other than OK signed you out, so a server restart or a short outage signed out everyone whose renewal landed in it. Now only the server turning your session down signs you out. Anything else keeps you signed in and tries again 30 seconds later, and an upload caught in it fails on its own instead of signing you out and clearing the whole batch.'],
+      ['fix', 'Firmer rules behind the scenes. You can call someone only if you could message them: friends, a shared group, or an earlier conversation. Only your own friends can be added to a group, the same rule as starting one. Shared themes are checked value by value before anything is applied. And the server is more careful with what each connection sends it.'],
+    ]
+  }, {
     v: 'v0.22.0', date: 'Nov 9, 2026', time: '20:00 UTC+1', title: 'Files in chat, and Skycord for Linux',
     items: [
       ['add', 'Send files. Attach photos, videos and files to a message in DMs, groups and channels: pick them, paste them or drop them, up to 10 at a time, with or without text. Each one starts uploading as soon as you add it, and if one can’t go, it says why under its tile before you send. In a server it follows the Attach files permission, which is now enforced. **If you host your own instance: files are capped at 25 MB each, kept in your database, and scanned by ClamAV when <code>CLAMD_HOST</code> is set. With a scanner set but unreachable, uploads are refused rather than let through unscanned.**'],

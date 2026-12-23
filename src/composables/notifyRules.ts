@@ -53,6 +53,12 @@ export interface RuleState {
   open: ConvRef | null
   /** Settings › Notifications › Sounds. */
   sounds: { messages: boolean; reading: boolean }
+  /**
+   * The call you are in, as its chat chimes (callChats): which conversations
+   * are its chat, whether you are deafened, and Settings › Notifications ›
+   * Messages in your call's chat. Null or missing outside a call.
+   */
+  call?: { chats: ConvRef[]; deafened: boolean; sound: boolean } | null
 }
 
 export type Incoming =
@@ -62,6 +68,8 @@ export type Incoming =
       type: 'channel'; messageId: string; channelId: string; channelName: string
       categoryId: string | null; serverId: string; serverName: string
       authorId: string; authorName: string; content: string; mentionsEveryone: boolean
+      /** Everyone this message pings, role holders included — the server's list. */
+      mentionIds?: string[]
     }
   | { type: 'friend'; userId: string; name: string; accepted: boolean }
   | { type: 'call'; room: string; kind: 'dm' | 'group'; convId: string; muteKey: string; name: string }
@@ -84,7 +92,9 @@ const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export const mentionsMe = (content: string, me: Me): boolean => {
   const names = [me.displayName, me.username].map(n => (n ?? '').trim()).filter(Boolean).map(literal)
   if (!names.length) return false
-  return new RegExp(`<@(?:${names.join('|')})>`, 'i').test(content ?? '')
+  // A role token, <@&Name>, is not a person even if someone is called "&Name".
+  const text = (content ?? '').replace(/<@&[^>\n]+>/g, '')
+  return new RegExp(`<@(?:${names.join('|')})>`, 'i').test(text)
 }
 
 /**
@@ -101,7 +111,7 @@ export const classify = (e: Incoming, s: RuleState): Notice['kind'] | null => {
       const place = { channelId: e.channelId, categoryId: e.categoryId, serverId: e.serverId }
       if (placeMuted(place, s)) return null
       const level = placeLevel(place, s)
-      const forMe = e.mentionsEveryone || mentionsMe(e.content, s.me)
+      const forMe = e.mentionsEveryone || mentionsMe(e.content, s.me) || !!e.mentionIds?.includes(s.me.id)
       if (level === 'nothing' || (level === 'mentions' && !forMe)) return null
       return forMe ? 'mention' : 'message'
     }
@@ -122,11 +132,98 @@ const inOpen = (e: Incoming, open: ConvRef | null): boolean => {
 }
 
 /**
+ * The call's chat (spec, "A message in the call's chat"): the conversations
+ * whose messages chime while you are in the call, wherever you are looking.
+ *
+ * - A DM call: that DM, named by the partner as everything on screen is.
+ * - A group call: that group.
+ * - A voice channel: the voice channel itself (inert until voice channel chat
+ *   ships), and the text channel open in that server while that server is on
+ *   screen. The app keeps no per-server memory of the last channel, so while
+ *   you browse another server only the voice channel's own chat counts.
+ */
+export const callChats = (a: {
+  kind: 'dm' | 'group' | 'channel' | null
+  convId: string | null
+  viewServerId: string | null
+  voiceServerId: string | null
+  activeChannelId: string | null
+  partnerFor?: (convId: string) => string
+}): ConvRef[] => {
+  if (!a.kind || !a.convId) return []
+  if (a.kind === 'dm') return [{ kind: 'dm', id: a.partnerFor ? a.partnerFor(a.convId) : a.convId }]
+  if (a.kind === 'group') return [{ kind: 'group', id: a.convId }]
+  const chats: ConvRef[] = [{ kind: 'channel', id: a.convId }]
+  if (a.activeChannelId && a.activeChannelId !== a.convId && a.viewServerId && a.viewServerId === a.voiceServerId) {
+    chats.push({ kind: 'channel', id: a.activeChannelId })
+  }
+  return chats
+}
+
+/**
+ * A gate that lets one through, then nothing for `ms`: the call's chat chimes
+ * at most once a second (spec), so a burst of messages is one ding.
+ */
+export const createRateGate = (ms: number, now: () => number = Date.now): (() => boolean) => {
+  let last = -Infinity
+  return () => {
+    const t = now()
+    if (t - last < ms) return false
+    last = t
+    return true
+  }
+}
+
+/** Where an event happened, as a conversation; null for what has no chat. */
+const convOf = (e: Incoming): ConvRef | null => {
+  switch (e.type) {
+    case 'dm':      return { kind: 'dm', id: e.partnerId }
+    case 'group':   return { kind: 'group', id: e.groupId }
+    case 'channel': return { kind: 'channel', id: e.channelId }
+    default:        return null
+  }
+}
+
+/** Whether the event is a message in one of the call's chats (callChats). */
+export const inCallChat = (e: Incoming, s: RuleState): boolean => {
+  const here = convOf(e)
+  return !!(s.call && here && s.call.chats.some(c => c.kind === here.kind && c.id === here.id))
+}
+
+/**
+ * The call's chat chime: someone else's message there plays even on screen
+ * and focused, whatever "In the chat you're reading" says, and whatever a
+ * channel's notification level, except Nothing. (The server default is "Only
+ * @mentions", which this chime ignores, or it would be silent for everybody;
+ * a channel you set to Nothing, or a category or server, stays silent.) Silent
+ * under Do Not Disturb, in a conversation you muted, and while deafened.
+ *
+ * With "Messages in your call's chat" off the chat is not special at all: the
+ * ordinary rules apply, as they did before the switch existed (see chime).
+ */
+const callChime = (e: Extract<Incoming, { type: 'dm' | 'group' | 'channel' }>, s: RuleState, call: NonNullable<RuleState['call']>): 'message' | 'notification' | null => {
+  if (s.status === 'dnd' || call.deafened || e.authorId === s.me.id) return null
+  const muted = e.type === 'dm' ? s.isMuted(e.partnerId)
+    : e.type === 'group' ? s.isMuted(e.groupId)
+    : placeMuted({ channelId: e.channelId, categoryId: e.categoryId, serverId: e.serverId }, s)
+  if (muted) return null
+  if (e.type === 'channel' && placeLevel({ channelId: e.channelId, categoryId: e.categoryId, serverId: e.serverId }, s) === 'nothing') return null
+  const everyone = e.type === 'channel' ? e.mentionsEveryone : /@everyone/.test(e.content ?? '')
+  // A ping of a role I hold arrives as mentionIds (the same test classify uses).
+  const viaRole = e.type === 'channel' && !!e.mentionIds?.includes(s.me.id)
+  return everyone || viaRole || mentionsMe(e.content, s.me) ? 'notification' : 'message'
+}
+
+/**
  * The sound for an event, or null for none. 'notification' is the brighter
  * chime for what is addressed to you — a mention, @everyone, a friend request.
- * Calls ring on their own (soundRingStart).
+ * Calls ring on their own (soundRingStart). A message in the call's chat
+ * follows its own rule (callChime) and never also takes the ordinary one.
  */
 export const chime = (e: Incoming, s: RuleState): 'message' | 'notification' | null => {
+  // Deafened keeps the call's chat quiet even with its switch off; with the
+  // switch off and not deafened, a message there takes the ordinary path below.
+  if (s.call && (s.call.sound || s.call.deafened) && (e.type === 'dm' || e.type === 'group' || e.type === 'channel') && inCallChat(e, s)) return callChime(e, s, s.call)
   if (s.status === 'dnd' || !s.sounds.messages || e.type === 'call') return null
   const kind = classify(e, s)
   if (!kind) return null

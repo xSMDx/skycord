@@ -10,8 +10,9 @@ import { Server } from '../models/Server'
 import { dmConvId, canDM } from './messagesController'
 import {
   getCallVoiceServer, fixCallVoiceServer, setCallVoiceServer, announceCallVoiceServer,
-  callOccupancy, isInCall,
+  callOccupancy, isInCall, noteCallTokenIssued, voiceRoomOfUser, isSharingIn, isPreviewOffIn,
 } from '../sockets/chatSocket'
+import { streamPreviews, isJpeg, PREVIEW_MIN_GAP_MS } from '../utils/streamPreviews'
 import { Category } from '../models/Category'
 import { loadAccess, channelBits, has } from '../utils/access'
 import { parseOverwrites } from '../permissions'
@@ -237,6 +238,9 @@ let voice
       ...(grant.sources ? { canPublishSources: grant.sources } : {}),
     })
     const token = await at.toJwt()
+    // The join comes next, and a page whose socket is down can still make it:
+    // the roster sweep watches this room for a while so it is listed anyway.
+    noteCallTokenIssued(room)
 
     // `voiceServer` is named so the client can SAY where the call is. Whoever
     // supplies the media server can record what crosses it, so being routed to
@@ -338,5 +342,98 @@ export const moveVoiceCall = async (req: Request, res: Response, next: NextFunct
     // rejoined by the time the others are told.
     announceCallVoiceServer(room, { id: voice.id, name: voice.name })
     res.json({ voiceServer: { id: voice.id, name: voice.name } })
+  } catch (err) { next(err) }
+}
+
+// ── Stream previews ─────────────────────────────────────────────────────────
+// The sharer's client sends one small JPEG every few seconds; the hover card and
+// the server rail show the newest. Kept in memory only (utils/streamPreviews.ts).
+
+/**
+ * PUT /voice/stream-preview — the caller's latest picture of their own share.
+ *
+ * The call is never named: it is the voice channel the caller is seated in, as
+ * voice:state and stream:watching work it out, so a client cannot write a
+ * picture into a channel it is not in. Only while the server has been told the
+ * caller is sharing. The checks that cost nothing run first and the gap gate
+ * last, so a refused picture does not use up the gap.
+ *
+ * The body is raw bytes (the route's express.raw), at most 48 KB, and must be
+ * a JPEG by its own first bytes whatever the label says: a viewer is handed
+ * these bytes back as a picture.
+ */
+export const putStreamPreview = (req: Request, res: Response): void => {
+  const userId = req.user!.sub
+  const room = voiceRoomOfUser(userId)
+  if (!room || !isSharingIn(room, userId)) {
+    res.status(403).json({ message: 'You are not sharing your screen in a call' }); return
+  }
+  // "Let others see a preview of my screen" is off: take nothing. Checked in the
+  // same synchronous run as the store below, so a voice:state that turns it off
+  // either comes first (refused here) or after (and drops what was stored).
+  if (isPreviewOffIn(room, userId)) {
+    res.status(403).json({ message: 'Previews are turned off' }); return
+  }
+  const body: unknown = req.body
+  if (!Buffer.isBuffer(body) || !isJpeg(body)) {
+    res.status(415).json({ message: 'A preview must be a JPEG' }); return
+  }
+  const now = Date.now()
+  if (!streamPreviews.allowUpload(userId, now)) {
+    res.set('Retry-After', String(Math.ceil(PREVIEW_MIN_GAP_MS / 1000)))
+    res.status(429).json({ message: 'Slow down a moment' }); return
+  }
+  streamPreviews.put(room, userId, body, now)
+  res.status(204).end()
+}
+
+/**
+ * Whether this person may see the voice channel at all: a member of its server
+ * with ViewChannels, resolved through the category and the channel exactly as a
+ * voice token is. The same people are told who sits in the channel, and a
+ * picture of what one of them is sharing is no more public than that. Any
+ * lookup failure (a malformed id, a deleted channel) reads as "may not".
+ */
+const canViewVoiceChannel = async (channelId: string, userId: string): Promise<boolean> => {
+  try {
+    if (!mongoose.isValidObjectId(channelId)) return false
+    const channel = await Channel.findById(channelId).select('server type category overwrites').lean()
+    if (!channel || channel.type !== 'voice') return false
+    const server = await Server.findById(channel.server)
+    if (!server || !server.members.some(m => m.toString() === userId)) return false
+    const access = await loadAccess(server, userId)
+    const cat = channel.category ? await Category.findById(channel.category) : null
+    const bits = channelBits(access, parseOverwrites(cat?.overwrites), parseOverwrites((channel as any).overwrites))
+    return has(bits, 'ViewChannels')
+  } catch {
+    return false
+  }
+}
+
+/**
+ * GET /voice/stream-preview/:channelId/:userId — the sharer's latest picture.
+ *
+ * 404 for everything that is not a picture you may see (no such channel, a
+ * channel you cannot see, no picture yet), so this cannot be used to learn
+ * what a private channel holds. Never cached, and served as an image only:
+ * nosniff keeps a browser from reading the bytes as anything else.
+ */
+export const getStreamPreview = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const channelId = String(req.params.channelId)
+    const sharerId = String(req.params.userId)
+    if (!await canViewVoiceChannel(channelId, req.user!.sub)) {
+      res.status(404).json({ message: 'No preview' }); return
+    }
+    // Never served while the sharer has it off, whatever the store holds.
+    if (isPreviewOffIn(`voice:${channelId}`, sharerId)) { res.status(404).json({ message: 'No preview' }); return }
+    const preview = streamPreviews.get(`voice:${channelId}`, sharerId)
+    if (!preview) { res.status(404).json({ message: 'No preview' }); return }
+    res.set({
+      'Content-Type': 'image/jpeg',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    })
+    res.status(200).send(preview.bytes)
   } catch (err) { next(err) }
 }

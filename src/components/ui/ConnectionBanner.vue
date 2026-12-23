@@ -112,8 +112,7 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 }
 .cb-retry:active { background: rgba(255,255,255,.3); }
 
-.cb-spin { animation: cb-rot 1s linear infinite; }
-@keyframes cb-rot { to { transform: rotate(360deg); } }
+.cb-spin { animation: spin 1s linear infinite; }
 
 /* Slides from the top edge and leaves the same way, so it reads as one object
    coming and going rather than two unrelated events. */

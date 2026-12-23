@@ -30,9 +30,10 @@ export const SERVER_SETTINGS_NAV: NavGroup[] = [
     { id: 'emoji',      label: 'Emoji',      ready: false },
     { id: 'stickers',   label: 'Stickers',   ready: false },
     { id: 'soundboard', label: 'Soundboard', ready: false },
+    { id: 'music',      label: 'Music',      ready: true, perm: 'ManageServer' },
   ] },
   { label: 'People', items: [
-    { id: 'members', label: 'Members', ready: false },
+    { id: 'members', label: 'Members', ready: true },
     { id: 'roles',   label: 'Roles',   ready: true },
     { id: 'invites', label: 'Invites', ready: false },
   ] },

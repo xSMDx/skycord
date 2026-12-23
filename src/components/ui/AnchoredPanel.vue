@@ -121,7 +121,7 @@ const onOutside = (e: PointerEvent) => {
 
 <template>
   <Teleport to="body">
-    <Transition name="ap" :duration="{ enter: 120, leave: 140 }" @after-leave="onAfterLeave">
+    <Transition name="ap" :duration="{ enter: 220, leave: 140 }" @after-leave="onAfterLeave">
     <div
       v-if="shown"
       ref="panel"
@@ -157,10 +157,11 @@ const onOutside = (e: PointerEvent) => {
 .ap-right { transform-origin: left center; }
 .ap-left  { transform-origin: right center; }
 
-.ap-enter-active { transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
+/* Grows from .9 like the menus (owner-approved O-04); leaves quicker. */
+.ap-enter-active { transition: opacity var(--dur-menu) var(--ease-dialog-in), transform var(--dur-menu) var(--ease-dialog-in); }
 .ap-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in); }
-.ap-enter-from,
-.ap-leave-to     { opacity: 0; transform: scale(.96); }
+.ap-enter-from { opacity: 0; transform: scale(.9); }
+.ap-leave-to   { opacity: 0; transform: scale(.9); }
 
 @media (prefers-reduced-motion: reduce) {
   .ap-enter-from, .ap-leave-to { transform: none; }
