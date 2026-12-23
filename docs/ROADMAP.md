@@ -127,9 +127,10 @@ Changelog: `docs/changelog/v0.25.0.md`.
 **v0.26.0 (drafted 2026-12-23):** two tags, `v0.26.0` (server, web client and music service) and
 `desktop-v0.26.0` (the Windows and Linux apps, for the network choice, which is on Windows only; this
 one went out first, 2026-12-23, on `ad20f1f`).
-Autoplay for music channels, on by default (PR #66, next paragraph). Kick and ban, with a Bans page and
-messages from the server (PR #65), and a gap closed in the rank checks. A choice of network adapter and
-system proxy in the Windows app (PR #64).
+Autoplay for music channels, on by default (PR #66, next paragraph). Picking several songs at once in
+search and in the queues (PR #68). Kick and ban, with a Bans page and messages from the server (PR #65),
+and a gap closed in the rank checks. A choice of network adapter and system proxy in the Windows app
+(PR #64).
 Changelog: `docs/changelog/v0.26.0.md`.
 
 **Autoplay for music channels (built 2026-12-23, in v0.26.0):** when a channel's
