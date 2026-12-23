@@ -379,6 +379,9 @@ export interface ProviderTrack {
   durationSec: number | null
   hasCover: boolean
   data: string | null
+  /** The names in Latin letters, when the source has them. For comparing only, and kept from clients like `data`. */
+  latinTitle?: string | null
+  latinArtist?: string | null
 }
 
 /** Largest cover taken from the service, in bytes. The service's own cap, so a longer one has already been refused there. */
@@ -399,6 +402,8 @@ const readTrack = (v: unknown): ProviderTrack | null => {
     durationSec: typeof t.durationSec === 'number' && Number.isFinite(t.durationSec) && t.durationSec >= 0 ? t.durationSec : null,
     hasCover: t.hasCover === true,
     data: text(t.data),
+    ...(text(t.latinTitle) ? { latinTitle: text(t.latinTitle) } : {}),
+    ...(text(t.latinArtist) ? { latinArtist: text(t.latinArtist) } : {}),
   }
 }
 
@@ -472,10 +477,14 @@ const catalogRequest = async <T>(
 /**
  * A list of songs, `'busy'` when the source says it was asked too often (a
  * 429), or null when it could not be asked. Busy is not a failure: the source
- * works, so nothing is logged and its status is not looked at again.
+ * works, so nothing is logged and its status is not looked at again. `missing`
+ * is what a 404 means, for a route an older service may not have.
  */
-const trackRequest = (op: string, path: string, body: unknown): Promise<ProviderTrack[] | 'busy' | null> =>
-  catalogRequest<ProviderTrack[] | 'busy'>(op, path, secret => postJson(secret, body), readTracks, res => (res.status === 429 ? 'busy' : null))
+const trackRequest = (
+  op: string, path: string, body: unknown, missing: ProviderTrack[] | null = null,
+): Promise<ProviderTrack[] | 'busy' | null> =>
+  catalogRequest<ProviderTrack[] | 'busy'>(op, path, secret => postJson(secret, body), readTracks,
+    res => (res.status === 429 ? 'busy' : res.status === 404 ? missing : null))
 
 const readTracks = async (res: Response): Promise<ProviderTrack[] | null> => {
   const body = await res.json().catch(() => null) as { tracks?: unknown } | null
@@ -493,6 +502,14 @@ const readTracks = async (res: Response): Promise<ProviderTrack[] | null> => {
  */
 export const catalogSearch = (q: string, limit: number): Promise<ProviderTrack[] | 'busy' | null> =>
   trackRequest('search', '/catalog/search', { q, limit })
+
+/**
+ * A singer's popular songs, most popular first. An empty list when the source
+ * cannot list them, or the service is from before it could be asked; `'busy'`
+ * and null as for a search.
+ */
+export const catalogTop = (artistId: string, limit: number): Promise<ProviderTrack[] | 'busy' | null> =>
+  trackRequest('top', '/catalog/top', { artistId, limit }, [])
 
 /** Look songs up by id. May return fewer than asked; `'busy'` and null as for a search. */
 export const catalogTracks = async (ids: string[]): Promise<ProviderTrack[] | 'busy' | null> => {

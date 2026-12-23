@@ -25,7 +25,7 @@ import {
   musicPlay, musicPlayTrack, musicPlayCatalog, musicClose, musicPause, musicResume,
   musicCanPause, onMusicCapabilitiesChange, catalogStatusFresh,
 } from '../utils/musicService'
-import { lookupCatalog, catalogHit, UNKNOWN_SONG } from '../utils/musicSearch'
+import { lookupCatalog, catalogSource, UNKNOWN_SONG } from '../utils/musicSearch'
 import { Track as LibraryTrack } from '../models/Track'
 import type { Source as MusicSource } from './musicState'
 import { listRoomIdentities } from '../utils/callRoster'
@@ -186,18 +186,7 @@ const resolveSource = async (
       // is said plainly. A member over the search limit reads as the first.
       return { ok: false, reason: (await catalogStatusFresh()) === 'ready' ? UNKNOWN_SONG : CATALOG_DOWN }
     }
-    // Built field by field: a spread would hand this entry the cache's own
-    // object, shared with every other member who adds the same song.
-    return {
-      ok: true,
-      value: {
-        kind: 'catalog', id: song.id, title: song.title, artist: song.artist,
-        durationSec: song.durationSec,
-        // The same test the search results use for offering a cover path.
-        hasCover: catalogHit(song).coverPath !== null,
-        data: song.data,
-      },
-    }
+    return { ok: true, value: catalogSource(song) }
   }
 
   const trackId = String(data?.trackId ?? '').trim()
@@ -215,14 +204,14 @@ const resolveSource = async (
       const id = owned.store.id
       const song = (await lookupCatalog([id], userId)).get(id)
       if (!song && (await catalogStatusFresh()) !== 'ready') return { ok: false, reason: CATALOG_DOWN }
+      const known: Partial<Extract<MusicSource, { kind: 'catalog' }>> = song ? catalogSource(song) : {}
       return {
         ok: true,
         value: {
+          hasCover: false, data: null, ...known,
           kind: 'catalog', id, title: owned.title, artist: owned.artist,
           // 0 is what a reference keeps for a length nobody gave.
           durationSec: owned.durationSec || null,
-          hasCover: !!song && catalogHit(song).coverPath !== null,
-          data: song?.data ?? null,
         },
       }
     }

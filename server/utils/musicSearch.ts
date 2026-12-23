@@ -27,16 +27,21 @@
  * Everything is bounded by a count, oldest out, so nothing here can grow
  * without limit however long the process runs or whatever members ask.
  *
+ * **Autoplay** asks through here too (`autoplaySearch`, `autoplayTop`), out of
+ * the same allowance and behind everyone else: it waits until half of a minute's
+ * questions are free, so people always find room.
+ *
  * The provider's opaque `data` stays in these caches and nowhere else: the
  * play step reads it back from here, and no response is built from a
  * ProviderTrack except through `catalogHit`, which names every field it copies.
  * Nothing in this file logs what was asked for or what was answered.
  */
 import {
-  catalogSearch, catalogTracks, catalogCover, catalogStatusFresh, catalogPerMinute,
+  catalogSearch, catalogTop, catalogTracks, catalogCover, catalogStatusFresh, catalogPerMinute,
   type CatalogStatus, type ProviderTrack,
 } from './musicService'
 import { Track } from '../models/Track'
+import type { Source } from '../sockets/musicState'
 
 /** What the client renders for a song, wherever it came from. */
 export type Hit = {
@@ -67,6 +72,16 @@ export const SEARCHES_PER_INSTANCE = 120
 export const COVER_FETCHES_PER_MEMBER = 200
 export const COVER_FETCHES_PER_INSTANCE = 600
 const WINDOW_MS = 60_000
+/** What Autoplay takes the instance's limit to be when the source names none: a careful guess, where people get 120. */
+export const AUTOPLAY_PER_MINUTE = 20
+/** How often a waiting question looks for room, and how long a source that said "too busy" is left alone. */
+const AUTOPLAY_LOOK_MS = 1_000
+const AUTOPLAY_BUSY_MS = 10_000
+/** Popular songs asked for per singer, and the singers they are kept for (up to 2 KB of provider data a song). */
+export const TOP_SONGS = 40
+const MAX_TOPS = 200
+/** Names kept with the singer they turned out to be. */
+const MAX_SINGERS = 1_000
 
 /**
  * Queries kept, and with them the ids of the songs they returned: room for
@@ -213,6 +228,10 @@ const searches = new BoundedCache<ProviderTrack[]>({ max: MAX_QUERIES, ttlMs: SE
 /** Every song a cached search returned, by id: what a lookup and the cover route read first. */
 const searchIds = new BoundedCache<ProviderTrack>({ max: MAX_SEARCH_IDS, ttlMs: SEARCH_TTL_MS, now })
 const lookups = new BoundedCache<ProviderTrack>({ max: MAX_LOOKUPS, ttlMs: LOOKUP_TTL_MS, now })
+/** A singer's popular songs, by the provider's id for them. */
+const tops = new BoundedCache<ProviderTrack[]>({ max: MAX_TOPS, ttlMs: LOOKUP_TTL_MS, now })
+/** A singer's name -> their id here, or null for one this source does not have. */
+const singers = new BoundedCache<string | null>({ max: MAX_SINGERS, ttlMs: LOOKUP_TTL_MS, now })
 const covers = new BoundedCache<Cover>({ max: MAX_COVERS, now, lru: true })
 const coversInFlight = new Map<string, Promise<Cover | null>>()
 const perMember = new SlidingWindow(SEARCHES_PER_MEMBER, WINDOW_MS, now)
@@ -228,7 +247,7 @@ const warmSteps = new Map<string, Promise<void>>()
 /** Forget everything. For tests, which share one process. */
 export const resetMusicSearch = (): void => {
   clock = () => Date.now()
-  for (const c of [searches, searchIds, lookups, covers, warmed]) c.clear()
+  for (const c of [searches, searchIds, lookups, tops, singers, covers, warmed]) c.clear()
   coversInFlight.clear()
   warmSteps.clear()
   perMember.clear()
@@ -296,6 +315,16 @@ const distinct = (tracks: ProviderTrack[]): ProviderTrack[] => {
   return tracks.filter(t => !seen.has(t.id) && !!seen.add(t.id))
 }
 
+/** Ask the service, and keep what it says. The slot has been taken by now. */
+const runSearch = async (key: string): Promise<ProviderTrack[] | 'busy' | null> => {
+  const found = await catalogSearch(key, RESULTS_PER_GROUP)
+  if (!Array.isArray(found)) return found
+  const tracks = distinct(found).slice(0, RESULTS_PER_GROUP)
+  searches.set(key, tracks)
+  for (const t of tracks) searchIds.set(t.id, t)
+  return tracks
+}
+
 /**
  * Search the catalog for a member.
  *
@@ -323,14 +352,90 @@ export const searchCatalog = async (q: string, userId: string): Promise<CatalogS
 
   if (!takeSearch(userId)) return { ok: false, reason: 'rate-limited' }
 
-  const found = await catalogSearch(key, RESULTS_PER_GROUP)
-  if (found === 'busy') return { ok: false, reason: 'rate-limited' }
-  if (!found) return { ok: false, reason: 'unavailable' }
-
-  const tracks = distinct(found).slice(0, RESULTS_PER_GROUP)
-  searches.set(key, tracks)
-  for (const t of tracks) searchIds.set(t.id, t)
+  const tracks = await runSearch(key)
+  if (tracks === 'busy') return { ok: false, reason: 'rate-limited' }
+  if (!tracks) return { ok: false, reason: 'unavailable' }
   return { ok: true, tracks: [...tracks] }
+}
+
+// ── Autoplay ────────────────────────────────────────────────────────────────
+
+/** Resolves after `ms`, or as soon as `signal` ends. */
+const pause = (ms: number, signal: AbortSignal): Promise<void> => new Promise(done => {
+  const over = () => { clearTimeout(timer); signal.removeEventListener('abort', over); done() }
+  const timer = setTimeout(over, ms)
+  // Waiting for a song to play is no reason to keep the process open.
+  timer.unref?.()
+  signal.addEventListener('abort', over)
+})
+
+/** Whether Autoplay may ask now: under half of what the source takes was used in the last minute. */
+const roomForAutoplay = (): boolean =>
+  perInstance.count('*') < Math.max(1, Math.floor((catalogPerMinute() ?? AUTOPLAY_PER_MINUTE) / 2))
+
+/**
+ * One question of Autoplay's, asked when there is room for it. Null when the
+ * wait was ended first, or the source cannot be asked.
+ */
+const askForAutoplay = async (
+  signal: AbortSignal, ask: () => Promise<ProviderTrack[] | 'busy' | null>,
+): Promise<ProviderTrack[] | null> => {
+  if (signal.aborted || (await catalogStatusFresh()) !== 'ready') return null
+  while (!signal.aborted) {
+    if (!roomForAutoplay()) { await pause(AUTOPLAY_LOOK_MS, signal); continue }
+    perInstance.record('*')
+    const got = await ask()
+    if (got !== 'busy') return got && [...got]
+    await pause(AUTOPLAY_BUSY_MS, signal)
+  }
+  return null
+}
+
+/** A search for Autoplay. Words that cannot be searched for find nothing. */
+export const autoplaySearch = async (q: string, signal: AbortSignal): Promise<ProviderTrack[] | null> => {
+  const checked = checkQuery(q)
+  if (!checked.ok) return []
+  const cached = searches.get(checked.key)
+  return cached ? [...cached] : askForAutoplay(signal, () => runSearch(checked.key))
+}
+
+/** A singer's popular songs, most popular first; an empty list when the source cannot say. */
+export const autoplayTop = async (artistId: string, signal: AbortSignal): Promise<ProviderTrack[] | null> => {
+  const cached = tops.get(artistId)
+  if (cached) return [...cached]
+  return askForAutoplay(signal, async () => {
+    const got = await catalogTop(artistId, TOP_SONGS)
+    if (!Array.isArray(got)) return got
+    const songs = distinct(got)
+    tops.set(artistId, songs)
+    return songs
+  })
+}
+
+/** Which singer a name turned out to be: their id, null for one this source does not have, undefined when not looked up. */
+export const singerMemory = {
+  get: (name: string): string | null | undefined => singers.get(normaliseQuery(name)),
+  set: (name: string, artistId: string | null): void => singers.set(normaliseQuery(name), artistId),
+}
+
+/**
+ * What a channel keeps of a catalog song. Built field by field: a spread would
+ * hand the entry the cache's own object, shared with everyone who adds the
+ * same song.
+ */
+export const catalogSource = (t: ProviderTrack): Extract<Source, { kind: 'catalog' }> => ({
+  kind: 'catalog', id: t.id, title: t.title, artist: t.artist, durationSec: t.durationSec,
+  // The same test the search results use for offering a cover path.
+  hasCover: catalogHit(t).coverPath !== null,
+  data: t.data,
+  artistId: t.artistId,
+  latinArtist: t.latinArtist ?? null,
+})
+
+/** The same for a song Autoplay is about to play, which no member's search or lookup has made known: its cover can then be served. */
+export const autoplaySong = (t: ProviderTrack): Source => {
+  lookups.set(t.id, t)
+  return catalogSource(t)
 }
 
 /**

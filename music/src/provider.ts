@@ -29,6 +29,13 @@ export interface ProviderTrack {
   hasCover: boolean
   /** Opaque, at most 2 KB, kept server-side only; handed back to openStream. */
   data: string | null
+  /**
+   * The same title and singer in Latin letters, when the source has them and
+   * `title` and `artist` are in another script. Autoplay compares names from
+   * outside with these; they are never shown. Leave them out when unknown.
+   */
+  latinTitle?: string | null
+  latinArtist?: string | null
 }
 
 /**
@@ -60,6 +67,11 @@ export interface MusicProvider {
   search(q: string, type: 'songs', limit: number): Promise<ProviderTrack[]>
   /** May return fewer than asked; an empty list when lookups are unsupported. */
   resolve(ids: string[]): Promise<ProviderTrack[]>
+  /**
+   * A singer's popular songs, most popular first; an empty list for a singer it
+   * does not know. Optional: without it Autoplay chooses among search results.
+   */
+  topSongs?(artistId: string, limit: number): Promise<ProviderTrack[]>
   /** `hint` lets the provider find the song again by name if its stored data has gone stale. */
   openStream(id: string, data: string | null, hint: { title: string; artist: string }): Promise<{ body: Readable; type: string; length: number | null } | null>
   openCover(id: string): Promise<{ body: Readable; type: string } | null>

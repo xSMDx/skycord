@@ -179,6 +179,11 @@ const cleanTrack = (v: unknown): ProviderTrack | null => {
   if (typeof t.id !== 'string' || !t.id || typeof t.title !== 'string' || typeof t.artist !== 'string') return null
   const text = (x: unknown) => typeof x === 'string' ? x : null
   const data = text(t.data)
+  // Left out rather than null when there is none: most sources have no use for them.
+  const latin = (key: 'latinTitle' | 'latinArtist') => {
+    const v = text(t[key])
+    return v ? { [key]: clip(v) } : {}
+  }
   return {
     id: t.id,
     title: clip(t.title),
@@ -188,6 +193,8 @@ const cleanTrack = (v: unknown): ProviderTrack | null => {
     durationSec: typeof t.durationSec === 'number' && Number.isFinite(t.durationSec) && t.durationSec >= 0 ? t.durationSec : null,
     hasCover: t.hasCover === true,
     data: data !== null && Buffer.byteLength(data) <= MAX_TRACK_DATA ? data : null,
+    ...latin('latinTitle'),
+    ...latin('latinArtist'),
   }
 }
 
@@ -524,8 +531,14 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
     return r.ok && r.value === 'ready' ? 'ready' : 'unavailable'
   }
 
+  /** A result count from the API, capped; null for something that is not one. */
+  const readLimit = (v: unknown): number | null => {
+    const asked = v ?? DEFAULT_RESULTS
+    return typeof asked === 'number' && Number.isInteger(asked) && asked >= 1 ? Math.min(asked, MAX_RESULTS) : null
+  }
+
   /**
-   * /catalog/*: search, lookup, a song's audio, a cover. Spoken only by the
+   * /catalog/*: search, lookup, a singer's popular songs, a song's audio, a cover. Spoken only by the
    * API, behind the secret like everything else. Without a provider every one
    * of them says the catalog is unavailable, whatever was asked.
    */
@@ -536,9 +549,8 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       const b = await readJson(req) as { q?: unknown; limit?: unknown }
       const q = typeof b.q === 'string' ? b.q.trim() : ''
       if (!q || q.length > MAX_QUERY) return fail(res, 400, `q must be 1 to ${MAX_QUERY} characters`)
-      const asked = b.limit ?? DEFAULT_RESULTS
-      if (typeof asked !== 'number' || !Number.isInteger(asked) || asked < 1) return fail(res, 400, 'limit must be a whole number above 0')
-      const limit = Math.min(asked, MAX_RESULTS)
+      const limit = readLimit(b.limit)
+      if (limit === null) return fail(res, 400, 'limit must be a whole number above 0')
       const tracks = await trackList('search', wait.search, () => provider.search(q, 'songs', limit))
       if (tracks === 'busy') return catalogBusy(res)
       if (!tracks) return catalogGone(res, 502)
@@ -557,6 +569,20 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       if (tracks === 'busy') return catalogBusy(res)
       if (!tracks) return catalogGone(res, 502)
       return ok(res, { ok: true, tracks: tracks.slice(0, ids.length) })
+    }
+
+    if (req.method === 'POST' && path === '/catalog/top') {
+      const b = await readJson(req) as { artistId?: unknown; limit?: unknown }
+      const artistId = b.artistId
+      if (typeof artistId !== 'string' || !artistId || artistId.length > MAX_TEXT) return fail(res, 400, 'artistId is required')
+      const limit = readLimit(b.limit)
+      if (limit === null) return fail(res, 400, 'limit must be a whole number above 0')
+      // Optional in a module, so not having it is an answer and not a failure.
+      if (typeof provider.topSongs !== 'function') return ok(res, { ok: true, supported: false, tracks: [] })
+      const tracks = await trackList('top', wait.search, () => provider.topSongs!(artistId, limit))
+      if (tracks === 'busy') return catalogBusy(res)
+      if (!tracks) return catalogGone(res, 502)
+      return ok(res, { ok: true, supported: true, tracks: tracks.slice(0, limit) })
     }
 
     if (req.method === 'POST' && path === '/catalog/stream') {

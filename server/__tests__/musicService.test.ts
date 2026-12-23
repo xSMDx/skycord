@@ -15,7 +15,7 @@ import { signAccessToken } from '../utils/jwt'
 import {
   musicPause, musicResume, musicCanPause, refreshMusicCapabilities,
   forgetMusicCapabilities, onMusicCapabilitiesChange,
-  catalogStatus, catalogPerMinute, catalogSearch, catalogTracks, catalogStream, catalogCover, musicPlayCatalog,
+  catalogStatus, catalogPerMinute, catalogTop, catalogSearch, catalogTracks, catalogStream, catalogCover, musicPlayCatalog,
   CAPABILITIES_TIMEOUT_MS, CATALOG_LOOKUP_TIMEOUT_MS, CATALOG_STREAM_TIMEOUT_MS,
   type ProviderTrack,
 } from '../utils/musicService'
@@ -448,6 +448,35 @@ describe('how much the source can be asked', () => {
     expect(catalogStatus()).toBe('ready')
     expect(probes()).toBe(before)   // not looked at again: it is working
     expect(console.warn).not.toHaveBeenCalled()
+  })
+})
+
+describe('a singer\'s popular songs', () => {
+  it('asks by the singer\'s id and keeps the Latin names', async () => {
+    answers['/catalog/top'] = { status: 200, body: { ok: true, supported: true, tracks: [aTrack({ latinTitle: 'Doshanbe', latinArtist: 'Nazm' }), aTrack({ id: 'song-2', latinTitle: 7 as never })] } }
+    const got = await catalogTop('artist-1', 40)
+    expect(lastCall('/catalog/top').body).toEqual({ artistId: 'artist-1', limit: 40 })
+    expect(got).toEqual([aTrack({ latinTitle: 'Doshanbe', latinArtist: 'Nazm' }), aTrack({ id: 'song-2' })])
+  })
+
+  it('is an empty list from a module that cannot, and from a service that has no such route', async () => {
+    answers['/capabilities'] = { status: 200, body: { pause: true, catalog: 'ready' } }
+    await refreshMusicCapabilities()
+    const before = probes()
+    answers['/catalog/top'] = { status: 200, body: { ok: true, supported: false, tracks: [] } }
+    expect(await catalogTop('artist-1', 40)).toEqual([])
+    answers['/catalog/top'] = { status: 404 }
+    expect(await catalogTop('artist-1', 40)).toEqual([])
+    catalogStatus()
+    expect(probes()).toBe(before)
+    expect(console.warn).not.toHaveBeenCalled()
+  })
+
+  it('is busy on a 429 and null on anything else', async () => {
+    answers['/catalog/top'] = { status: 429 }
+    expect(await catalogTop('artist-1', 40)).toBe('busy')
+    answers['/catalog/top'] = { status: 502 }
+    expect(await catalogTop('artist-1', 40)).toBeNull()
   })
 })
 

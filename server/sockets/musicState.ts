@@ -68,6 +68,12 @@ export type Source =
        * view, a broadcast, a log line or a database document.
        */
       data: string | null
+      /**
+       * Who sings it, for Autoplay to go on from: the provider's id for them
+       * and their name in Latin letters. Kept from clients like `data`.
+       */
+      artistId?: string | null
+      latinArtist?: string | null
     }
 
 export type Track = Source & {
