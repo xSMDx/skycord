@@ -42,7 +42,7 @@ import { appearance } from '@/composables/useAppearance'
 import {
   player, queue, queueView, playFrom, toggle, next, previous, jumpTo, seek, setVolume,
   forget, toggleShuffle, setShuffleOn, cycleRepeat, playNext, addToQueue, addAllToQueue,
-  removeFromQueue, clearQueue, moveInQueue, okToPlaySolo, type QueueContext,
+  removeFromQueue, removeManyFromQueue, clearQueue, moveInQueue, okToPlaySolo, type QueueContext,
 } from '@/composables/useMusicPlayer'
 import { useQueueDrag, stableKeys } from '@/composables/queueDrag'
 import { menu, openMenu, type MenuItem, type MenuAnchor } from '@/composables/useContextMenu'
@@ -50,7 +50,7 @@ import { voice } from '@/composables/useVoice'
 import {
   music, musicAvailable, shareToChannel, createMusicChannel,
   musicChannel, channelElapsed, musicNow, skipMusic, listenToMusic, queueMusic, seekMusic, previousMusic,
-  togglePauseMusic, isPaused, canPauseOrResume, isPausePending,
+  togglePauseMusic, isPaused, canPauseOrResume, isPausePending, clearMusicError,
 } from '@/composables/useMusic'
 import {
   library, loadLibrary, loadPlaylists, openPlaylist, enqueueUploads, importTrack,
@@ -63,7 +63,9 @@ import { spokenClock } from '@/motion/slider'
 import { pageIn, pageOut } from '@/motion'
 import { useViewport } from '@/composables/useViewport'
 import { roomEscapeStep, pageSwitchPlan, pinStyle, queueClick, scrollMemory, libraryReturn } from './searchPageLogic'
-import { createLibraryScope } from './musicSearchLogic'
+import { createLibraryScope, wantOf } from './musicSearchLogic'
+import { runChannelBatch, channelBatchText } from '@/composables/channelBatch'
+import { queueToChannel } from '@/composables/useChannelBatch'
 import { useMusicRights } from '@/composables/useMusicRights'
 import { canControlMusic } from '@/composables/musicControl'
 import { noPushToTalkKey } from '@/composables/useVoiceSettings'
@@ -117,6 +119,55 @@ const sayInQueue = (message: string): void => {
   qSaid.value = ''
   void nextTick(() => { qSaid.value = message })
 }
+
+/*
+ * Picking several of your queued songs, to take them out together. Select
+ * beside Clear turns it on; rows then carry a checkbox (in the grip's place),
+ * a click on a song picks rather than jumps, and the library's bar holds the
+ * count, Select all and Remove. Only "Next in queue" is pickable: the rest of
+ * the list follows the playlist and is not yours to take out.
+ */
+const qSelecting = ref(false)
+const qSel = ref<Sel.Selection>(Sel.createSelection())
+const qSelectBtn = ref<HTMLButtonElement | null>(null)
+/** The pickable rows, in the order drawn. Their keys travel with their songs, so a move keeps its picks. */
+const qOrder = computed(() => qKeys.value)
+const qIsPicked = (i: number): boolean => qSel.value.ids.has(qKeys.value[i])
+const qPicked = computed(() =>
+  queueView.value.manual.map((t, i) => ({ t, i, key: qKeys.value[i] })).filter(r => qSel.value.ids.has(r.key)))
+const leaveQSelection = (): void => {
+  const focused = document.activeElement as HTMLElement | null
+  if (focused?.closest('.lsb, .mm-qcheck')) void nextTick(() => qSelectBtn.value?.focus())
+  qSelecting.value = false
+  qSel.value = Sel.clear(qSel.value)
+}
+const toggleQSelecting = (): void => { if (qSelecting.value) leaveQSelection(); else qSelecting.value = true }
+const qPick = (e: MouseEvent, i: number): void => {
+  const key = qKeys.value[i]
+  if (key === undefined) return
+  qSelecting.value = true
+  qSel.value = e.shiftKey ? Sel.range(qSel.value, qOrder.value, key) : Sel.toggle(qSel.value, key)
+}
+const qPickAll = (): void => { qSel.value = Sel.selectAll(qSel.value, qOrder.value) }
+const qPickNone = (): void => { qSel.value = Sel.clear(qSel.value) }
+/** Ctrl or Cmd + A in the drawer picks all, anywhere but in a text field. */
+const onQueueKey = (e: KeyboardEvent): void => {
+  if (!qSelecting.value || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'a') return
+  if ((e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')) return
+  e.preventDefault()
+  qPickAll()
+}
+const removePickedFromQueue = (): void => {
+  const rows = qPicked.value
+  if (!rows.length) return
+  removeManyFromQueue(rows.map(r => r.i))
+  sayInQueue(`Removed ${rows.length} ${rows.length === 1 ? 'song' : 'songs'} from your queue`)
+  leaveQSelection()
+}
+watch(qKeys, keys => { qSel.value = Sel.retainVisible(qSel.value, keys) })
+watch(showQueue, (open) => { if (!open) leaveQSelection() })
+watch(() => queueView.value.manual.length, n => { if (!n) leaveQSelection() })
+
 const {
   held: qHeld, onGripDown, onGripMove, onGripUp, onGripCancel, onGripKey,
 } = useQueueDrag({
@@ -872,6 +923,24 @@ const cancelSelection = (): void => {
   if (bulk.total) { bulk.stop = true; bulkStop?.abort(); return }
   leaveSelection()
 }
+/** Select all, and Clear: what is on screen, never what a search has hidden. */
+const pickAll = (): void => {
+  if (bulk.total) return
+  sel.value = Sel.selectAll(sel.value, rowKeys.value)
+  failNote.value = ''
+}
+const pickNone = (): void => {
+  if (bulk.total) return
+  sel.value = Sel.clear(sel.value)
+  failNote.value = ''
+}
+/** Ctrl or Cmd + A while picking, anywhere but in a text field (there it selects the text). */
+const onSelectKey = (e: KeyboardEvent): void => {
+  if (!selecting.value || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'a') return
+  if ((e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')) return
+  e.preventDefault()
+  pickAll()
+}
 const toggleSelecting = (): void => {
   if (selecting.value) cancelSelection()
   else selecting.value = true
@@ -936,6 +1005,8 @@ const escapeSelection = (): boolean => {
     if (step === 'clear') { searchEl.value?.clear?.(); return true }
     if (step === 'back') { searching.value = false; void nextTick(() => selBar.value?.focusCancel()); return true }
   }
+  // Picking in the queue drawer is the innermost layer when the drawer is open.
+  if (qSelecting.value && !menu.open) { leaveQSelection(); return true }
   if (!selecting.value || confirming.value || menu.open) return false
   // A run already told to stop: the next Escape (Android's back sends them
   // until the room is gone) is for the room.
@@ -954,19 +1025,52 @@ watch(viewKey, () => { if (!bulk.total) leaveSelection() })
 const songs = (n: number): string => `${n} ${n === 1 ? 'song' : 'songs'}`
 
 /**
- * Add to your queue: your own, in list order, even while you are tuned into a
- * channel. A channel's queue takes songs one at a time, through a row's click
- * or its menu — it allows ten a minute and holds fifty, and a bulk add would
- * spend that for everyone in one go.
+ * Add: to your own queue, in list order — or, while you are listening to a
+ * channel, to the channel's, the way a click on a row already does.
+ *
+ * A channel's queue takes songs one at a time (it allows ten a minute and
+ * holds fifty), so that is how they go: each waits for its answer, the first
+ * refusal ends the run, and what was not taken stays picked.
  */
 const queuePicked = (): void => {
   const rows = picked.value
   if (!rows.length || bulk.total) return
+  const ch = live.value
+  if (ch) { void queuePickedToChannel(ch, rows); return }
   addAllToQueue(rows.map(r => r.t))
   const message = `Added ${songs(rows.length)} to your queue`
   leaveSelection()
   if (live.value) say(message)
   else sayInLibrary(message)
+}
+
+const queuePickedToChannel = async (ch: { id: string; name: string }, rows: PickedRow[]): Promise<void> => {
+  const startedIn = viewKey.value
+  failures.value = new Map()
+  failNote.value = ''
+  Object.assign(bulk, { verb: 'Adding', done: 0, total: rows.length, stop: false, waiting: false })
+  const stop = new AbortController()
+  bulkStop = stop
+  void nextTick(() => selBar.value?.focusCancel())
+  const out = await runChannelBatch(rows, r => queueToChannel({
+    channelId: ch.id, source: { trackId: r.t.id }, me: me.value,
+    want: wantOf({ source: 'library', id: r.t.id, coverPath: r.t.coverPath ?? null }),
+  }), { signal: stop.signal, onSent: n => { bulk.done = n } })
+  if (bulkStop === stop) bulkStop = null
+  if (disposed) return
+  Object.assign(bulk, { done: 0, total: 0, stop: false, waiting: false })
+  // The reason is said on the bar; the room's own error line need not say it again.
+  if (out.reason) clearMusicError()
+  if (viewKey.value !== startedIn) { leaveSelection(); return }
+  const message = channelBatchText({ sent: out.sent.length, total: rows.length, channel: ch.name, reason: out.reason })
+  if (!out.left.length) {
+    leaveSelection()
+    say(message)
+    sayInLibrary(message)
+    return
+  }
+  sel.value = Sel.retainVisible({ ids: new Set(out.left.map(r => r.key)), anchor: null }, rowKeys.value)
+  failNote.value = message
 }
 
 /** The question, asked once, naming how many. It follows the view, as the bar does. */
@@ -1235,11 +1339,11 @@ const pct = (at: number, dur: number | null | undefined): number =>
           @close="searching = false"
         />
       </section>
-      <section v-else key="library" ref="mainEl" class="mm-main" :class="{ 'queue-open': showQueue, dropping }">
+      <section v-else key="library" ref="mainEl" class="mm-main" :class="{ 'queue-open': showQueue, dropping }" @keydown="onSelectKey">
         <!-- The queue, over the centre pane rather than beside it: three
              columns is already the most this modal can hold, and what plays
              next is a question you ask occasionally, not a thing to watch. -->
-        <section v-if="showQueue" class="mm-queue" aria-label="Queue">
+        <section v-if="showQueue" class="mm-queue" aria-label="Queue" @keydown="onQueueKey">
           <header class="mm-qhead">
             <span class="mm-qtitle">Queue</span>
             <button class="mm-icon" aria-label="Close the queue" @click="showQueue = false">
@@ -1268,7 +1372,13 @@ const pct = (at: number, dur: number | null | undefined): number =>
           <template v-if="queueView.manual.length">
             <div class="mm-qlabel row">
               <span>Next in queue</span>
-              <button class="mm-qclear" @click="clearQueue">Clear</button>
+              <span class="mm-qacts">
+                <button
+                  ref="qSelectBtn" v-press="0.97" type="button" class="mm-qclear" :class="{ on: qSelecting }"
+                  :aria-pressed="qSelecting" @click="toggleQSelecting"
+                >Select</button>
+                <button class="mm-qclear" @click="clearQueue">Clear</button>
+              </span>
             </div>
             <!-- Yours to rearrange: the handle that opens each row picks the
                  song up. Only here — the song playing has already left the
@@ -1278,10 +1388,10 @@ const pct = (at: number, dur: number | null | undefined): number =>
             <ol ref="qList" class="mm-qlist" :class="{ sorting: !!qHeld, settling: qHeld?.phase === 'settle' }">
               <li
                 v-for="(t, i) in queueView.manual" :key="qKeys[i]" class="mm-qrow" data-pingpong
-                :class="{ held: qHeld?.index === i, lifted: qHeld?.index === i && qHeld?.phase === 'drag' }"
+                :class="{ held: qHeld?.index === i, lifted: qHeld?.index === i && qHeld?.phase === 'drag', picked: qIsPicked(i) }"
               >
                 <button
-                  v-if="queueView.manual.length > 1"
+                  v-if="queueView.manual.length > 1" v-show="!qSelecting"
                   type="button" class="mm-qgrip" data-qgrip data-no-longpress
                   :aria-label="`Move ${t.title}`" aria-describedby="mm-qgrip-how"
                   aria-keyshortcuts="ArrowUp ArrowDown"
@@ -1291,7 +1401,14 @@ const pct = (at: number, dur: number | null | undefined): number =>
                 >
                   <GripVertical :size="14" :stroke-width="2.25" aria-hidden="true" />
                 </button>
-                <button class="mm-qjump" :aria-label="'Play ' + t.title" @click="jumpTo({ kind: 'manual', index: i })">
+                <!-- Picking: the checkbox takes the grip's place, so the row holds still. -->
+                <button
+                  v-if="qSelecting" type="button" class="mm-check mm-qcheck" role="checkbox"
+                  :aria-checked="qIsPicked(i)" :aria-label="`Select ${t.title}`" @click="qPick($event, i)"
+                >
+                  <span class="mm-box" aria-hidden="true"><Check v-if="qIsPicked(i)" :size="12" :stroke-width="3" /></span>
+                </button>
+                <button class="mm-qjump" :aria-label="'Play ' + t.title" @click="qSelecting ? qPick($event, i) : jumpTo({ kind: 'manual', index: i })">
                   <TrackThumb :track="t" />
                   <span class="mm-names">
                     <PingPongText class="mm-name" :text="t.title" />
@@ -1299,7 +1416,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
                   </span>
                   <span class="mm-dim">{{ lengthText(t.durationSec) }}</span>
                 </button>
-                <button class="mm-icon" :aria-label="'Remove ' + t.title + ' from the queue'" @click="removeFromQueue(i)">
+                <button v-if="!qSelecting" class="mm-icon" :aria-label="'Remove ' + t.title + ' from the queue'" @click="removeFromQueue(i)">
                   <X :size="13" :stroke-width="2.25" />
                 </button>
               </li>
@@ -1331,6 +1448,15 @@ const pct = (at: number, dur: number | null | undefined): number =>
             That is the end of {{ queue.context?.label ?? 'the list' }}.
             {{ player.repeat === 'all' ? 'It starts again from the top.' : 'Turn on repeat to keep it going.' }}
           </p>
+
+          <Transition name="mm-selbar">
+            <LibrarySelectionBar
+              v-if="qSelecting && queueView.manual.length"
+              :count="qSel.ids.size" :total="queueView.manual.length" :in-playlist="true" :show-queue="false"
+              remove-label="Remove from queue" :progress="null"
+              @remove="removePickedFromQueue" @all="qPickAll" @none="qPickNone" @cancel="leaveQSelection"
+            />
+          </Transition>
         </section>
 
         <!-- What changed and how to get out, at the top for as long as it is
@@ -1560,7 +1686,9 @@ const pct = (at: number, dur: number | null | undefined): number =>
             v-if="selecting" ref="selBar"
             :count="picked.length" :in-playlist="!!library.open"
             :progress="bulk.total ? bulk : null" :note="failNote"
+            :total="shown.length" :queue-label="live ? `Add to ${live.name}` : 'Add to your queue'"
             @queue="queuePicked" @remove="askToRemovePicked" @cancel="cancelSelection"
+            @all="pickAll" @none="pickNone"
           />
         </Transition>
         <!-- How a bulk act ended, once the bar that counted it has gone. -->
@@ -2141,11 +2269,11 @@ const pct = (at: number, dur: number | null | undefined): number =>
 }
 
 /* The bar rises into place and drops away, shorter on the way out. */
-.mm-selbar-enter-from, .mm-selbar-leave-to { opacity: 0; transform: translateY(8px); }
-.mm-selbar-enter-active { transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out); }
-.mm-selbar-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in); }
+.mm-selbar-enter-from, .mm-selbar-leave-to { opacity: 0; transform: translateY(8px); filter: blur(var(--blur-pop)); }
+.mm-selbar-enter-active { transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out), filter var(--dur-3) var(--ease-out); }
+.mm-selbar-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in), filter var(--dur-exit) var(--ease-in); }
 @media (prefers-reduced-motion: reduce) {
-  .mm-selbar-enter-from, .mm-selbar-leave-to { transform: none; }
+  .mm-selbar-enter-from, .mm-selbar-leave-to { transform: none; filter: none; }
   .mm-select, .mm-box { transition: none; }
 }
 
@@ -2183,6 +2311,7 @@ const pct = (at: number, dur: number | null | undefined): number =>
   color: var(--text-3);
 }
 .mm-qlabel.row { display: flex; align-items: center; justify-content: space-between; }
+.mm-qacts { display: inline-flex; align-items: center; gap: 2px; }
 .mm-qclear {
   border: none; background: none; cursor: pointer; padding: 2px 6px;
   font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px;
@@ -2190,6 +2319,11 @@ const pct = (at: number, dur: number | null | undefined): number =>
 }
 @media (hover: hover) and (pointer: fine) { .mm-qclear:hover { color: var(--text-1); background: var(--hover); } }
 .mm-qrow { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
+.mm-qclear.on { color: var(--text-1); background: var(--active-bg); box-shadow: inset 0 0 0 1px var(--active-ring); }
+.mm-qclear:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A picked song: the library's ring over a neutral fill, and a ticked box. */
+.mm-qrow.picked { background: var(--active-bg); box-shadow: inset 0 0 0 1px var(--active-ring); border-radius: var(--edge-md); }
+.mm-qrow.picked .mm-box { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); }
 .mm-qrow .mm-icon { opacity: 0; }
 .mm-qrow:hover .mm-icon, .mm-qrow:focus-within .mm-icon { opacity: 1; }
 @media (hover: none) { .mm-qrow .mm-icon { opacity: 1; } }

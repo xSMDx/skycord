@@ -484,6 +484,13 @@ export const addAllToQueue = (tracks: LibTrack[]): void => {
   changed()
 }
 export const removeFromQueue = (index: number): void => { apply(Q.unqueue(queue, index)); changed() }
+/** Several of your queued songs, by place: the drawer's bulk Remove. One edit, so one save. */
+export const removeManyFromQueue = (indices: readonly number[]): void => {
+  const s = Q.unqueueMany(queue, indices)
+  if (s.manual === queue.manual) return
+  apply(s)
+  changed()
+}
 export const clearQueue = (): void => { apply(Q.clearManual(queue)); changed() }
 
 /**

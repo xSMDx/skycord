@@ -306,6 +306,17 @@ export const unqueue = <T extends { id: string }>(s: QueueState<T>, index: numbe
   ...s, manual: s.manual.filter((_, i) => i !== index),
 })
 
+/**
+ * Several songs out of your queue at once, by place: the drawer's bulk Remove.
+ * A place that is not there, or named twice, is ignored; the same state comes
+ * back when nothing goes, so a caller that compares does not churn.
+ */
+export const unqueueMany = <T extends { id: string }>(s: QueueState<T>, indices: readonly number[]): QueueState<T> => {
+  const gone = new Set(indices.filter(i => Number.isInteger(i) && i >= 0 && i < s.manual.length))
+  if (!gone.size) return s
+  return { ...s, manual: s.manual.filter((_, i) => !gone.has(i)) }
+}
+
 export const clearManual = <T extends { id: string }>(s: QueueState<T>): QueueState<T> => ({
   ...s, manual: [],
 })

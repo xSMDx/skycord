@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   emptyQueue, start, next, previous, jump, setShuffle, cycleRepeat,
-  enqueue, unqueue, moveManual, drop, upNext, peek, contextTrack,
+  enqueue, unqueue, unqueueMany, moveManual, drop, upNext, peek, contextTrack,
   type QueueState, type Rng,
 } from '../musicQueue'
 
@@ -259,6 +259,18 @@ describe('the manual queue', () => {
     let s = enqueue(enqueue(enqueue(begin(), C, 'last'), D, 'last'), C, 'last')
     s = unqueue(s, 0)
     expect(ids(s.manual)).toEqual(['d', 'c'])
+  })
+
+  it('removes several at once by position, keeping the rest in order, even a song queued twice', () => {
+    const s = [C, D, E, C, D].reduce((q, x) => enqueue(q, x, 'last'), begin())
+    expect(ids(unqueueMany(s, [3, 1]).manual)).toEqual(['c', 'e', 'd'])
+  })
+
+  it('ignores a place that is not there and a place named twice, and changes nothing when nothing goes', () => {
+    const s = [C, D].reduce((q, x) => enqueue(q, x, 'last'), begin())
+    expect(ids(unqueueMany(s, [1, 1, 9, -1]).manual)).toEqual(['c'])
+    expect(unqueueMany(s, [])).toBe(s)
+    expect(unqueueMany(s, [7])).toBe(s)
   })
 })
 

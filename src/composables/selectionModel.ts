@@ -63,3 +63,17 @@ export const retainVisible = (sel: Selection, visibleIds: Iterable<string>): Sel
 }
 
 export const clear = (_sel: Selection): Selection => createSelection()
+
+/**
+ * Every row on screen, picked: "Select all". Only what is shown counts, so an
+ * old pick the list has lost is dropped, and the anchor stays where it was
+ * when it is still there.
+ */
+export const selectAll = (sel: Selection, orderedIds: Iterable<string>): Selection => {
+  const ids = new Set(orderedIds)
+  return { ids, anchor: sel.anchor !== null && ids.has(sel.anchor) ? sel.anchor : null }
+}
+
+/** Is everything shown picked? Nothing shown is never "all": the toggle then has nothing to do. */
+export const allPicked = (sel: Selection, orderedIds: readonly string[]): boolean =>
+  orderedIds.length > 0 && orderedIds.every(id => sel.ids.has(id))

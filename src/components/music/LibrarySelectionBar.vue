@@ -17,8 +17,10 @@
  */
 import { computed, ref } from 'vue'
 import { ListEnd, Trash2, X } from 'lucide-vue-next'
+import RollingNumber from '@/components/ui/RollingNumber.vue'
+import SwapText from '@/components/ui/SwapText.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   /** How many rows are picked. */
   count: number
   /** Open on a playlist: removal takes songs out of it rather than deleting them. */
@@ -28,8 +30,23 @@ const props = defineProps<{
   progress: { verb: string; done: number; total: number; waiting?: boolean } | null
   /** After a run: what did not go, which stays picked. */
   note?: string
-}>()
-const emit = defineEmits<{ queue: []; remove: []; cancel: [] }>()
+  /**
+   * How many rows there are to pick. Given, the bar offers Select all (and
+   * Clear once everything is picked); left out, it does not.
+   */
+  total?: number
+  /** The first act's words: where the songs go. */
+  queueLabel?: string
+  /** The second act's words, when "Delete" / "Remove from playlist" is not what it does. */
+  removeLabel?: string
+  /** Surfaces that only remove (a queue) or only add (search) leave the other out. */
+  showQueue?: boolean
+  showRemove?: boolean
+}>(), { queueLabel: 'Add to your queue', showQueue: true, showRemove: true })
+const emit = defineEmits<{ queue: []; remove: []; cancel: []; all: []; none: [] }>()
+
+/** Every row is picked: the toggle then clears. */
+const everything = computed(() => props.total !== undefined && props.total > 0 && props.count >= props.total)
 
 const WAITING_SAYS = 'Waiting for the limit…'
 
@@ -39,6 +56,8 @@ const status = computed(() => {
   if (p) return `${p.verb} ${Math.min(p.done + 1, p.total)} of ${p.total}…`
   return `${props.count} selected`
 })
+/** The plain count, when nothing is running: its digits roll as it changes. */
+const counting = computed(() => !props.progress)
 /**
  * Where the keyboard goes once a removal is confirmed. The confirmation hands
  * focus back to Delete, which the run turns off in the same moment, so the
@@ -57,23 +76,30 @@ const filled = computed(() => {
   <div class="lsb" role="region" aria-label="Selected songs">
     <!-- One polite region for the count, the progress and what failed: here
          for as long as the bar is, so a change is read rather than missed. -->
-    <span class="lsb-status" role="status" aria-live="polite">
-      {{ status }}<span v-if="note && !progress" class="lsb-note">{{ note }}</span>
-    </span>
+    <div class="lsb-lead">
+      <span class="lsb-status" role="status" aria-live="polite">
+        <template v-if="counting"><RollingNumber :value="count" /> selected</template>
+        <template v-else>{{ status }}</template><span v-if="note && !progress" class="lsb-note">{{ note }}</span>
+      </span>
+      <button
+        v-if="total !== undefined" v-press="0.97" type="button" class="lsb-all"
+        :disabled="!total || !!progress" @click="everything ? emit('none') : emit('all')"
+      ><SwapText :text="everything ? 'Clear' : 'Select all'" /></button>
+    </div>
     <div v-if="progress" class="lsb-rail" aria-hidden="true">
       <span :style="{ transform: `scaleX(${filled})` }" />
     </div>
     <div class="lsb-acts">
-      <button type="button" class="lsb-btn" :disabled="!count || !!progress" @click="emit('queue')">
+      <button v-if="showQueue" type="button" class="lsb-btn" :disabled="!count || !!progress" @click="emit('queue')">
         <ListEnd :size="16" :stroke-width="2.25" aria-hidden="true" />
-        <span>Add to your queue</span>
+        <span>{{ queueLabel }}</span>
       </button>
       <button
-        type="button" class="lsb-btn" :class="{ danger: !inPlaylist }"
+        v-if="showRemove" type="button" class="lsb-btn" :class="{ danger: !inPlaylist }"
         :disabled="!count || !!progress" @click="emit('remove')"
       >
         <component :is="inPlaylist ? X : Trash2" :size="16" :stroke-width="2.25" aria-hidden="true" />
-        <span>{{ inPlaylist ? 'Remove from playlist' : 'Delete' }}</span>
+        <span>{{ removeLabel ?? (inPlaylist ? 'Remove from playlist' : 'Delete') }}</span>
       </button>
       <button ref="cancelBtn" type="button" class="lsb-btn quiet" @click="emit('cancel')">
         <span>Cancel</span>
@@ -92,7 +118,7 @@ const filled = computed(() => {
 .lsb {
   position: sticky; bottom: 12px; z-index: 1;
   flex-shrink: 0;
-  display: flex; align-items: center; gap: 12px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
   margin: auto 14px 12px;
   padding: 8px 8px 8px 16px;
   background: var(--bg-chat);
@@ -102,14 +128,25 @@ const filled = computed(() => {
   overflow: hidden;
 }
 
+/* The count, and beside it the way to pick everything. */
+.lsb-lead { flex: 1 1 150px; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.lsb-all {
+  flex: none; height: 28px; padding: 0 10px; border: 0; border-radius: var(--edge-pill);
+  background: none; color: var(--text-2); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.lsb-all:disabled { opacity: .45; cursor: default; }
+.lsb-all:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) { .lsb-all:hover:not(:disabled) { background: var(--hover); color: var(--text-1); } }
+
 .lsb-status {
-  flex: 1 1 auto; min-width: 0;
+  flex: 0 1 auto; min-width: 0; white-space: nowrap;
   font-size: 13px; font-weight: 600; line-height: 18px; color: var(--text-1);
   font-variant-numeric: tabular-nums;
 }
 /* A reason is read, not scanned: it wraps rather than being cut short. */
 .lsb-note {
-  display: block; margin-top: 2px;
+  display: block; margin-top: 2px; white-space: normal;
   font-size: 12px; font-weight: 500; line-height: 16px; color: var(--danger-text);
   overflow-wrap: anywhere;
 }
@@ -152,6 +189,7 @@ const filled = computed(() => {
 /* A finger's size, every one of them. */
 @media (pointer: coarse) {
   .lsb-btn { min-height: 44px; min-width: 44px; }
+  .lsb-all { min-height: 44px; min-width: 44px; }
 }
 
 /*
@@ -168,7 +206,7 @@ const filled = computed(() => {
   }
   .lsb-acts { display: contents; }
   .lsb-btn.quiet { grid-column: 2; grid-row: 1; justify-self: end; }
-  .lsb-status { grid-column: 1; grid-row: 1; align-self: center; }
+  .lsb-lead { grid-column: 1; grid-row: 1; align-self: center; }
   .lsb-btn:not(.quiet) { grid-row: 2; white-space: normal; text-align: center; line-height: 16px; }
   .lsb-acts > .lsb-btn:first-child { grid-column: 1; }
   .lsb-acts > .lsb-btn:nth-child(2) { grid-column: 2; }
@@ -176,6 +214,6 @@ const filled = computed(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lsb-btn, .lsb-rail > span { transition: none; }
+  .lsb-btn, .lsb-all, .lsb-rail > span { transition: none; }
 }
 </style>

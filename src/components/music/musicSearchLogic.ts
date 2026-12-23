@@ -487,6 +487,26 @@ export const handleEscape = (ev: { preventDefault: () => void; stopPropagation: 
   clear()
 }
 
+/**
+ * Where Escape goes with several results picked: leaving picking comes before
+ * clearing the text, which comes before the surround's own Escape.
+ */
+export const escapeLayer = (o: { selecting: boolean; text: string }): 'selection' | 'text' | 'pass' =>
+  o.selecting ? 'selection' : o.text.length ? 'text' : 'pass'
+
+// ── picking several results ─────────────────────────────────────────────────
+
+/** A hit's place in a selection: the same id from two sources is two rows. */
+export const hitKey = (h: Pick<Hit, 'source' | 'id'>): string => `${h.source}:${h.id}`
+
+/** The rows' keys in the order they are drawn: every group in turn, hit by hit. */
+export const shownKeys = (groups: readonly { hits: readonly Hit[] }[]): string[] =>
+  groups.flatMap(g => g.hits.map(hitKey))
+
+/** The picked hits, in the order drawn, not the order they were clicked. */
+export const pickedHits = (groups: readonly { hits: readonly Hit[] }[], picked: ReadonlySet<string>): Hit[] =>
+  groups.flatMap(g => g.hits.filter(h => picked.has(hitKey(h))))
+
 // ── Enter, and what a link does ─────────────────────────────────────────────
 
 /** Enter adds once per press: not a held key, not while an IME is composing, not while an earlier press waits. */
