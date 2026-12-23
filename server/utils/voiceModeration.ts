@@ -39,6 +39,12 @@ export interface VoiceRestriction { mute: boolean; deafen: boolean }
 
 export const NO_RESTRICTION: VoiceRestriction = { mute: false, deafen: false }
 
+/** The restriction stored for a member on their server, or none. */
+export const restrictionOf = (server: any, userId: string): VoiceRestriction => {
+  const row = (server.memberVoice ?? []).find((v: any) => v.user.toString() === userId)
+  return row ? { mute: !!row.mute, deafen: !!row.deafen } : NO_RESTRICTION
+}
+
 /**
  * Whether a restriction lets someone transmit.
  *
@@ -185,16 +191,15 @@ export const applyLiveRestriction = async (
   }
 
   try {
-    const micAllowed = grant.canPublish
-      && (grant.sources === undefined || grant.sources.includes(TrackSource.MICROPHONE))
-    if (!micAllowed) {
-      // Audio only. A screen share is not speech, and Discord's server mute
-      // does not stop one — killing it here would be a second punishment
-      // nobody asked for and no label describes.
-      const audio = (present.tracks ?? []).filter(t => t.type === TrackType.AUDIO)
-      for (const t of audio) {
-        try { await svc.mutePublishedTrack(room, identity, t.sid, true) } catch { /* permission change below still applies */ }
-      }
+    // Audio only, and only what the grant no longer allows: a shared screen is
+    // not speech, and its sound stays for someone who has merely lost Speak.
+    // A server mute leaves that source out of the grant, so it goes too.
+    const allowed = (source: TrackSource) =>
+      grant.canPublish && (grant.sources === undefined || grant.sources.includes(source))
+    const silenced = (present.tracks ?? [])
+      .filter(t => t.type === TrackType.AUDIO && !allowed(t.source))
+    for (const t of silenced) {
+      try { await svc.mutePublishedTrack(room, identity, t.sid, true) } catch { /* permission change below still applies */ }
     }
     await svc.updateParticipant(room, identity, { permission: permissionFor(grant) })
     return 'applied'

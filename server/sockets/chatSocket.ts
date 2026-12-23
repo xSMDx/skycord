@@ -13,6 +13,7 @@ import { parseOverwrites, has as hasPerm, type PermissionName } from '../permiss
 import { dmConvId, canDM, dmReceivePayload, buildReplyPreviews } from '../controllers/messagesController'
 import { wellFormed } from '../utils/wellFormed'
 import { messageAccessFor, allowsInChannel } from '../utils/messageAccess'
+import { loadRoomAccess, mayStayInVoice } from '../utils/voiceAccess'
 import { createWithAttachments, hasKeys, wireAttachments, removeAttachmentsOf } from '../services/attachments'
 import * as presence from '../state/presence'
 import { config }   from '../config/env'
@@ -1397,6 +1398,12 @@ export const dropFromCall = (room: string, userId: string): boolean => {
   return true
 }
 
+/** Who is seated in each voice channel right now, for rules that change mid-call. */
+export const liveVoiceRooms = (): { room: string; userIds: string[] }[] =>
+  [...activeCalls]
+    .filter(([room]) => room.startsWith('voice:'))
+    .map(([room, userIds]) => ({ room, userIds: [...userIds] }))
+
 // Helper: get partner ID from a DM conversationId
 const getPartner = (convId: string, myId: string) =>
   convId.split('_').find(p => p !== myId) ?? null
@@ -1448,14 +1455,8 @@ const canJoinCall = async (
 ): Promise<boolean> => {
   try {
     if (kind === 'channel') {
-      const channel = await Channel.findById(conversationId).select('server type category overwrites').lean()
-      if (!channel || channel.type !== 'voice') return false
-      const server = await Server.findById(channel.server)
-      if (!server || !server.members.some(m => m.toString() === userId)) return false
-      const access = await loadAccess(server, userId)
-      const cat = channel.category ? await Category.findById(channel.category) : null
-      const bits = channelBits(access, parseOverwrites(cat?.overwrites), parseOverwrites((channel as any).overwrites))
-      return hasPerm(bits, 'ViewChannels') && hasPerm(bits, 'Connect')
+      const access = await loadRoomAccess(conversationId)
+      return !!access && mayStayInVoice(access.of(userId))
     }
     if (kind === 'dm') {
       if (conversationId === userId) return false

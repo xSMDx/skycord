@@ -9,7 +9,7 @@ import { canActOnMember, parseOverwrites } from '../permissions'
 import { resolveForChannel } from '../utils/resolveVoiceServer'
 import { voiceRoomOfUser, dropFromCall } from '../sockets/chatSocket'
 import {
-  applyLiveRestriction, evictFromVoice, NO_RESTRICTION,
+  applyLiveRestriction, evictFromVoice, restrictionOf,
   publishGrantFor, UNRESTRICTED_PERMITS,
   type VoiceRestriction, type LiveOutcome, type VoicePermits,
 } from '../utils/voiceModeration'
@@ -33,12 +33,6 @@ import {
  *      immediate courtesy. Doing it the other way round would leave a mute that
  *      worked until the person pressed refresh.
  */
-
-/** The stored restriction for a member, or none. */
-const restrictionOf = (server: any, userId: string): VoiceRestriction => {
-  const row = (server.memberVoice ?? []).find((v: any) => v.user.toString() === userId)
-  return row ? { mute: !!row.mute, deafen: !!row.deafen } : NO_RESTRICTION
-}
 
 /** Exported for the token mint, which has to ask the same question. */
 export const voiceRestrictionFor = restrictionOf
