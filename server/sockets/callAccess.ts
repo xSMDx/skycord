@@ -35,6 +35,45 @@ export const removeFromVoice = (
   return voice ? evictFromVoice(voice, room, userId) : Promise.resolve()
 }
 
+/**
+ * Everyone out of these voice channels, for a channel or a server about to be
+ * deleted. Call it BEFORE the delete: the channel is what says which media
+ * server its room is on.
+ */
+export const emptyVoiceChannels = async (serverId: string, channelIds: string[]): Promise<void> => {
+  const media: Promise<unknown>[] = []
+  try {
+    const going = new Set(channelIds.map(id => `voice:${id}`))
+    for (const { room, userIds } of liveVoiceRooms()) {
+      if (!going.has(room)) continue
+      const voice = await mediaServerOf(room)
+      for (const userId of userIds) media.push(removeFromVoice(serverId, room, userId, voice))
+    }
+  } catch (err) {
+    console.error('[voice] could not end the calls of a deleted channel', err)
+  }
+  void Promise.all(media).catch(err => console.error('[voice] media server', err))
+}
+
+/**
+ * The sweep's half. Whoever the media server lists in a voice room but who may
+ * not be there is removed: they reconnected with a token they still held, or
+ * lost access while the media server could not be told. `present` holds user
+ * ids only, and the ones removed are taken out of it.
+ */
+export const evictIntruders = async (room: string, present: Set<string>): Promise<void> => {
+  const access = await loadRoomAccess(room.slice(6))
+  if (!access) return
+  const out = [...present].filter(userId => !mayStayInVoice(access.of(userId)))
+  if (!out.length) return
+  const voice = await mediaServerOf(room)
+  for (const userId of out) {
+    present.delete(userId)
+    void removeFromVoice(access.serverId ?? '', room, userId, voice)
+      .catch(err => console.error('[voice] media server', err))
+  }
+}
+
 /** Bring a participant who is staying in line with what they may now publish. */
 const applyGrant = async (
   voice: ResolvedVoice, room: string, userId: string, grant: PublishGrant,

@@ -263,3 +263,79 @@ describe('Speak and Video apply to the running call', () => {
     expect(lastGrant().canPublish).toBe(false)
   })
 })
+
+describe('a channel or a server that is deleted takes its call with it', () => {
+  it('deleting the voice channel removes the people in it', async () => {
+    const s = await seed()
+    const { told } = await join(s.member, s.voice.id)
+
+    expect((await app().delete(`/servers/${s.server.id}/channels/${s.voice.id}`).set(auth(s.owner))).status).toBe(200)
+    await removed(s, told)
+  })
+
+  it('deleting the server removes them too', async () => {
+    const s = await seed()
+    const { told } = await join(s.member, s.voice.id)
+
+    expect((await app().delete(`/servers/${s.server.id}`).set(auth(s.owner))).status).toBe(200)
+    await removed(s, told)
+  })
+})
+
+describe('the roster sweep removes whoever should not be in a voice room', () => {
+  /** Somebody else is seated, so the sweep has a reason to look at the room. */
+  const occupied = async () => {
+    const s = await seed()
+    await join(s.owner, s.voice.id)
+    return s
+  }
+  const sweep = async (s: Seed, ids: string[]) => {
+    lk.remove.mockClear()
+    roster.set(s.room, [s.owner.id, ...ids])
+    await sweepCallRosters()
+  }
+  const lockOut = (s: Seed) => patchChannel(s.owner, s.server.id, s.voice.id, {
+    overwrites: [{ id: s.everyone.id, type: 'role', allow: '0', deny: serializeBits(PERMISSIONS.Connect) }],
+  })
+
+  it('somebody who reconnected on a token they still held', async () => {
+    const s = await occupied()
+    await lockOut(s)
+    await sweep(s, [s.member.id])
+    expect(lk.remove).toHaveBeenCalledWith(s.room, s.member.id)
+    expect(voiceRoomOfUser(s.member.id)).toBeNull()
+  })
+
+  it('somebody who is no longer in the server', async () => {
+    const s = await occupied()
+    await app().delete(`/servers/${s.server.id}/members/${s.member.id}`).set(auth(s.owner))
+    await sweep(s, [s.member.id])
+    expect(lk.remove).toHaveBeenCalledWith(s.room, s.member.id)
+  })
+
+  it('leaves alone the music service and people who may be there', async () => {
+    const s = await occupied()
+    await sweep(s, [s.member.id, 'svc:music'])
+    expect(lk.remove).not.toHaveBeenCalled()
+    expect(voiceRoomOfUser(s.member.id)).toBe(s.room)
+  })
+
+  it('removes nobody when it cannot work out who may be there', async () => {
+    const s = await occupied()
+    const broken = vi.spyOn(Channel, 'findById').mockImplementation(() => { throw new Error('database away') })
+    try { await sweep(s, [s.member.id]) } finally { broken.mockRestore() }
+    expect(lk.remove).not.toHaveBeenCalled()
+    expect(voiceRoomOfUser(s.owner.id)).toBe(s.room)
+  })
+})
+
+describe('the voice token', () => {
+  it('lasts ten minutes: the media server never forgets one', async () => {
+    const s = await seed()
+    const res = await app().post('/voice/token').set(auth(s.member))
+      .send({ conversationId: s.voice.id, kind: 'channel' })
+    expect(res.status).toBe(200)
+    const claims = JSON.parse(Buffer.from(res.body.token.split('.')[1], 'base64url').toString())
+    expect(claims.exp - claims.nbf).toBe(600)
+  })
+})

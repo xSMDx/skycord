@@ -41,6 +41,14 @@ export const roomFor = (kind: 'dm' | 'group' | 'channel', convId: string, selfId
   : kind === 'group' ? `group:${convId}`
   : `dm:${dmConvId(selfId, convId)}`
 
+/**
+ * How long a token opens its room. A media server that is not LiveKit Cloud
+ * never forgets one, so this is how long somebody who has been removed could
+ * still use theirs. A connected client is sent fresh ones by LiveKit, and every
+ * join and rejoin in the app asks here again.
+ */
+const TOKEN_TTL = '10m'
+
 // ── Mint a LiveKit access token for a DM/group/channel voice room ─────────────
 export const getVoiceToken = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -228,7 +236,7 @@ let voice
       : UNRESTRICTED_PERMITS
     const grant = publishGrantFor(permits, restriction)
 
-    const at = new AccessToken(voice.apiKey, voice.apiSecret, { identity: userId, name })
+    const at = new AccessToken(voice.apiKey, voice.apiSecret, { identity: userId, name, ttl: TOKEN_TTL })
     at.addGrant({
       roomJoin: true, room,
       canPublish: grant.canPublish,

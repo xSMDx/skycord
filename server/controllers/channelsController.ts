@@ -11,6 +11,7 @@ import { User } from '../models/User'
 import { resolveMessages, toReplyPreview } from './messagesController'
 import { createWithAttachments, hasKeys, wireAttachments } from '../services/attachments'
 import { getIO, rememberChannelServer, forgetChannelServer } from '../sockets/chatSocket'
+import { emptyVoiceChannels } from '../sockets/callAccess'
 import {
   loadAccess, channelBits, has, requirePerm, requireBits, validateOverwrites,
   overwritesKey, STALE_OVERWRITES,
@@ -370,6 +371,8 @@ export const deleteChannel = async (req: Request, res: Response, next: NextFunct
         }
       }
       const channelId = found.channel._id.toString()
+      // Before the delete: the channel says which media server its call is on.
+      if (found.channel.type === 'voice') await emptyVoiceChannels(serverId, [channelId])
       await found.channel.deleteOne()
       // Messages are addressed by conversationId, which for a channel IS the
       // channel id — so once the channel is gone nothing can ever reach them
