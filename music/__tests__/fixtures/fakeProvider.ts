@@ -33,6 +33,10 @@ export interface FakeOptions {
   coverType?: string
   /** A stream that emits this error after its first bytes. */
   streamError?: Error
+  /** What the module says it can be asked in a minute. Anything, to see what is believed. */
+  questionsPerMinute?: unknown
+  /** Whether the module can list a singer's popular songs: here, all of theirs, in the order given. */
+  top?: boolean
 }
 
 export interface FakeProvider extends MusicProvider {
@@ -47,6 +51,7 @@ export const createFakeProvider = (o: FakeOptions = {}): FakeProvider => {
   const maybeFail = () => { if (o.fail) throw o.fail }
   const p: FakeProvider = {
     name: 'catalog',
+    ...(o.questionsPerMinute === undefined ? {} : { questionsPerMinute: o.questionsPerMinute as number }),
     opened: [],
     bodies: [],
     async status() { maybeFail(); return o.status ?? 'ready' },
@@ -55,6 +60,12 @@ export const createFakeProvider = (o: FakeOptions = {}): FakeProvider => {
       const needle = q.toLowerCase()
       return tracks.filter(t => t.title.toLowerCase().includes(needle) || t.artist.toLowerCase().includes(needle)).slice(0, limit)
     },
+    ...(o.top ? {
+      async topSongs(artistId: string, limit: number) {
+        maybeFail()
+        return tracks.filter(t => t.artistId === artistId).slice(0, limit)
+      },
+    } : {}),
     async resolve(ids) {
       maybeFail()
       return ids.flatMap(id => tracks.filter(t => t.id === id))

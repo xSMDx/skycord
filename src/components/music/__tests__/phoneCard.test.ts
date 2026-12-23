@@ -20,22 +20,29 @@ const chan = (control: 'call' | 'listeners', listeners: string[]) => ({ control,
 const song = { kind: 'catalog', ref: 'r', url: null, addedBy: 'other' } as unknown as Parameters<typeof heartPlan>[0]
 const theirs = { kind: 'library', ref: 'r', url: null, addedBy: 'other' } as unknown as Parameters<typeof heartPlan>[0]
 const buttons = (c: MusicChannelView, now: Parameters<typeof heartPlan>[0]) =>
-  phoneActions({ hasPlan: !!heartPlan(now, 'me'), canControl: canControlMusic(c, 'me', false) })
+  phoneActions({ hasPlan: !!heartPlan(now, 'me'), canControl: canControlMusic(c, 'me', false), autoplayable: false })
 
 describe('which of Save and Add show', () => {
   it('both for someone who controls the channel', () => {
-    expect(buttons(chan('listeners', ['me']), song)).toEqual({ save: true, add: true })
+    expect(buttons(chan('listeners', ['me']), song)).toEqual({ save: true, autoplay: false, add: true })
   })
   it('Save alone for a listener-only channel you have not joined', () => {
-    expect(buttons(chan('listeners', ['x']), song)).toEqual({ save: true, add: false })
+    expect(buttons(chan('listeners', ['x']), song)).toEqual({ save: true, autoplay: false, add: false })
   })
   it('both when not listening to a channel the whole call may control', () => {
-    expect(buttons(chan('call', ['x']), song)).toEqual({ save: true, add: true })
+    expect(buttons(chan('call', ['x']), song)).toEqual({ save: true, autoplay: false, add: true })
   })
   it('Add alone for a song that can have no heart, and none when there is neither', () => {
-    expect(buttons(chan('call', []), theirs)).toEqual({ save: false, add: true })
-    expect(buttons(chan('listeners', []), theirs)).toEqual({ save: false, add: false })
-    expect(buttons(chan('call', []), null)).toEqual({ save: false, add: true })
+    expect(buttons(chan('call', []), theirs)).toEqual({ save: false, autoplay: false, add: true })
+    expect(buttons(chan('listeners', []), theirs)).toEqual({ save: false, autoplay: false, add: false })
+    expect(buttons(chan('call', []), null)).toEqual({ save: false, autoplay: false, add: true })
+  })
+})
+
+describe('Autoplay between Save and Add', () => {
+  it('shows where the server offers it, for people without control too', () => {
+    expect(phoneActions({ hasPlan: true, canControl: true, autoplayable: true })).toEqual({ save: true, autoplay: true, add: true })
+    expect(phoneActions({ hasPlan: false, canControl: false, autoplayable: true })).toEqual({ save: false, autoplay: true, add: false })
   })
 })
 

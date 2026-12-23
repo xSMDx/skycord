@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import {
   canControlMusic, voteText, turnsText, nextLoop, playNextIndex,
-  canSkipMusic, canCloseMusic, showVoteBanner, skipCount, skipPassNote, whenText, historyRow, type HistoryEntry,
+  canSkipMusic, canCloseMusic, showVoteBanner, skipCount, skipPassNote, whenText, historyRow, autoplayText, type HistoryEntry,
 } from '../musicControl'
 import type { MusicChannelView, MusicEntryView } from '../useMusic'
 
-const entry = (id: string, addedBy: string): MusicEntryView => ({
+const entry = (id: string, addedBy: string | null): MusicEntryView => ({
   id, kind: 'library', title: id, artist: null, durationSec: 100, addedBy, pinned: false,
 })
 
@@ -167,11 +167,11 @@ describe('historyRow', () => {
   const at = new Date(now - 9 * 60_000).toISOString()
   const lib: HistoryEntry = { kind: 'library', ref: 'r', title: 'Nights', artist: 'Frank Ocean', durationSec: 300, addedBy: 'n', playedAt: at }
   it('shows title, artist, adder and when', () => {
-    expect(historyRow(lib, people, now)).toEqual({ title: 'Nights', artist: 'Frank Ocean', by: 'Nima', when: '9 min ago' })
+    expect(historyRow(lib, people, now)).toEqual({ title: 'Nights', artist: 'Frank Ocean', by: 'Nima', autoplay: false, when: '9 min ago' })
   })
   it('calls a link "a link" and leaves the artist out', () => {
     const link: HistoryEntry = { kind: 'link', ref: null, title: null, artist: null, durationSec: null, addedBy: 's', playedAt: at }
-    expect(historyRow(link, people, now)).toEqual({ title: 'a link', artist: null, by: 'Sam', when: '9 min ago' })
+    expect(historyRow(link, people, now)).toEqual({ title: 'a link', artist: null, by: 'Sam', autoplay: false, when: '9 min ago' })
   })
   it('omits an adder who is not in the call', () => {
     expect(historyRow({ ...lib, addedBy: 'gone' }, people, now).by).toBeNull()
@@ -203,5 +203,47 @@ describe('canCloseMusic', () => {
   })
   it('refuses someone who neither opened it nor controls it', () => {
     expect(canCloseMusic(chan({ createdBy: 'u1' }), 's', false)).toBe(false)
+  })
+})
+
+describe('a song nobody added', () => {
+  it('is in nobody\'s turn', () => {
+    const queue = [entry('p', null), entry('a', 'n')]
+    expect(turnsText(chan({ queue }), people)).toBeNull()
+    expect(turnsText(chan({ queue: [...queue, entry('b', 's')] }), people)).toBe('Taking turns: Nima, Sam')
+  })
+  it('is not what a vote was about', () => {
+    const queue = [{ ...entry('p', null), pinned: true }]
+    expect(skipPassNote(chan({ queue, vote: { voters: ['n'], needed: 2 } }))).toBeNull()
+  })
+  it('is skipped by whoever has control, and by nobody else', () => {
+    const now = { ...entry('p', null), url: null, cover: null, elapsedMs: 0 }
+    expect(canSkipMusic(chan({ now }), 'n', false)).toBe(false)
+    expect(canSkipMusic(chan({ now }), 'n', true)).toBe(true)
+  })
+  it('says so in History, where a person who left is only left out', () => {
+    const e: HistoryEntry = { kind: 'catalog', ref: 'r', title: 'Nights', artist: 'X', durationSec: 1, addedBy: null, playedAt: new Date(0).toISOString() }
+    expect(historyRow(e, people, 0)).toMatchObject({ by: null, autoplay: true })
+    expect(historyRow({ ...e, addedBy: 'gone' }, people, 0)).toMatchObject({ by: null, autoplay: false })
+  })
+})
+
+describe('autoplayText', () => {
+  it('names who it goes on from', () => {
+    expect(autoplayText(chan({ autoplay: true, autoplaySeed: 'Homayoun Shajarian' }))).toBe('After the queue: songs like Homayoun Shajarian')
+  })
+  it('says what it does when there is nobody yet, on an older server too', () => {
+    expect(autoplayText(chan({ autoplay: true, autoplaySeed: null }))).toBe('Keeps the music going when the queue runs out')
+    expect(autoplayText(chan())).toBe('Keeps the music going when the queue runs out')
+  })
+  it('promises nothing while it is off, whatever is looping', () => {
+    for (const loop of ['off', 'song', 'queue'] as const) {
+      expect(autoplayText(chan({ autoplay: false, autoplaySeed: 'Ebi', loop }))).toBe('Keeps the music going when the queue runs out')
+    }
+  })
+  it('waits while a loop is on', () => {
+    for (const loop of ['song', 'queue'] as const) {
+      expect(autoplayText(chan({ autoplay: true, autoplaySeed: 'Ebi', loop }))).toBe('Waits while loop is on')
+    }
   })
 })

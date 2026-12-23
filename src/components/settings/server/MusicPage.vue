@@ -7,7 +7,7 @@
  * object, the way the Roles page saves. A refused value (400) keeps what was
  * typed and shows the server's own message under the row.
  *
- * Autoplay is shown and saved now; it takes effect in a later phase.
+ * Autoplay is shown only where there is a private music db to play from.
  */
 import { reactive, ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { Minus, Plus, Info, TriangleAlert } from 'lucide-vue-next'
@@ -95,7 +95,7 @@ const CONTROL: { id: WireMusicSettings['control']; label: string }[] = [
     <p class="st-page-sub">Per-server rules for music channels.</p>
 
     <h2 class="st-section">Playing</h2>
-    <div class="st-row">
+    <div v-if="sourcesState !== 'none'" class="st-row">
       <div class="st-row-text">
         <span class="st-row-title">Autoplay</span>
         <span class="st-row-sub">New music channels keep playing songs like the last ones when their queue runs out.</span>

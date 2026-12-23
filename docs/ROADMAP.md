@@ -124,6 +124,16 @@ user, cause still unknown), no sound received at all while deafened (PR #63), an
 mute and deafen (PR #60). Copying playlists and what Autoplay does are later phases.
 Changelog: `docs/changelog/v0.25.0.md`.
 
+**Autoplay for music channels (built 2026-12-23, not released, no number yet):** when a channel's
+queue runs out, Skycord goes on with songs by singers who go together with what people were playing.
+Who goes together comes from ListenBrainz and MusicBrainz; the songs come from the instance's own
+searchable source, so an instance without one sees no change. A switch on the channel card, a button
+on the phone sheet, and the row that was already in Server Settings. **The release notes must say first
+that it is on by default: after the update, every channel somebody listens to carries on by itself.**
+Before release: update the instance's source module, and 30 minutes
+by hand in a real call. Copying playlists is still a later phase. Design:
+`docs/superpowers/specs/2026-12-23-music-autoplay-design.md`.
+
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
 (server `v0.20.99` and Windows `desktop-v0.20.99`): the phone call screen in the browser, hold
 to talk on phones, the new logo, the music and screen-share batch, and the phone UI fixes.

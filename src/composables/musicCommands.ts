@@ -466,7 +466,7 @@ const nowPlaying = (w: CommandWorld): string => {
     const by = now.artist ? ` by ${now.artist}` : ''
     const len = now.durationSec ? ` / ${clock(now.durationSec)}` : ''
     const held = isPaused(w.tuned) ? ', paused' : ''
-    return `${w.tuned.name}: ${quoted(titleOf(w.tuned))}${by} — ${clock(at)}${len}${held}, added by ${w.nameOf(now.addedBy)}.`
+    return `${w.tuned.name}: ${quoted(titleOf(w.tuned))}${by} — ${clock(at)}${len}${held}, ${now.addedBy === null ? 'from Autoplay' : `added by ${w.nameOf(now.addedBy)}`}.`
   }
   const t = w.solo.current
   if (!t) return nothingForYou(w)
@@ -481,7 +481,7 @@ const queue = (w: CommandWorld): string => {
   if (w.tuned) {
     const q = w.tuned.queue
     if (!q.length) return `Nothing queued in ${w.tuned.name}. /play <song> adds one.`
-    const lines = q.slice(0, SHOWN).map((e, i) => `${i + 1}. ${e.title ?? 'A linked track'} — ${w.nameOf(e.addedBy)}`)
+    const lines = q.slice(0, SHOWN).map((e, i) => `${i + 1}. ${e.title ?? 'A linked track'} — ${e.addedBy === null ? 'Autoplay' : w.nameOf(e.addedBy)}`)
     const more = q.length > SHOWN ? `\n…and ${q.length - SHOWN} more` : ''
     return `Up next in ${w.tuned.name}:\n${lines.join('\n')}${more}`
   }

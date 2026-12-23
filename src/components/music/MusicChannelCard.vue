@@ -14,6 +14,10 @@
  * Add in a row under the transport, no search field (Add asks the host for the
  * search page), and every target 44px. No other host passes it.
  *
+ * Autoplay (screens B and K) is a row with a switch above the search, and on the
+ * phone a button between Save and Add. Only where the server can do it: an
+ * older one, or one with no source for it, sends no `autoplayable`.
+ *
  * The top of the card is washed with the cover's main colour (useCoverTint;
  * owner's pick tint=A): a host that says so (`washHosted`: the call panel, the
  * phone sheet) is handed it and draws it from its own top, edge to edge. And the Up next tab says how many are waiting. A
@@ -40,12 +44,14 @@
  *     its digits roll.
  */
 import { computed, ref, watch, nextTick, onBeforeUnmount, onMounted, type Slots } from 'vue'
-import { ChevronLeft, Shuffle, SkipBack, SkipForward, Pause, Play, Plus, Repeat, Repeat1, Headphones, Music, Undo2 } from 'lucide-vue-next'
+import { ChevronLeft, Shuffle, SkipBack, SkipForward, Pause, Play, Plus, Repeat, Repeat1, Headphones, Music, Undo2, Infinity as InfinityMark } from 'lucide-vue-next'
 import AnimatedTabs, { type TabDef } from '@/components/ui/AnimatedTabs.vue'
 import RollingNumber from '@/components/ui/RollingNumber.vue'
 import SwapText from '@/components/ui/SwapText.vue'
 import Avatar from '@/components/ui/Avatar.vue'
 import PingPongText from '@/components/ui/PingPongText.vue'
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
+import AutoplayTag from './AutoplayTag.vue'
 import MusicQueueList from './MusicQueueList.vue'
 import MusicSearch from './MusicSearch.vue'
 import SongCover from './SongCover.vue'
@@ -60,11 +66,11 @@ import { voice } from '@/composables/useVoice'
 import { useMusicRights } from '@/composables/useMusicRights'
 import { useApi } from '@/composables/useApi'
 import {
-  music, musicNow, channelElapsed, skipMusic, togglePauseMusic, previousMusic, setMusicShuffle, setMusicLoop,
+  music, musicNow, channelElapsed, skipMusic, togglePauseMusic, previousMusic, setMusicShuffle, setMusicLoop, setMusicAutoplay,
   listenToMusic, clearMusicError, queueMusic, canPauseOrResume, isPaused, isPausePending, type MusicChannelView, type MusicSource,
 } from '@/composables/useMusic'
 import {
-  canControlMusic, canSkipMusic, voteText, nextLoop, showVoteBanner, skipCount, skipPassNote, historyRow, type HistoryEntry,
+  canControlMusic, canSkipMusic, voteText, nextLoop, showVoteBanner, skipCount, skipPassNote, historyRow, autoplayText, type HistoryEntry,
 } from '@/composables/musicControl'
 import { listenersText, type CallPerson } from '@/composables/callMusic'
 import { avatarFor } from '@/composables/useAvatar'
@@ -129,6 +135,10 @@ const togglePause = (): void => { clearMusicError(); refusals.sent('card'); togg
 const previous = (): void => { clearMusicError(); refusals.sent('card'); previousMusic(c.value.id) }
 const toggleShuffle = (): void => { clearMusicError(); refusals.sent('card'); setMusicShuffle(c.value.id, !c.value.shuffle) }
 const cycleLoop = (): void => { clearMusicError(); refusals.sent('card'); setMusicLoop(c.value.id, nextLoop(c.value.loop)) }
+// Shown as the server says it, like shuffle: a refusal leaves the switch where it was.
+const toggleAutoplay = (): void => { clearMusicError(); refusals.sent('card'); setMusicAutoplay(c.value.id, !c.value.autoplay) }
+const autoplayLine = computed(() => (chan.value ? autoplayText(chan.value) : ''))
+const autoplayId = computed(() => `mc-auto-${props.channelId}`)
 const loopIcon = computed(() => (chan.value?.loop === 'song' ? Repeat1 : Repeat))
 const loopLabel = computed(() => ({ off: 'Loop off', song: 'Looping this song', queue: 'Looping the queue' })[chan.value?.loop ?? 'off'])
 
@@ -192,7 +202,7 @@ onMounted(() => {
 })
 
 // Under the phone's transport: Save and Add.
-const actions = computed(() => phoneActions({ hasPlan: !!plan.value, canControl: canControl.value }))
+const actions = computed(() => phoneActions({ hasPlan: !!plan.value, canControl: canControl.value, autoplayable: !!chan.value?.autoplayable }))
 
 // Search: only for someone who may control the channel. It wraps Up next and
 // History, which it shows while the field is empty. The phone has Add instead.
@@ -412,6 +422,7 @@ const replay = (source: MusicSource): void => { clearMusicError(); refusals.sent
           <PingPongText :text="titleText" class="mc-title"><SwapText :text="titleText" /></PingPongText>
           <PingPongText v-if="artistText" :text="artistText" class="mc-artist"><SwapText :text="artistText" /></PingPongText>
           <p v-if="c.now && addedBy" class="mc-by">Added by <Avatar :src="addedBy.src" :size="14" still /><span class="mc-byn">{{ addedBy.name }}</span></p>
+          <AutoplayTag v-if="c.now?.addedBy === null" class="mc-by" />
         </div>
         <HeartButton v-if="plan && !phone" :liked="liked" :label="heartLabel" @toggle="toggleHeart" />
       </div>
@@ -475,13 +486,17 @@ const replay = (source: MusicSource): void => { clearMusicError(); refusals.sent
     <p v-if="cardError" class="mc-err" role="alert">{{ music.error }}</p>
     </div>
 
-    <!-- The phone's two buttons and its lock note sit below the block the wash
+    <!-- The phone's buttons and its lock note sit below the block the wash
          ends under. -->
-    <div v-if="phone && (actions.save || actions.add)" class="mc-actions">
+    <div v-if="phone && (actions.save || actions.autoplay || actions.add)" class="mc-actions">
       <!-- A control's name starts with the word on it. -->
       <HeartButton v-if="actions.save" class="mc-save" :liked="liked" :label="liked ? `Saved. ${heartLabel}` : heartLabel" @toggle="toggleHeart">
         <SwapText :text="liked ? 'Saved' : 'Save'" />
       </HeartButton>
+      <button
+        v-if="actions.autoplay" v-press="0.97" type="button" class="mc-autob" :disabled="locked"
+        :aria-pressed="!!c.autoplay" @click="toggleAutoplay"
+      ><InfinityMark :size="18" :stroke-width="2.25" />Autoplay</button>
       <button
         v-if="actions.add" v-press="0.97" type="button" class="mc-add" :aria-label="`Add a song to ${c.name}`"
         @click="emit('add', $event.currentTarget as HTMLElement)"
@@ -498,6 +513,20 @@ const replay = (source: MusicSource): void => { clearMusicError(); refusals.sent
           <Avatar v-if="voter" :src="voter.src" :size="20" still />
           <span class="mc-vote-text">{{ bannerText }}</span>
           <button v-press="0.97" type="button" class="mc-skiptoo" @click="skip">Skip too</button>
+        </div>
+      </Transition>
+
+      <Transition :css="false" @enter="bannerIn" @leave="bannerOut">
+        <div v-if="c.autoplayable && !phone && !searching" class="mc-auto" data-pingpong>
+          <InfinityMark class="mc-auto-mark" :class="{ on: c.autoplay }" :size="18" :stroke-width="2.25" aria-hidden="true" />
+          <div class="mc-auto-lines">
+            <span class="mc-auto-t" aria-hidden="true">Autoplay</span>
+            <PingPongText :id="autoplayId" class="mc-auto-s" :text="autoplayLine"><SwapText :text="autoplayLine" /></PingPongText>
+          </div>
+          <ToggleSwitch
+            :model-value="!!c.autoplay" label="Autoplay" :aria-describedby="autoplayId" :disabled="locked"
+            @update:model-value="toggleAutoplay"
+          />
         </div>
       </Transition>
 
@@ -523,6 +552,10 @@ const replay = (source: MusicSource): void => { clearMusicError(); refusals.sent
                           <span v-if="r.artist" aria-hidden="true">·</span>
                           <Avatar :src="r.who.src" :size="14" still />
                           <span class="mc-hwho">{{ r.who.name }}</span>
+                        </template>
+                        <template v-else-if="r.autoplay">
+                          <span v-if="r.artist" aria-hidden="true">·</span>
+                          <AutoplayTag class="mc-hwho" />
                         </template>
                       </span>
                     </span>
@@ -636,6 +669,12 @@ const replay = (source: MusicSource): void => { clearMusicError(); refusals.sent
   flex: none; padding: 6px 12px; border: 0; border-radius: var(--edge-pill);
   background: var(--hover); color: var(--text-strong); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
 }
+.mc-auto { display: flex; align-items: center; gap: 12px; padding: 0 6px; min-width: 0; }
+.mc-auto-mark { flex: none; color: var(--text-3); }
+.mc-auto-mark.on { color: var(--accent-text); }
+.mc-auto-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mc-auto-t { font-size: 14px; font-weight: 600; color: var(--text-strong); }
+.mc-auto-s { display: block; min-width: 0; font-size: 12px; color: var(--text-2); }
 .mc-below { min-width: 0; }
 .mc-below :deep(.mc-tabs) { padding: 0 0 8px; }
 .mc-below :deep(.at-tab) { min-height: 32px; padding: 0 12px; font-size: 13px; }
@@ -696,13 +735,20 @@ button.mc-again:hover { color: var(--text-strong); }
 .mc.phone .mc-play { width: 56px; height: 56px; }
 
 .mc.phone .mc-actions { display: flex; gap: 8px; }
-.mc.phone .mc-save, .mc.phone .mc-add {
+.mc.phone .mc-save, .mc.phone .mc-autob, .mc.phone .mc-add {
   flex: 1 1 0; min-width: 0; width: auto; height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px;
   padding: 0 8px; border: 0; border-radius: var(--edge-md); background: var(--sheet-fill, var(--hover));
   color: var(--text-1); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
 }
 .mc.phone .mc-save.liked { color: var(--accent-text); }
-.mc.phone .mc-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mc.phone .mc-autob[aria-pressed="true"] { background: rgba(var(--accent-rgb), .16); color: var(--accent-text); }
+.mc.phone .mc-autob:disabled { opacity: .45; cursor: default; }
+/* Three words side by side: on the narrowest phones the space around them gives way. */
+@media (max-width: 359px) {
+  .mc.phone .mc-actions { gap: 6px; }
+  .mc.phone .mc-save, .mc.phone .mc-autob, .mc.phone .mc-add { gap: 5px; padding: 0 4px; font-size: 13px; }
+}
+.mc.phone .mc-add:focus-visible, .mc.phone .mc-autob:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Every target 44px, the lists' own included. */
 .mc.phone .mc-back { width: 44px; height: 44px; }

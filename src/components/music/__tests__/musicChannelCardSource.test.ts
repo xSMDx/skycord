@@ -124,7 +124,7 @@ describe('card: survives its channel closing', () => {
   it('no computed or watcher dereferences the asserted channel', () => {
     const lines = script.split('\n').filter(l => /\bc\.value\b/.test(l))
     // Only the click handlers may use it; they fire from a drawn control.
-    for (const l of lines) expect(l, l).toMatch(/^const (toggleListen|togglePause|previous|toggleShuffle|cycleLoop|skip) = \(\): void =>|^const c = computed/)
+    for (const l of lines) expect(l, l).toMatch(/^const (toggleListen|togglePause|previous|toggleShuffle|toggleAutoplay|cycleLoop|skip) = \(\): void =>|^const c = computed/)
   })
   it('guards each computed on the channel being there', () => {
     for (const name of ['canControl', 'elapsed', 'count', 'voted', 'banner', 'bannerText', 'passNote', 'skippable']) {

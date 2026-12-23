@@ -7,9 +7,12 @@
 /** The sheet's head row: BottomSheet's 6px + 12px padding around a 44px line. */
 export const HEAD_PX = 62
 
-/** Save wants a song that can have a heart; Add, the right the inline field asked for. */
-export const phoneActions = (o: { hasPlan: boolean; canControl: boolean }): { save: boolean; add: boolean } =>
-  ({ save: o.hasPlan, add: o.canControl })
+/**
+ * Save wants a song that can have a heart; Add, the right the inline field asked for.
+ * Autoplay shows wherever the server offers it: who may not press it still sees whether it is on.
+ */
+export const phoneActions = (o: { hasPlan: boolean; canControl: boolean; autoplayable: boolean }): { save: boolean; autoplay: boolean; add: boolean } =>
+  ({ save: o.hasPlan, autoplay: o.autoplayable, add: o.canControl })
 
 /**
  * How many circles the card's head draws for its listeners. The phone's four

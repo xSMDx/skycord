@@ -54,6 +54,10 @@ export const config = {
     url:    opt('MUSIC_SERVICE_URL', ''),
     secret: opt('MUSIC_INTERNAL_SECRET', ''),
     timeoutMs: parseInt(opt('MUSIC_TIMEOUT_MS', '5000'), 10),
+    /** Whether Autoplay may ask ListenBrainz and MusicBrainz which singers go together. Off, it only plays more by the same one. */
+    autoplayLookup: opt('MUSIC_AUTOPLAY_LOOKUP', 'on').trim().toLowerCase() !== 'off',
+    /** Optional: ListenBrainz answers without one today, and may ask for it one day. */
+    listenBrainzToken: opt('LISTENBRAINZ_TOKEN', ''),
   },
   livekit: {
     url:       opt('LIVEKIT_URL', ''),

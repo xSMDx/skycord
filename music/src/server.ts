@@ -27,6 +27,7 @@ import type { ClamConfig } from './clamav.js'
 import { Readable, pipeline } from 'stream'
 import { createReadStream } from 'fs'
 import { stat } from 'fs/promises'
+import { isBusy, questionsPerMinute } from './provider.js'
 import type { MusicProvider, ProviderStatus, ProviderTrack } from './provider.js'
 
 export interface ServerConfig {
@@ -178,6 +179,11 @@ const cleanTrack = (v: unknown): ProviderTrack | null => {
   if (typeof t.id !== 'string' || !t.id || typeof t.title !== 'string' || typeof t.artist !== 'string') return null
   const text = (x: unknown) => typeof x === 'string' ? x : null
   const data = text(t.data)
+  // Left out rather than null when there is none: most sources have no use for them.
+  const latin = (key: 'latinTitle' | 'latinArtist') => {
+    const v = text(t[key])
+    return v ? { [key]: clip(v) } : {}
+  }
   return {
     id: t.id,
     title: clip(t.title),
@@ -187,6 +193,8 @@ const cleanTrack = (v: unknown): ProviderTrack | null => {
     durationSec: typeof t.durationSec === 'number' && Number.isFinite(t.durationSec) && t.durationSec >= 0 ? t.durationSec : null,
     hasCover: t.hasCover === true,
     data: data !== null && Buffer.byteLength(data) <= MAX_TRACK_DATA ? data : null,
+    ...latin('latinTitle'),
+    ...latin('latinArtist'),
   }
 }
 
@@ -494,24 +502,27 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
    */
   const via = async <T>(
     op: string, id: string | null, ms: number, call: () => Promise<T>, late?: (v: T) => void,
-  ): Promise<{ ok: true; value: T } | { ok: false }> => {
+  ): Promise<{ ok: true; value: T } | { ok: false; busy: boolean }> => {
     try {
       return { ok: true, value: await within(ms, call(), late) }
-    } catch {
-      log(`catalog ${op} failed${id === null ? '' : ` for ${shown(id)}`}`)
-      return { ok: false }
+    } catch (e) {
+      const busy = isBusy(e)
+      log(`catalog ${op} ${busy ? 'busy' : 'failed'}${id === null ? '' : ` for ${shown(id)}`}`)
+      return { ok: false, busy }
     }
   }
 
   /** A list of tracks from the provider, cleaned; null when the call failed or was not a list. */
-  const trackList = async (op: string, ms: number, call: () => Promise<ProviderTrack[]>): Promise<ProviderTrack[] | null> => {
+  const trackList = async (op: string, ms: number, call: () => Promise<ProviderTrack[]>): Promise<ProviderTrack[] | 'busy' | null> => {
     const r = await via(op, null, ms, call)
-    if (!r.ok) return null
+    if (!r.ok) return r.busy ? 'busy' : null
     if (!Array.isArray(r.value)) { log(`catalog ${op} failed`); return null }
     return r.value.map(cleanTrack).filter((t): t is ProviderTrack => t !== null)
   }
 
   const catalogGone = (res: ServerResponse, status = 404) => fail(res, status, 'catalog-unavailable')
+  /** The source is working and was asked too often: the API must not read it as down. */
+  const catalogBusy = (res: ServerResponse) => fail(res, 429, 'catalog-busy')
 
   /** `ready` only when the provider says so; a provider that throws is not ready. */
   const catalogStatus = async (): Promise<ProviderStatus | 'absent'> => {
@@ -520,8 +531,14 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
     return r.ok && r.value === 'ready' ? 'ready' : 'unavailable'
   }
 
+  /** A result count from the API, capped; null for something that is not one. */
+  const readLimit = (v: unknown): number | null => {
+    const asked = v ?? DEFAULT_RESULTS
+    return typeof asked === 'number' && Number.isInteger(asked) && asked >= 1 ? Math.min(asked, MAX_RESULTS) : null
+  }
+
   /**
-   * /catalog/*: search, lookup, a song's audio, a cover. Spoken only by the
+   * /catalog/*: search, lookup, a singer's popular songs, a song's audio, a cover. Spoken only by the
    * API, behind the secret like everything else. Without a provider every one
    * of them says the catalog is unavailable, whatever was asked.
    */
@@ -532,10 +549,10 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       const b = await readJson(req) as { q?: unknown; limit?: unknown }
       const q = typeof b.q === 'string' ? b.q.trim() : ''
       if (!q || q.length > MAX_QUERY) return fail(res, 400, `q must be 1 to ${MAX_QUERY} characters`)
-      const asked = b.limit ?? DEFAULT_RESULTS
-      if (typeof asked !== 'number' || !Number.isInteger(asked) || asked < 1) return fail(res, 400, 'limit must be a whole number above 0')
-      const limit = Math.min(asked, MAX_RESULTS)
+      const limit = readLimit(b.limit)
+      if (limit === null) return fail(res, 400, 'limit must be a whole number above 0')
       const tracks = await trackList('search', wait.search, () => provider.search(q, 'songs', limit))
+      if (tracks === 'busy') return catalogBusy(res)
       if (!tracks) return catalogGone(res, 502)
       return ok(res, { ok: true, tracks: tracks.slice(0, limit) })
     }
@@ -549,8 +566,23 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       }
       if (!ids.length) return ok(res, { ok: true, tracks: [] })
       const tracks = await trackList('tracks', wait.resolve, () => provider.resolve(ids as string[]))
+      if (tracks === 'busy') return catalogBusy(res)
       if (!tracks) return catalogGone(res, 502)
       return ok(res, { ok: true, tracks: tracks.slice(0, ids.length) })
+    }
+
+    if (req.method === 'POST' && path === '/catalog/top') {
+      const b = await readJson(req) as { artistId?: unknown; limit?: unknown }
+      const artistId = b.artistId
+      if (typeof artistId !== 'string' || !artistId || artistId.length > MAX_TEXT) return fail(res, 400, 'artistId is required')
+      const limit = readLimit(b.limit)
+      if (limit === null) return fail(res, 400, 'limit must be a whole number above 0')
+      // Optional in a module, so not having it is an answer and not a failure.
+      if (typeof provider.topSongs !== 'function') return ok(res, { ok: true, supported: false, tracks: [] })
+      const tracks = await trackList('top', wait.search, () => provider.topSongs!(artistId, limit))
+      if (tracks === 'busy') return catalogBusy(res)
+      if (!tracks) return catalogGone(res, 502)
+      return ok(res, { ok: true, supported: true, tracks: tracks.slice(0, limit) })
     }
 
     if (req.method === 'POST' && path === '/catalog/stream') {
@@ -705,7 +737,12 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
         if (req.method === 'GET' && url.pathname === '/capabilities') {
           // Always a 200: a provider that is down says so in `catalog` and
           // does not make the service look like one that cannot pause.
-          return ok(res, { ok: true, pause: true, catalog: await catalogStatus() })
+          const perMinute = questionsPerMinute(provider)
+          return ok(res, {
+            ok: true, pause: true, catalog: await catalogStatus(),
+            // Left out when the module names none: the API then keeps its own.
+            ...(perMinute === null ? {} : { catalogPerMinute: perMinute }),
+          })
         }
 
         // Hold or release the song on a channel. 200 once done; 409 when

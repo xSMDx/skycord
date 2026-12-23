@@ -12,6 +12,13 @@ import type { CallPerson } from './callMusic'
 
 export interface MusicNotice { text: string; image: string | null }
 
+/** Why Autoplay went quiet. */
+const STOPPED: Record<NonNullable<MusicChannelView['autoplayNote']>, string> = {
+  'ran-out': 'Autoplay ran out of songs',
+  'no-answer': "Autoplay stopped: it couldn't get a song in time",
+  idle: 'Autoplay stopped: nobody touched the music for 3 hours',
+}
+
 const sameChange = (a: MusicChannelView['lastChange'], b: MusicChannelView['lastChange']): boolean =>
   a === b || (!!a && !!b && a.why === b.why && a.votes === b.votes && a.listeners === b.listeners && a.failed === b.failed)
 
@@ -39,6 +46,10 @@ export const musicNotices = (
     const parts = [`Now playing in ${now.name}`, s.title ?? 'a link']
     if (s.artist) parts.push(s.artist)
     if (adder) parts.push(`added by ${adder}`)
+    // The first of its songs says what it goes on from; after that the word is enough.
+    if (s.addedBy === null) {
+      parts.push(was.now?.addedBy !== null && now.autoplaySeed ? `Autoplay, songs like ${now.autoplaySeed}` : 'Autoplay')
+    }
     out.push({ text: parts.join(' · '), image: s.cover ?? null })
   }
   // Last, because the toast stack puts the newest in front and hides the body of
@@ -49,5 +60,6 @@ export const musicNotices = (
   if (fresh && lc?.why === 'vote') {
     out.push({ text: `Skipped by vote · ${lc.votes} of ${lc.listeners}`, image: null })
   }
+  if (now.autoplayNote && now.autoplayNote !== was.autoplayNote) out.push({ text: STOPPED[now.autoplayNote], image: null })
   return out
 }

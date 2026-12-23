@@ -127,12 +127,80 @@ describe('with the fake provider', () => {
     expect(await (await get('/capabilities')).json()).toEqual({ ok: true, pause: true, catalog: 'unavailable' })
   })
 
+  it('capabilities say how many questions a minute the module takes', async () => {
+    const said = async (questionsPerMinute: unknown) =>
+      (await (await (await setup(createFakeProvider({ questionsPerMinute }))).get('/capabilities')).json() as { catalogPerMinute?: unknown }).catalogPerMinute
+    expect(await said(20)).toBe(20)
+    expect(await said(10_000)).toBe(10_000)
+    // Not a number of questions: nothing is said, and the API keeps its own limit.
+    for (const wrong of [undefined, 0, -5, 1.5, '20', 10_001, NaN, null]) expect(await said(wrong), String(wrong)).toBeUndefined()
+  })
+
+  it('a busy module is 429 on search and on tracks, and nothing else is', async () => {
+    const busy = Object.assign(new Error('too many, see https://nowhere.example/limit'), { code: 'busy' })
+    const { send, get, logs } = await setup(createFakeProvider({ fail: busy }))
+    for (const r of [await send('/catalog/search', { q: 'light', limit: 5 }), await send('/catalog/tracks', { ids: ['fake-1'] })]) {
+      expect(r.status).toBe(429)
+      expect(await r.json()).toEqual({ ok: false, reason: 'catalog-busy' })
+    }
+    expect((await get('/catalog/cover/fake-1')).status).toBe(502)
+    expect(logs).toContain('catalog search busy')
+    expect(logs).toContain('catalog tracks busy')
+    expect(logs.join('\n')).not.toContain('nowhere.example')
+    expect(logs.join('\n')).not.toContain('light')
+
+    // Any other throw, whatever it is, is still a source that is not serving.
+    for (const thrown of [new Error('busy'), Object.assign(new Error('x'), { code: 'EBUSY' }), 'busy', null]) {
+      const p = createFakeProvider()
+      p.search = async () => { throw thrown }
+      expect((await (await setup(p)).send('/catalog/search', { q: 'light', limit: 5 })).status).toBe(502)
+    }
+  })
+
   it('keeps only the fields of a track, and no more than was asked for', async () => {
     const extra = { ...FAKE_TRACKS[0], streamAddress: 'https://nowhere.example/x', token: 'abc' }
     const fake = createFakeProvider({ tracks: [extra, FAKE_TRACKS[1], FAKE_TRACKS[2]] })
     const { send } = await setup(fake)
     const body = await (await send('/catalog/search', { q: 'a', limit: 2 })).json() as { tracks: unknown[] }
     expect(body.tracks).toEqual(FAKE_TRACKS.slice(0, 2))
+  })
+
+  it('a song can carry its name in Latin letters, cut like any other text', async () => {
+    const named = { ...FAKE_TRACKS[0], latinTitle: 'Nur-e Avval', latinArtist: 'x'.repeat(400) }
+    const odd = { ...FAKE_TRACKS[1], latinTitle: 7, latinArtist: null }
+    const { send } = await setup(createFakeProvider({ tracks: [named, odd] as never }))
+    const { tracks } = await (await send('/catalog/search', { q: 'the examples', limit: 5 })).json() as { tracks: Record<string, unknown>[] }
+    expect(tracks[0]).toMatchObject({ latinTitle: 'Nur-e Avval', latinArtist: 'x'.repeat(300) })
+    // Nothing said, or nothing usable: the field is not there at all.
+    expect(tracks[1]).toEqual(FAKE_TRACKS[1])
+  })
+
+  it('a singer\'s popular songs come from a module that can list them', async () => {
+    const { send } = await setup(createFakeProvider({ top: true }))
+    const r = await send('/catalog/top', { artistId: 'fake-artist-1', limit: 40 })
+    expect(r.status).toBe(200)
+    expect(await r.json()).toEqual({ ok: true, supported: true, tracks: FAKE_TRACKS.slice(0, 2) })
+    expect((await (await send('/catalog/top', { artistId: 'fake-artist-1', limit: 1 })).json() as { tracks: unknown[] }).tracks).toHaveLength(1)
+  })
+
+  it('a module that cannot is not a failure: no songs, and it says so', async () => {
+    const { send, logs } = await setup(createFakeProvider())
+    const r = await send('/catalog/top', { artistId: 'fake-artist-1', limit: 40 })
+    expect(r.status).toBe(200)
+    expect(await r.json()).toEqual({ ok: true, supported: false, tracks: [] })
+    expect(logs.filter(l => l.includes('catalog'))).toEqual([])
+  })
+
+  it('popular songs: a bad request is a 400, a busy module a 429, a broken one a 502, and all behind the secret', async () => {
+    const { send } = await setup(createFakeProvider({ top: true }))
+    for (const body of [{}, { artistId: '' }, { artistId: 7 }, { artistId: 'x'.repeat(301) }, { artistId: 'a', limit: 0 }, { artistId: 'a', limit: 'x' }]) {
+      expect((await send('/catalog/top', body)).status, JSON.stringify(body)).toBe(400)
+    }
+    expect((await send('/catalog/top', { artistId: 'a' }, { 'content-type': 'application/json' })).status).toBe(401)
+    const broken = await setup(createFakeProvider({ top: true, fail: new Error('x') }))
+    expect((await broken.send('/catalog/top', { artistId: 'a' })).status).toBe(502)
+    const busy = await setup(createFakeProvider({ top: true, fail: Object.assign(new Error('x'), { code: 'busy' }) }))
+    expect((await busy.send('/catalog/top', { artistId: 'a' })).status).toBe(429)
   })
 
   it('refuses a bad search or lookup before the provider is asked', async () => {
@@ -527,7 +595,7 @@ describe('loadProvider', () => {
     const log = (m: string) => logs.push(m)
     expect(await loadProvider(undefined, '/data', log)).toBeNull()
     expect(await loadProvider('', '/data', log)).toBeNull()
-    expect(logs).toEqual([])
+    expect(logs.filter(l => l.includes('catalog'))).toEqual([])
 
     const dir = await mkdtemp(join(tmpdir(), 'provider-test-'))
     try {

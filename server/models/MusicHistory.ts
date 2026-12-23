@@ -19,7 +19,8 @@ export interface IHistoryEntry {
   title:       string | null
   artist:      string | null
   durationSec: number | null
-  addedBy:     Types.ObjectId
+  /** Null for a song Autoplay chose. */
+  addedBy:     Types.ObjectId | null
   playedAt:    Date
 }
 
@@ -37,7 +38,7 @@ const EntrySchema = new Schema<IHistoryEntry>(
     title:       { type: String, default: null },
     artist:      { type: String, default: null },
     durationSec: { type: Number, default: null },
-    addedBy:     { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    addedBy:     { type: Schema.Types.ObjectId, ref: 'User', default: null },
     playedAt:    { type: Date, required: true },
   },
   { _id: false }

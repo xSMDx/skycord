@@ -24,7 +24,7 @@ export const heartName = (title: string, liked: boolean): string =>
   `${liked ? 'Remove' : 'Save'} ${title} ${liked ? 'from' : 'to'} Liked songs`
 
 /** Their name and picture, or null for someone no longer in the call: the card knows only those in it. */
-export const personOf = (id: string | undefined, people: readonly CallPerson[]): { name: string; src: string } | null => {
+export const personOf = (id: string | null | undefined, people: readonly CallPerson[]): { name: string; src: string } | null => {
   const name = people.find(p => p.id === id)?.name
   return name ? { name, src: avatarFor(name) } : null
 }

@@ -15,7 +15,7 @@ import { signAccessToken } from '../utils/jwt'
 import {
   musicPause, musicResume, musicCanPause, refreshMusicCapabilities,
   forgetMusicCapabilities, onMusicCapabilitiesChange,
-  catalogStatus, catalogSearch, catalogTracks, catalogStream, catalogCover, musicPlayCatalog,
+  catalogStatus, catalogPerMinute, catalogTop, catalogSearch, catalogTracks, catalogStream, catalogCover, musicPlayCatalog,
   CAPABILITIES_TIMEOUT_MS, CATALOG_LOOKUP_TIMEOUT_MS, CATALOG_STREAM_TIMEOUT_MS,
   type ProviderTrack,
 } from '../utils/musicService'
@@ -245,15 +245,19 @@ describe('what the service says about its catalog', () => {
     expect(catalogStatus()).toBe('unavailable')
   })
 
-  it('does not tell the rooms anything when only the catalog changes', async () => {
+  it('tells the rooms when the catalog comes or goes: whether Autoplay can be offered depends on it', async () => {
     const flips = vi.fn()
     onMusicCapabilitiesChange(flips)
     answers['/capabilities'] = { status: 200, body: { pause: true, catalog: 'ready' } }
     await refreshMusicCapabilities()
     flips.mockClear()
-    answers['/capabilities'] = { status: 200, body: { pause: true, catalog: 'unavailable' } }
     await refreshMusicCapabilities()
     expect(flips).not.toHaveBeenCalled()
+    for (const [i, catalog] of ['unavailable', 'absent', 'ready'].entries()) {
+      answers['/capabilities'] = { status: 200, body: { pause: true, catalog } }
+      await refreshMusicCapabilities()
+      expect(flips, catalog).toHaveBeenCalledTimes(i + 1)
+    }
   })
 
   it('waits for the service longer than the service waits for its provider, so its answer is the one seen', () => {
@@ -412,6 +416,71 @@ describe('catalog calls', () => {
     expect(probes()).toBe(before + 1)                      // ...and asked again beside it
     await refreshMusicCapabilities()
     expect(catalogStatus()).toBe('unavailable')
+  })
+})
+
+describe('how much the source can be asked', () => {
+  const caps = async (over: Record<string, unknown>) => {
+    answers['/capabilities'] = { status: 200, body: { pause: true, catalog: 'ready', ...over } }
+    await refreshMusicCapabilities()
+    return catalogPerMinute()
+  }
+
+  it('is what the service said, and nothing when it said nothing usable', async () => {
+    expect(catalogPerMinute()).toBeNull()
+    expect(await caps({ catalogPerMinute: 20 })).toBe(20)
+    for (const wrong of [undefined, null, 0, -1, 2.5, '20', 1e9]) expect(await caps({ catalogPerMinute: wrong }), String(wrong)).toBeNull()
+  })
+
+  it('is kept while the service gives no answer, and forgotten with the source', async () => {
+    await caps({ catalogPerMinute: 20 })
+    answers['/capabilities'] = 'unreachable'
+    await refreshMusicCapabilities()
+    expect(catalogPerMinute()).toBe(20)
+    answers['/capabilities'] = { status: 404 }
+    await refreshMusicCapabilities()
+    expect(catalogPerMinute()).toBeNull()
+  })
+
+  it('"too busy" is its own answer, and says nothing bad about the source', async () => {
+    await caps({})
+    const before = probes()
+    answers['/catalog/search'] = { status: 429 }
+    answers['/catalog/tracks'] = { status: 429 }
+    expect(await catalogSearch('x', 5)).toBe('busy')
+    expect(await catalogTracks(['a'])).toBe('busy')
+    expect(catalogStatus()).toBe('ready')
+    expect(probes()).toBe(before)   // not looked at again: it is working
+    expect(console.warn).not.toHaveBeenCalled()
+  })
+})
+
+describe('a singer\'s popular songs', () => {
+  it('asks by the singer\'s id and keeps the Latin names', async () => {
+    answers['/catalog/top'] = { status: 200, body: { ok: true, supported: true, tracks: [aTrack({ latinTitle: 'Doshanbe', latinArtist: 'Nazm' }), aTrack({ id: 'song-2', latinTitle: 7 as never })] } }
+    const got = await catalogTop('artist-1', 40)
+    expect(lastCall('/catalog/top').body).toEqual({ artistId: 'artist-1', limit: 40 })
+    expect(got).toEqual([aTrack({ latinTitle: 'Doshanbe', latinArtist: 'Nazm' }), aTrack({ id: 'song-2' })])
+  })
+
+  it('is an empty list from a module that cannot, and from a service that has no such route', async () => {
+    answers['/capabilities'] = { status: 200, body: { pause: true, catalog: 'ready' } }
+    await refreshMusicCapabilities()
+    const before = probes()
+    answers['/catalog/top'] = { status: 200, body: { ok: true, supported: false, tracks: [] } }
+    expect(await catalogTop('artist-1', 40)).toEqual([])
+    answers['/catalog/top'] = { status: 404 }
+    expect(await catalogTop('artist-1', 40)).toEqual([])
+    catalogStatus()
+    expect(probes()).toBe(before)
+    expect(console.warn).not.toHaveBeenCalled()
+  })
+
+  it('is busy on a 429 and null on anything else', async () => {
+    answers['/catalog/top'] = { status: 429 }
+    expect(await catalogTop('artist-1', 40)).toBe('busy')
+    answers['/catalog/top'] = { status: 502 }
+    expect(await catalogTop('artist-1', 40)).toBeNull()
   })
 })
 

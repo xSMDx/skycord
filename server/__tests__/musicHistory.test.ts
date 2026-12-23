@@ -45,6 +45,17 @@ describe('recordPlayed', () => {
     expect(await MusicHistory.countDocuments()).toBe(1)
   })
 
+  it('keeps an Autoplay song with nobody as its adder, and says so', async () => {
+    const { owner, room, chan } = await mk()
+    await recordPlayed(room, { ...catalog('m1'), addedBy: null, artistId: 'ARTIST-ID', latinArtist: 'LATIN' })
+    const doc = await MusicHistory.findOne({ voiceChannelId: chan._id }).lean()
+    expect(doc!.entries[0].addedBy).toBeNull()
+    expect(JSON.stringify(doc)).not.toMatch(/ARTIST-ID|LATIN|opaque-token/)
+    const r = await app().get(`/music/history/${chan._id}`).set(auth(owner)).expect(200)
+    expect(r.body.entries).toHaveLength(1)
+    expect(r.body.entries[0]).toMatchObject({ ref: 'm1', addedBy: null })
+  })
+
   it('does not record DM or group calls', async () => {
     await recordPlayed(`dm:${adder}_${new Types.ObjectId()}`, lib(1))
     await recordPlayed(`group:${new Types.ObjectId()}`, lib(1))

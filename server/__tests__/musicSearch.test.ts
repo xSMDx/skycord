@@ -17,12 +17,13 @@ import { Types } from 'mongoose'
 import { app, auth, connectDb, disconnectDb, register, resetDb, type TestUser } from './helpers'
 import { Track } from '../models/Track'
 import {
-  catalogSearch, catalogTracks, catalogCover, catalogStatusFresh, catalogStatus,
+  catalogSearch, catalogTracks, catalogCover, catalogStatusFresh, catalogPerMinute, catalogStatus, catalogTop,
   type ProviderTrack,
 } from '../utils/musicService'
 import {
   BoundedCache, SlidingWindow, normaliseQuery, searchCatalog, lookupCatalog, catalogCoverFor,
   resetMusicSearch, setMusicSearchClock, musicSearchSizes,
+  autoplaySearch, autoplayTop, autoplaySong, singerMemory, catalogSource, TOP_SONGS, LOOKUP_TTL_MS,
   MAX_QUERIES, MAX_SEARCH_IDS, MAX_LOOKUPS, MAX_COVERS, SEARCH_TTL_MS, LOOKUP_BATCH,
   SEARCHES_PER_MEMBER, SEARCHES_PER_INSTANCE,
 } from '../utils/musicSearch'
@@ -34,6 +35,8 @@ vi.mock('../utils/musicService', async (orig) => ({
   catalogCover: vi.fn(),
   catalogStatusFresh: vi.fn(),
   catalogStatus: vi.fn(),
+  catalogPerMinute: vi.fn(),
+  catalogTop: vi.fn(),
 }))
 
 const search = vi.mocked(catalogSearch)
@@ -41,6 +44,8 @@ const lookup = vi.mocked(catalogTracks)
 const cover = vi.mocked(catalogCover)
 const statusFresh = vi.mocked(catalogStatusFresh)
 const statusNow = vi.mocked(catalogStatus)
+const perMinute = vi.mocked(catalogPerMinute)
+const top = vi.mocked(catalogTop)
 
 let me: TestUser
 let someoneElse: TestUser
@@ -61,7 +66,9 @@ beforeEach(async () => {
   vi.resetAllMocks()
   statusFresh.mockResolvedValue('ready')
   statusNow.mockReturnValue('ready')
+  perMinute.mockReturnValue(null)
   search.mockResolvedValue([])
+  top.mockResolvedValue([])
   lookup.mockResolvedValue([])
   cover.mockResolvedValue(null)
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -276,6 +283,12 @@ describe('GET /music/search', () => {
     }
   })
 
+  it('hits never carry the Latin names or the singer\'s id', async () => {
+    search.mockResolvedValue([song(1, { latinTitle: 'LATIN-TITLE', latinArtist: 'LATIN-ARTIST', artistId: 'ARTIST-ID' })])
+    const text = JSON.stringify((await find('chera rafti').expect(200)).body)
+    for (const secret of ['LATIN-TITLE', 'LATIN-ARTIST', 'ARTIST-ID', 'latin', 'artistId']) expect(text).not.toContain(secret)
+  })
+
   it('a song without a cover gets no cover path, and neither does an id the cover route would refuse', async () => {
     search.mockResolvedValue([
       song(1, { hasCover: false }),
@@ -413,6 +426,31 @@ describe('the limits', () => {
     expect((await searchCatalog('query 121', members[0])).ok).toBe(true)
   })
 
+  it('the instance limit is the source\'s own when it says one', async () => {
+    perMinute.mockReturnValue(3)
+    search.mockResolvedValue([song(1)])
+    for (const m of ['a', 'b', 'c']) expect((await searchCatalog(`by ${m}`, m)).ok).toBe(true)
+    expect(await searchCatalog('by d', 'd')).toEqual({ ok: false, reason: 'rate-limited' })
+    expect(search).toHaveBeenCalledTimes(3)
+    // It can change while the server runs: the module was updated, or taken out.
+    perMinute.mockReturnValue(null)
+    expect((await searchCatalog('by d', 'd')).ok).toBe(true)
+  })
+
+  it('a busy source is rate-limited to the member, not unavailable, and is asked again', async () => {
+    search.mockResolvedValue('busy')
+    expect(await searchCatalog('ebi', me.id)).toEqual({ ok: false, reason: 'rate-limited' })
+    search.mockResolvedValue([song(1)])
+    expect(await searchCatalog('ebi', me.id)).toMatchObject({ ok: true, tracks: [{ id: 'song-1' }] })
+  })
+
+  it('a busy lookup leaves the ids unknown, and is asked again', async () => {
+    lookup.mockResolvedValue('busy')
+    expect((await lookupCatalog(['song-1'], me.id)).size).toBe(0)
+    lookup.mockResolvedValue([song(1)])
+    expect([...(await lookupCatalog(['song-1'], me.id)).keys()]).toEqual(['song-1'])
+  })
+
   it('thirty searches at once from one member: twenty reach the service, ten are rate-limited', async () => {
     // The slot has to be taken before the service is awaited. Taken after, all
     // thirty would see room and all thirty would be sent.
@@ -534,6 +572,21 @@ describe('SlidingWindow', () => {
     expect(w.room('k')).toBe(false)
   })
 
+  it('counts what was used in the last minute, and takes a limit that moves', () => {
+    let at = 0
+    let limit = 2
+    const w = new SlidingWindow(() => limit, 60_000, () => at)
+    expect(w.count('a')).toBe(0)
+    w.record('a'); at = 30_000; w.record('a')
+    expect(w.count('a')).toBe(2)
+    expect(w.room('a')).toBe(false)
+    limit = 3
+    expect(w.room('a')).toBe(true)
+    at = 60_001
+    expect(w.count('a')).toBe(1)
+    expect(w.count('nobody')).toBe(0)
+  })
+
   it('forgets members who have gone quiet', () => {
     const w = new SlidingWindow(3, 60_000, () => now)
     for (let i = 0; i < 100; i++) w.record(`m${i}`)
@@ -545,6 +598,134 @@ describe('SlidingWindow', () => {
 })
 
 // ── Lookups by id ───────────────────────────────────────────────────────────
+
+describe('what Autoplay may ask', () => {
+  const quiet = () => new AbortController().signal
+  /** Moves the waiting and the counting together, as real time would. */
+  const pass = async (ms: number) => {
+    for (let left = ms; left > 0; left -= 1_000) { tick(Math.min(1_000, left)); await vi.advanceTimersByTimeAsync(Math.min(1_000, left)) }
+  }
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('waits until half of the allowance is free, then asks once', async () => {
+    perMinute.mockReturnValue(20)
+    for (let i = 0; i < 10; i++) await searchCatalog(`by people ${i}`, 'someone')
+    search.mockClear()
+    search.mockResolvedValue([song(1)])
+
+    const answer = autoplaySearch('nazm doshanbe', quiet())
+    await pass(50_000)
+    expect(search).not.toHaveBeenCalled()
+    await pass(12_000)
+    expect(search).toHaveBeenCalledTimes(1)
+    expect(search).toHaveBeenCalledWith('nazm doshanbe', 20)
+    expect((await answer)!.map(t => t.id)).toEqual(['song-1'])
+  })
+
+  it('with no limit named it goes as if there were twenty, and people keep theirs', async () => {
+    for (let i = 0; i < 10; i++) await autoplaySearch(`by autoplay ${i}`, quiet())
+    expect(search).toHaveBeenCalledTimes(10)
+    const eleventh = autoplaySearch('one more', quiet())
+    await pass(3_000)
+    expect(search).toHaveBeenCalledTimes(10)
+    expect((await searchCatalog('by a person', 'someone')).ok).toBe(true)
+    await pass(60_000)
+    expect(await eleventh).toEqual([])
+  })
+
+  it('people can use the whole allowance while Autoplay waits', async () => {
+    perMinute.mockReturnValue(20)
+    for (let i = 0; i < 10; i++) await searchCatalog(`first ${i}`, 'a')
+    const waiting = new AbortController()
+    void autoplaySearch('later', waiting.signal)
+    for (let i = 0; i < 10; i++) expect((await searchCatalog(`second ${i}`, 'b')).ok).toBe(true)
+    waiting.abort()
+  })
+
+  it('searches and popular lists both count toward the instance, and toward no member', async () => {
+    perMinute.mockReturnValue(4)
+    await autoplaySearch('one', quiet())
+    await autoplayTop('artist-1', quiet())
+    for (const m of ['a', 'b']) expect((await searchCatalog(`by ${m}`, m)).ok).toBe(true)
+    expect(await searchCatalog('by c', 'c')).toEqual({ ok: false, reason: 'rate-limited' })
+  })
+
+  it('what is remembered costs nothing', async () => {
+    search.mockResolvedValue([song(1)])
+    top.mockResolvedValue([song(2), song(3)])
+    await searchCatalog('Nazm  Doshanbe', 'someone')
+    expect((await autoplaySearch('nazm doshanbe', quiet()))!.map(t => t.id)).toEqual(['song-1'])
+    expect(search).toHaveBeenCalledTimes(1)
+
+    expect((await autoplayTop('artist-1', quiet()))!.map(t => t.id)).toEqual(['song-2', 'song-3'])
+    tick(LOOKUP_TTL_MS - 1)
+    await autoplayTop('artist-1', quiet())
+    expect(top).toHaveBeenCalledTimes(1)
+    expect(top).toHaveBeenCalledWith('artist-1', TOP_SONGS)
+    tick(2)
+    await autoplayTop('artist-1', quiet())
+    expect(top).toHaveBeenCalledTimes(2)
+  })
+
+  it('an ended wait answers null and asks nothing', async () => {
+    perMinute.mockReturnValue(2)
+    await searchCatalog('by someone', 'someone')
+    search.mockClear()
+    const stop = new AbortController()
+    const answer = autoplaySearch('nazm', stop.signal)
+    await pass(2_000)
+    stop.abort()
+    expect(await answer).toBeNull()
+    await pass(70_000)
+    expect(search).not.toHaveBeenCalled()
+    expect(await autoplayTop('artist-1', AbortSignal.abort())).toBeNull()
+    expect(top).not.toHaveBeenCalled()
+  })
+
+  it('a busy source is left alone for ten seconds and asked again', async () => {
+    search.mockResolvedValueOnce('busy').mockResolvedValue([song(1)])
+    const answer = autoplaySearch('nazm', quiet())
+    await pass(9_000)
+    expect(search).toHaveBeenCalledTimes(1)
+    await pass(2_000)
+    expect((await answer)!.map(t => t.id)).toEqual(['song-1'])
+  })
+
+  it('is null when the source cannot be asked, and nothing when the words cannot be', async () => {
+    search.mockResolvedValue(null)
+    expect(await autoplaySearch('nazm', quiet())).toBeNull()
+    statusFresh.mockResolvedValue('unavailable')
+    expect(await autoplayTop('artist-1', quiet())).toBeNull()
+    statusFresh.mockResolvedValue('ready')
+    search.mockClear()
+    for (const q of ['', '   ', 'x'.repeat(101), 'a\u0007b']) expect(await autoplaySearch(q, quiet())).toEqual([])
+    expect(search).not.toHaveBeenCalled()
+  })
+
+  it('remembers for a day which singer is which, and who is not there', async () => {
+    expect(singerMemory.get('Nazm')).toBeUndefined()
+    singerMemory.set('Nazm', 'artist-1')
+    singerMemory.set('Nobody', null)
+    expect(singerMemory.get('nazm')).toBe('artist-1')
+    expect(singerMemory.get('Nobody')).toBeNull()
+    tick(LOOKUP_TTL_MS + 1)
+    expect(singerMemory.get('Nazm')).toBeUndefined()
+  })
+
+  it('a song it plays has its cover served, and carries the singer for next time', async () => {
+    const t = song(9, { latinTitle: 'Doshanbe', latinArtist: 'Nazm' })
+    expect(await catalogCoverFor('song-9', me.id)).toBeNull()
+    expect(cover).not.toHaveBeenCalled()
+    expect(autoplaySong(t)).toEqual(catalogSource(t))
+    expect(catalogSource(t)).toEqual({
+      kind: 'catalog', id: 'song-9', title: 'Chera Rafti 9', artist: 'Ebi', durationSec: 200, hasCover: true,
+      data: t.data, artistId: 'artist-1', latinArtist: 'Nazm',
+    })
+    cover.mockResolvedValue({ type: 'image/png', body: Buffer.from([1]) })
+    expect(await catalogCoverFor('song-9', me.id)).not.toBeNull()
+  })
+})
 
 describe('lookupCatalog', () => {
   it('answers from the search cache, then the lookup cache, and asks the service only for the rest', async () => {

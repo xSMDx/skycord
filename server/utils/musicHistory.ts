@@ -25,19 +25,21 @@ export const recordPlayed = async (room: string, t: Track): Promise<void> => {
     // Every field is named: a catalog song's `data` must never reach a
     // document. A link's address is never stored either; its entry only says
     // that it played.
+    // Nobody added what Autoplay chose; new ObjectId(null) would make somebody up.
+    const addedBy = t.addedBy === null ? null : new Types.ObjectId(t.addedBy)
     const entry: IHistoryEntry = t.kind === 'library'
       ? {
           kind: 'library', ref: t.trackId, title: t.title, artist: t.artist, durationSec: t.durationSec,
-          addedBy: new Types.ObjectId(t.addedBy), playedAt: new Date(),
+          addedBy, playedAt: new Date(),
         }
       : t.kind === 'catalog'
       ? {
           kind: 'catalog', ref: t.id, title: t.title, artist: t.artist, durationSec: t.durationSec,
-          addedBy: new Types.ObjectId(t.addedBy), playedAt: new Date(),
+          addedBy, playedAt: new Date(),
         }
       : {
           kind: 'link', ref: null, title: null, artist: null, durationSec: null,
-          addedBy: new Types.ObjectId(t.addedBy), playedAt: new Date(),
+          addedBy, playedAt: new Date(),
         }
     await MusicHistory.updateOne(
       { voiceChannelId: channel._id },

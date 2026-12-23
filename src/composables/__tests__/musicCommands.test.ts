@@ -774,6 +774,13 @@ describe('/np and /queue', () => {
     expect(await run('np', '', world({ inCall: true, channels: [c], tuned: c, elapsedSec: 18 })))
       .toBe('Chill: “Khaar” by Kourosh — 0:18 / 6:49, paused, added by Ana.')
   })
+  it('a song nobody added is from Autoplay, playing or waiting', async () => {
+    const c = channel()
+    const own = { ...c, now: { ...c.now!, addedBy: null }, queue: [{ id: 'e1', kind: 'catalog' as const, title: 'Bluebird', artist: null, durationSec: 200, addedBy: null, pinned: true }] }
+    expect(await run('np', '', world({ inCall: true, channels: [own], tuned: own, elapsedSec: 18 })))
+      .toBe('Chill: “Khaar” by Kourosh — 0:18 / 6:49, from Autoplay.')
+    expect(await run('q', '', world({ inCall: true, channels: [own], tuned: own }))).toBe('Up next in Chill:\n1. Bluebird — Autoplay')
+  })
   it('your own music, paused', async () => {
     expect(await run('nowplaying', '', world({ solo: { current: LIB[0], at: 5, duration: 200, paused: true } })))
       .toBe('“Blue Monday” by New Order — 0:05 / 3:20, paused.')
