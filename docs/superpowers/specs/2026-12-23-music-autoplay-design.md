@@ -71,7 +71,8 @@ how fast and how often is still to be measured (see "What was tried").
 6. **Nothing found:** a popular song by the starting singer (approach C). Still nothing: the channel
    ends as it does today and says "Autoplay ran out of songs".
 
-A song played in this voice channel's last 50 is never picked, nor one longer than the instance's
+A song played in this voice channel's last 50 is never picked, nor another copy of it (the same title by
+the same singer under another id, or somebody's own upload of it), nor one longer than the instance's
 limit. Remixes, live, unplugged and instrumental versions are only used when nothing else by the
 singer fits.
 
@@ -94,6 +95,9 @@ always returns *something*, so a result whose singer does not agree is never pla
   similar ones from the next song on. The music never waits for an outside service.
 - **If the pick itself is late,** the channel goes quiet and starts when it arrives, up to 15 seconds.
   A song queued meanwhile wins.
+- **If our source does not answer,** that is not "nothing found". While a song plays it is asked again every
+  30 seconds, in silence every 4 seconds within the 15. After those the channel stays quiet and says
+  "Autoplay stopped: no answer from the private music db". It does not start by itself later.
 - **No singer to start from** (only links were played): Autoplay stays quiet. No song, and no message.
 - **Nobody there any more.** After 3 hours of Autoplay in which nobody queued, skipped, paused, joined
   or changed anything, it stops after the song that is playing and says so. Adding a song, or turning
@@ -106,7 +110,8 @@ always returns *something*, so a result whose singer does not agree is never pla
 Already approved, unchanged:
 
 - The switch is per channel, starts from the server setting, and needs control of the channel.
-- Somebody queues a song during an autoplay song: theirs starts at once.
+- Somebody queues a song during an autoplay song: theirs starts at once. (Only when somebody went back to an
+  autoplay song and others wait already does it wait behind them.)
 - Anyone with control skips an autoplay song straight away. Nobody added it, so there is no vote.
 - Loop queue on: no Autoplay.
 - With nobody listening, the channel closes after 30 seconds, as today.

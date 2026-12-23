@@ -16,7 +16,7 @@ import type { MusicCaps, Check } from '../utils/musicLimits'
 import { canOpenChannel, canQueue } from '../utils/musicLimits'
 import { DEFAULT_MUSIC_SETTINGS, orderUpNext, votesNeeded } from './musicRules'
 import type { LoopMode, MusicSettings, Seed } from './musicRules'
-import { foldName, sameName, singersIn } from '../utils/songNames'
+import { foldName, sameName, singersIn, songKey } from '../utils/songNames'
 
 /**
  * One thing to play, and where it comes from.
@@ -102,7 +102,7 @@ export type ChangeWhy = 'start' | 'end' | 'failed' | 'skip' | 'vote' | 'play' | 
 export interface ChangeNotice { why: ChangeWhy; votes: number; listeners: number; failed: string | null }
 
 /** Why Autoplay is not going on, for the room to be told. With one set it stays quiet until a song is added or the switch is turned on. */
-export type AutoplayNote = 'ran-out' | 'idle'
+export type AutoplayNote = 'ran-out' | 'idle' | 'no-answer'
 
 export interface MusicChannel {
   id: string
@@ -150,6 +150,8 @@ interface ChannelAutoplay {
   skipped: string[]
   /** Catalog ids played here, newest last. */
   played: string[]
+  /** The songs played here by songKey, uploads too, newest last. */
+  playedSongs: string[]
   /** When this run of Autoplay songs began, or null while people's own songs play. */
   since: number | null
   /** When a person last did anything to the channel. */
@@ -247,6 +249,8 @@ export interface AutoplayContext {
   recentArtists: string[]
   skippedArtists: string[]
   playedIds: string[]
+  /** The same songs, and uploads, by songKey: another copy of one is no other song. */
+  playedSongs: string[]
   /** Until the playing song ends: 0 in a silent channel, null when its length is not known. */
   remainingMs: number | null
 }
@@ -476,7 +480,7 @@ export class MusicRooms {
       pausedAt: null, movedWhilePaused: false,
       shuffle: false, loop: 'off', votes: new Set(), lastPlayed: new Map(), lastChange: null,
       autoplay: {
-        on: this.settings(room).autoplay, pick: null, seeds: [], skipped: [], played: [],
+        on: this.settings(room).autoplay, pick: null, seeds: [], skipped: [], played: [], playedSongs: [],
         since: null, touchedAt: this.now(), fails: 0, note: null,
       },
     }
@@ -577,6 +581,8 @@ export class MusicRooms {
     if (t.addedBy === null) a.since ??= this.now()
     else { a.since = null; a.fails = 0 }
     if (t.kind === 'catalog') a.played = [...a.played.filter(id => id !== t.id), t.id].slice(-AUTOPLAY_PLAYED)
+    const key = t.kind === 'link' ? '' : songKey(t.title, t.artist)
+    if (key) a.playedSongs = [...a.playedSongs.filter(k => k !== key), key].slice(-AUTOPLAY_PLAYED)
     const seed = seedOf(t)
     if (!seed) return
     a.seeds = [{ entryId: t.entryId, seed }, ...a.seeds.filter(s => s.entryId !== t.entryId)].slice(0, AUTOPLAY_SEEDS)
@@ -647,6 +653,7 @@ export class MusicRooms {
       recentArtists: [...c.history, ...(c.now ? [c.now] : [])].slice(-2).flatMap(artistLines),
       skippedArtists: [...c.autoplay.skipped],
       playedIds: [...c.autoplay.played],
+      playedSongs: [...c.autoplay.playedSongs],
       remainingMs: !c.now ? 0 : length ? Math.max(0, length * 1000 - (this.elapsed(c) ?? 0)) : null,
     }
   }
@@ -665,7 +672,7 @@ export class MusicRooms {
     return { ok: true, now: track }
   }
 
-  /** Nothing can be found: a silent channel says so and stays quiet. While a song plays there is nothing to say yet. */
+  /** Nothing can be found, or the source does not answer: a silent channel says so and stays quiet. While a song plays there is nothing to say yet. */
   endAutoplay(room: string, channelId: string, note: AutoplayNote): Check {
     const channel = this.get(room, channelId)
     if (!channel) return no('That music channel is gone.')

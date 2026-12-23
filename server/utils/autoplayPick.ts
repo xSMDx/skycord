@@ -13,7 +13,7 @@
 import type { Seed } from '../sockets/musicRules'
 import type { ProviderTrack } from './musicService'
 import type { SimilarSinger } from './similarMusic'
-import { cleanTitle, foldName, isVersion, sameName, singersIn } from './songNames'
+import { cleanTitle, foldName, isVersion, sameName, singersIn, songKey } from './songNames'
 
 export interface PickContext {
   /** Songs people added, newest first, at most five. */
@@ -23,14 +23,17 @@ export interface PickContext {
   skippedArtists: string[]
   /** Songs played lately. */
   playedIds: ReadonlySet<string>
+  /** The same songs by songKey, for another copy of one. */
+  playedSongs: ReadonlySet<string>
   maxDurationSec: number
 }
 
 export interface PickDeps {
   /** Null: not known yet. An empty list: nobody. */
   similar(seed: Seed): Promise<SimilarSinger[] | null>
-  /** Null when the source cannot be asked, for these two. */
+  /** Null when the source cannot be asked. */
   search(q: string): Promise<ProviderTrack[] | null>
+  /** Null when it did not say, an empty list when it has none to give. */
   top(artistId: string): Promise<ProviderTrack[] | null>
   /** Which singer a name turned out to be, null for one the source does not have. */
   memory: { get(name: string): string | null | undefined; set(name: string, artistId: string | null): void }
@@ -41,8 +44,8 @@ export const MAX_SEARCHES = 4
 /** Popular songs chosen among: past these a singer's list is mostly things nobody asked for. */
 const POPULAR = 20
 
-/** The source could not be asked: the pick is over, whatever was still to be tried. */
-class NoAnswer extends Error {}
+/** The source could not be asked: the pick is over, and says nothing about what there is to play. */
+export class NoAnswer extends Error {}
 
 const anyOf = (names: string[], lines: string[]): boolean =>
   lines.some(line => singersIn(line).some(who => names.some(n => sameName(n, who))))
@@ -88,6 +91,7 @@ const inTurn = (seeds: Seed[], random: () => number): Seed[] => {
   return out
 }
 
+/** A song to go on with, or null when there is none. Throws NoAnswer when the source could not be asked. */
 export const pickNext = async (ctx: PickContext, d: PickDeps): Promise<ProviderTrack | null> => {
   if (!ctx.seeds.length) return null
   const seeds = inTurn(ctx.seeds, d.random)
@@ -104,14 +108,16 @@ export const pickNext = async (ctx: PickContext, d: PickDeps): Promise<ProviderT
 
   const mayPlay = (avoid: string[]) => (t: ProviderTrack): boolean =>
     !ctx.playedIds.has(t.id)
+    && ![songKey(t.title, t.artist), songKey(t.latinTitle ?? '', t.latinArtist || t.artist)].some(k => ctx.playedSongs.has(k))
     && !(t.durationSec !== null && t.durationSec > ctx.maxDurationSec)
     && !linesOf(t).some(line => anyOf(singersIn(line), avoid))
 
-  /** One of a singer's songs: this title if they have it, otherwise a popular one. `inHand` are results already found by them. */
-  const oneBy = async (id: string | null, inHand: ProviderTrack[], title: string, avoid: string[]): Promise<ProviderTrack | null> => {
-    const popular = id ? await d.top(id) : []
-    if (!popular) throw new NoAnswer()
-    const songs = (popular.length ? popular : inHand).filter(mayPlay(avoid))
+  /** A singer's popular songs. None is no reason to stop: a source may not have such lists, and a search finds their songs too. */
+  const popular = async (id: string | null): Promise<ProviderTrack[]> => (id && await d.top(id)) || []
+
+  /** One of these songs, all by one singer: this title if it is there, otherwise one of the first. */
+  const oneOfTheirs = (all: ProviderTrack[], title: string, avoid: string[]): ProviderTrack | null => {
+    const songs = all.filter(mayPlay(avoid))
     const plain = songs.filter(t => !version(t))
     const wanted = title ? plain.find(t => titled(t, title)) : undefined
     if (wanted) return wanted
@@ -139,28 +145,35 @@ export const pickNext = async (ctx: PickContext, d: PickDeps): Promise<ProviderT
     for (const { singer, title } of pairs) {
       if (tried.has(singer.name)) continue
       tried.add(singer.name)
-      let id = d.memory.get(singer.name)
-      if (id === null) continue
-      let theirs: ProviderTrack[] = []
-      if (id === undefined) {
-        let asked = true
-        for (const q of new Set([`${singer.name} ${title}`.trim(), singer.name])) {
-          // Out of searches: whoever is left may still be known already.
-          if (searches >= budget) { asked = false; break }
-          theirs = by(singer.names, await search(q))
-          if (theirs.length) break
-        }
-        if (!theirs.length) {
-          if (asked) d.memory.set(singer.name, null)
-          continue
-        }
-        id = theirs.find(t => t.artistId)?.artistId ?? null
+      // Not here by any of the names known now. With more names known it is
+      // another question: the source may write them the new way.
+      const names = singer.names.join(' ')
+      if (d.memory.get(names) === null) continue
+      const known = d.memory.get(singer.name) ?? null
+      const hits = await popular(known)
+      if (hits.length) {
+        const song = oneOfTheirs(hits, title, avoid)
+        if (song) return song
+        continue
+      }
+      let here = known !== null
+      let asked = true
+      for (const q of new Set([`${singer.name} ${title}`.trim(), singer.name])) {
+        // Out of searches: whoever is left may still be known already.
+        if (searches >= budget) { asked = false; break }
+        const theirs = by(singer.names, await search(q))
+        if (!theirs.length) continue
+        here = true
+        const id = theirs.find(t => t.artistId)?.artistId ?? null
         if (id) d.memory.set(singer.name, id)
         const exact = title ? theirs.find(t => titled(t, title) && !version(t) && mayPlay(avoid)(t)) : undefined
         if (exact) return exact
+        const more = id === known ? [] : await popular(id)
+        const song = oneOfTheirs(more.length ? more : theirs, title, avoid)
+        if (song) return song
+        if (more.length) break
       }
-      const song = await oneBy(id, theirs, title, avoid)
-      if (song) return song
+      if (asked && !here) d.memory.set(names, null)
     }
     return null
   }
@@ -170,20 +183,17 @@ export const pickNext = async (ctx: PickContext, d: PickDeps): Promise<ProviderT
     for (const s of own) {
       const name = s.latinArtist || s.artist
       const names = [s.artist, s.latinArtist ?? ''].filter(Boolean)
-      let song = s.artistId ? await oneBy(s.artistId, [], '', ctx.skippedArtists) : null
+      let song = oneOfTheirs(await popular(s.artistId), '', ctx.skippedArtists)
       if (!song && searches < MAX_SEARCHES && foldName(name)) {
         const theirs = by(names, await search(name))
-        song = await oneBy(theirs.find(t => t.artistId)?.artistId ?? null, theirs, '', ctx.skippedArtists)
+        const id = theirs.find(t => t.artistId)?.artistId ?? null
+        const hits = id === s.artistId ? [] : await popular(id)
+        song = oneOfTheirs(hits.length ? hits : theirs, '', ctx.skippedArtists)
       }
       if (song) return song
     }
     return null
   }
 
-  try {
-    return (await beside()) ?? (await more())
-  } catch (e) {
-    if (e instanceof NoAnswer) return null
-    throw e
-  }
+  return (await beside()) ?? (await more())
 }

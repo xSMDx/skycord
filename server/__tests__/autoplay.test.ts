@@ -4,7 +4,7 @@
  * real channel state and a chooser that answers when the test says so.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Autoplay, LATE_MS } from '../sockets/autoplay'
+import { Autoplay, LATE_MS, AGAIN_MS, AGAIN_SILENT_MS } from '../sockets/autoplay'
 import { MusicRooms, type AutoplayContext, type Source } from '../sockets/musicState'
 import { DEFAULT_CAPS } from '../utils/musicLimits'
 import { DEFAULT_MUSIC_SETTINGS } from '../sockets/musicRules'
@@ -14,7 +14,7 @@ const song = (id: string, artist = `Singer ${id}`): Source => ({
   kind: 'catalog', id, title: `Song ${id}`, artist, durationSec: 200, hasCover: false, data: null, artistId: null, latinArtist: null,
 })
 
-interface Question { room: string; ctx: AutoplayContext; signal: AbortSignal; answer: (s: Source | null) => Promise<void>; fail: () => Promise<void> }
+interface Question { room: string; ctx: AutoplayContext; signal: AbortSignal; answer: (s: Source | null | 'no-answer') => Promise<void>; fail: () => Promise<void> }
 let asked: Question[]
 let ready: boolean
 let changed: ReturnType<typeof vi.fn>
@@ -162,6 +162,30 @@ describe('the answer', () => {
     expect(asked).toHaveLength(2)
   })
 
+  it('a source that did not answer is asked again after a while, and the song it then finds waits', async () => {
+    const id = playing()
+    await asked[0].answer('no-answer')
+    auto.check(ROOM)
+    expect(asked).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(AGAIN_MS)
+    expect(asked).toHaveLength(2)
+    await asked[1].answer(song('p'))
+    end(id)
+    expect(now(id)).toBe('p')
+    expect(note()).toBeNull()
+    await vi.advanceTimersByTimeAsync(AGAIN_MS * 2)
+    expect(asked.filter(q => q.ctx.playedIds.length === 1)).toHaveLength(2)
+  })
+
+  it('waiting to ask again ends with the song, the channel or the switch', async () => {
+    const id = playing()
+    await asked[0].answer('no-answer')
+    rooms.setAutoplay(ROOM, id, false); auto.check(ROOM)
+    await vi.advanceTimersByTimeAsync(AGAIN_MS * 2)
+    expect(asked).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('a pick that throws is nothing found, and logs a fixed line', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const id = playing()
@@ -174,13 +198,13 @@ describe('the answer', () => {
 })
 
 describe('silence', () => {
-  it('for 15 seconds without an answer: says ran-out, aborts, and a late answer starts nothing', async () => {
+  it('for 15 seconds without an answer: says there was none, aborts, and a late answer starts nothing', async () => {
     const id = playing()
     end(id)
     await vi.advanceTimersByTimeAsync(LATE_MS - 1)
     expect(note()).toBeNull()
     await vi.advanceTimersByTimeAsync(1)
-    expect(note()).toBe('ran-out')
+    expect(note()).toBe('no-answer')
     expect(asked[1].signal.aborted).toBe(true)
     expect(changed).toHaveBeenCalledTimes(1)
     await asked[1].answer(song('p'))
@@ -192,7 +216,7 @@ describe('silence', () => {
     const id = playing()
     end(id)
     for (let i = 0; i < 3; i++) { await vi.advanceTimersByTimeAsync(LATE_MS / 3); auto.check(ROOM) }
-    expect(note()).toBe('ran-out')
+    expect(note()).toBe('no-answer')
   })
 
   it('a source that is away is waited for as long, and no longer', async () => {
@@ -206,7 +230,19 @@ describe('silence', () => {
     ready = false
     auto.check(ROOM)
     await vi.advanceTimersByTimeAsync(10_000)
-    expect(note()).toBe('ran-out')
+    expect(note()).toBe('no-answer')
+  })
+
+  it('one failure does not end the music: it is asked again every few seconds while the 15 last', async () => {
+    const id = playing()
+    end(id)
+    await asked[1].answer('no-answer')
+    expect(note()).toBeNull()
+    await vi.advanceTimersByTimeAsync(AGAIN_SILENT_MS)
+    expect(asked).toHaveLength(3)
+    await asked[2].answer(song('p'))
+    expect(now(id)).toBe('p')
+    expect(start).toHaveBeenCalledTimes(1)
   })
 
   it('never says ran-out when there was no starting song', async () => {

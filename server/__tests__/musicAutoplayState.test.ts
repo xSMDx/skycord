@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AUTOPLAY_IDLE_MS, MusicRooms, RESTART_AFTER_MS, type Source, type Track } from '../sockets/musicState'
 import { DEFAULT_CAPS } from '../utils/musicLimits'
 import { DEFAULT_MUSIC_SETTINGS, type MusicSettings } from '../sockets/musicRules'
+import { songKey } from '../utils/songNames'
 
 const ROOM = 'voice:abc'
 const song = (id: string, artist = `Singer ${id}`, over: Partial<Extract<Source, { kind: 'catalog' }>> = {}): Source => ({
@@ -121,11 +122,22 @@ describe('where it starts from', () => {
     expect(m.autoplayContext(ROOM, 'gone')).toBeNull()
   })
 
+  it('knows a played song by its title and singer too, an upload as well as one from the source', () => {
+    const m = make()
+    const id = playing(m, song('1'))
+    m.queue(ROOM, id, upload('u1', 'Dara'), 'ana'); m.ended(ROOM, id)
+    m.queue(ROOM, id, link(1), 'ana'); m.ended(ROOM, id)
+    const c = m.autoplayContext(ROOM, id)!
+    expect(c.playedIds).toEqual(['1'])
+    expect(c.playedSongs).toEqual([songKey('Song 1', 'Singer 1'), songKey('Upload u1', 'Dara')])
+  })
+
   it('remembers fifty played songs', () => {
     const m = make()
     const id = playing(m, song('0'))
     for (let i = 1; i <= 60; i++) { m.queue(ROOM, id, song(String(i)), 'ana'); m.ended(ROOM, id) }
-    const { playedIds } = m.autoplayContext(ROOM, id)!
+    const { playedIds, playedSongs } = m.autoplayContext(ROOM, id)!
+    expect(playedSongs).toHaveLength(50)
     expect(playedIds).toHaveLength(50)
     expect(playedIds[49]).toBe('60')
   })

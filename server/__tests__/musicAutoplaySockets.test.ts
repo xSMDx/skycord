@@ -144,6 +144,16 @@ describe('carrying on', () => {
     await vi.waitFor(() => expect(waiting(c)).toMatchObject({ id: 'p2' }))
   })
 
+  it('nor another copy of it: a member\'s own upload of the song counts', async () => {
+    songs = [song('m1', 'Ebi'), song('p1', 'Mina', { title: 'Window (Remastered)' }), song('p2', 'Mina')]
+    near = [{ name: 'Mina', names: ['Mina'], titles: ['Window'] }]
+    const c = await crew(0)
+    await vi.waitFor(async () => expect(await MusicHistory.countDocuments()).toBe(1))
+    await MusicHistory.updateOne({ voiceChannelId: c.voice.id }, { $push: { entries: { kind: 'library', ref: 'u1', title: 'Window', artist: 'Mina', playedAt: new Date() } } })
+    c.so.emit('music:listen', c.at)
+    await vi.waitFor(() => expect(waiting(c)).toMatchObject({ id: 'p2' }))
+  })
+
   it('starts learning who goes with a singer when a person\'s song starts, and not for its own', async () => {
     const c = await crew(1)
     expect(warm).toHaveBeenCalledTimes(1)
@@ -190,6 +200,19 @@ describe('people come first', () => {
     await vi.waitFor(() => expect(c.view()!.queued).toBe(1))
     expect(c.view()!.now!.ref).toBe('m2')
     expect(c.view()!.queue[0].ref).toBe('m3')
+  })
+
+  it('after a step back to an Autoplay song, a new song waits behind the ones already waiting', async () => {
+    const c = await autoplaying(2)
+    add(c, c.sp[0], 'm2'); add(c, c.sp[1], 'm3')
+    await vi.waitFor(() => expect(c.view()!.queued).toBe(1))
+    c.sp[0].emit('music:previous', c.at)
+    await vi.waitFor(() => expect(c.view()!.now!.addedBy).toBeNull())
+    expect(c.view()!.queue.map(e => e.ref)).toEqual(['m2', 'm3'])
+    add(c, c.so, 'm1')
+    await vi.waitFor(() => expect(c.view()!.queued).toBe(3))
+    expect(c.view()!.now!.addedBy).toBeNull()
+    expect(c.view()!.queue[0].ref).toBe('m2')
   })
 
   it('anyone with control skips an Autoplay song alone, with four listening', async () => {

@@ -13,8 +13,9 @@ import type { CallPerson } from './callMusic'
 export interface MusicNotice { text: string; image: string | null }
 
 /** Why Autoplay went quiet. */
-const STOPPED: Record<'ran-out' | 'idle', string> = {
+const STOPPED: Record<NonNullable<MusicChannelView['autoplayNote']>, string> = {
   'ran-out': 'Autoplay ran out of songs',
+  'no-answer': 'Autoplay stopped: no answer from the private music db',
   idle: 'Autoplay stopped: nobody touched the music for 3 hours',
 }
 

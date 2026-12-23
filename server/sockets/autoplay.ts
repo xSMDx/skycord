@@ -6,22 +6,26 @@
  * song is wanted. What to play is autoplayPick.ts's question; the channel's own
  * facts are musicState.ts's.
  */
-import type { AutoplayContext, MusicRooms, Source, Track } from './musicState'
+import type { AutoplayContext, AutoplayNote, MusicRooms, Source, Track } from './musicState'
 import { MusicHistory } from '../models/MusicHistory'
-import { pickNext } from '../utils/autoplayPick'
+import { NoAnswer, pickNext } from '../utils/autoplayPick'
 import { capsFromEnv } from '../utils/musicLimits'
 import { autoplaySearch, autoplaySong, autoplayTop, singerMemory } from '../utils/musicSearch'
 import { similarSingers } from '../utils/similarMusic'
+import { songKey } from '../utils/songNames'
 
-/** How long a channel may be silent before it says there is nothing to play. */
+/** How long a channel may be silent before it says why. */
 export const LATE_MS = 15_000
+/** When to ask again after a question the source did not answer: while a song plays, and in silence. */
+export const AGAIN_MS = 30_000
+export const AGAIN_SILENT_MS = 4_000
 
 export interface AutoplayDeps {
   rooms: MusicRooms
   /** Whether the source can be asked right now. */
   ready(): boolean
-  /** A song to go on with, or null for none. Ended early, its answer is not used. */
-  pick(room: string, ctx: AutoplayContext, signal: AbortSignal): Promise<Source | null>
+  /** A song to go on with, null for none, or 'no-answer' when the source could not be asked. Ended early, its answer is not used. */
+  pick(room: string, ctx: AutoplayContext, signal: AbortSignal): Promise<Source | null | 'no-answer'>
   /** The room changed and has to be told. */
   changed(room: string): void
   /** Tell the music service to play the song a silent channel just started. */
@@ -38,6 +42,8 @@ interface Want {
   asking: AbortController | null
   /** Asked, and nothing came of it. The next song asks again. */
   done: boolean
+  /** Runs after a question the source did not answer, until it is asked again. */
+  again: ReturnType<typeof setTimeout> | null
   /** Runs in silence only. */
   clock: ReturnType<typeof setTimeout> | null
 }
@@ -71,6 +77,8 @@ export class Autoplay {
     w.asking = null
     if (w.clock) clearTimeout(w.clock)
     w.clock = null
+    if (w.again) clearTimeout(w.again)
+    w.again = null
     this.wants.delete(this.key(w.room, w.channelId))
   }
 
@@ -86,11 +94,11 @@ export class Autoplay {
     // to wait have all changed, so the old question is about something else.
     if (w && w.song !== song) { this.drop(w); w = undefined }
     if (!w) {
-      w = { room, channelId, song, asking: null, done: false, clock: null }
+      w = { room, channelId, song, asking: null, done: false, again: null, clock: null }
       this.wants.set(k, w)
       if (song === null) {
         const mine = w
-        mine.clock = setTimeout(() => this.giveUp(mine), LATE_MS)
+        mine.clock = setTimeout(() => this.giveUp(mine, 'no-answer'), LATE_MS)
         mine.clock.unref?.()
       }
     }
@@ -99,12 +107,12 @@ export class Autoplay {
       w.asking = null
       return
     }
-    if (!w.asking && !w.done) void this.ask(w)
+    if (!w.asking && !w.done && !w.again) void this.ask(w)
   }
 
   private async ask(w: Want): Promise<void> {
     const asking = w.asking = new AbortController()
-    let found: Source | null = null
+    let found: Source | null | 'no-answer' = null
     try {
       found = await this.d.pick(w.room, this.d.rooms.autoplayContext(w.room, w.channelId)!, asking.signal)
     } catch {
@@ -114,6 +122,12 @@ export class Autoplay {
     // Dropped, or asked again, while this one was being answered.
     if (w.asking !== asking) return
     w.asking = null
+    // Nothing is known yet, so nothing is over: a silent channel's clock runs on.
+    if (found === 'no-answer') {
+      w.again = setTimeout(() => { w.again = null; this.look(w.room, w.channelId) }, w.song === null ? AGAIN_SILENT_MS : AGAIN_MS)
+      w.again.unref?.()
+      return
+    }
     w.done = true
     const given = found && this.d.rooms.givePick(w.room, w.channelId, found)
     if (given?.ok) {
@@ -122,14 +136,14 @@ export class Autoplay {
       this.d.changed(w.room)
       this.d.start(w.room, w.channelId, given.now)
     } else if (w.song === null) {
-      this.giveUp(w)
+      this.giveUp(w, 'ran-out')
     }
   }
 
   /** The channel is silent and stays so: say why. */
-  private giveUp(w: Want): void {
+  private giveUp(w: Want, why: AutoplayNote): void {
     this.drop(w)
-    this.d.rooms.endAutoplay(w.room, w.channelId, 'ran-out')
+    this.d.rooms.endAutoplay(w.room, w.channelId, why)
     this.d.changed(w.room)
   }
 }
@@ -145,13 +159,17 @@ const waitFor = (remainingMs: number | null): number =>
   remainingMs === null ? UNKNOWN_WAIT_MS : Math.min(LONGEST_WAIT_MS, Math.max(SHORTEST_WAIT_MS, remainingMs - FINDING_MS))
 
 /** What the voice channel played lately, from before this music channel was opened. Best effort: without it a song may come round again. */
-const playedBefore = async (room: string): Promise<string[]> => {
-  if (!room.startsWith('voice:')) return []
+const playedBefore = async (room: string): Promise<{ ids: string[]; songs: string[] }> => {
+  if (!room.startsWith('voice:')) return { ids: [], songs: [] }
   try {
     const doc = await MusicHistory.findOne({ voiceChannelId: room.slice('voice:'.length) }).select('entries').lean()
-    return (doc?.entries ?? []).flatMap(e => (e.kind === 'catalog' && e.ref ? [e.ref] : []))
+    const entries = (doc?.entries ?? []).filter(e => e.kind !== 'link')
+    return {
+      ids: entries.flatMap(e => (e.kind === 'catalog' && e.ref ? [e.ref] : [])),
+      songs: entries.map(e => songKey(e.title ?? '', e.artist ?? '')).filter(Boolean),
+    }
   } catch {
-    return []
+    return { ids: [], songs: [] }
   }
 }
 
@@ -159,16 +177,26 @@ const playedBefore = async (room: string): Promise<string[]> => {
 export const pickForRoom: AutoplayDeps['pick'] = async (room, ctx, signal) => {
   // One wait for all the starting songs together, not one each.
   const until = Date.now() + waitFor(ctx.remainingMs)
-  const playedIds = new Set([...ctx.playedIds, ...await playedBefore(room)])
-  const track = await pickNext(
-    { ...ctx, playedIds, maxDurationSec: capsFromEnv().maxDurationSec },
-    {
-      similar: seed => similarSingers(seed, Math.max(0, until - Date.now()), signal),
-      search: q => autoplaySearch(q, signal),
-      top: artistId => autoplayTop(artistId, signal),
-      memory: singerMemory,
-      random: Math.random,
-    },
-  )
-  return track && !signal.aborted ? autoplaySong(track) : null
+  const before = await playedBefore(room)
+  try {
+    const track = await pickNext(
+      {
+        ...ctx,
+        playedIds: new Set([...ctx.playedIds, ...before.ids]),
+        playedSongs: new Set([...ctx.playedSongs, ...before.songs]),
+        maxDurationSec: capsFromEnv().maxDurationSec,
+      },
+      {
+        similar: seed => similarSingers(seed, Math.max(0, until - Date.now()), signal),
+        search: q => autoplaySearch(q, signal),
+        top: artistId => autoplayTop(artistId, signal),
+        memory: singerMemory,
+        random: Math.random,
+      },
+    )
+    return track && !signal.aborted ? autoplaySong(track) : null
+  } catch (e) {
+    if (e instanceof NoAnswer) return 'no-answer'
+    throw e
+  }
 }

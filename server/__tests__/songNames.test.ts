@@ -3,7 +3,7 @@
  * notes in it are gone. Invented or well-known names; no network, no database.
  */
 import { describe, expect, it } from 'vitest'
-import { cleanTitle, foldName, isVersion, sameName } from '../utils/songNames'
+import { cleanTitle, foldName, isVersion, sameName, songKey } from '../utils/songNames'
 
 describe('sameName', () => {
   it.each([
@@ -67,6 +67,20 @@ describe('cleanTitle', () => {
     ['Defeat', 'Defeat'],
     ['Left (unclosed', 'Left (unclosed'],
   ])('%s → %s', (title, clean) => { expect(cleanTitle(title)).toBe(clean) })
+})
+
+describe('songKey', () => {
+  it('is one for every copy of a song', () => {
+    const key = songKey('Gole Yakh', 'Dara')
+    expect(key).not.toBe('')
+    for (const [title, artist] of [['Gol-e Yakh (Remastered)', 'DARA'], ['gole yax', 'Dara & Mina'], ['Gole Yakh - Live', 'Dara feat. Mina']]) {
+      expect(songKey(title, artist), title).toBe(key)
+    }
+  })
+  it('tells songs apart by title and by singer, keeps a title that is all in brackets, and is nothing without one', () => {
+    expect(new Set([songKey('A Song', 'Dara'), songKey('B Song', 'Dara'), songKey('A Song', 'Mina'), songKey('(Intro)', 'Dara'), songKey('(Outro)', 'Dara')]).size).toBe(5)
+    expect(songKey('…', 'Dara')).toBe('')
+  })
 })
 
 describe('isVersion', () => {

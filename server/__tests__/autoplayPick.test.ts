@@ -3,7 +3,8 @@
  * popular songs are tables of invented singers here, and `random` is scripted.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { MAX_SEARCHES, pickNext, type PickContext, type PickDeps } from '../utils/autoplayPick'
+import { MAX_SEARCHES, NoAnswer, pickNext, type PickContext, type PickDeps } from '../utils/autoplayPick'
+import { songKey } from '../utils/songNames'
 import type { ProviderTrack } from '../utils/musicService'
 import type { SimilarSinger } from '../utils/similarMusic'
 import type { Seed } from '../sockets/musicRules'
@@ -39,7 +40,7 @@ const setup = (w: World) => {
 }
 const ctx = (over: Partial<PickContext> = {}): PickContext => ({
   seeds: [seed('Nazm Example', { artistId: 'id-nazm' })],
-  recentArtists: [], skippedArtists: [], playedIds: new Set(), maxDurationSec: 1_800, ...over,
+  recentArtists: [], skippedArtists: [], playedIds: new Set(), playedSongs: new Set(), maxDurationSec: 1_800, ...over,
 })
 
 describe('the suggested song', () => {
@@ -195,6 +196,15 @@ describe('what is left out', () => {
     expect((await pickNext(ctx({ playedIds: new Set([songs[0].id]) }), d))?.title).toBe('Unknown')
   })
 
+  it('another copy of a song played lately: the same title by the same singer', async () => {
+    const other = track('Dara', 'Window')
+    const { d } = setup({
+      similar: { 'Nazm Example': [singer('Dara', ['First Rain'])] }, memory: { Dara: 'id-Dara' },
+      top: { 'id-Dara': [track('Dara', 'First Rain', { id: 'the-album-copy' }), track('Dara & Mina', 'First Rain (Live)', { id: 'a-third' }), other] },
+    })
+    expect(await pickNext(ctx({ playedSongs: new Set([songKey('First Rain', 'Dara')]) }), d)).toEqual(other)
+  })
+
   it('a singer whose every song was played is passed over, once', async () => {
     const all = [track('Dara', 'First Rain'), track('Dara', 'Second Rain')]
     const { d } = setup({
@@ -260,14 +270,55 @@ describe('where it starts', () => {
   })
 })
 
+describe('a source with no popular songs to give', () => {
+  it('goes on from what a search finds, song after song', async () => {
+    const names = ['Dara', 'Mina', 'Nima']
+    const songs = names.flatMap(a => [1, 2, 3].map(i => track(a, `${a} Song ${i}`)))
+    const { d } = setup({
+      similar: { 'Nazm Example': names.map(a => singer(a, [`${a} Song 1`])) },
+      found: Object.fromEntries(names.flatMap(a => {
+        const theirs = songs.filter(s => s.artist === a)
+        return [[a, theirs], [`${a} ${a} Song 1`, theirs]]
+      })),
+    })
+    const played: ProviderTrack[] = []
+    for (let i = 0; i < 9; i++) {
+      const next = await pickNext(ctx({ playedIds: new Set(played.map(t => t.id)), recentArtists: played.slice(-2).map(t => t.artist) }), d)
+      expect(next, `pick ${i + 1}`).not.toBeNull()
+      played.push(next!)
+    }
+    expect(new Set(played.map(t => t.id)).size).toBe(9)
+  })
+})
+
+describe('a singer the source writes another way', () => {
+  it('is looked for again once their other names are known, and only then', async () => {
+    const want = track('دارا', 'باران')
+    const w: World = { similar: { 'Nazm Example': [singer('Dara Example')] }, found: { 'Dara Example': [want] }, top: { 'id-nazm': [track('Nazm Example', 'Own')] } }
+    const { d } = setup(w)
+    expect((await pickNext(ctx(), d))?.title).toBe('Own')
+    await pickNext(ctx(), d)
+    expect(d.search).toHaveBeenCalledTimes(1)
+    w.similar!['Nazm Example'] = [singer('Dara Example', [], ['Dara Example', 'دارا'])]
+    expect(await pickNext(ctx(), d)).toEqual(want)
+  })
+})
+
 describe('when the source cannot be asked', () => {
-  it.each([
-    ['a search', { found: { 'Dara First Rain': null } }],
-    ['the popular songs', { memory: { Dara: 'id-Dara' }, top: { 'id-Dara': null } }],
-  ] as [string, World][])('%s without an answer ends the pick, and nobody is remembered as missing', async (_n, w) => {
-    const { d, memory } = setup({ similar: { 'Nazm Example': [singer('Dara', ['First Rain']), singer('Mina', ['Window'])] }, random: [0, 0.999], ...w })
-    expect(await pickNext(ctx(), d)).toBeNull()
-    expect(d.search.mock.calls.length + d.top.mock.calls.length).toBe(1)
+  it('a search without an answer ends the pick, says so, and nobody is remembered as missing', async () => {
+    const { d, memory } = setup({
+      similar: { 'Nazm Example': [singer('Dara', ['First Rain']), singer('Mina', ['Window'])] }, random: [0, 0.999], found: { 'Dara First Rain': null },
+    })
+    await expect(pickNext(ctx(), d)).rejects.toBeInstanceOf(NoAnswer)
+    expect(d.search).toHaveBeenCalledTimes(1)
     expect([...memory.values()]).not.toContain(null)
+  })
+
+  it('popular songs without an answer are done without: a search finds something', async () => {
+    const want = track('Dara', 'First Rain')
+    const { d } = setup({
+      similar: { 'Nazm Example': [singer('Dara', ['First Rain'])] }, memory: { Dara: 'id-Dara' }, top: { 'id-Dara': null }, found: { 'Dara First Rain': [want] },
+    })
+    expect(await pickNext(ctx(), d)).toEqual(want)
   })
 })

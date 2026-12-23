@@ -2598,9 +2598,12 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
         if (wasSilent) {
           const next = musicRooms.skip(gate.room, channelId)
           if (next.ok && next.now) startSource(gate.room, channelId, next.now)
-        } else if (musicRooms.get(gate.room, channelId)?.now?.addedBy === null) {
+        } else if (musicRooms.get(gate.room, channelId)?.now?.addedBy === null
+          && (at === 'now' || musicRooms.get(gate.room, channelId)!.queue.length === 1)) {
           // Autoplay fills the time until somebody adds something. Somebody did:
-          // their song starts now, wherever they asked for it to go.
+          // their song starts now, wherever they asked for it to go. Only with
+          // others waiting already, after a step back to this song, does it wait
+          // behind them.
           const p = musicRooms.playNow(gate.room, channelId, r.entryId!)
           if (p.ok && p.now) startSource(gate.room, channelId, p.now)
         } else if (at === 'now') {

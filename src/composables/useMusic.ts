@@ -138,7 +138,7 @@ export interface MusicChannelView {
   /** The singer it goes on from, or null when nobody played one yet. */
   autoplaySeed?: string | null
   /** Why it went quiet: nothing left to play, or nobody touched the music for hours. */
-  autoplayNote?: 'ran-out' | 'idle' | null
+  autoplayNote?: 'ran-out' | 'idle' | 'no-answer' | null
 }
 
 export { isPaused, canPause, canPauseOrResume }

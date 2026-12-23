@@ -79,3 +79,14 @@ export const singersIn = (line: string): string[] => [...new Set([
   line.trim(),
   ...line.split(/\s*[,،&/]\s*|\s+(?:feat|ft)\.?\s+/i).map(s => s.trim()),
 ])].filter(s => foldName(s))
+
+/**
+ * One key for every copy of a song: its title without the notes, by the first
+ * singer named. A source often has the same song under several ids. '' for a
+ * title with no letters in it, which is like no other.
+ */
+export const songKey = (title: string, artist: string): string => {
+  const name = foldName(cleanTitle(title)) || foldName(title)
+  const [line = '', first = line] = singersIn(artist)
+  return name && `${name}|${foldName(first)}`
+}
