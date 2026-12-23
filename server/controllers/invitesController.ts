@@ -265,8 +265,12 @@ export const joinViaInvite = async (req: Request, res: Response, next: NextFunct
     // (true only for a genuine new join here), never for the idempotent
     // "already a member" / lost-the-race branches above, whose sockets are
     // already in the right rooms.
-    const refused = joined ? await enterChannelRooms(server._id, userId, viewable) : null
-    if (refused) { res.status(403).json({ message: refused }); return }
+    const refused = joined ? await enterChannelRooms(server, userId, viewable) : null
+    if (refused) {
+      // Counted above, and the join did not stand.
+      await ServerInvite.updateOne({ _id: invite._id }, { $inc: { uses: -1 } })
+      res.status(403).json({ message: refused }); return
+    }
 
     res.json({
       ...body,

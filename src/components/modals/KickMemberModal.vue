@@ -2,8 +2,9 @@
 import { ref } from 'vue'
 import ModalBase from './ModalBase.vue'
 import { BAN_REASON_MAX } from '@/composables/selfRemoval'
+import { useBusyFocus } from '@/composables/busyFocus'
 
-defineProps<{
+const props = defineProps<{
   name:       string
   serverName: string
   /** Disables both buttons while the request is in flight. */
@@ -14,6 +15,8 @@ defineProps<{
 const emit = defineEmits<{ confirm: [payload: { reason: string }]; close: [] }>()
 
 const reason = ref('')
+const confirmBtn = ref<HTMLButtonElement | null>(null)
+useBusyFocus(() => props.busy, confirmBtn)
 
 // Destructive, so Cancel holds focus: Enter out of habit must not kick anyone
 // (same rule as ConfirmModal). The reason goes to the person, in the message the
@@ -39,7 +42,7 @@ const reason = ref('')
       </div>
       <div class="km-footer">
         <button autofocus class="km-cancel" :disabled="busy" @click="emit('close')">Cancel</button>
-        <button class="km-confirm" :disabled="busy" @click="emit('confirm', { reason })">{{ busy ? 'Working…' : 'Kick' }}</button>
+        <button ref="confirmBtn" class="km-confirm" :disabled="busy" @click="emit('confirm', { reason })">{{ busy ? 'Working…' : 'Kick' }}</button>
       </div>
     </div>
   </ModalBase>

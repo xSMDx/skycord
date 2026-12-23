@@ -105,6 +105,12 @@ describe('the Kick and Ban dialogs', () => {
       expect(m).not.toContain('onMounted')
     }
   })
+  it('keep the keyboard while the request runs and after it fails, so Escape closes them and not Settings', () => {
+    expect(kickModal).toContain('useBusyFocus(() => props.busy, confirmBtn)')
+    expect(banModal).toContain('useBusyFocus(() => props.busy, confirmBtn)')
+    expect(bansPage).toContain('useBusyFocus(() => revoking.value, revokeBtn)')
+    for (const [m, c] of [[kickModal, 'confirmBtn'], [banModal, 'confirmBtn'], [bansPage, 'revokeBtn']] as const) expect(m).toContain(`<button ref="${c}"`)
+  })
   it('give the keyboard back to Server Settings when the row that opened them is gone', () => {
     expect(serverSettings).toMatch(/class="sv"[^>]*role="dialog" aria-modal="true" aria-label="Server settings" tabindex="-1"/)
     expect(modalBase).toContain('under[under.length - 1]?.focus()')

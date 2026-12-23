@@ -271,7 +271,7 @@ export const joinPublicServer = async (req: Request, res: Response, next: NextFu
     // server until they reconnect. Only the rooms of channels they may see.
     // Gated on an actual join, never on the idempotent already-a-member path
     // whose sockets are already in the rooms.
-    const refused = already ? null : await enterChannelRooms(fresh._id, userId, viewable)
+    const refused = already ? null : await enterChannelRooms(fresh, userId, viewable)
     if (refused) { res.status(403).json({ message: refused }); return }
 
     res.json({ ...body, joined: !already })
@@ -380,14 +380,17 @@ export const joinChannelRooms = (userId: string, channelIds: string[]): void => 
  * The last step of a join: into the rooms, then a look at whether the person is
  * still a member. A kick or a ban that ran since the join was written has
  * already emptied their rooms, and this would have quietly put them back, to
- * go on receiving a server they were just removed from. Returns what to refuse
- * the join with, or null when it stands.
+ * go on receiving a server they were just removed from. The others are told
+ * they left once more too: this join may have announced them after the removal
+ * did, which would leave someone in the member list who is not there. Returns
+ * what to refuse the join with, or null when it stands.
  */
-export const enterChannelRooms = async (serverId: Types.ObjectId, userId: string, channelIds: string[]): Promise<string | null> => {
+export const enterChannelRooms = async (server: any, userId: string, channelIds: string[]): Promise<string | null> => {
   joinChannelRooms(userId, channelIds)
-  if (await Server.exists({ _id: serverId, members: userId })) return null
+  if (await Server.exists({ _id: server._id, members: userId })) return null
+  emitToServer(server, 'server:memberLeft', { serverId: server._id.toString(), userId })
   if (channelIds.length) getIO()?.in(`user:${userId}`).socketsLeave(channelIds.map(id => `chan:${id}`))
-  return await bans.isBanned(serverId, userId) ? BANNED_MESSAGE : 'You were removed from this server'
+  return await bans.isBanned(server._id, userId) ? BANNED_MESSAGE : 'You were removed from this server'
 }
 
 export const getServer = async (req: Request, res: Response, next: NextFunction) => {

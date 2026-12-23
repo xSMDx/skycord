@@ -23,6 +23,7 @@ import { useApi, type WireBan } from '@/composables/useApi'
 import Avatar from '@/components/ui/Avatar.vue'
 import ModalBase from '@/components/modals/ModalBase.vue'
 import { avatarFor } from '@/composables/useAvatar'
+import { useBusyFocus } from '@/composables/busyFocus'
 import '@/styles/settingsShared.css'
 
 const props = defineProps<{ serverId: string }>()
@@ -61,6 +62,8 @@ const shown = computed(() => {
 
 const open = ref<WireBan | null>(null)
 const revoking = ref(false)
+const revokeBtn = ref<HTMLButtonElement | null>(null)
+useBusyFocus(() => revoking.value, revokeBtn)
 const dialog = ref<InstanceType<typeof ModalBase> | null>(null)
 
 const revoke = async () => {
@@ -117,7 +120,7 @@ const revoke = async () => {
         <p class="bn-dlg-reason">{{ open.reason || 'No reason given' }}</p>
         <div class="bn-dlg-foot">
           <button class="st-btn bn-btn" :disabled="revoking" @click="dialog?.requestClose()">Cancel</button>
-          <button class="st-btn st-btn--danger-solid bn-btn" :disabled="revoking" @click="revoke">
+          <button ref="revokeBtn" class="st-btn st-btn--danger-solid bn-btn" :disabled="revoking" @click="revoke">
             {{ revoking ? 'Working…' : 'Revoke Ban' }}
           </button>
         </div>

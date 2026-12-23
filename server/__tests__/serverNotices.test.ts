@@ -10,7 +10,8 @@ import { ServerBan } from '../models/ServerBan'
 import { ServerNotice } from '../models/ServerNotice'
 import { Channel } from '../models/Channel'
 import * as bansUtil from '../utils/bans'
-import { undoJoinIfBanned } from '../controllers/serversController'
+import { ServerInvite } from '../models/ServerInvite'
+import { undoJoinIfBanned, removeFromServer } from '../controllers/serversController'
 import { getIO } from '../sockets/chatSocket'
 
 /** What a server tells one person itself: kicked, banned, a ban lifted. */
@@ -259,6 +260,34 @@ describe('two things at once', () => {
     expect([res.status, res.body.message]).toEqual([403, 'You are banned from this server'])
     expect(await left).toEqual({ serverId: sid, userId: joiner.id })
     expect((await getIO()!.in(`chan:${channel!._id}`).fetchSockets()).map(x => x.id)).not.toContain(s.id)
+    expect((await ServerInvite.findOne({ code }).lean())!.uses).toBe(0)
+  })
+
+  it('a refused join leaves nobody in the others\' member list', async () => {
+    const { owner, sid } = await setup()
+    const joiner = await register()
+    const { code } = (await app().post(`/servers/${sid}/invites`).set(auth(owner)).send({})).body.invite
+    const s = await connectSocket(sockets.url, owner.token); open.push(s)
+    const heard: string[] = []
+    s.on('server:memberJoined', () => heard.push('joined'))
+    s.on('server:memberLeft', () => heard.push('left'))
+    vi.spyOn(bansUtil, 'isBanned')
+      .mockResolvedValueOnce(false)
+      .mockImplementationOnce(async () => { await ban(owner, sid, joiner.id); return false })
+    expect((await app().post(`/invites/${code}`).set(auth(joiner))).status).toBe(403)
+    await new Promise(r => setTimeout(r, 200))
+    expect(heard[heard.length - 1]).toBe('left')
+  })
+
+  it('a removal that started before the join still reaches the person removed', async () => {
+    const { sid } = await setup()
+    const joiner = await register()
+    const before = await Server.findById(sid)
+    await Server.updateOne({ _id: sid }, { $addToSet: { members: joiner.id } })
+    const s = await connectSocket(sockets.url, joiner.token); open.push(s)
+    const left = nextEvent(s, 'server:memberLeft')
+    await removeFromServer(before, joiner.id)
+    expect(await left).toEqual({ serverId: sid, userId: joiner.id })
   })
 })
 

@@ -3,8 +3,9 @@ import { ref } from 'vue'
 import ModalBase from './ModalBase.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import { BAN_DELETE_OPTIONS, BAN_REASON_MAX } from '@/composables/selfRemoval'
+import { useBusyFocus } from '@/composables/busyFocus'
 
-defineProps<{
+const props = defineProps<{
   name:  string
   serverName: string
   /** Disables the form while the request is in flight. */
@@ -19,6 +20,8 @@ const emit = defineEmits<{
 
 const deleteMessageSeconds = ref(0)
 const reason = ref('')
+const confirmBtn = ref<HTMLButtonElement | null>(null)
+useBusyFocus(() => props.busy, confirmBtn)
 const windows = BAN_DELETE_OPTIONS.map(o => ({ value: o.seconds, label: o.label }))
 
 // Destructive, so Cancel holds focus (see ConfirmModal for the reasoning).
@@ -49,7 +52,7 @@ const submit = () => emit('confirm', { reason: reason.value, deleteMessageSecond
       </div>
       <div class="bm-footer">
         <button autofocus class="bm-cancel" :disabled="busy" @click="emit('close')">Cancel</button>
-        <button class="bm-confirm" :disabled="busy" @click="submit">{{ busy ? 'Working…' : 'Ban' }}</button>
+        <button ref="confirmBtn" class="bm-confirm" :disabled="busy" @click="submit">{{ busy ? 'Working…' : 'Ban' }}</button>
       </div>
     </div>
   </ModalBase>
