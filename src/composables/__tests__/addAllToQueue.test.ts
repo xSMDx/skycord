@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 
 vi.mock('../useSocket', () => ({ getSocket: () => ({ emit: vi.fn() }) }))
 
-import { addAllToQueue, clearQueue, queue } from '../useMusicPlayer'
+import { addAllToQueue, removeManyFromQueue, clearQueue, queue } from '../useMusicPlayer'
 import player from '../useMusicPlayer.ts?raw'
 import type { LibTrack } from '../useMusicLibrary'
 
@@ -29,5 +29,28 @@ describe('addAllToQueue', () => {
     expect(body).toMatch(/for \(const t of tracks\) s = Q\.enqueue\(s, t, 'last'\)/)
     expect(body.match(/changed\(\)/g)).toHaveLength(1)
     expect(body.indexOf('changed()')).toBeGreaterThan(body.indexOf('apply(s)'))
+  })
+})
+
+describe('removeManyFromQueue', () => {
+  it('takes the songs at those places out of your queue and keeps the order of the rest', () => {
+    clearQueue()
+    addAllToQueue(['a', 'b', 'c', 'd'].map(song))
+    removeManyFromQueue([2, 0])
+    expect(queue.manual.map(t => t.id)).toEqual(['b', 'd'])
+  })
+
+  it('with nothing to remove, changes nothing', () => {
+    clearQueue()
+    addAllToQueue([song('a')])
+    const before = queue.manual
+    removeManyFromQueue([])
+    expect(queue.manual).toBe(before)
+  })
+
+  it('is one edit: saved and the next song fetched once, not once a song', () => {
+    const body = /export const removeManyFromQueue = [^\n]*\n([\s\S]*?)\n\}/.exec(player)?.[1] ?? ''
+    expect(body).toContain('Q.unqueueMany(queue, indices)')
+    expect(body.match(/changed\(\)/g)).toHaveLength(1)
   })
 })

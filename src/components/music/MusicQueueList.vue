@@ -15,7 +15,9 @@
  * rows around it FLIP. The list's height just follows its rows.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ListStart, ArrowUp, ArrowDown, X, Ellipsis, Pin, GripVertical } from 'lucide-vue-next'
+import { ListStart, ArrowUp, ArrowDown, X, Ellipsis, Pin, GripVertical, Check } from 'lucide-vue-next'
+import LibrarySelectionBar from './LibrarySelectionBar.vue'
+import * as Sel from '@/composables/selectionModel'
 import PingPongText from '@/components/ui/PingPongText.vue'
 import SongCover from './SongCover.vue'
 import Avatar from '@/components/ui/Avatar.vue'
@@ -45,6 +47,58 @@ const hl = useSharedHighlight(listEl, '.mq-row')
 const turns = computed(() => turnsText(props.channel, props.people))
 const adders = computed(() => new Map(props.channel.queue.map(e => [e.id, personOf(e.addedBy, props.people)])))
 const canRemove = (e: MusicEntryView): boolean => props.canControl || e.addedBy === props.me
+
+/*
+ * Picking several songs to take out together. Select beside Clear turns it on;
+ * rows you may remove then carry a checkbox (in the grip's inset, so nothing
+ * moves), a click on a row picks, and the library's bar holds the count,
+ * Select all and Remove. Removal is the row menu's own, once per song: with
+ * control that is anyone's, without it only the songs you added.
+ */
+const removable = computed(() => props.channel.queue.filter(canRemove))
+const selecting = ref(false)
+const sel = ref<Sel.Selection>(Sel.createSelection())
+const selectBtn = ref<HTMLButtonElement | null>(null)
+/** What can be picked, in the order listed. */
+const order = computed(() => removable.value.map(e => e.id))
+const isPicked = (e: MusicEntryView): boolean => sel.value.ids.has(e.id)
+const leaveSelection = (): void => {
+  const focused = document.activeElement as HTMLElement | null
+  if (focused?.closest('.lsb, .mq-check')) void nextTick(() => selectBtn.value?.focus())
+  selecting.value = false
+  sel.value = Sel.clear(sel.value)
+}
+const toggleSelecting = (): void => { if (selecting.value) leaveSelection(); else selecting.value = true }
+const pickRow = (ev: MouseEvent, e: MusicEntryView): void => {
+  if (!canRemove(e)) return
+  selecting.value = true
+  sel.value = ev.shiftKey ? Sel.range(sel.value, order.value, e.id) : Sel.toggle(sel.value, e.id)
+}
+/** A click on a row picks while picking (or with Shift, Ctrl or Cmd); a control inside stays its own. */
+const onRowClick = (ev: MouseEvent, e: MusicEntryView): void => {
+  if ((ev.target as HTMLElement).closest('button, a, input')) return
+  if (!canRemove(e)) return
+  if (selecting.value || ev.shiftKey || ev.metaKey || ev.ctrlKey) pickRow(ev, e)
+}
+const pickAll = (): void => { sel.value = Sel.selectAll(sel.value, order.value) }
+const pickNone = (): void => { sel.value = Sel.clear(sel.value) }
+const removePicked = (): void => {
+  const rows = props.channel.queue.filter(e => sel.value.ids.has(e.id) && canRemove(e))
+  if (!rows.length) return
+  clearMusicError()
+  for (const e of rows) removeMusic(props.channel.id, e.id)
+  leaveSelection()
+}
+/** Escape leaves picking, from a row or the bar, before the panel around it does. */
+const onSelectEscape = (ev: KeyboardEvent): void => {
+  if (!selecting.value) return
+  ev.preventDefault()
+  ev.stopPropagation()
+  leaveSelection()
+}
+watch(order, ids => { sel.value = Sel.retainVisible(sel.value, ids) })
+watch(() => props.channel.id, () => leaveSelection())
+watch(removable, list => { if (!list.length) leaveSelection() })
 
 /** The actions this person has on a row, as menu items. Empty: no menu. */
 const itemsFor = (e: MusicEntryView, i: number): MenuItem[] => {
@@ -528,28 +582,40 @@ onBeforeUnmount(() => { reset(); listEl.value?.removeEventListener('pointerover'
 </script>
 
 <template>
-  <section class="mq" aria-label="Up next">
+  <section class="mq" aria-label="Up next" @keydown.esc="onSelectEscape">
     <header class="mq-head">
       <div class="mq-titles">
         <h3 v-if="!hideTitle" class="mq-title">Up next</h3>
         <p v-if="turns" class="mq-turns">{{ turns }}</p>
       </div>
-      <button
-        v-if="canControl && channel.queue.length"
-        class="mq-clear" type="button" @click="confirming = true"
-      >Clear</button>
+      <div class="mq-acts">
+        <button
+          v-if="removable.length" ref="selectBtn" class="mq-clear" :class="{ on: selecting }" type="button"
+          :aria-pressed="selecting" @click="toggleSelecting"
+        >Select</button>
+        <button
+          v-if="canControl && channel.queue.length"
+          class="mq-clear" type="button" @click="confirming = true"
+        >Clear</button>
+      </div>
     </header>
 
     <div ref="listEl" class="mq-list" role="list">
       <div
         v-for="(e, i) in channel.queue" :key="e.id"
-        class="mq-row" :class="{ lifted: lifted === e.id, dragging: dragging && lifted === e.id }" role="listitem" data-pingpong :data-entry-id="e.id"
-        @contextmenu.prevent="rowMenu($event, e, i)"
+        class="mq-row" :class="{ lifted: lifted === e.id, dragging: dragging && lifted === e.id, picked: isPicked(e) }" role="listitem" data-pingpong :data-entry-id="e.id"
+        @click="onRowClick($event, e)" @contextmenu.prevent="rowMenu($event, e, i)"
       >
         <span
-          v-if="dragOk" class="mq-grip" aria-hidden="true"
+          v-if="dragOk" class="mq-grip" v-show="!selecting" aria-hidden="true"
           @pointerdown="onGripDown($event, e.id)"
         ><GripVertical :size="16" :stroke-width="2.25" /></span>
+        <button
+          v-if="selecting && canRemove(e)" type="button" class="mq-check" role="checkbox"
+          :aria-checked="isPicked(e)" :aria-label="`Select ${e.title ?? 'this song'}`" @click.stop="pickRow($event, e)"
+        >
+          <span class="mq-box" aria-hidden="true"><Check v-if="isPicked(e)" :size="12" :stroke-width="3" /></span>
+        </button>
         <SongCover class="mq-art" :cover="null" :path="e.coverPath ?? null" :size="32" />
         <span class="mq-lines">
           <PingPongText class="mq-t" :text="e.title ?? 'Untitled'" />
@@ -565,6 +631,15 @@ onBeforeUnmount(() => { reset(); listEl.value?.removeEventListener('pointerover'
         ><Ellipsis :size="16" :stroke-width="2.25" /></button>
       </div>
     </div>
+
+    <Transition name="mq-selbar">
+      <LibrarySelectionBar
+        v-if="selecting"
+        :count="sel.ids.size" :total="removable.length" :in-playlist="true" :show-queue="false"
+        remove-label="Remove from Up next" :progress="null"
+        @remove="removePicked" @all="pickAll" @none="pickNone" @cancel="leaveSelection"
+      />
+    </Transition>
 
     <ConfirmModal
       v-if="confirming" :z="9000"
@@ -584,7 +659,9 @@ onBeforeUnmount(() => { reset(); listEl.value?.removeEventListener('pointerover'
   flex: none; border: 0; background: none; padding: 4px 8px; border-radius: var(--edge-md);
   font: inherit; font-size: 12px; font-weight: 600; color: var(--text-2); cursor: pointer;
 }
+.mq-acts { flex: none; display: flex; align-items: center; gap: 2px; }
 .mq-clear:hover { color: var(--text-strong); background: var(--hover); }
+.mq-clear.on { color: var(--text-strong); background: var(--active-bg); box-shadow: inset 0 0 0 1px var(--active-ring); }
 .mq-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* One shared surface glides under the hovered row (useSharedHighlight). */
@@ -607,6 +684,31 @@ onBeforeUnmount(() => { reset(); listEl.value?.removeEventListener('pointerover'
 .mq-row.lifted .mq-art { box-shadow: inset 0 0 0 1px var(--border); }
 .mq-row.dragging { box-shadow: var(--shadow-md); }
 .mq-art { border-radius: var(--edge-sm, 6px); }
+
+/* Picking: a checkbox in the grip's inset, and the library's picked look (a ring over a neutral fill, a ticked box). */
+.mq-check {
+  position: absolute; z-index: 2; left: 2px; top: 50%; translate: 0 -50%; display: grid; place-items: center;
+  width: 24px; height: 32px; padding: 0; border: 0; background: none; cursor: pointer;
+}
+.mq-check:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--edge-sm); }
+.mq-box {
+  display: grid; place-items: center; width: 16px; height: 16px;
+  border: 2px solid var(--text-3); border-radius: var(--edge-sm);
+  transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
+}
+.mq-row.picked { background: var(--active-bg); box-shadow: inset 0 0 0 1px var(--active-ring); }
+.mq-row.picked .mq-box { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); }
+@media (hover: hover) and (pointer: fine) { .mq-row:hover .mq-box { border-color: var(--text-1); } }
+.mq-row.picked:hover .mq-box { border-color: var(--accent); }
+/* The bar rises into place and drops away, shorter on the way out: the library bar's own. */
+.mq-selbar-enter-from, .mq-selbar-leave-to { opacity: 0; transform: translateY(8px); }
+.mq-selbar-enter-active { transition: opacity var(--dur-3) var(--ease-out), transform var(--dur-3) var(--ease-out); }
+.mq-selbar-leave-active { transition: opacity var(--dur-exit) var(--ease-in), transform var(--dur-exit) var(--ease-in); }
+@media (prefers-reduced-motion: reduce) {
+  .mq-selbar-enter-from, .mq-selbar-leave-to { transform: none; }
+  .mq-box { transition: none; }
+}
+@media (pointer: coarse) { .mq-check { width: 44px; height: 44px; left: -6px; } .mq-clear { min-height: 44px; } }
 .mq-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .mq-t { font-size: 13px; font-weight: 600; color: var(--text-strong); }
 .mq-a { font-size: 12px; color: var(--text-2); }

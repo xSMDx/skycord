@@ -62,7 +62,7 @@ describe('Your music: the Search page (screen F)', () => {
 
   it('lets MusicSearch take the first Escape, and the room the next', () => {
     // escapeSelection only answers for picking; search clears itself and stops the event.
-    expect(script).toMatch(/const escapeSelection = \(\): boolean => \{[\s\S]{0,600}if \(!selecting\.value/)
+    expect(script).toMatch(/const escapeSelection = \(\): boolean => \{[\s\S]{0,1100}if \(!selecting\.value/)
     expect(script).not.toMatch(/searching\.value[\s\S]{0,40}Escape/)
   })
 

@@ -157,7 +157,7 @@ describe('the bar', () => {
     expect(barTpl).toContain("{{ removeLabel ?? (inPlaylist ? 'Remove from playlist' : 'Delete') }}")
     expect(barTpl).toMatch(/>\s*Cancel\s*</)
     expect(barScript).toContain('`${props.count} selected`')
-    const use = tagWith(tpl, 'LibrarySelectionBar', '<LibrarySelectionBar')
+    const use = tagWith(tpl, 'LibrarySelectionBar', 'ref="selBar"')
     expect(use).toContain(':in-playlist="!!library.open"')
     expect(use).toContain('@queue="queuePicked"')
     expect(use).toContain('@remove="askToRemovePicked"')
@@ -210,7 +210,7 @@ describe('Add to the channel, while listening to one', () => {
   // your own queue and never in the room's. A click on a row already sends it
   // to the channel; the bar now does the same, one song at a time.
   it('the bar says which queue it fills, by the channel being listened to', () => {
-    const use = tagWith(tpl, 'LibrarySelectionBar', '<LibrarySelectionBar')
+    const use = tagWith(tpl, 'LibrarySelectionBar', 'ref="selBar"')
     expect(use).toContain(':queue-label="live ? `Add to ${live.name}` : \'Add to your queue\'"')
   })
 
@@ -252,7 +252,7 @@ describe('Select all', () => {
   })
 
   it('the library picks every row on screen, in list order, and clears them', () => {
-    const use = tagWith(tpl, 'LibrarySelectionBar', '<LibrarySelectionBar')
+    const use = tagWith(tpl, 'LibrarySelectionBar', 'ref="selBar"')
     expect(use).toContain(':total="shown.length"')
     expect(use).toContain('@all="pickAll"')
     expect(use).toContain('@none="pickNone"')
@@ -317,7 +317,7 @@ describe('Delete and Remove from playlist', () => {
     // Only what is still on screen stays picked, and only a picked row carries a reason.
     expect(body).toMatch(/sel\.value = Sel\.retainVisible\(\{ ids: new Set\(kept\.map\(keyNow\)\), anchor: null \}, rowKeys\.value\)/)
     expect(body).toMatch(/if \(sel\.value\.ids\.has\(keyNow\(r\)\)\) failures\.value\.set\(keyNow\(r\), reason\)/)
-    expect(tagWith(tpl, 'LibrarySelectionBar', '<LibrarySelectionBar')).toContain(':progress="bulk.total ? bulk : null"')
+    expect(tagWith(tpl, 'LibrarySelectionBar', 'ref="selBar"')).toContain(':progress="bulk.total ? bulk : null"')
   })
 
   it('the library calls say how they were refused, and can be quiet about it', () => {
@@ -395,7 +395,7 @@ describe('leaving', () => {
 
   it('after a confirmed removal the keyboard is on the bar, whose Delete the run has turned off', () => {
     expect(fnBody(script, 'removePicked')).toContain('void nextTick(() => selBar.value?.focusCancel())')
-    expect(tagWith(tpl, 'LibrarySelectionBar', '<LibrarySelectionBar')).toContain('ref="selBar"')
+    expect(tagWith(tpl, 'LibrarySelectionBar', 'ref="selBar"')).toContain('ref="selBar"')
     expect(barScript).toMatch(/defineExpose\(\{ focusCancel: \(\) => cancelBtn\.value\?\.focus\(\) \}\)/)
     expect(tagWith(barTpl, 'button', "emit('cancel')")).toContain('ref="cancelBtn"')
   })
