@@ -40,6 +40,7 @@ import { THEME_OPTS, STUDIO_OPTS, type ThemeOpt } from '@/composables/themePrese
 const DevicesPage = defineAsyncComponent(() => import('@/components/settings/DevicesPage.vue'))
 import AboutInstancePage from '@/components/settings/AboutInstancePage.vue'
 import ServersPage from '@/components/settings/ServersPage.vue'
+import NetworkPage from '@/components/settings/NetworkPage.vue'
 import PerformancePage from '@/components/settings/PerformancePage.vue'
 import NotificationsPage from '@/components/settings/NotificationsPage.vue'
 import KeybindsPage from '@/components/settings/KeybindsPage.vue'
@@ -472,6 +473,8 @@ const navSections = computed<NavSection[]>(() => [
       { id: 'performance', label: 'Performance'  },
       // Only in the apps (Windows or Android), which keep the list of servers.
       ...(appBridge() ? [{ id: 'servers', label: 'Servers' }] : []),
+      // Only in the Windows app, which can steer its own connections.
+      ...(appBridge()?.network ? [{ id: 'network', label: 'Network' }] : []),
       // Only in the app: a browser updates by reloading.
       ...(appBridge() ? [{ id: 'updates', label: 'Updates' }] : []),
     ]
@@ -1401,6 +1404,11 @@ const handleSelfRevoked = () => handleLogout()
           <!-- ── Servers (Windows app only) ── -->
           <template v-else-if="page === 'servers'">
             <ServersPage />
+          </template>
+
+          <!-- ── Network (Windows app only) ── -->
+          <template v-else-if="page === 'network'">
+            <NetworkPage />
           </template>
 
           <!-- ── Updates (app only) ── -->

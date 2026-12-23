@@ -19,6 +19,8 @@ export interface Stored {
   trayHintShown?: unknown
   /** The keys bound to actions (read back through parseKeybinds). */
   keybinds?: unknown
+  /** Which adapter to use and whether to follow the system proxy (read back through readNetwork). */
+  network?: unknown
 }
 
 const file = () => join(app.getPath('userData'), 'skycord.json')

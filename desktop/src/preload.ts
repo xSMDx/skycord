@@ -24,6 +24,12 @@ if (local && page === 'share.html') {
     choose: (choice: unknown) => ipcRenderer.invoke('share:choose', choice),
     cancel: () => ipcRenderer.invoke('share:cancel'),
   })
+} else if (local && page === 'network.html') {
+  contextBridge.exposeInMainWorld('skycordNetwork', {
+    state: () => ipcRenderer.invoke('network:state'),
+    save: (next: unknown) => ipcRenderer.invoke('network:save', next),
+    close: () => ipcRenderer.invoke('network:close'),
+  })
 } else if (local && page === 'splash.html') {
   // Nothing. The launch screen is static HTML and asks the main process for
   // nothing — but it still needs its own branch, or it would fall through to
@@ -53,6 +59,8 @@ if (local && page === 'share.html') {
     readdress: (origin: string, next: unknown) => ipcRenderer.invoke('servers:readdress', origin, next),
     remove: (origin: string) => ipcRenderer.invoke('servers:remove', origin),
     close: () => ipcRenderer.invoke('servers:close'),
+    // The way back to Network settings when a chosen adapter or proxy stops a server loading.
+    network: process.platform === 'win32' ? { open: () => ipcRenderer.invoke('network:open') } : null,
   })
 } else {
   // Only the chosen instance ever loads here: the main process pins
@@ -81,6 +89,11 @@ if (local && page === 'share.html') {
     },
     // Versions and capability facts, for the Debug page and a bug report.
     about: () => ipcRenderer.invoke('desktop:about'),
+    // Opens the app's Network window (Windows only). The page can open it and nothing more: the
+    // choices and this machine's adapters stay between that window and the shell.
+    network: process.platform === 'win32'
+      ? { open: (hints?: { dark?: boolean }) => ipcRenderer.invoke('desktop:openNetwork', { dark: hints?.dark !== false }) }
+      : null,
     // Opens the app's Servers window.
     openServers: (hints?: { dark?: boolean }) => ipcRenderer.invoke('desktop:openServers', { dark: hints?.dark !== false }),
     // Feeds the app's title bar: what the page is, and its theme's colours.

@@ -14,6 +14,16 @@ describe('trayMenu', () => {
   })
 })
 
+describe('trayMenu network entry', () => {
+  const idle = { inCall: false, muted: false, deafened: false, unread: 0 }
+  it('is offered when asked for, before the update check', () => {
+    expect(trayMenu(idle, { network: true }).map(i => i.id)).toEqual(['open', 'sep', 'network', 'updates', 'sep', 'quit'])
+  })
+  it('is absent by default, so Linux is unchanged', () => {
+    expect(trayMenu(idle).map(i => i.id)).not.toContain('network')
+  })
+})
+
 describe('badges', () => {
   it('nothing at zero, a number to nine, then 9+', () => {
     expect(badgeAsset(0)).toBeNull()
