@@ -15,7 +15,7 @@ import { signAccessToken } from '../utils/jwt'
 import {
   musicPause, musicResume, musicCanPause, refreshMusicCapabilities,
   forgetMusicCapabilities, onMusicCapabilitiesChange,
-  catalogStatus, catalogSearch, catalogTracks, catalogStream, catalogCover, musicPlayCatalog,
+  catalogStatus, catalogPerMinute, catalogSearch, catalogTracks, catalogStream, catalogCover, musicPlayCatalog,
   CAPABILITIES_TIMEOUT_MS, CATALOG_LOOKUP_TIMEOUT_MS, CATALOG_STREAM_TIMEOUT_MS,
   type ProviderTrack,
 } from '../utils/musicService'
@@ -412,6 +412,42 @@ describe('catalog calls', () => {
     expect(probes()).toBe(before + 1)                      // ...and asked again beside it
     await refreshMusicCapabilities()
     expect(catalogStatus()).toBe('unavailable')
+  })
+})
+
+describe('how much the source can be asked', () => {
+  const caps = async (over: Record<string, unknown>) => {
+    answers['/capabilities'] = { status: 200, body: { pause: true, catalog: 'ready', ...over } }
+    await refreshMusicCapabilities()
+    return catalogPerMinute()
+  }
+
+  it('is what the service said, and nothing when it said nothing usable', async () => {
+    expect(catalogPerMinute()).toBeNull()
+    expect(await caps({ catalogPerMinute: 20 })).toBe(20)
+    for (const wrong of [undefined, null, 0, -1, 2.5, '20', 1e9]) expect(await caps({ catalogPerMinute: wrong }), String(wrong)).toBeNull()
+  })
+
+  it('is kept while the service gives no answer, and forgotten with the source', async () => {
+    await caps({ catalogPerMinute: 20 })
+    answers['/capabilities'] = 'unreachable'
+    await refreshMusicCapabilities()
+    expect(catalogPerMinute()).toBe(20)
+    answers['/capabilities'] = { status: 404 }
+    await refreshMusicCapabilities()
+    expect(catalogPerMinute()).toBeNull()
+  })
+
+  it('"too busy" is its own answer, and says nothing bad about the source', async () => {
+    await caps({})
+    const before = probes()
+    answers['/catalog/search'] = { status: 429 }
+    answers['/catalog/tracks'] = { status: 429 }
+    expect(await catalogSearch('x', 5)).toBe('busy')
+    expect(await catalogTracks(['a'])).toBe('busy')
+    expect(catalogStatus()).toBe('ready')
+    expect(probes()).toBe(before)   // not looked at again: it is working
+    expect(console.warn).not.toHaveBeenCalled()
   })
 })
 

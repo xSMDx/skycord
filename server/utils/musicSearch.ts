@@ -15,8 +15,9 @@
  *    around them. The one exception is the background lookup of a member's saved
  *    songs, for their covers, which is no member's search (see
  *    `warmCatalogCovers`).
- *  - **Limits** are sliding one-minute windows: 20 searches per member, 120 per
- *    instance. Over them the catalog says `rate-limited` and the caller carries
+ *  - **Limits** are sliding one-minute windows: 20 searches per member, and per
+ *    instance what the source says it takes (120 when it names no limit). Over
+ *    them, or when the source itself says it is busy, the catalog says `rate-limited` and the caller carries
  *    on with whatever it has (library hits).
  *  - **Covers** are fetched once through the service and kept, a hundred at a
  *    time, so no member's address reaches a third party and no picture is
@@ -32,7 +33,7 @@
  * Nothing in this file logs what was asked for or what was answered.
  */
 import {
-  catalogSearch, catalogTracks, catalogCover, catalogStatusFresh,
+  catalogSearch, catalogTracks, catalogCover, catalogStatusFresh, catalogPerMinute,
   type CatalogStatus, type ProviderTrack,
 } from './musicService'
 import { Track } from '../models/Track'
@@ -59,7 +60,7 @@ export const QUERY_MAX = 100
 
 export const SEARCH_TTL_MS = 30 * 60_000
 export const LOOKUP_TTL_MS = 24 * 60 * 60_000
-/** Searches per member and per instance in any one minute (the spec's picks). */
+/** Searches per member in any one minute, and per instance when the source names no limit of its own. */
 export const SEARCHES_PER_MEMBER = 20
 export const SEARCHES_PER_INSTANCE = 120
 /** Covers fetched from the service per member and per instance in any one minute; kept ones are free. */
@@ -151,18 +152,24 @@ export class BoundedCache<V> {
 export class SlidingWindow {
   private readonly stamps = new Map<string, number[]>()
   private swept: number
-  constructor(private readonly limit: number, private readonly windowMs: number, private readonly now: () => number) {
+  /** `limit` may be a function, for a limit that is learned and can change while the window runs. */
+  constructor(private readonly limit: number | (() => number), private readonly windowMs: number, private readonly now: () => number) {
     this.swept = now()
   }
 
   get size(): number { return this.stamps.size }
 
   room(key: string): boolean {
+    return this.count(key) < (typeof this.limit === 'number' ? this.limit : this.limit())
+  }
+
+  /** How many were recorded in the last window. */
+  count(key: string): number {
     this.sweep()
     const list = this.stamps.get(key)
-    if (!list) return true
+    if (!list) return 0
     this.trim(list, this.now())
-    return list.length < this.limit
+    return list.length
   }
 
   record(key: string): void {
@@ -209,7 +216,8 @@ const lookups = new BoundedCache<ProviderTrack>({ max: MAX_LOOKUPS, ttlMs: LOOKU
 const covers = new BoundedCache<Cover>({ max: MAX_COVERS, now, lru: true })
 const coversInFlight = new Map<string, Promise<Cover | null>>()
 const perMember = new SlidingWindow(SEARCHES_PER_MEMBER, WINDOW_MS, now)
-const perInstance = new SlidingWindow(SEARCHES_PER_INSTANCE, WINDOW_MS, now)
+const instanceLimit = (): number => catalogPerMinute() ?? SEARCHES_PER_INSTANCE
+const perInstance = new SlidingWindow(instanceLimit, WINDOW_MS, now)
 const coversPerMember = new SlidingWindow(COVER_FETCHES_PER_MEMBER, WINDOW_MS, now)
 const coversPerInstance = new SlidingWindow(COVER_FETCHES_PER_INSTANCE, WINDOW_MS, now)
 /** Ids a warm-up asked about lately: one the provider cannot describe is not asked about on every list. */
@@ -293,8 +301,8 @@ const distinct = (tracks: ProviderTrack[]): ProviderTrack[] => {
  *
  * `absent` and `unavailable` when it cannot be searched (asked before anything
  * else, so a catalog that is down costs nobody a search); `rate-limited` when
- * this member or this instance has searched too much in the last minute. A
- * cached answer is given whatever the limits say.
+ * this member or this instance has searched too much in the last minute, or the
+ * source says it was. A cached answer is given whatever the limits say.
  *
  * What comes back still carries each song's `data`: it is for the server's own
  * use, and whoever builds an answer for a client from it goes through
@@ -316,6 +324,7 @@ export const searchCatalog = async (q: string, userId: string): Promise<CatalogS
   if (!takeSearch(userId)) return { ok: false, reason: 'rate-limited' }
 
   const found = await catalogSearch(key, RESULTS_PER_GROUP)
+  if (found === 'busy') return { ok: false, reason: 'rate-limited' }
   if (!found) return { ok: false, reason: 'unavailable' }
 
   const tracks = distinct(found).slice(0, RESULTS_PER_GROUP)
@@ -331,7 +340,7 @@ export const searchCatalog = async (q: string, userId: string): Promise<CatalogS
  */
 const fetchSongs = async (ids: string[]): Promise<ProviderTrack[] | null> => {
   const got = await catalogTracks(ids)
-  if (!got) return null
+  if (!got || got === 'busy') return null
   const asked = new Set(ids)
   const songs = distinct(got).filter(t => asked.has(t.id))
   for (const t of songs) lookups.set(t.id, t)

@@ -127,6 +127,36 @@ describe('with the fake provider', () => {
     expect(await (await get('/capabilities')).json()).toEqual({ ok: true, pause: true, catalog: 'unavailable' })
   })
 
+  it('capabilities say how many questions a minute the module takes', async () => {
+    const said = async (questionsPerMinute: unknown) =>
+      (await (await (await setup(createFakeProvider({ questionsPerMinute }))).get('/capabilities')).json() as { catalogPerMinute?: unknown }).catalogPerMinute
+    expect(await said(20)).toBe(20)
+    expect(await said(10_000)).toBe(10_000)
+    // Not a number of questions: nothing is said, and the API keeps its own limit.
+    for (const wrong of [undefined, 0, -5, 1.5, '20', 10_001, NaN, null]) expect(await said(wrong), String(wrong)).toBeUndefined()
+  })
+
+  it('a busy module is 429 on search and on tracks, and nothing else is', async () => {
+    const busy = Object.assign(new Error('too many, see https://nowhere.example/limit'), { code: 'busy' })
+    const { send, get, logs } = await setup(createFakeProvider({ fail: busy }))
+    for (const r of [await send('/catalog/search', { q: 'light', limit: 5 }), await send('/catalog/tracks', { ids: ['fake-1'] })]) {
+      expect(r.status).toBe(429)
+      expect(await r.json()).toEqual({ ok: false, reason: 'catalog-busy' })
+    }
+    expect((await get('/catalog/cover/fake-1')).status).toBe(502)
+    expect(logs).toContain('catalog search busy')
+    expect(logs).toContain('catalog tracks busy')
+    expect(logs.join('\n')).not.toContain('nowhere.example')
+    expect(logs.join('\n')).not.toContain('light')
+
+    // Any other throw, whatever it is, is still a source that is not serving.
+    for (const thrown of [new Error('busy'), Object.assign(new Error('x'), { code: 'EBUSY' }), 'busy', null]) {
+      const p = createFakeProvider()
+      p.search = async () => { throw thrown }
+      expect((await (await setup(p)).send('/catalog/search', { q: 'light', limit: 5 })).status).toBe(502)
+    }
+  })
+
   it('keeps only the fields of a track, and no more than was asked for', async () => {
     const extra = { ...FAKE_TRACKS[0], streamAddress: 'https://nowhere.example/x', token: 'abc' }
     const fake = createFakeProvider({ tracks: [extra, FAKE_TRACKS[1], FAKE_TRACKS[2]] })

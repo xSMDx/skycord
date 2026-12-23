@@ -33,6 +33,8 @@ export interface FakeOptions {
   coverType?: string
   /** A stream that emits this error after its first bytes. */
   streamError?: Error
+  /** What the module says it can be asked in a minute. Anything, to see what is believed. */
+  questionsPerMinute?: unknown
 }
 
 export interface FakeProvider extends MusicProvider {
@@ -47,6 +49,7 @@ export const createFakeProvider = (o: FakeOptions = {}): FakeProvider => {
   const maybeFail = () => { if (o.fail) throw o.fail }
   const p: FakeProvider = {
     name: 'catalog',
+    ...(o.questionsPerMinute === undefined ? {} : { questionsPerMinute: o.questionsPerMinute as number }),
     opened: [],
     bodies: [],
     async status() { maybeFail(); return o.status ?? 'ready' },

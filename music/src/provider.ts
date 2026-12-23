@@ -31,8 +31,31 @@ export interface ProviderTrack {
   data: string | null
 }
 
+/**
+ * What a module throws when its source says it was asked too often: any value
+ * with this `code`. The caller then says "in a moment" rather than "down".
+ */
+export const BUSY = 'busy'
+export const isBusy = (e: unknown): boolean =>
+  typeof e === 'object' && e !== null && (e as { code?: unknown }).code === BUSY
+
+/** The most a module is believed about: past this it is not a limit worth keeping to. */
+const MAX_QUESTIONS_PER_MINUTE = 10_000
+
+/** How many questions a minute the module says its source takes, or null when it says nothing usable. */
+export const questionsPerMinute = (p: MusicProvider | null): number | null => {
+  const n: unknown = p?.questionsPerMinute
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_QUESTIONS_PER_MINUTE ? n : null
+}
+
 export interface MusicProvider {
   name: 'catalog'
+  /**
+   * How many searches and lookups a minute the source takes, for all of them
+   * together. Leave it out when there is no such limit. The API spreads this
+   * over everyone, so it should be the source's own number and not a safe half.
+   */
+  questionsPerMinute?: number
   status(): Promise<ProviderStatus>
   search(q: string, type: 'songs', limit: number): Promise<ProviderTrack[]>
   /** May return fewer than asked; an empty list when lookups are unsupported. */

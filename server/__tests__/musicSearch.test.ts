@@ -17,7 +17,7 @@ import { Types } from 'mongoose'
 import { app, auth, connectDb, disconnectDb, register, resetDb, type TestUser } from './helpers'
 import { Track } from '../models/Track'
 import {
-  catalogSearch, catalogTracks, catalogCover, catalogStatusFresh, catalogStatus,
+  catalogSearch, catalogTracks, catalogCover, catalogStatusFresh, catalogPerMinute, catalogStatus,
   type ProviderTrack,
 } from '../utils/musicService'
 import {
@@ -34,6 +34,7 @@ vi.mock('../utils/musicService', async (orig) => ({
   catalogCover: vi.fn(),
   catalogStatusFresh: vi.fn(),
   catalogStatus: vi.fn(),
+  catalogPerMinute: vi.fn(),
 }))
 
 const search = vi.mocked(catalogSearch)
@@ -41,6 +42,7 @@ const lookup = vi.mocked(catalogTracks)
 const cover = vi.mocked(catalogCover)
 const statusFresh = vi.mocked(catalogStatusFresh)
 const statusNow = vi.mocked(catalogStatus)
+const perMinute = vi.mocked(catalogPerMinute)
 
 let me: TestUser
 let someoneElse: TestUser
@@ -61,6 +63,7 @@ beforeEach(async () => {
   vi.resetAllMocks()
   statusFresh.mockResolvedValue('ready')
   statusNow.mockReturnValue('ready')
+  perMinute.mockReturnValue(null)
   search.mockResolvedValue([])
   lookup.mockResolvedValue([])
   cover.mockResolvedValue(null)
@@ -413,6 +416,31 @@ describe('the limits', () => {
     expect((await searchCatalog('query 121', members[0])).ok).toBe(true)
   })
 
+  it('the instance limit is the source\'s own when it says one', async () => {
+    perMinute.mockReturnValue(3)
+    search.mockResolvedValue([song(1)])
+    for (const m of ['a', 'b', 'c']) expect((await searchCatalog(`by ${m}`, m)).ok).toBe(true)
+    expect(await searchCatalog('by d', 'd')).toEqual({ ok: false, reason: 'rate-limited' })
+    expect(search).toHaveBeenCalledTimes(3)
+    // It can change while the server runs: the module was updated, or taken out.
+    perMinute.mockReturnValue(null)
+    expect((await searchCatalog('by d', 'd')).ok).toBe(true)
+  })
+
+  it('a busy source is rate-limited to the member, not unavailable, and is asked again', async () => {
+    search.mockResolvedValue('busy')
+    expect(await searchCatalog('ebi', me.id)).toEqual({ ok: false, reason: 'rate-limited' })
+    search.mockResolvedValue([song(1)])
+    expect(await searchCatalog('ebi', me.id)).toMatchObject({ ok: true, tracks: [{ id: 'song-1' }] })
+  })
+
+  it('a busy lookup leaves the ids unknown, and is asked again', async () => {
+    lookup.mockResolvedValue('busy')
+    expect((await lookupCatalog(['song-1'], me.id)).size).toBe(0)
+    lookup.mockResolvedValue([song(1)])
+    expect([...(await lookupCatalog(['song-1'], me.id)).keys()]).toEqual(['song-1'])
+  })
+
   it('thirty searches at once from one member: twenty reach the service, ten are rate-limited', async () => {
     // The slot has to be taken before the service is awaited. Taken after, all
     // thirty would see room and all thirty would be sent.
@@ -532,6 +560,21 @@ describe('SlidingWindow', () => {
     expect(w.room('k')).toBe(true)
     w.record('k')
     expect(w.room('k')).toBe(false)
+  })
+
+  it('counts what was used in the last minute, and takes a limit that moves', () => {
+    let at = 0
+    let limit = 2
+    const w = new SlidingWindow(() => limit, 60_000, () => at)
+    expect(w.count('a')).toBe(0)
+    w.record('a'); at = 30_000; w.record('a')
+    expect(w.count('a')).toBe(2)
+    expect(w.room('a')).toBe(false)
+    limit = 3
+    expect(w.room('a')).toBe(true)
+    at = 60_001
+    expect(w.count('a')).toBe(1)
+    expect(w.count('nobody')).toBe(0)
   })
 
   it('forgets members who have gone quiet', () => {

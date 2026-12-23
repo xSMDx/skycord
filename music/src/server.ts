@@ -27,6 +27,7 @@ import type { ClamConfig } from './clamav.js'
 import { Readable, pipeline } from 'stream'
 import { createReadStream } from 'fs'
 import { stat } from 'fs/promises'
+import { isBusy, questionsPerMinute } from './provider.js'
 import type { MusicProvider, ProviderStatus, ProviderTrack } from './provider.js'
 
 export interface ServerConfig {
@@ -494,24 +495,27 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
    */
   const via = async <T>(
     op: string, id: string | null, ms: number, call: () => Promise<T>, late?: (v: T) => void,
-  ): Promise<{ ok: true; value: T } | { ok: false }> => {
+  ): Promise<{ ok: true; value: T } | { ok: false; busy: boolean }> => {
     try {
       return { ok: true, value: await within(ms, call(), late) }
-    } catch {
-      log(`catalog ${op} failed${id === null ? '' : ` for ${shown(id)}`}`)
-      return { ok: false }
+    } catch (e) {
+      const busy = isBusy(e)
+      log(`catalog ${op} ${busy ? 'busy' : 'failed'}${id === null ? '' : ` for ${shown(id)}`}`)
+      return { ok: false, busy }
     }
   }
 
   /** A list of tracks from the provider, cleaned; null when the call failed or was not a list. */
-  const trackList = async (op: string, ms: number, call: () => Promise<ProviderTrack[]>): Promise<ProviderTrack[] | null> => {
+  const trackList = async (op: string, ms: number, call: () => Promise<ProviderTrack[]>): Promise<ProviderTrack[] | 'busy' | null> => {
     const r = await via(op, null, ms, call)
-    if (!r.ok) return null
+    if (!r.ok) return r.busy ? 'busy' : null
     if (!Array.isArray(r.value)) { log(`catalog ${op} failed`); return null }
     return r.value.map(cleanTrack).filter((t): t is ProviderTrack => t !== null)
   }
 
   const catalogGone = (res: ServerResponse, status = 404) => fail(res, status, 'catalog-unavailable')
+  /** The source is working and was asked too often: the API must not read it as down. */
+  const catalogBusy = (res: ServerResponse) => fail(res, 429, 'catalog-busy')
 
   /** `ready` only when the provider says so; a provider that throws is not ready. */
   const catalogStatus = async (): Promise<ProviderStatus | 'absent'> => {
@@ -536,6 +540,7 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       if (typeof asked !== 'number' || !Number.isInteger(asked) || asked < 1) return fail(res, 400, 'limit must be a whole number above 0')
       const limit = Math.min(asked, MAX_RESULTS)
       const tracks = await trackList('search', wait.search, () => provider.search(q, 'songs', limit))
+      if (tracks === 'busy') return catalogBusy(res)
       if (!tracks) return catalogGone(res, 502)
       return ok(res, { ok: true, tracks: tracks.slice(0, limit) })
     }
@@ -549,6 +554,7 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
       }
       if (!ids.length) return ok(res, { ok: true, tracks: [] })
       const tracks = await trackList('tracks', wait.resolve, () => provider.resolve(ids as string[]))
+      if (tracks === 'busy') return catalogBusy(res)
       if (!tracks) return catalogGone(res, 502)
       return ok(res, { ok: true, tracks: tracks.slice(0, ids.length) })
     }
@@ -705,7 +711,12 @@ export const createMusicServer = (pub: MusicPublisher, cfg: ServerConfig): Serve
         if (req.method === 'GET' && url.pathname === '/capabilities') {
           // Always a 200: a provider that is down says so in `catalog` and
           // does not make the service look like one that cannot pause.
-          return ok(res, { ok: true, pause: true, catalog: await catalogStatus() })
+          const perMinute = questionsPerMinute(provider)
+          return ok(res, {
+            ok: true, pause: true, catalog: await catalogStatus(),
+            // Left out when the module names none: the API then keeps its own.
+            ...(perMinute === null ? {} : { catalogPerMinute: perMinute }),
+          })
         }
 
         // Hold or release the song on a channel. 200 once done; 409 when
