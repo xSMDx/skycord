@@ -124,14 +124,21 @@ user, cause still unknown), no sound received at all while deafened (PR #63), an
 mute and deafen (PR #60). Copying playlists and what Autoplay does are later phases.
 Changelog: `docs/changelog/v0.25.0.md`.
 
-**Autoplay for music channels (built 2026-12-23, not released, no number yet):** when a channel's
+**v0.26.0 (drafted 2026-12-23):** two tags, `v0.26.0` (server, web client and music service) and
+`desktop-v0.26.0` (the Windows and Linux apps, for the network choice, which is on Windows only; this
+one went out first, 2026-12-23, on `ad20f1f`).
+Autoplay for music channels, on by default (PR #66, next paragraph). Kick and ban, with a Bans page and
+messages from the server (PR #65), and a gap closed in the rank checks. A choice of network adapter and
+system proxy in the Windows app (PR #64).
+Changelog: `docs/changelog/v0.26.0.md`.
+
+**Autoplay for music channels (built 2026-12-23, in v0.26.0):** when a channel's
 queue runs out, Skycord goes on with songs by singers who go together with what people were playing.
 Who goes together comes from ListenBrainz and MusicBrainz; the songs come from the instance's own
 searchable source, so an instance without one sees no change. A switch on the channel card, a button
-on the phone sheet, and the row that was already in Server Settings. **The release notes must say first
-that it is on by default: after the update, every channel somebody listens to carries on by itself.**
-Before release: update the instance's source module, and 30 minutes
-by hand in a real call. Copying playlists is still a later phase. Design:
+on the phone sheet, and the row that was already in Server Settings. It is on by default: after the
+update, every channel somebody listens to carries on by itself. Still to do: update the hosted server's
+source module, and 30 minutes by hand in a real call. Copying playlists is still a later phase. Design:
 `docs/superpowers/specs/2026-12-23-music-autoplay-design.md`.
 
 **Split by the owner 2026-11-02:** most of the batch planned as v0.21 shipped as **v0.20.99**
@@ -352,8 +359,8 @@ state, voice occupant menus).
 - **Move a member between voice channels.** `RoomServiceClient.moveParticipant` exists in the
   SDK, so this is cheap — it was left out only to keep the slice honest. `MoveMembers`
   currently means disconnect alone, and its description says so.
-- **Kick and ban.** Kick exists and is enforced on `KickMembers`; there is no ban model at
-  all, which is why `BanMembers` is badged "Soon".
+- ✅ **Kick and ban** (PR #65, 2026-12-23). Bans, a Bans page, and messages from the server to the
+  person. Spec: `docs/superpowers/specs/2026-11-22-kick-and-ban-design.md`.
 - **Notification settings, Hide Muted Channels, Privacy Settings, per-server profile** —
   all absent from the server menu for the same reason: nothing behind them.
 
@@ -481,13 +488,13 @@ Every one is now either enforced or honestly labelled. **Nothing is left `unenfo
 
 | State | Count | Meaning |
 |---|---|---|
-| enforced | 19 | the switch works |
-| `soon` | 11 | the FEATURE does not exist — granting it does nothing |
+| enforced | 20 | the switch works |
+| `soon` | 10 | the FEATURE does not exist — granting it does nothing |
 | `advisory` | 1 | `UseVoiceActivity` — wired and honoured by every stock client, but LiveKit has no push-to-talk concept, so a modified client can ignore it |
 | `unenforced` | **0** | — |
 
 Still `soon`, and each needs its own feature first: ManageEmojis, ViewAuditLog,
-ManageWebhooks, ChangeNickname, ManageNicknames, BanMembers, EmbedLinks,
+ManageWebhooks, ChangeNickname, ManageNicknames, EmbedLinks,
 UseExternalEmojis, SendTTSMessages, UseSlashCommands, PrioritySpeaker.
 
 `permissionMeta.test.ts` reads the server tree and fails in BOTH directions — an
