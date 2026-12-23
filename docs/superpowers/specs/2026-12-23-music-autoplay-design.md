@@ -96,8 +96,9 @@ always returns *something*, so a result whose singer does not agree is never pla
 - **If the pick itself is late,** the channel goes quiet and starts when it arrives, up to 15 seconds.
   A song queued meanwhile wins.
 - **If our source does not answer,** that is not "nothing found". While a song plays it is asked again every
-  30 seconds, in silence every 4 seconds within the 15. After those the channel stays quiet and says
-  "Autoplay stopped: no answer from the private music db". It does not start by itself later.
+  30 seconds, in silence every 4 seconds within the 15. After 15 seconds of silence without a song, for this
+  reason or any other (a slow answer, the minute's allowance used up), the channel stays quiet and says
+  "Autoplay stopped: it couldn't get a song in time". It does not start by itself later.
 - **No singer to start from** (only links were played): Autoplay stays quiet. No song, and no message.
 - **Nobody there any more.** After 3 hours of Autoplay in which nobody queued, skipped, paused, joined
   or changed anything, it stops after the song that is playing and says so. Adding a song, or turning

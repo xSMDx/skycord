@@ -289,6 +289,15 @@ describe('a source with no popular songs to give', () => {
     }
     expect(new Set(played.map(t => t.id)).size).toBe(9)
   })
+
+  it('keeps a search for the singer people chose, when nobody beside them is there', async () => {
+    const own = track('Nazm Example', 'Own')
+    const { d } = setup({
+      similar: { 'Nazm Example': [singer('Dara', ['First Rain']), singer('Mina', ['Window'])] }, found: { 'Nazm Example': [own] },
+    })
+    expect(await pickNext(ctx(), d)).toEqual(own)
+    expect(d.search).toHaveBeenCalledTimes(MAX_SEARCHES)
+  })
 })
 
 describe('a singer the source writes another way', () => {

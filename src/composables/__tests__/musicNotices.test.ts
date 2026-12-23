@@ -132,7 +132,7 @@ describe('Autoplay', () => {
   it('says once why it stopped, to people tuned in', () => {
     const quiet = { now: null, autoplayNote: 'ran-out' as const }
     expect(texts({ now: null }, quiet)).toEqual(['Autoplay ran out of songs'])
-    expect(texts({ now: null }, { now: null, autoplayNote: 'no-answer' })).toEqual(['Autoplay stopped: no answer from the private music db'])
+    expect(texts({ now: null }, { now: null, autoplayNote: 'no-answer' })).toEqual(["Autoplay stopped: it couldn't get a song in time"])
     expect(texts(quiet, quiet)).toEqual([])
     expect(texts({ now: null }, quiet, null)).toEqual([])
     expect(texts({ now: own('p1') }, { now: null, autoplayNote: 'idle' })).toEqual(['Autoplay stopped: nobody touched the music for 3 hours'])

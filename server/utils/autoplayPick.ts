@@ -137,9 +137,15 @@ export const pickNext = async (ctx: PickContext, d: PickDeps): Promise<ProviderT
       near.filter(s => !anyOf(s.names, avoid)).flatMap(s => (s.titles.length ? s.titles : ['']).map(t => ({ singer: s, title: cleanTitle(t) }))),
       d.random,
     )
-    // One search is kept back when the singer people chose would need it.
+    // The last search is kept back when the singer people chose would need it.
     const home = own[0]
-    const budget = MAX_SEARCHES - (home && !home.artistId ? 1 : 0)
+    let kept: boolean | null = null
+    const mayStillSearch = async (): Promise<boolean> => {
+      if (searches < MAX_SEARCHES - 1) return true
+      if (searches >= MAX_SEARCHES) return false
+      kept ??= !!home && !(await popular(home.artistId)).length
+      return !kept
+    }
 
     const tried = new Set<string>()
     for (const { singer, title } of pairs) {
@@ -160,7 +166,7 @@ export const pickNext = async (ctx: PickContext, d: PickDeps): Promise<ProviderT
       let asked = true
       for (const q of new Set([`${singer.name} ${title}`.trim(), singer.name])) {
         // Out of searches: whoever is left may still be known already.
-        if (searches >= budget) { asked = false; break }
+        if (!(await mayStillSearch())) { asked = false; break }
         const theirs = by(singer.names, await search(q))
         if (!theirs.length) continue
         here = true
