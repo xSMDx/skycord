@@ -252,6 +252,7 @@ function settle(pause: boolean | null): void {
  */
 function settleCatalog(answer: CatalogStatus | null): void {
   const now = Date.now()
+  const before = catalog
   if (answer === null) {
     if (catalog === 'ready') catalog = 'unavailable'
     catalogUntil = now + RETRY_MS
@@ -259,6 +260,8 @@ function settleCatalog(answer: CatalogStatus | null): void {
     catalog = answer
     catalogUntil = now + KEEP_CATALOG_MS
   }
+  // Whether a room can be offered Autoplay, and whether it can go on, hang on this.
+  if (catalog !== before) changed()
 }
 
 /** Only the two words the service speaks are taken; anything else, or nothing, is absent. */

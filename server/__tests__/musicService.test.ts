@@ -245,15 +245,19 @@ describe('what the service says about its catalog', () => {
     expect(catalogStatus()).toBe('unavailable')
   })
 
-  it('does not tell the rooms anything when only the catalog changes', async () => {
+  it('tells the rooms when the catalog comes or goes: whether Autoplay can be offered depends on it', async () => {
     const flips = vi.fn()
     onMusicCapabilitiesChange(flips)
     answers['/capabilities'] = { status: 200, body: { pause: true, catalog: 'ready' } }
     await refreshMusicCapabilities()
     flips.mockClear()
-    answers['/capabilities'] = { status: 200, body: { pause: true, catalog: 'unavailable' } }
     await refreshMusicCapabilities()
     expect(flips).not.toHaveBeenCalled()
+    for (const [i, catalog] of ['unavailable', 'absent', 'ready'].entries()) {
+      answers['/capabilities'] = { status: 200, body: { pause: true, catalog } }
+      await refreshMusicCapabilities()
+      expect(flips, catalog).toHaveBeenCalledTimes(i + 1)
+    }
   })
 
   it('waits for the service longer than the service waits for its provider, so its answer is the one seen', () => {

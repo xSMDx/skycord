@@ -310,6 +310,14 @@ const no = (reason: string): Check => ({ ok: false, reason })
 const artistLines = (s: Source): string[] =>
   s.kind === 'link' ? [] : [s.artist, s.kind === 'catalog' ? s.latinArtist ?? '' : ''].filter(Boolean)
 
+/** Whom Autoplay could go on from after this song: nobody for a link, a nameless upload or a song of its own. */
+export const seedOf = (t: Track): Seed | null => {
+  if (t.addedBy === null || t.kind === 'link' || !foldName(t.artist)) return null
+  return t.kind === 'catalog'
+    ? { artist: t.artist, latinArtist: t.latinArtist ?? null, artistId: t.artistId ?? null }
+    : { artist: t.artist, latinArtist: null, artistId: null }
+}
+
 /** Whether any singer of a song is one of these. */
 const sungBy = (s: Source, lines: string[]): boolean => {
   const who = artistLines(s).flatMap(singersIn)
@@ -569,10 +577,8 @@ export class MusicRooms {
     if (t.addedBy === null) a.since ??= this.now()
     else { a.since = null; a.fails = 0 }
     if (t.kind === 'catalog') a.played = [...a.played.filter(id => id !== t.id), t.id].slice(-AUTOPLAY_PLAYED)
-    if (t.addedBy === null || t.kind === 'link' || !foldName(t.artist)) return
-    const seed: Seed = t.kind === 'catalog'
-      ? { artist: t.artist, latinArtist: t.latinArtist ?? null, artistId: t.artistId ?? null }
-      : { artist: t.artist, latinArtist: null, artistId: null }
+    const seed = seedOf(t)
+    if (!seed) return
     a.seeds = [{ entryId: t.entryId, seed }, ...a.seeds.filter(s => s.entryId !== t.entryId)].slice(0, AUTOPLAY_SEEDS)
   }
 
