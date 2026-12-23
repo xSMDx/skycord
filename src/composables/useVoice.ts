@@ -17,6 +17,7 @@ import { useAuth, silentRefresh } from './useAuth'
 import { useApi } from './useApi'
 import { getRoom, setRoom } from './voiceRoom'
 import { callRefusal } from './callRefusal'
+import { createDropWatch } from './callDrops'
 import { MUSIC_IDENTITY, music, musicAvailable, setMusicTarget, setMusicPeople } from './useMusic'
 import { applySubscriptions } from './subscriptionPolicy'
 import {
@@ -111,6 +112,8 @@ interface VoiceState {
    */
   serverMuted:   boolean
   serverDeafened: boolean
+  /** The call has dropped several times lately (callDrops). Kept through a rejoin. */
+  unstable: boolean
 }
 
 export const voice = reactive<VoiceState>({
@@ -119,8 +122,10 @@ export const voice = reactive<VoiceState>({
   failReason: null, connectedAt: null,
   localMuted: false, localDeafened: false, participants: [],
   ping: null, quality: 'unknown', mic: 'muted', voiceServer: null,
-  serverMuted: false, serverDeafened: false,
+  serverMuted: false, serverDeafened: false, unstable: false,
 })
+
+const drops = createDropWatch(unstable => { voice.unstable = unstable })
 
 // Deafened in a call, the sounds about other people go quiet with the room
 // (useSounds' 'others'): someone arriving, leaving, sharing, watching your
@@ -1209,6 +1214,15 @@ const wireRoom = (r: Room, seq: number) => {
   r.on(RoomEvent.ConnectionQualityChanged, (q: any, p: Participant) => {
     if (p?.isLocal) voice.quality = (q as VoiceQuality) || 'unknown'
   })
+  // LiveKit rebuilding the connection by itself is a drop too, though the app
+  // never joins again. A rebuild that fails ends in Disconnected: one drop.
+  let rebuilding = false
+  r.on(RoomEvent.Reconnecting, () => {
+    if (intentionalLeave || !voice.connected || getRoom() !== r) return
+    rebuilding = true
+    drops.dropped()
+  })
+  r.on(RoomEvent.Reconnected, () => { rebuilding = false })
   r.on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
     // Our own hangup, or a failure during the initial join (handled by
     // attemptConnect's catch): let those paths finish, don't reconnect.
@@ -1227,6 +1241,7 @@ const wireRoom = (r: Room, seq: number) => {
     }
     // An ESTABLISHED call dropped unexpectedly → self-heal: tear down the dead
     // room (keeping the call identity) and run the same retry cycle to rejoin.
+    if (!rebuilding) drops.dropped()
     const convId = voice.activeConvId, kind = voice.activeKind, name = voice.activeName
     teardownRoom()
     voice.connected = false
@@ -1273,6 +1288,7 @@ const cleanup = () => {
     emitCallLeave(voice.activeConvId, voice.activeKind, takenOver ? 'taken-over' : undefined)
   }
   takenOver = false
+  drops.reset()
   voice.connected = false
   voice.connectedAt = null
   voice.connecting = false
@@ -1456,6 +1472,8 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
     // room down before opening a new one, so we never hold two sessions at once.
     // Leaving puts the gain stage to sleep, so it is woken again after.
     if (getRoom() || voice.connected || voice.connecting) { await leave(); wakeGain() }
+    // A failed join held on screen was never left, so its drops are still here.
+    drops.reset()
     // Set after leave(): cleanup() clears it, and clearing it after we set it
     // would drop the choice on every call that follows another.
     preferredVoiceServer = kind === 'channel' ? null : (voiceServerId ?? voiceSettings.defaultVoiceServer) || null
@@ -1807,6 +1825,7 @@ watch(callServerMoved, m => {
   teardownRoom()
   voice.connected = false
   intentionalLeave = false
+  drops.reset()
   void attemptConnect(convId, kind, name, 1)
 })
 
