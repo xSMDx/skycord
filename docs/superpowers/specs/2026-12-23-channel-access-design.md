@@ -1,0 +1,80 @@
+# Channel access, voice moves and permission-aware controls
+
+Date: 2026-12-23 · Go-ahead: the owner, 2026-12-23 ("use your picks")
+
+## Why
+
+The owner: "now moving users around, role, and text and voice privacy like who can see and
+access, and the rest of the options depended on roles".
+
+Roles, per-channel and per-category overwrites and private channels already exist
+(`2026-09-02-channel-permissions-design.md`, `2026-12-12-server-roles-finish-design.md`).
+What is left:
+
+1. Access rules hold for as long as something is happening, not only when it starts.
+2. Moderators can move people between voice channels.
+3. The app shows only what the person may do.
+
+Open: the owner has not said what they tried with roles or privacy that did not work.
+
+## Three slices, three pull requests
+
+1. **Access rules** (this document, below).
+2. **Voice move:** `voice-move-member`'s design of 2026-11-22, ported onto today's main, with
+   the "moved in" rule below.
+3. **The app:** composer, reactions, pin and delete follow the channel's permissions; locked and
+   private channels are marked; a Private switch when creating a channel; Manage Server can edit
+   the server profile; people with Manage Messages skip slowmode.
+
+Out of this round: server nicknames, the per-server "Allow DMs from members" switch.
+
+## Slice 1: access rules
+
+### Voice
+
+- **May stay** in a voice channel: View Channels, and either Connect or having been moved there
+  by a moderator (slice 2 sets that; until then nothing does). Losing View always removes.
+- Whenever roles, a role's permissions, a channel's or category's overwrites, or a channel's
+  category change, everyone in that server's voice channels is checked again. Whoever may not
+  stay is told and removed. Whoever stays gets their current Speak and Video (with any server
+  mute or deafen) applied to the live call.
+- Losing Speak silences the microphone only; screen-share audio belongs to Video. Losing Video
+  stops the camera and screen share.
+- Deleting a voice channel, or the server, removes the people in it.
+- The media server does not forget a token when somebody is removed (revocation is a LiveKit
+  Cloud feature), so the roster sweep also removes anybody it finds in a voice room who may not
+  be there, and a token lasts 10 minutes instead of 6 hours. LiveKit refreshes the token of a
+  connected client by itself; the app's rejoin asks for a new one.
+- A lookup that fails removes nobody. The music service's participant is never touched.
+- Direct and group calls are unchanged.
+
+### Messages
+
+One rule for acting on a message, over the socket and over HTTP: you must still be able to open
+the conversation (server member with View Channels; group member; DM participant).
+
+- React and pin keep their extra permissions (Add Reactions, Manage Messages).
+- Deleting your own message needs the rule above. Deleting another's also needs Manage Messages.
+- Editing needs it and, in a channel, Send Messages: a read-only channel takes no new words.
+  (A choice made here; Discord lets an edit through.)
+
+### Smaller
+
+- An invite can only point at a voice channel its creator can see.
+- Missed-message summaries leave out channels whose history the person may not read.
+
+## Approaches considered
+
+- **Check on every change, and again in the roster sweep (chosen).** One rule, applied where
+  permissions change and where the media server is already asked who is in a room. Immediate for
+  the normal case, and it catches a client that reconnects by itself.
+- Check on change only: simpler, but a removed person could reconnect with the token they hold.
+- LiveKit webhooks on join: immediate, but needs every self-hosted media server configured to
+  call back, which the installer does not do.
+
+## Not covered
+
+- Somebody who loses Speak or Video and reconnects on the old token keeps them until it expires
+  (10 minutes at most).
+- What a real media server does with an already published track is not covered by the tests,
+  which fake LiveKit.
