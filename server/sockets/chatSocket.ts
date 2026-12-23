@@ -301,7 +301,7 @@ const musicRights = async (
  * add the song themselves.
  */
 const needsVote = async (
-  channel: { listeners: Set<string>; now: { addedBy: string } | null },
+  channel: { listeners: Set<string>; now: { addedBy: string | null } | null },
   rights: { manage: () => Promise<boolean>; settings: MusicSettings },
   userId: string,
 ): Promise<boolean> => {

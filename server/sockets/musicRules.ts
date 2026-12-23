@@ -29,11 +29,12 @@ export function votesNeeded(listeners: number): number {
  * rest are dealt out round-robin across people, whoever played longest ago
  * first (never played = first, ties by who added earliest). Returns a new array.
  */
-export function orderUpNext<T extends { entryId: string; addedBy: string; addedAt: number; pinned: boolean }>(
+export function orderUpNext<T extends { entryId: string; addedBy: string | null; addedAt: number; pinned: boolean }>(
   queue: T[],
   lastPlayed: ReadonlyMap<string, number>,
 ): T[] {
-  const groups = new Map<string, T[]>()
+  // Songs nobody added (Autoplay's) are one more "person" with no turn behind them.
+  const groups = new Map<string | null, T[]>()
   for (const entry of queue) {
     if (entry.pinned) continue
     const list = groups.get(entry.addedBy)
@@ -42,7 +43,7 @@ export function orderUpNext<T extends { entryId: string; addedBy: string; addedA
   }
   const people = [...groups.entries()]
   for (const [, list] of people) list.sort((a, b) => a.addedAt - b.addedAt)
-  const played = (who: string) => lastPlayed.get(who) ?? -Infinity
+  const played = (who: string | null) => (who === null ? undefined : lastPlayed.get(who)) ?? -Infinity
   people.sort(([whoA, a], [whoB, b]) => {
     const pa = played(whoA)
     const pb = played(whoB)
