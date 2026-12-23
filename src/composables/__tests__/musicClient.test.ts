@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   MUSIC_IDENTITY, music, setMusicTarget, listenToMusic,
   onMusicState, onMusicError, clearMusicError, musicChannel,
-  createMusicChannel, skipMusic, queueMusic, moveMusic, removeMusic, clearMusic, setMusicShuffle, setMusicLoop, shareToChannel, channelElapsed, musicNow,
+  createMusicChannel, skipMusic, queueMusic, moveMusic, removeMusic, clearMusic, setMusicShuffle, setMusicAutoplay, setMusicLoop, shareToChannel, channelElapsed, musicNow,
   seekMusic, playNowMusic, pauseMusic, resumeMusic, togglePauseMusic, isPaused, canPause, canPauseOrResume,
   isPausePending, PAUSE_SETTLE_MS,
   type MusicChannelView,
@@ -262,6 +262,13 @@ describe('the shared-control sends', () => {
     expect(emit.mock.calls[0][1]).toMatchObject({ channelId: 'a', entryId: 'e1', toIndex: 2 })
     expect(emit.mock.calls[3][1]).toMatchObject({ on: true })
     expect(emit.mock.calls[4][1]).toMatchObject({ mode: 'queue' })
+  })
+})
+
+describe('Autoplay', () => {
+  it('sends the switch for one channel', () => {
+    setMusicAutoplay('a', false)
+    expect(emit.mock.calls[0]).toEqual(['music:autoplay', expect.objectContaining({ channelId: 'a', on: false })])
   })
 })
 

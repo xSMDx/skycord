@@ -192,7 +192,7 @@ onMounted(() => {
 })
 
 // Under the phone's transport: Save and Add.
-const actions = computed(() => phoneActions({ hasPlan: !!plan.value, canControl: canControl.value }))
+const actions = computed(() => phoneActions({ hasPlan: !!plan.value, canControl: canControl.value, autoplayable: !!chan.value?.autoplayable }))
 
 // Search: only for someone who may control the channel. It wraps Up next and
 // History, which it shows while the field is empty. The phone has Add instead.

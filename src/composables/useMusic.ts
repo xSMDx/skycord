@@ -82,7 +82,8 @@ export interface MusicEntryView {
    * `now.url`). Absent from servers before it.
    */
   ref?: string | null
-  addedBy: string
+  /** Who added it, or null for a song Autoplay chose. */
+  addedBy: string | null
   /** Held in its place by a person: shuffle and turns leave it alone. */
   pinned: boolean
 }
@@ -130,6 +131,14 @@ export interface MusicChannelView {
     listeners: number
     failed: string | null
   } | null
+  /** Present, and true, only where Autoplay can work. No surface offers its switch without it. */
+  autoplayable?: boolean
+  /** Whether the channel goes on with songs like the last ones when Up next is empty. */
+  autoplay?: boolean
+  /** The singer it goes on from, or null when nobody played one yet. */
+  autoplaySeed?: string | null
+  /** Why it went quiet: nothing left to play, or nobody touched the music for hours. */
+  autoplayNote?: 'ran-out' | 'idle' | null
 }
 
 export { isPaused, canPause, canPauseOrResume }
@@ -337,6 +346,9 @@ export const setMusicShuffle = (channelId: string, on: boolean): void =>
 
 export const setMusicLoop = (channelId: string, mode: LoopMode): void =>
   send('music:loop', { channelId, mode })
+
+export const setMusicAutoplay = (channelId: string, on: boolean): void =>
+  send('music:autoplay', { channelId, on })
 
 /** Move the channel's song for everyone. Whole seconds: the server floors anyway. */
 export const seekMusic = (channelId: string, sec: number): void =>

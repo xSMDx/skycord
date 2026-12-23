@@ -50,7 +50,7 @@ const nameOf = (id: string): string =>
   voice.participants.find(p => p.id === id)?.name ?? 'Someone'
 
 /** Who put a song on. "you" for your own, because your own name reads oddly. */
-const addedBy = (id: string): string => (id === user.value?.id ? 'you' : nameOf(id))
+const addedBy = (id: string | null): string => (id === null ? 'Autoplay' : id === user.value?.id ? 'you' : nameOf(id))
 
 /** A pasted link carries no tags, and a URL is not a title. */
 const titleOf = (e: MusicEntryView): string => e.title ?? 'A linked track'

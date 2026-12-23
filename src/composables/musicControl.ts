@@ -39,10 +39,16 @@ export const voteText = (c: MusicChannelView, people: readonly CallPerson[]): st
 export const turnsText = (c: MusicChannelView, people: readonly CallPerson[]): string | null => {
   if (!c.fairOrder || c.shuffle) return null
   const adders: string[] = []
-  for (const e of c.queue) if (!adders.includes(e.addedBy)) adders.push(e.addedBy)
+  for (const e of c.queue) if (e.addedBy !== null && !adders.includes(e.addedBy)) adders.push(e.addedBy)
   if (adders.length < 2) return null
   return `Taking turns: ${adders.map(id => nameOf(id, people)).join(', ')}`
 }
+
+/** What Autoplay will do here, under its switch. */
+export const autoplayText = (c: MusicChannelView): string =>
+  c.loop !== 'off' ? 'Waits while loop is on'
+    : c.autoplaySeed ? `After the queue: songs like ${c.autoplaySeed}`
+    : 'Keeps the music going when the queue runs out'
 
 /** The loop button's cycle: off, then the song, then the queue, then off. */
 export const nextLoop = (mode: LoopMode): LoopMode =>
@@ -78,7 +84,7 @@ export const skipCount = (c: MusicChannelView): { votes: number; needed: number;
  */
 export const skipPassNote = (c: MusicChannelView): string | null => {
   const first = c.queue[0]
-  if (!c.vote || !first || !first.pinned || !c.vote.voters.includes(first.addedBy)) return null
+  if (!c.vote || !first?.pinned || first.addedBy === null || !c.vote.voters.includes(first.addedBy)) return null
   return 'Plays when the skip passes'
 }
 
@@ -89,7 +95,8 @@ export interface HistoryEntry {
   title: string | null
   artist: string | null
   durationSec: number | null
-  addedBy: string
+  /** Null for a song Autoplay chose. */
+  addedBy: string | null
   playedAt: string
   /** A library song's own small cover; null for anything else. */
   cover?: string | null
@@ -109,13 +116,14 @@ export const whenText = (iso: string, nowMs: number): string => {
   return `${Math.floor(sec / 86400)} days ago`
 }
 
-/** What a History row says. The adder is left out when they are not in the call. */
+/** What a History row says. The adder is left out when they are not in the call; `autoplay` when there was none. */
 export const historyRow = (
   e: HistoryEntry, people: readonly CallPerson[], nowMs: number,
-): { title: string; artist: string | null; by: string | null; when: string } => ({
+): { title: string; artist: string | null; by: string | null; autoplay: boolean; when: string } => ({
   title: e.title ?? 'a link',
   artist: e.artist ?? null,
   by: people.find(p => p.id === e.addedBy)?.name ?? null,
+  autoplay: e.addedBy === null,
   when: whenText(e.playedAt, nowMs),
 })
 
