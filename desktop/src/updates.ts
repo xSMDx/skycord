@@ -39,6 +39,9 @@ const apply = (e: UpdateEvent): void => {
   try { getPage()?.send('desktop:updateState', state) } catch { /* the page may be gone */ }
 }
 
+/** The session electron-updater makes its requests on: its own, not the app's default one. */
+export const updaterSession = () => autoUpdater.netSession
+
 export const checkForUpdatesNow = (): void => {
   if (!app.isPackaged) return
   apply({ type: 'check' })

@@ -10,9 +10,9 @@
  * First launch shows the local server picker; after that the saved instance
  * opens directly. Every server used is saved (servers.ts), to switch back to.
  */
-import { app, ipcMain, session, shell, globalShortcut, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, ipcMain, net, session, shell, globalShortcut, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { join } from 'path'
-import { release } from 'os'
+import { release, networkInterfaces } from 'os'
 import { pathToFileURL } from 'url'
 import { lookupInstance, normaliseAddress, type InstanceProfile } from './instanceAddress'
 import { appUserModelId } from './appUserModelId'
@@ -20,7 +20,7 @@ import { readStore, writeStore } from './store'
 import { opensAtLogin, setOpensAtLogin } from './loginItem'
 import { externalSafe, needsSecureOriginSwitch, permissionAllowed, sameOrigin } from './rules'
 import { handleDisplayMedia } from './displayMedia'
-import { startUpdates, currentUpdateState, checkForUpdatesNow, installUpdateNow, onBeforeInstall } from './updates'
+import { startUpdates, currentUpdateState, checkForUpdatesNow, installUpdateNow, onBeforeInstall, updaterSession } from './updates'
 import { initToasts, showToast, closeAllToasts } from './toasts'
 import { initTray, updateTray, flashTaskbar, destroyTray } from './tray'
 import { parseNotice, parseRing } from './notice'
@@ -34,6 +34,10 @@ import { openServersWindow, closeServersWindow } from './serversWindow'
 import { readServers, saveServer, renameServer, readdressServer, removeServer, hostOf, type SavedServer } from './servers'
 import { DEFAULT_COLORS, parseColors, parseTitleState, type TitleState } from './titleState'
 import { createKeybindService, type KeybindService } from './keybindService'
+import { readNetwork, listAdapters, type Effective, type NetworkSettings } from './network'
+import { createNetworkService, type NetworkService } from './networkService'
+import { startForwarder } from './socksForwarder'
+import { openNetworkWindow, closeNetworkWindow, fromNetworkPage } from './networkWindow'
 
 const PRELOAD = join(__dirname, 'preload.js')
 const PICKER = join(app.getAppPath(), 'static', 'picker.html')
@@ -84,7 +88,7 @@ const showWindow = () => {
   w.focus()
 }
 const quitApp = () => { quitting = true; app.quit() }
-app.on('before-quit', () => { quitting = true; closeAllToasts(); destroyTray(); hideCall() })
+app.on('before-quit', () => { quitting = true; void network?.close(); closeAllToasts(); destroyTray(); hideCall() })
 onBeforeInstall(() => { quitting = true; closeAllToasts() })
 
 // Hidden and idle: let the page drop its decoded images. Never
@@ -100,6 +104,8 @@ const armTrim = () => {
 }
 
 // ── saved servers ──
+/** The server lookup goes out through Chromium's network stack, so the proxy and adapter choice (network.ts) apply to it too; Node's own fetch would ignore both. */
+const lookup = (address: string) => lookupInstance(address, (url, init) => net.fetch(url, init))
 const servers = () => readServers(readStore().servers)
 const keepServers = (list: SavedServer[]) => { writeStore({ ...readStore(), servers: list }); return list }
 
@@ -111,7 +117,7 @@ const iconOf = (profile: InstanceProfile, origin: string) => {
 /** Fill in a saved server's name and icon from its profile, in the background.
  *  A name the member gave it is kept. */
 const enrich = (origin: string) => {
-  void lookupInstance(origin).then(r => {
+  void lookup(origin).then(r => {
     if (!r.ok) return
     keepServers(saveServer(servers(), { origin, name: r.profile.nameIsAddress ? '' : r.profile.name, icon: iconOf(r.profile, origin) }, { keepName: true }))
   })
@@ -137,6 +143,60 @@ const startKeybinds = () => createKeybindService({
   // The action, never a key: the page is a server's own.
   fire: action => shellWin?.page.send('desktop:keybind', action),
 })
+
+// ── network: the adapter and the system proxy ──
+// Windows only: the choice is carried out by network.ts and networkService.ts.
+const NETWORK = process.platform === 'win32'
+let network: NetworkService | null = null
+const networkNotice = (title: string, body: string) => showToast({
+  id: 'network-note', kind: 'friend', conversation: null, title, body, icon: null, group: null, canReply: false, flash: false,
+})
+/** Tell the person what the app did on its own: it fell back, or it went back. */
+const tellNetwork = (before: Effective | null, now: Effective) => {
+  if (now.missing && before?.missing !== now.missing) {
+    networkNotice('Network adapter not available', `${now.missing} isn’t available, so Skycord is using Automatic. It goes back to it when it returns.`)
+  } else if (!now.missing && before?.missing && now.adapter) {
+    networkNotice('Network adapter back', `Skycord is using ${now.adapter.name} again.`)
+  }
+}
+/** What was put in force at launch, for telling the person once the toasts are up. */
+let startupNetwork: Effective | null = null
+const startNetwork = async () => {
+  if (!NETWORK) return
+  network = createNetworkService({
+    sessions: [session.defaultSession, updaterSession()],
+    adapters: () => listAdapters(networkInterfaces()),
+    start: (localAddress, onConnectError) => startForwarder({ localAddress, onConnectError }),
+  })
+  try {
+    startupNetwork = await network.apply(readNetwork(readStore().network))
+  } catch (err) {
+    // The session keeps its default, which is the system proxy: how the app has always behaved.
+    console.error('network setup failed', err)
+  }
+  // Adapters come and go (a VPN drops, a cable is pulled). Looking now and then lets the app
+  // fall back to Automatic, and come back, instead of leaving every request failing.
+  setInterval(() => {
+    const before = network?.effective() ?? null
+    network?.refresh().then(r => { if (r.changed) tellNetwork(before, r.effective) }).catch(() => {})
+  }, 15_000).unref()
+}
+/** What the Network window shows. Never sent to a server's page. */
+const networkView = () => {
+  const eff = network?.effective() ?? null
+  const saved: NetworkSettings = network?.settings() ?? readNetwork(readStore().network)
+  return {
+    adapters: listAdapters(networkInterfaces()),
+    saved,
+    inForce: { adapter: eff?.adapter?.name ?? null, address: eff?.adapter?.address ?? null, systemProxy: eff?.systemProxy ?? saved.systemProxy, missing: eff?.missing ?? null },
+    health: network?.health() ?? { failures: 0, lastCode: null },
+  }
+}
+const openNetwork = (dark = true) => {
+  if (!NETWORK || !shellWin) return
+  showWindow()
+  openNetworkWindow(shellWin.win, dark, PRELOAD)
+}
 
 // ── what the page shows ──
 /** The title bar for a server whose client doesn't describe itself. */
@@ -231,7 +291,7 @@ const originArg = (v: unknown) => (typeof v === 'string' ? normaliseAddress(v) :
 
 ipcMain.handle('picker:lookup', (event, address: unknown) => {
   if (!fromPicker(event) || typeof address !== 'string') return { ok: false, reason: 'Not allowed.' }
-  return lookupInstance(address)
+  return lookup(address)
 })
 ipcMain.handle('picker:choose', (event, origin: unknown, meta: unknown) => {
   if (!fromPicker(event) || typeof origin !== 'string') return undefined
@@ -258,12 +318,34 @@ ipcMain.handle('servers:remove', (event, origin: unknown) => {
 })
 ipcMain.handle('servers:close', event => { if (fromPicker(event)) closeServersWindow() })
 
+// ── calls from the Network window and the picker's shield, and the ways to open the window ──
+// The picker is the shell's own local page too (never a server's), so it may read and change the choice.
+const fromNetworkUi = (event: IpcMainInvokeEvent) => fromNetworkPage(event.senderFrame?.url) || fromPicker(event)
+ipcMain.handle('network:open', event => { if (fromPicker(event)) openNetwork() })
+ipcMain.handle('network:state', event => (NETWORK && fromNetworkUi(event) ? networkView() : null))
+ipcMain.handle('network:save', async (event, value: unknown) => {
+  if (!NETWORK || !network || !fromNetworkUi(event) || !value || typeof value !== 'object') return null
+  const v = value as { adapter?: unknown; systemProxy?: unknown }
+  const before = readNetwork(readStore().network)
+  const next = readNetwork({ adapter: v.adapter, systemProxy: v.systemProxy })
+  // An adapter must be one this machine has now, or the one already chosen (shown as not available).
+  if (next.adapter && next.adapter !== before.adapter && !listAdapters(networkInterfaces()).some(a => a.name === next.adapter)) return networkView()
+  writeStore({ ...readStore(), network: next })
+  const prior = network.effective()
+  try { tellNetwork(prior, await network.apply(next)) } catch (err) { console.error('network apply failed', err) }
+  return networkView()
+})
+ipcMain.handle('network:close', event => { if (fromNetworkPage(event.senderFrame?.url)) closeNetworkWindow() })
+
 // ── calls from the instance on screen ──
 const fromInstance = (event: IpcMainInvokeEvent | IpcMainEvent) =>
   !!shellWin && event.sender === shellWin.page && sameOrigin(event.senderFrame?.url ?? '', current)
 
 // An older client's Switch server button: the Servers window now does that.
 ipcMain.handle('desktop:changeInstance', event => { if (fromInstance(event)) manageServers() })
+ipcMain.handle('desktop:openNetwork', (event, hints: unknown) => {
+  if (fromInstance(event)) openNetwork((hints as { dark?: unknown } | null)?.dark !== false)
+})
 ipcMain.handle('desktop:openServers', (event, hints: unknown) => {
   if (fromInstance(event)) manageServers((hints as { dark?: unknown } | null)?.dark !== false)
 })
@@ -399,6 +481,9 @@ app.whenReady().then(async () => {
   // someone presses Restart — see updates.ts for why the gate was removed.
   const splash = showSplash(PRELOAD)
 
+  // Before anything loads: the first page and the update check must already go the way the person chose.
+  await startNetwork()
+
   keybinds = startKeybinds()
   shellWin = createAppWindow(PRELOAD, dir => { if (current) shellWin?.page.send('desktop:nav', dir) }, shellPerf.skycordTitleBar,
     // A side button bound to an action is that action, not Back or Forward.
@@ -423,11 +508,13 @@ app.whenReady().then(async () => {
   shellWin.page.on('did-finish-load', tellFocus)
 
   initToasts({ page: () => shellWin?.page ?? null, showWindow })
+  if (startupNetwork) tellNetwork(null, startupNetwork)
   initTray({
     window: () => shellWin?.win ?? null,
     showWindow,
     command: c => shellWin?.page.send('desktop:trayCommand', c),
     checkUpdates: () => checkForUpdatesNow(),
+    network: NETWORK ? () => openNetwork() : undefined,
     quit: quitApp,
   })
   shellWin.win.on('close', e => {

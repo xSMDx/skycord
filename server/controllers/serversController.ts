@@ -5,11 +5,16 @@ import { Channel } from '../models/Channel'
 import { MusicHistory } from '../models/MusicHistory'
 import { Category } from '../models/Category'
 import { ServerInvite } from '../models/ServerInvite'
+import { ServerBan } from '../models/ServerBan'
 import { VoiceServer } from '../models/VoiceServer'
 import { Role } from '../models/Role'
 import { User } from '../models/User'
 import { effectiveStatus } from '../state/presence'
-import { getIO, rebroadcastMusic } from '../sockets/chatSocket'
+import { getIO, voiceRoomOfUser, dropFromCall, rebroadcastMusic } from '../sockets/chatSocket'
+import { resolveForChannel } from '../utils/resolveVoiceServer'
+import { evictFromVoice } from '../utils/voiceModeration'
+import * as bans from '../utils/bans'
+import { readReason, tellFromServer } from '../services/serverNotices'
 import { loadAccess, channelBits, categoryOverwriteMap, channelViewOf, has, requirePerm } from '../utils/access'
 import { parseOverwrites, canActOnMember, serializeBits } from '../permissions'
 import { wellFormed } from '../utils/wellFormed'
@@ -214,6 +219,11 @@ export const joinPublicServer = async (req: Request, res: Response, next: NextFu
 
     const already = target.members.some((m: any) => m.toString() === userId)
     if (!already) {
+      // BEFORE the atomic update, so a ban is never reported as "full" (the
+      // update's filter cannot say why it failed to match).
+      if (await bans.isBanned(target._id, userId)) {
+        res.status(403).json({ message: BANNED_MESSAGE }); return
+      }
       const upd = await Server.updateOne(
         {
           _id: sid,
@@ -224,6 +234,10 @@ export const joinPublicServer = async (req: Request, res: Response, next: NextFu
         { $addToSet: { members: userId } }
       )
       if (upd.modifiedCount !== 1) { res.status(409).json({ message: 'That server is full' }); return }
+      // A ban that landed between the check above and this write.
+      if (await undoJoinIfBanned(target, userId)) {
+        res.status(403).json({ message: BANNED_MESSAGE }); return
+      }
     }
 
     const fresh = await Server.findById(sid)
@@ -257,7 +271,8 @@ export const joinPublicServer = async (req: Request, res: Response, next: NextFu
     // server until they reconnect. Only the rooms of channels they may see.
     // Gated on an actual join, never on the idempotent already-a-member path
     // whose sockets are already in the rooms.
-    if (!already) joinChannelRooms(userId, viewable)
+    const refused = already ? null : await enterChannelRooms(fresh, userId, viewable)
+    if (refused) { res.status(403).json({ message: refused }); return }
 
     res.json({ ...body, joined: !already })
   } catch (err) { next(err) }
@@ -359,6 +374,23 @@ export const serverDetailFor = async (server: any, userId: string) => {
  */
 export const joinChannelRooms = (userId: string, channelIds: string[]): void => {
   if (channelIds.length) getIO()?.in(`user:${userId}`).socketsJoin(channelIds.map(id => `chan:${id}`))
+}
+
+/**
+ * The last step of a join: into the rooms, then a look at whether the person is
+ * still a member. A kick or a ban that ran since the join was written has
+ * already emptied their rooms, and this would have quietly put them back, to
+ * go on receiving a server they were just removed from. The others are told
+ * they left once more too: this join may have announced them after the removal
+ * did, which would leave someone in the member list who is not there. Returns
+ * what to refuse the join with, or null when it stands.
+ */
+export const enterChannelRooms = async (server: any, userId: string, channelIds: string[]): Promise<string | null> => {
+  joinChannelRooms(userId, channelIds)
+  if (await Server.exists({ _id: server._id, members: userId })) return null
+  emitToServer(server, 'server:memberLeft', { serverId: server._id.toString(), userId })
+  if (channelIds.length) getIO()?.in(`user:${userId}`).socketsLeave(channelIds.map(id => `chan:${id}`))
+  return await bans.isBanned(server._id, userId) ? BANNED_MESSAGE : 'You were removed from this server'
 }
 
 export const getServer = async (req: Request, res: Response, next: NextFunction) => {
@@ -474,6 +506,7 @@ export const deleteServer = async (req: Request, res: Response, next: NextFuncti
     // Invites with expiresAt: null are skipped by the TTL index and would
     // otherwise outlive the server they point at.
     await ServerInvite.deleteMany({ server: server._id })
+    await ServerBan.deleteMany({ server: server._id })
     // Same sweep, and the one with the sharpest edge: a VoiceServer row holds
     // an ENCRYPTED API SECRET. Left behind it is unreachable — nothing lists
     // rows except through their server — so it would sit in the database
@@ -541,7 +574,132 @@ export const getServerMembers = async (req: Request, res: Response, next: NextFu
   } catch (err) { next(err) }
 }
 
-/** Kick when someone else, leave when yourself. The owner may do neither. */
+/**
+ * Take one person out of a server: kick, leave and ban all end here, so the
+ * three cannot drift apart. Authorisation is the caller's job; this only
+ * does the removal. `server` is the document loaded BEFORE the removal —
+ * the departure is announced to its member list, which still holds the
+ * person, so their own client hears it too.
+ *
+ * `because` is given for a kick and a ban, and only then does the server tell
+ * the person (serverNotices.ts): a leave needs no telling, and an undone join
+ * was already answered with the reason. It is told only when they were really
+ * a member, so a ban of a stranger sends that stranger nothing.
+ *
+ * Returns true when a member was actually removed.
+ */
+export const removeFromServer = async (
+  server: any, targetId: string,
+  because?: { kind: 'kick' | 'ban'; byId: string; reason: string | null },
+): Promise<boolean> => {
+  // Atomic $pull, not read/filter/save: a plain save() would emit a full
+  // $set of the array, and versionKey: false means there is no optimistic-
+  // concurrency backstop — a kick racing a concurrent join could silently
+  // drop the joiner. $pull removes exactly the one id, however the
+  // document has changed underneath since it was loaded.
+  // The filter includes `members: targetId`, not just `_id`, so a target
+  // that isn't in the array fails to match the DOCUMENT at all — not just
+  // the array element. That distinction matters because the schema has
+  // `timestamps: true`: with a filter of only `{ _id }`, Mongoose bumps
+  // `updatedAt` on every call regardless of whether $pull found anything,
+  // which makes modifiedCount read 1 even on a genuine no-op. Folding the
+  // membership check into the filter (the same trick joinViaInvite uses
+  // for its `$ne` condition) means a non-match skips the write entirely,
+  // so modifiedCount stays a trustworthy signal.
+  // All THREE arrays in ONE $pull, which is what makes the side-cars safe.
+  // Membership, roles and voice restrictions are stored separately, so the
+  // obvious risk is a leaver whose rows survive them — orphans that silently
+  // hand the roles back, or re-impose a server mute, if that account ever
+  // rejoins. A single atomic update has no window in which one succeeded and
+  // another did not. Joining needs no counterpart: a member with no entry in
+  // either side-car holds no roles and is under no restriction, which is
+  // exactly true of someone who just arrived.
+  const upd = await Server.updateOne(
+    { _id: server._id, members: targetId },
+    { $pull: { members: targetId, memberRoles: { user: targetId }, memberVoice: { user: targetId } } }
+  )
+  const removed = upd.modifiedCount === 1
+  // Only announce a departure when the $pull actually removed someone — a
+  // target who was never a member, or one a racing request already
+  // removed, is a no-op and must not tell every client someone left. The
+  // HTTP response stays the idempotent-DELETE `{ ok: true }` either way.
+  if (removed) {
+    // First, so the message is already there when the server leaves their list.
+    if (because) await tellFromServer(server, targetId, because)
+    const left = { serverId: server._id.toString(), userId: targetId }
+    emitToServer(server, 'server:memberLeft', left)
+    // `server` was read before the removal, and maybe before a join that was
+    // under way: then it does not list them, and only they would not hear.
+    if (!server.members.some((m: any) => m.toString() === targetId)) {
+      getIO()?.to(`user:${targetId}`).emit('server:memberLeft', left)
+    }
+    // REST is already 403'd for this user going forward, but their sockets
+    // joined chan: rooms at connect time and nothing evicted them — live
+    // channel traffic kept reaching them for the rest of the socket's
+    // life. Mirrors deleteChannel's socketsLeave, scoped to this one user
+    // across every channel of this server, in a single call.
+    const channels = await Channel.find({ server: server._id }).select('_id').lean()
+    const rooms = channels.map(c => `chan:${c._id.toString()}`)
+    if (rooms.length) getIO()?.in(`user:${targetId}`).socketsLeave(rooms)
+  }
+
+  /*
+   * A voice call outlives a membership unless it is ended here: the LiveKit
+   * session and the seat in the server's voice occupancy would otherwise
+   * carry on until the person pressed leave, and a banned person would sit in
+   * the channel they were just banned from. Same steps as disconnectMember.
+   * Not gated on `removed` — a ban of someone a racing request already
+   * removed must still end their call. Only a call in THIS server is touched;
+   * the channel's server is checked, so someone kicked here keeps a call in
+   * another server.
+   *
+   * Best effort after the removal: the membership is already gone and the
+   * caller must still answer success, so a failure here is logged, not thrown.
+   */
+  try {
+    const room = voiceRoomOfUser(targetId)
+    if (room) {
+      const channelId = room.slice(6)
+      const channel = await Channel.findById(channelId).select('server voiceServer').lean()
+      if (channel && channel.server.toString() === server._id.toString()) {
+        const voice = await resolveForChannel(channel.server, channel.voiceServer ?? null)
+        if (voice) await evictFromVoice(voice, room, targetId)
+        // Dropped locally whatever the media server said, as disconnectMember
+        // does: a stale occupancy list is the more visible wrong.
+        dropFromCall(room, targetId)
+        emitToServer(server, 'voice:disconnected', {
+          serverId: server._id.toString(), userId: targetId, channelId,
+        })
+      }
+    }
+  } catch (err) {
+    console.error('[servers] ending the call of a removed member failed', err)
+  }
+  return removed
+}
+
+/** What every join refused for a ban answers. One string, so the client can match it. */
+export const BANNED_MESSAGE = 'You are banned from this server'
+
+/**
+ * The second ban check of a join, run right after the write that added the
+ * person. The first check (before the write) cannot see a ban that lands
+ * between it and the write, and the write itself is one atomic update on the
+ * Server document that cannot see the separate ban collection. Reading again
+ * afterwards closes the gap: a ban that exists by now undoes the join through
+ * the same removal a kick uses. Returns true when it undid one, in which case
+ * the caller answers 403 instead of success.
+ */
+export const undoJoinIfBanned = async (server: any, userId: string): Promise<boolean> => {
+  if (!await bans.isBanned(server._id, userId)) return false
+  await removeFromServer(server, userId)
+  return true
+}
+
+/**
+ * Kick when someone else, leave when yourself. The owner may do neither. A kick
+ * may carry `{ reason }`, which is shown to the person kicked; a leave ignores it.
+ */
 export const removeMember = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const server = await loadServer(req, res); if (!server) return
@@ -578,55 +736,15 @@ export const removeMember = async (req: Request, res: Response, next: NextFuncti
         res.status(403).json({ message: 'You cannot remove that member' }); return
       }
     }
+    const given = isSelf ? { reason: null } : readReason(req.body?.reason)
+    if ('error' in given) { res.status(400).json({ message: given.error }); return }
 
     // Guard against malformed ids that Mongoose would try to cast, throwing
     // a CastError. This keeps the endpoint idempotent: a non-castable id
     // matches nothing and succeeds with 200 OK.
     if (!Types.ObjectId.isValid(target)) { res.json({ ok: true }); return }
 
-    // Atomic $pull, not read/filter/save: a plain save() would emit a full
-    // $set of the array, and versionKey: false means there is no optimistic-
-    // concurrency backstop — a kick racing a concurrent join could silently
-    // drop the joiner. $pull removes exactly the one id, however the
-    // document has changed underneath since it was loaded.
-    // The filter includes `members: target`, not just `_id`, so a target
-    // that isn't in the array fails to match the DOCUMENT at all — not just
-    // the array element. That distinction matters because the schema has
-    // `timestamps: true`: with a filter of only `{ _id }`, Mongoose bumps
-    // `updatedAt` on every call regardless of whether $pull found anything,
-    // which makes modifiedCount read 1 even on a genuine no-op. Folding the
-    // membership check into the filter (the same trick joinViaInvite uses
-    // for its `$ne` condition) means a non-match skips the write entirely,
-    // so modifiedCount stays a trustworthy signal.
-    // All THREE arrays in ONE $pull, which is what makes the side-cars safe.
-    // Membership, roles and voice restrictions are stored separately, so the
-    // obvious risk is a leaver whose rows survive them — orphans that silently
-    // hand the roles back, or re-impose a server mute, if that account ever
-    // rejoins. A single atomic update has no window in which one succeeded and
-    // another did not. Joining needs no counterpart: a member with no entry in
-    // either side-car holds no roles and is under no restriction, which is
-    // exactly true of someone who just arrived.
-    const upd = await Server.updateOne(
-      { _id: server._id, members: target },
-      { $pull: { members: target, memberRoles: { user: target }, memberVoice: { user: target } } }
-    )
-    // Only announce a departure when the $pull actually removed someone — a
-    // target who was never a member, or one a racing request already
-    // removed, is a no-op and must not tell every client someone left. The
-    // HTTP response stays the idempotent-DELETE `{ ok: true }` either way.
-    if (upd.modifiedCount === 1) {
-      emitToServer(server, 'server:memberLeft', {
-        serverId: server._id.toString(), userId: target,
-      })
-      // REST is already 403'd for this user going forward, but their sockets
-      // joined chan: rooms at connect time and nothing evicted them — live
-      // channel traffic kept reaching them for the rest of the socket's
-      // life. Mirrors deleteChannel's socketsLeave, scoped to this one user
-      // across every channel of this server, in a single call.
-      const channels = await Channel.find({ server: server._id }).select('_id').lean()
-      const rooms = channels.map(c => `chan:${c._id.toString()}`)
-      if (rooms.length) getIO()?.in(`user:${target}`).socketsLeave(rooms)
-    }
+    await removeFromServer(server, target, isSelf ? undefined : { kind: 'kick', byId: me, reason: given.reason })
     res.json({ ok: true })
   } catch (err) { next(err) }
 }

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 // richText reads appearance, which pulls in a colour library whose published
 // ESM does not load under the test runner — the same stub richText's own test uses.
 vi.mock('@/composables/useAppearance', () => ({ appearance: { emojiPack: 'native' } }))
-import { decide, chime, classify, mentionsMe, plainBody, unreadCount, BODY_MAX, callChats, createRateGate, inCallChat, type RuleState, type Incoming } from '../notifyRules'
+import { decide, chime, classify, mentionsMe, plainBody, unreadCount, serverOfNotice, BODY_MAX, callChats, createRateGate, inCallChat, type RuleState, type Incoming } from '../notifyRules'
 
 const me = { id: 'me', displayName: 'Sam Doe', username: 'samd' }
 const state = (over: Partial<RuleState> = {}): RuleState => ({
@@ -343,5 +343,41 @@ describe('role mentions', () => {
 
   it('still not notified of my own message', () => {
     expect(classify(channel({ authorId: 'me', mentionIds: ['me'] }), state(only))).toBeNull()
+  })
+})
+
+describe('a message from a server itself', () => {
+  const removed = (over = {}): Incoming =>
+    ({ type: 'server', noticeId: 'n1', serverId: 's1', serverName: 'Night Shift', content: 'You were kicked', good: false, ...over })
+
+  it('notifies under the server\'s name, with no reply and no conversation an older app would refuse', () => {
+    expect(decide(removed(), state())).toEqual({
+      id: 'server:s1:n1', kind: 'message', conversation: null, title: 'Night Shift', body: 'You were kicked',
+      icon: null, group: { id: 'server:s1', title: 'Night Shift' }, canReply: false,
+    })
+  })
+  it('keeps what happened off the box when message text is hidden', () => {
+    expect(decide(removed(), state({ previews: false }))!.body).toBe('New message')
+  })
+  it('has its own cues: one for being removed, one for a lifted ban', () => {
+    expect(chime(removed(), state())).toBe('removed')
+    expect(chime(removed({ good: true }), state())).toBe('lifted')
+  })
+  it('is heard with the window in front, and in a call while deafened', () => {
+    expect(chime(removed(), state({ focused: true }))).toBe('removed')
+    expect(chime(removed(), state({ call: { chats: [], deafened: true, sound: true } }))).toBe('removed')
+  })
+  it('is silent on Do Not Disturb and with message sounds off', () => {
+    expect(chime(removed(), state({ status: 'dnd' }))).toBeNull()
+    expect(chime(removed(), state({ sounds: { messages: false, reading: false } }))).toBeNull()
+    expect(decide(removed(), state({ status: 'dnd' }))).toBeNull()
+  })
+  it('still comes through when you had muted that server', () => {
+    expect(classify(removed(), state({ isMuted: () => true }))).toBe('message')
+  })
+  it('gives its server back from the notice id, and nothing for any other notice', () => {
+    expect(serverOfNotice('server:s1:n1')).toBe('s1')
+    expect(serverOfNotice('msg:m1')).toBeNull()
+    expect(serverOfNotice('call:room:1')).toBeNull()
   })
 })

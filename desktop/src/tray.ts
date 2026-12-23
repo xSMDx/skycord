@@ -14,6 +14,8 @@ export interface TrayHooks {
   showWindow(): void
   command(c: 'mute' | 'deafen'): void
   checkUpdates(): void
+  /** Open Network settings. Absent where the app has none. */
+  network?(): void
   quit(): void
 }
 
@@ -31,13 +33,14 @@ const render = () => {
       if (id === 'open') h.showWindow()
       else if (id === 'mute' || id === 'deafen') h.command(id)
       else if (id === 'updates') h.checkUpdates()
+      else if (id === 'network') h.network?.()
       else if (id === 'quit') h.quit()
     }
     return i.checked === undefined
       ? { label: i.label, click }
       : { label: i.label, type: 'checkbox', checked: i.checked, click }
   }
-  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(state).map(item)))
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(state, { network: !!h.network }).map(item)))
   tray.setImage(img(trayAsset(state.unread)))
   tray.setToolTip(state.unread ? `Skycord — ${state.unread} unread` : 'Skycord')
   const win = h.window()

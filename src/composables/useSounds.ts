@@ -292,7 +292,28 @@ export const soundMusicLeave = () => play([
   { hz: C4, at: 0.05, dur: 0.18, vol: 0.07 },
 ])
 
-// Connection dropped — a single note sagging in pitch. The only cue that glides,
+// ── A server's own messages ─────────────────────────────────────────────────
+// Kicked or banned, and a ban lifted. A mirrored pair, like mute and unmute:
+// both knock twice on one note, which nothing else here does, then the first
+// drops an octave and sags and the second climbs. The knock is what makes them
+// recognisable; the direction says which it was.
+//
+// At the message sound's level, not the call cues': this is news you were not
+// looking for, and it happens once. The notes barely overlap, so the pair stays
+// well inside the headroom soundLevels.test.ts pins.
+export const soundRemoved = () => play([
+  { hz: C4, at: 0,    dur: 0.06, vol: 0.26 },
+  { hz: C4, at: 0.15, dur: 0.06, vol: 0.26 },
+  { hz: F3, at: 0.32, dur: 0.50, vol: 0.28, to: F3 * 0.75 },
+])
+export const soundBanLifted = () => play([
+  { hz: F3, at: 0,    dur: 0.06, vol: 0.24 },
+  { hz: F3, at: 0.15, dur: 0.06, vol: 0.24 },
+  { hz: C4, at: 0.32, dur: 0.12, vol: 0.26 },
+  { hz: F4, at: 0.45, dur: 0.36, vol: 0.26 },
+])
+
+// Connection dropped — a single note sagging in pitch. Nothing but the glide,
 // which is what makes it read as a failure rather than a choice.
 export const soundDisconnect = () => play([
   { hz: F3, at: 0, dur: 0.45, vol: 0.13, to: F2 },

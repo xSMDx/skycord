@@ -1681,19 +1681,22 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
     failTimer = setTimeout(() => { void leave() }, FAIL_HOLD_MS)
   }
 
-  const leave = async () => {
+  const endCall = async (quiet: boolean) => {
     // Cancel any pending retry/fail-hold + invalidate in-flight attempts, and mark
     // this as deliberate so the Disconnected handler won't try to reconnect.
     intentionalLeave = true
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
     if (failTimer)  { clearTimeout(failTimer);  failTimer = null }
     connectSeq++
-    if (voice.connected) soundCallLeave()   // only the leave chime if we were actually in
+    if (voice.connected && !quiet) soundCallLeave()   // only the leave chime if we were actually in
     // call:leave is emitted by cleanup() (covers both this path and unexpected
     // LiveKit drops), so we don't emit it here too.
     try { await getRoom()?.disconnect() } catch { /* ignore */ }
     cleanup()
   }
+  const leave = () => endCall(false)
+  /** For when something else already says why the call ended: a kick or a ban has its own sound. */
+  const leaveQuietly = () => endCall(true)
 
   const toggleMute = () => {
     const room = getRoom()
@@ -1828,4 +1831,4 @@ watch(callServerMoved, m => {
 const signedInAs = () => (accessToken.value ? authUser.value?.id ?? null : null)
 watch(signedInAs, (_now, before) => { if (before) void leave() }, { flush: 'sync' })
 
-export const useVoice = () => ({ voice, voiceRoomName, connect, leave, toggleMute, toggleDeafen, applyOutput, switchVoiceServer, pttPress, pttRelease })
+export const useVoice = () => ({ voice, voiceRoomName, connect, leave, leaveQuietly, toggleMute, toggleDeafen, applyOutput, switchVoiceServer, pttPress, pttRelease })

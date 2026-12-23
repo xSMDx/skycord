@@ -7,7 +7,7 @@
  * than by forking the menu.
  */
 import {
-  User, MessageCircle, Phone, Copy, Shield,
+  User, MessageCircle, Phone, Copy, Shield, UserX, Gavel,
 } from 'lucide-vue-next'
 import type { MenuItem } from '../useContextMenu'
 
@@ -30,6 +30,9 @@ export interface UserMenuHandlers {
    *  the menu as a function (not called here), so the open flyout re-reads it
    *  and its ticks follow the store. */
   roles?:      () => MenuItem[]
+  /** Moderation. Both open a confirm dialog first; neither acts directly. */
+  kick?:       (u: MenuUser) => void
+  ban?:        (u: MenuUser) => void
 }
 
 export interface UserMenuCtx {
@@ -39,6 +42,10 @@ export interface UserMenuCtx {
   isSelf?:      boolean
   /** Show Roles ▸ — a server member the viewer may edit. Needs `h.roles` too. */
   roles?:       boolean
+  /** What THIS viewer may do to this person, resolved in ChatApp from the
+   *  permission model plus role position. Absent while the server's access or
+   *  the member row is not loaded: unknown rank reads as no rows, not as rank -1. */
+  moderation?:  { canKick: boolean; canBan: boolean }
 }
 
 export const userMenu = (
@@ -67,6 +74,18 @@ export const userMenu = (
     { sep: true },
     { label: 'Copy User ID', icon: Copy, onSelect: () => h.copyId(u.id) },
   )
+
+  // Kick and Ban end someone's membership, so they sit apart, last and red.
+  // Never on yourself: leaving is its own flow (Leave Server).
+  const mod = ctx.isSelf ? undefined : ctx.moderation
+  const name = u.displayName || u.username || 'Unknown'
+  const kick = mod?.canKick && h.kick
+  const ban  = mod?.canBan && h.ban
+  if (kick || ban) {
+    items.push({ sep: true })
+    if (kick) items.push({ label: `Kick ${name}`, icon: UserX, danger: true, onSelect: () => kick(u) })
+    if (ban)  items.push({ label: `Ban ${name}`,  icon: Gavel, danger: true, onSelect: () => ban(u) })
+  }
 
   // Block is NOT here: Friendship.status has 'blocked' in the enum but nothing
   // writes or reads it, so the row would lie.

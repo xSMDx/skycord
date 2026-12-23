@@ -77,6 +77,15 @@ export interface DesktopBridge {
   pickShare?(hints: { dark: boolean; bitrate?: boolean }): Promise<DesktopShareChoice | null>
   /** Stop capturing a shared app's sound. Absent in builds before it. */
   stopShareAudio?(): void
+  /**
+   * Windows app only: open the app's Network window, where the adapter and the
+   * system-proxy choice are made. The page can open it and nothing more: the
+   * choices and this machine's adapters are never sent to a server's page.
+   * Absent in builds before it, null where the app has none (Linux).
+   */
+  network?: {
+    open(hints: { dark: boolean }): Promise<void>
+  } | null
   /** Open the app's Servers window. Absent in app builds before it. */
   openServers?(hints: { dark: boolean }): Promise<void>
   /** Feed the app's own title bar. Absent in app builds before it. */

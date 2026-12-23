@@ -7,7 +7,7 @@
  * closed stays off the rail as it stays off the sidebar.
  */
 
-export interface UnreadSource { kind: 'dm' | 'group'; id: string; ts: number; unread?: number }
+export interface UnreadSource { kind: 'dm' | 'group' | 'server'; id: string; ts: number; unread?: number }
 
 /** More than this many unread chats and the rest fold into a "+N" button. */
 export const RAIL_UNREAD_MAX = 5

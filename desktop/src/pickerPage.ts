@@ -27,6 +27,8 @@
     readdress(origin: string, next: Saved): Promise<Saved[] | null>
     remove(origin: string): Promise<Saved[] | null>
     close(): Promise<void>
+    /** Windows only; the shield (pickerShield.ts) uses it, not this page. */
+    network?: unknown
   }
 
   interface Retry { start(): void; stop(): void; active(): boolean }

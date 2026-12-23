@@ -5,7 +5,7 @@ import type { Directive } from 'vue'
 // layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
 import { glideHeight, glideWidth, springAnimate, tweenAnimate, EASE_CONTENT, PALETTE, createSpring, type SpringHandle } from '@/motion'
 import {
-  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload,
+  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload, CheckCheck, ShieldCheck,
 } from 'lucide-vue-next'
 
 import { useAuth }                          from '@/composables/useAuth'
@@ -35,7 +35,7 @@ import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundS
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { installWatcherCue } from '@/composables/watcherCue'
-import { useServers, resetServers, fallBackToInitials } from '@/composables/useServers'
+import { useServers, resetServers, fallBackToInitials, serverIconFor } from '@/composables/useServers'
 import { useServerRoles } from '@/composables/serverRoles'
 import { pingableRoles } from '@/composables/roleMentions'
 import { filterMembers } from '@/composables/memberFilter'
@@ -53,6 +53,14 @@ import EditChannelModal    from '@/components/modals/EditChannelModal.vue'
 import VoiceServersModal   from '@/components/modals/VoiceServersModal.vue'
 import ServerSettingsModal from '@/components/modals/ServerSettingsModal.vue'
 import ConfirmModal        from '@/components/modals/ConfirmModal.vue'
+import KickMemberModal     from '@/components/modals/KickMemberModal.vue'
+import BanMemberModal      from '@/components/modals/BanMemberModal.vue'
+import { onSelfRemoved }   from '@/composables/selfRemoval'
+import ServerNoticeView    from '@/components/chat/ServerNoticeView.vue'
+import {
+  noticeThreads, noticeConvId, serverOfConv, noticePreview, noticeAccount, applyFetchedNotices, receiveNotice, markNoticesRead, resetNotices,
+  type NoticeThread, type ServerNotice,
+} from '@/composables/serverNotices'
 import { leavePrompt, answerLeave } from '@/composables/leavePrompt'
 import EditFieldModal      from '@/components/modals/EditFieldModal.vue'
 import QuickSwitcherModal  from '@/components/modals/QuickSwitcherModal.vue'
@@ -121,13 +129,13 @@ import { formatChannelName } from '@/utils/channelName'
 // aborted ChatApp's update entirely, taking the sidebar and the incoming-call
 // modal down with it.
 import { convPref, isPinned, isMuted as isConvMuted, levelOf, hidesMuted, setAllConvPrefs, setConvPrefLocal, type ConvPref } from '@/composables/useConvPrefs'
-import { decide, chime, classify, unreadCount, everyoneMuteKey, callChats, createRateGate, inCallChat, type ConvRef, type Incoming, type RuleState } from '@/composables/notifyRules'
+import { decide, chime, classify, unreadCount, serverOfNotice, everyoneMuteKey, callChats, createRateGate, inCallChat, type ConvRef, type Incoming, type RuleState } from '@/composables/notifyRules'
 import { placeMuted, type LevelChoice } from '@/composables/notifyLevels'
 import {
   notify, ringFor, setUnread, setCallTray, onNoticeActivated, onCallAction, onTrayCommand,
   alertedChannels, noteAlert, clearAlert, desktopDelivers, windowInFront,
 } from '@/composables/useNotifications'
-import { soundMessage, soundNotification } from '@/composables/useSounds'
+import { soundMessage, soundNotification, soundRemoved, soundBanLifted } from '@/composables/useSounds'
 import { homeUnread, countLabel, BADGE_CAP } from '@/composables/homeUnread'
 import { createReadSync } from '@/composables/readSync'
 import { createSeenIds } from '@/composables/seenIds'
@@ -280,7 +288,7 @@ const {
   on: socketOn,
 } = useSocket()
 
-const { voice, connect: vConnect, leave: vLeave, voiceRoomName } = useVoice()
+const { voice, connect: vConnect, leave: vLeave, leaveQuietly, voiceRoomName } = useVoice()
 const { media, toggleCamera } = useVoiceMedia()
 // While this page is in a call, the voice list must have it: see voiceSeat.ts.
 onBeforeUnmount(installVoiceSeatWatch())
@@ -451,10 +459,14 @@ watch(activeCalls, cur => { if (callsRelearning === null) pruneCallMarks(cur) },
 onBeforeUnmount(() => { if (callsRelearning !== null) clearTimeout(callsRelearning) })
 
 // ── View state ─────────────────────────────────────────────────────────────
-const view          = ref<'friends' | 'dm' | 'server' | 'group' | 'discover'>('friends')
+const view          = ref<'friends' | 'dm' | 'server' | 'group' | 'discover' | 'notices'>('friends')
+/** The server whose own messages are on screen, while `view` is 'notices'. */
+const noticeServerId = ref<string | null>(null)
+/** Servers that just told you of a kick or a ban, until the removal itself arrives. */
+const removalTold = new Set<string>()
 // Home logo: accent + auto-spin in the "friend zone" (friends/DMs), neutral
 // themed colour + hover-spin once you're inside a server channel.
-const homeActive    = computed(() => view.value === 'friends' || view.value === 'dm')
+const homeActive    = computed(() => view.value === 'friends' || view.value === 'dm' || view.value === 'notices')
 const activeDM      = ref<DM | null>(null)
 const activeGroup   = ref<Group | null>(null)
 const showNewDM     = ref(false)
@@ -615,7 +627,8 @@ const persistHidden = () => localStorage.setItem(HIDDEN_KEY, JSON.stringify([...
 const hideConv = (id: string) => {
   hiddenIds.value = new Set(hiddenIds.value).add(id)
   persistHidden()
-  if (activeDM.value?.id === id || activeGroup.value?.id === id) {
+  if (activeDM.value?.id === id || activeGroup.value?.id === id
+    || (view.value === 'notices' && noticeConvId(noticeServerId.value ?? '') === id)) {
     activeDM.value = null; activeGroup.value = null; view.value = 'friends'
   }
 }
@@ -2064,6 +2077,7 @@ const otherUnread = computed(() => {
   let n = 0
   for (const d of dmsData.value)    if (d.id !== openId && !hiddenIds.value.has(d.id)) n += d.unread ?? 0
   for (const g of groupsData.value) if (g.id !== openId && !hiddenIds.value.has(g.id)) n += g.unread ?? 0
+  for (const t of noticeThreads.value) if (!(view.value === 'notices' && t.serverId === noticeServerId.value) && !hiddenIds.value.has(noticeConvId(t.serverId))) n += t.unread
   return n
 })
 
@@ -2562,10 +2576,13 @@ const shownFriends = computed(() =>
 type Convo =
   | { kind: 'dm';    id: string; ts: number; dm: DM }
   | { kind: 'group'; id: string; ts: number; group: Group }
+  /** A server's own messages to you (serverNotices.ts). */
+  | { kind: 'server'; id: string; ts: number; thread: NoticeThread }
 const conversations = computed<Convo[]>(() => {
   const items: Convo[] = [
     ...dmsData.value.map(dm => ({ kind: 'dm' as const, id: dm.id, ts: dm.lastActiveAt ?? 0, dm })),
     ...groupsData.value.map(group => ({ kind: 'group' as const, id: group.id, ts: new Date(group.lastMessageAt).getTime() || 0, group })),
+    ...noticeThreads.value.map(thread => ({ kind: 'server' as const, id: noticeConvId(thread.serverId), ts: thread.ts, thread })),
   ].filter(c => !hiddenIds.value.has(c.id))
   // Pinned float to the top; recency still orders within each group, so a
   // pinned conversation that just got a message rises among the pinned ones.
@@ -2603,10 +2620,13 @@ const lookingAt = (kind: 'dm' | 'group', id: string): boolean =>
 const homeUnreadView = computed(() => homeUnread(
   conversations.value.map(c => c.kind === 'dm'
     ? { kind: 'dm' as const, id: c.id, ts: c.ts, unread: c.dm.unread, name: c.dm.name, avatar: c.dm.avatar, crop: c.dm.avatarCrop ?? null }
+    : c.kind === 'server'
+    ? { kind: 'server' as const, id: c.id, ts: c.ts, unread: c.thread.unread, name: c.thread.name, avatar: serverIconFor(c.thread.name, c.thread.icon), crop: c.thread.crop }
     : { kind: 'group' as const, id: c.id, ts: c.ts, unread: c.group.unread, name: groupDisplayName(c.group), avatar: c.group.avatar, crop: null }),
   isConvMuted,
 ))
-const openHomeUnread = (u: { kind: 'dm' | 'group'; id: string }): void => {
+const openHomeUnread = (u: { kind: 'dm' | 'group' | 'server'; id: string }): void => {
+  if (u.kind === 'server') { openNotices(serverOfConv(u.id)); return }
   if (u.kind === 'dm') { const dm = dmsData.value.find(d => d.id === u.id); if (dm) void openDM(dm) }
   else { const g = groupsData.value.find(x => x.id === u.id); if (g) void openGroup(g) }
 }
@@ -3428,6 +3448,9 @@ const setupSocket = () => {
     // Only the person removed has a call to tear down. Everyone else's view is
     // corrected by the occupancy broadcast the server already sent.
     if (p.userId !== authUser.value?.id) return
+    // Kicked or banned from the whole server: onServerMemberLeft, sent first,
+    // has ended the call and the server's message says why. One notice, not two.
+    if (!servers.value.some(s => s.id === p.serverId)) return
     if (liveVoiceChannel.value?.id === p.channelId) {
       void vLeave()
       showToast('You were disconnected from voice')
@@ -3446,7 +3469,46 @@ const setupSocket = () => {
   // `Server.memberCount`; it's derived from membersByServer itself (see
   // `activeMembers`), which these two keep honest directly.
   socketOn('onServerMemberJoined', (p: any) => upsertMember(p.serverId, p.member))
-  socketOn('onServerMemberLeft',   (p: any) => removeMember(p.serverId, p.userId))
+  socketOn('onServerMemberLeft',   (p: any) => {
+    removeMember(p.serverId, p.userId)
+    // When it is YOU (kicked or banned; a voluntary leave cleans up in
+    // doLeaveServer first, and everything here is then a no-op).
+    const act = onSelfRemoved(p, {
+      myId: authUser.value?.id ?? '',
+      viewingServerId: view.value === 'server' ? activeServerId.value : null,
+      callServerId: myVoiceServerId.value,
+    })
+    // The server's own message arrives before this event, so it is already here
+    // when this was a kick or a ban: its sound replaces the call's, and it is
+    // where you land instead of Friends. Not "is there an unread one": that
+    // could be about a kick you have since come back from.
+    const told = removalTold.delete(p.serverId)
+    if (act.leaveVoice) void (told ? leaveQuietly() : vLeave())
+    if (act.removeServer) {
+      removeServer(p.serverId)
+      if (serverSettingsFor.value === p.serverId) serverSettingsFor.value = null
+    }
+    if (act.openFriends) { if (told) openNotices(p.serverId); else openFriends() }
+    // Same server's dialog open on a person who is now gone (or on us). A ban
+    // stays: it works on someone who has left, and that may be why they left.
+    const m = modAction.value
+    if (m && m.sid === p.serverId && (act.removeServer || (m.kind === 'kick' && m.id === p.userId))) modAction.value = null
+  })
+
+  // A server telling you, and only you, that you were kicked or banned, or that
+  // a ban was lifted. Before `onServerMemberLeft` for the first two.
+  socketOn('onServerNotice', (n: ServerNotice) => {
+    // Before the check below: a reconnect's fetch may have brought it already,
+    // and the removal this announces is still on its way.
+    if (n.kind !== 'unban') removalTold.add(n.serverId)
+    if (!receiveNotice(n)) return
+    unhideConv(noticeConvId(n.serverId))
+    consider({
+      type: 'server', noticeId: n.id, serverId: n.serverId, serverName: n.serverName,
+      content: noticePreview(n), good: n.kind === 'unban',
+    }, serverIconFor(n.serverName, n.serverIcon))
+    if (appFocused.value && view.value === 'notices' && noticeServerId.value === n.serverId) readNotices(n.serverId)
+  })
 
   // ── Live message updates from partner / group ──────────────────────────────
   // These used to resolve the on-screen list through a local `liveList()` that
@@ -3503,6 +3565,48 @@ const openDM = async (dm: DM) => {
   await history.open({ kind: 'dm', id: dm.id })
 }
 
+const openThread = computed(() =>
+  view.value === 'notices' ? noticeThreads.value.find(t => t.serverId === noticeServerId.value) ?? null : null)
+const readNotices = (sid: string): void => {
+  if (markNoticesRead(sid)) api.markServerNoticesRead(sid).catch(e => console.warn('[notices] not marked read', e))
+}
+const openNotices = (sid: string): void => {
+  noticeServerId.value = sid
+  view.value = 'notices'
+  activeDM.value = null
+  mobileNav.openConversation()   // no-op on desktop; pushes the screen on a phone
+  // You can land here from a kick with the window in the background. Then it is
+  // still news, and coming back to the window reads it, as it does a DM.
+  if (appFocused.value) readNotices(sid)
+}
+/**
+ * What servers have told you, fetched on every connect: at boot, and after a
+ * drop, when a kick may have come and gone unheard. In that case the server is
+ * still on the rail, so any server that has ever told you something and is
+ * there is checked against your real list. Any, not only one with an unread
+ * removal: it may have been read on your phone, or followed by an unban, and
+ * you may equally have rejoined.
+ */
+const syncNotices = async (): Promise<void> => {
+  removalTold.clear()   // whatever followed those messages was lost with the old connection
+  const asked = noticeAccount()
+  if (!applyFetchedNotices((await api.getServerNotices()).notices, asked)) return
+  for (const t of noticeThreads.value) if (t.unread > 0) unhideConv(noticeConvId(t.serverId))
+  if (appFocused.value && openThread.value) readNotices(openThread.value.serverId)
+  const doubtful = noticeThreads.value.filter(t => servers.value.some(s => s.id === t.serverId))
+  if (!doubtful.length) return
+  const mine = new Set((await api.getMyServers()).servers.map(s => s.id))
+  for (const t of doubtful) {
+    if (mine.has(t.serverId)) continue
+    const wasHere = view.value === 'server' && activeServerId.value === t.serverId
+    if (myVoiceServerId.value === t.serverId) void leaveQuietly()
+    removeServer(t.serverId)
+    if (serverSettingsFor.value === t.serverId) serverSettingsFor.value = null
+    if (wasHere) openNotices(t.serverId)
+  }
+}
+watch(socketConnected, on => { if (on) void syncNotices().catch(e => console.warn('[notices] unavailable', e)) }, { immediate: true })
+
 // ── Context menus ───────────────────────────────────────────────────────────
 // One handler set feeds every surface that shows a person, so the menu can't
 // drift between the friends list, Active Now and the members panel.
@@ -3527,8 +3631,10 @@ const userMenuHandlers = {
       .catch(() => showToast('Couldn’t copy the ID'))
   },
 }
+// isSelf defaults from the account, so no call site has to remember it: the
+// member list used to offer Message and Call on your own row.
 const openUserMenu = (e: MouseEvent, u: MenuUser, ctx: { isSelf?: boolean; isCurrentDM?: boolean } = {}) =>
-  openMenu(e, userMenu(u, userMenuHandlers, ctx))
+  openMenu(e, userMenu(u, userMenuHandlers, { isSelf: u.id === authUser.value?.id, ...ctx }))
 
 /**
  * The Roles ▸ rows for one member of the active server, or null when the
@@ -3555,12 +3661,28 @@ const memberRolesFor = (sid: string, uid: string) => {
   })
 }
 
-/** A server's member list row: the person menu plus Roles ▸ where allowed. */
+/**
+ * A server's member list row: the person menu plus Roles ▸, Kick and Ban where
+ * allowed. A builder, so Kick and Ban follow live access and rank.
+ */
 const openMemberMenu = (e: MouseEvent, u: MenuUser) => {
   const sid = activeServerId.value
-  const roles = sid ? memberRolesFor(sid, u.id) : null
-  if (!roles) { openUserMenu(e, u); return }
-  openMenu(e, () => userMenu(u, { ...userMenuHandlers, roles }, { roles: true }))
+  if (!sid) { openUserMenu(e, u); return }
+  const isSelf = u.id === authUser.value?.id
+  const roles = memberRolesFor(sid, u.id)
+  openMenu(e, () => {
+    const mod = isSelf ? null : voiceModerationFor(sid, u.id)
+    return userMenu(u, {
+      ...userMenuHandlers,
+      ...(roles ? { roles } : {}),
+      kick: t => askKick(sid, t),
+      ban:  t => askBan(sid, t),
+    }, {
+      isSelf,
+      roles: !!roles,
+      moderation: mod ? { canKick: mod.canKick, canBan: mod.canBan } : undefined,
+    })
+  })
 }
 
 /**
@@ -3601,6 +3723,8 @@ const openVoiceOccupantMenu = (e: MouseEvent, channelId: string, o: { id: string
     setServerMute:   (t: MenuUser, next: boolean) => moderateVoice(channelId, t, { mute: next }),
     setServerDeafen: (t: MenuUser, next: boolean) => moderateVoice(channelId, t, { deafen: next }),
     disconnectFromVoice: (t: MenuUser) => disconnectFromVoice(channelId, t),
+    kick: (t: MenuUser) => { const sid = serverOfChannel(channelId); if (sid) askKick(sid, t) },
+    ban:  (t: MenuUser) => { const sid = serverOfChannel(channelId); if (sid) askBan(sid, t) },
   }
   if (isMe) {
     openMenu(e, () => voiceSelfMenu(u, {
@@ -3708,8 +3832,53 @@ const voiceModerationFor = (sid: string, uid: string) => {
     canServerMute:   canActOnMemberUI(me, t, 'MuteMembers'),
     canServerDeafen: canActOnMemberUI(me, t, 'DeafenMembers'),
     canDisconnect:   canActOnMemberUI(me, t, 'MoveMembers'),
+    canKick:         canActOnMemberUI(me, t, 'KickMembers'),
+    canBan:          canActOnMemberUI(me, t, 'BanMembers'),
   }
 }
+
+/**
+ * Kick and Ban. A menu row only opens a dialog; the request is made from the
+ * dialog's confirm, so nothing here acts on a misclick. One state for both:
+ * only one dialog can be open, and each carries the server it was opened for
+ * (the voice rail can show a channel of a server other than the open one).
+ */
+const modAction = ref<{ kind: 'kick' | 'ban'; sid: string; id: string; name: string } | null>(null)
+const modBusy = ref(false)
+const nameOf = (u: MenuUser) => u.displayName || u.username || 'Unknown'
+const askKick = (sid: string, u: MenuUser) => { modError.value = ''; modAction.value = { kind: 'kick', sid, id: u.id, name: nameOf(u) } }
+const askBan  = (sid: string, u: MenuUser) => { modError.value = ''; modAction.value = { kind: 'ban',  sid, id: u.id, name: nameOf(u) } }
+/**
+ * What went wrong, said inside the dialog, which stays with what was typed: a
+ * dropped connection must not cost someone the reason they just wrote.
+ */
+const modError = ref('')
+let modDismissed = false
+const closeMod = () => { if (modBusy.value) modDismissed = true; else modAction.value = null }
+const runMod = async (send: (a: { sid: string; id: string }) => Promise<unknown>, done: string, failed: string) => {
+  const a = modAction.value
+  if (!a || modBusy.value) return
+  modBusy.value = true; modError.value = ''; modDismissed = false
+  try {
+    await send(a)
+    showToast(`${a.name} was ${done}`)
+    if (modAction.value === a) modAction.value = null
+  } catch (e: any) {
+    const said = e?.message || failed
+    // Dismissed while it was working, or closed from outside: nothing is on
+    // screen to say it in, and nothing must stay open behind the scenes.
+    if (modDismissed || modAction.value !== a) {
+      showToast(said)
+      if (modAction.value === a) modAction.value = null
+    } else modError.value = said
+  } finally {
+    modBusy.value = false
+  }
+}
+const runKick = (p: { reason: string }) =>
+  runMod(a => api.removeServerMember(a.sid, a.id, p.reason), 'kicked', 'Could not kick them')
+const runBan = (p: { reason: string; deleteMessageSeconds: number }) =>
+  runMod(a => api.banServerMember(a.sid, a.id, p), 'banned', 'Could not ban them')
 
 const copyText = (text: string, what: string) => {
   navigator.clipboard.writeText(text)
@@ -3769,6 +3938,15 @@ const convActions = {
 // Right-click AND the row's ⋯ button both land here, so the two can no longer
 // offer different things (the old bespoke convMenu only opened from the button).
 const openConversationMenu = (e: MouseEvent, c: any) => {
+  if (c.kind === 'server') {
+    openMenu(e, [
+      ...(c.thread.unread ? [{ label: 'Mark as Read', icon: CheckCheck, onSelect: () => readNotices(c.thread.serverId) }] : []),
+      // Closing it unread is dismissing it. Left unread, it would be back on the
+      // next connect.
+      { label: 'Close', icon: X, onSelect: () => { readNotices(c.thread.serverId); hideConv(c.id) } },
+    ])
+    return
+  }
   if (c.kind === 'dm') {
     openMenu(e, dmMenu(
       {
@@ -4918,7 +5096,7 @@ useShortcuts({
     showEmojiPicker.value || showPinned.value || showReactionPicker.value ||
     showNewDM.value || showEditGroup.value || showInviteGroup.value ||
     showCreateServer.value || showInvite.value || showCreateChannel.value ||
-    !!confirmState.value || !!showUserProfile.value,
+    !!confirmState.value || !!modAction.value || !!showUserProfile.value,
 })
 
 // ── Lifecycle ──────────────────────────────────────────────────────────────
@@ -4958,6 +5136,7 @@ onBeforeUnmount(() => {
   // still show the previous account's servers in the rail, and clicking one
   // would find its channels already cached and skip the fetch entirely.
   resetServers()
+  resetNotices()
   // Same reason as resetServers directly above: the shell is swapped without a
   // page reload, so a call this account could see must not be inherited by the
   // next one to log in on this device.
@@ -4979,7 +5158,7 @@ onBeforeUnmount(() => {
 useDesktopTitleBar({
   place: computed(() => ({
     view: view.value,
-    serverId: view.value === 'server' ? activeServerId.value ?? null : null,
+    serverId: view.value === 'server' ? activeServerId.value ?? null : view.value === 'notices' ? noticeServerId.value : null,
     channelId: view.value === 'server' ? activeChannelId.value ?? null : null,
     dmId: view.value === 'dm' ? activeDM.value?.id ?? null : null,
     groupId: view.value === 'group' ? activeGroup.value?.id ?? null : null,
@@ -4989,6 +5168,10 @@ useDesktopTitleBar({
   go: async (p) => {
     if (p.view === 'friends') { openFriends(); return true }
     if (p.view === 'discover') { await openDiscover(); return true }
+    if (p.view === 'notices') {
+      if (!noticeThreads.value.some(t => t.serverId === p.serverId)) return false
+      openNotices(p.serverId!); return true
+    }
     if (p.view === 'server') {
       const srv = servers.value.find(x => x.id === p.serverId)
       if (!srv) return false
@@ -5077,6 +5260,8 @@ function consider(e: Incoming, iconSrc: string | null): void {
   if (sound && !chimeGate()) sound = null
   if (sound === 'message') soundMessage()
   else if (sound === 'notification') soundNotification()
+  else if (sound === 'removed') soundRemoved()
+  else if (sound === 'lifted') soundBanLifted()
   void notify(decide(e, s), iconSrc)
 }
 
@@ -5126,6 +5311,12 @@ const markConversationRead = (c: ConvRef | null): void => {
 
 const stopNotices = onNoticeActivated(async a => {
   const c = a.notice.conversation
+  const fromServer = serverOfNotice(a.notice.id)
+  if (fromServer) {
+    if (a.type === 'read') readNotices(fromServer)
+    else if (noticeThreads.value.some(t => t.serverId === fromServer)) openNotices(fromServer)
+    return
+  }
   if (a.type === 'read') { markConversationRead(c); return }
   const opened = c ? await openConversationRef(c) : false
   // Through the chat box's own send path: a reply fails exactly as a typed
@@ -5345,7 +5536,7 @@ watchEffect(() => setUnread(unreadCount(
   dmsData.value.filter(d => !hiddenIds.value.has(d.id)),
   groupsData.value.filter(g => !hiddenIds.value.has(g.id)),
   alertedChannels, isConvMuted, channelMutedById,
-)))
+) + noticeThreads.value.filter(t => t.unread > 0 && !hiddenIds.value.has(noticeConvId(t.serverId))).length))
 // The tray menu's Mute and Deafen, only while in a call.
 watchEffect(() => setCallTray({ inCall: voice.connected, muted: !!micOff.value, deafened: !!deafOff.value }))
 
@@ -5357,6 +5548,8 @@ watch(appFocused, inFront => {
     readConversation('dm', activeDM.value.id)
   } else if (view.value === 'group' && activeGroup.value) {
     readConversation('group', activeGroup.value.id)
+  } else if (openThread.value) {
+    readNotices(openThread.value.serverId)
   } else if (view.value === 'server' && activeChannelId.value && !voiceStageOpen.value) {
     clearUnread(activeChannelId.value); clearAlert(activeChannelId.value)
   }
@@ -5511,6 +5704,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       :server-id="serverSettingsFor"
       @close="serverSettingsFor = null"
       @toast="showToast"
+      @kick="m => serverSettingsFor && askKick(serverSettingsFor, m)"
+      @ban="m => serverSettingsFor && askBan(serverSettingsFor, m)"
     />
 
     <EditChannelModal
@@ -5586,6 +5781,22 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       @close="confirmState = null"
     />
 
+    <KickMemberModal
+      v-if="modAction?.kind === 'kick'"
+      :name="modAction.name"
+      :server-name="servers.find(x => x.id === modAction!.sid)?.name ?? 'this server'"
+      :busy="modBusy" :error="modError"
+      @confirm="runKick"
+      @close="closeMod"
+    />
+    <BanMemberModal
+      v-if="modAction?.kind === 'ban'"
+      :name="modAction.name"
+      :server-name="servers.find(x => x.id === modAction!.sid)?.name ?? 'this server'"
+      :busy="modBusy" :error="modError"
+      @confirm="runBan"
+      @close="closeMod"
+    />
     <!-- Asked by the music room before playing something just for you would
          take you out of the channel you are tuned into. It always opens after
          the room has, and both teleport to body, so it draws on top. -->
@@ -5793,8 +6004,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             @keydown.self.enter.prevent="openHomeUnread(u)" @keydown.self.space.prevent="openHomeUnread(u)"
             @click.stop="openHomeUnread(u)">
             <div class="ri-pip" />
-            <div class="ri-icon" :class="{ 'grp-av': u.kind === 'group' && !u.avatar }">
-              <Avatar v-if="u.avatar" :src="u.avatar" :alt="u.name" :crop="u.crop" />
+            <div class="ri-icon" :class="{ 'grp-av': u.kind === 'group' && !u.avatar, 'srv-av': u.kind === 'server' }">
+              <Avatar v-if="u.avatar" :src="u.avatar" :alt="u.name" :crop="u.crop" :square="u.kind === 'server'" />
               <UsersRound v-else :size="20" :stroke-width="2" />
             </div>
             <UnreadBadge class="ri-badge-pos" :count="u.unread ?? 0" :cap="BADGE_CAP" ring="var(--bg-floor)" />
@@ -5878,7 +6089,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
            68px rail and nothing else. Keeping the conversation list mounted
            makes back go somewhere. Desktop is unaffected: it never shows this
            aside for Discover. -->
-      <aside v-if="view==='friends'||view==='dm'||view==='group'||(isMobile && view==='discover')" class="sidebar">
+      <aside v-if="view==='friends'||view==='dm'||view==='group'||view==='notices'||(isMobile && view==='discover')" class="sidebar">
         <div class="sb-search">
           <button class="sb-search-btn" @click.stop="showQuickSwitcher = true">
             <Search :size="14" :stroke-width="1.5" />
@@ -5920,6 +6131,28 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <span v-if="isConvMuted(c.dm.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
               <span v-if="convHasCall('dm', c.dm.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
               <UnreadBadge :count="c.dm.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.dm.id)" />
+              <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
+                <X :size="14" :stroke-width="1.5" />
+              </button>
+            </div>
+            <!-- A server's own messages: kicked, banned, a ban lifted -->
+            <div
+              v-else-if="c.kind === 'server'"
+              class="dm-item" :class="{ active: view==='notices' && noticeServerId===c.thread.serverId }"
+              role="button" tabindex="0"
+              @keydown.self.enter.prevent="openNotices(c.thread.serverId)"
+              @keydown.self.space.prevent="openNotices(c.thread.serverId)"
+              @click.stop="openNotices(c.thread.serverId)"
+              @contextmenu="openConversationMenu($event, c)"
+            >
+              <div class="dm-av srv-av">
+                <Avatar :src="serverIconFor(c.thread.name, c.thread.icon)" :alt="c.thread.name" :crop="c.thread.crop" square />
+              </div>
+              <div class="dm-info">
+                <span class="dm-name dm-name-srv"><span class="dm-srv-name">{{ c.thread.name }}</span> <ShieldCheck class="dm-srv-mark" :size="13" :stroke-width="2.25" role="img" aria-label="Server" /></span>
+                <span class="dm-last">{{ c.thread.preview }}</span>
+              </div>
+              <UnreadBadge :count="c.thread.unread" :cap="BADGE_CAP" />
               <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
                 <X :size="14" :stroke-width="1.5" />
               </button>
@@ -6439,6 +6672,13 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           </div>
         </div>
       </div>
+
+      <!-- A server's own messages to you -->
+      <ServerNoticeView
+        v-else-if="openThread" :key="openThread.serverId"
+        :thread="openThread" :is-mobile="isMobile" :other-unread="otherUnread"
+        @back="mobileNav.backToList()"
+      />
 
       <!-- Discover: the public server directory.
            Only servers an owner published appear here; there is no ranking or
@@ -7170,10 +7410,16 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .dm-item.active{background:var(--hover)}
 .dm-av{position:relative;width:32px;height:32px;flex-shrink:0}
 .dm-av img{border-radius: 50%}
+.dm-av.srv-av img{border-radius: 30%}
 .dm-dot{background:var(--bg-raised);position:absolute;bottom:-1px;right:-1px;width:10px;height:10px;border-radius: 50%;border:2px solid var(--bg-raised)}
 .dm-info{flex:1;min-width:0}
 .dm-name{display:block;font-size:14px;font-weight:500;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dm-last{display:block;font-size:12px;color:var(--text-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The name gives way, never the mark: it is what tells this from a person. A
+   word there ("Server") left "Night …" of the name beside an unread count. */
+.dm-name-srv{display:flex;align-items:center;gap:4px;min-width:0}
+.dm-srv-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dm-srv-mark{flex:none;color:var(--text-2)}
 /* Muted: the count still matters, it just stops shouting. */
 .dm-pin{display:flex;align-items:center;color:var(--text-3);flex-shrink:0}
 .dm-muted{display:flex;align-items:center;color:var(--text-3);flex-shrink:0}

@@ -12,7 +12,7 @@ vi.hoisted(() => {
 
 import {
   soundMessage, soundNotification, soundMute, soundUnmute, soundDeafen, soundUndeafen,
-  soundCallJoin, soundCallLeave, soundUserJoin, MASTER_GAIN,
+  soundCallJoin, soundCallLeave, soundUserJoin, soundRemoved, soundBanLifted, MASTER_GAIN,
 } from '../useSounds'
 import { setNotificationPref } from '../notificationPrefs'
 
@@ -85,13 +85,22 @@ describe('the message sound is clearly louder than the quiet cues', () => {
   it('does not clip: overlapping voices times the master gain stay under full scale', () => {
     // A voice is a triangle at 1 plus a sub-octave sine at .22 (useSounds.ts).
     const VOICE_BODY = 1.22
-    for (const cue of [soundMessage, soundNotification]) {
+    for (const cue of [soundMessage, soundNotification, soundRemoved, soundBanLifted]) {
       expect(stacked(cue) * VOICE_BODY * MASTER_GAIN, cue.name).toBeLessThan(0.85)
+    }
+  })
+
+  it('hears a kick, a ban and a lifted ban as news: well above the call cues, no louder than a mention', () => {
+    for (const cue of [soundRemoved, soundBanLifted]) {
+      expect(peak(cue), cue.name).toBeGreaterThanOrEqual(1.8 * peak(soundCallLeave))
+      expect(peak(cue), cue.name).toBeLessThanOrEqual(peak(soundNotification))
     }
   })
 
   it('still plays nothing when all sounds are switched off', () => {
     setNotificationPref('allSoundsOff', true)
+    expect(record(soundRemoved)).toHaveLength(0)
+    expect(record(soundBanLifted)).toHaveLength(0)
     expect(record(soundMessage)).toHaveLength(0)
     expect(record(soundNotification)).toHaveLength(0)
   })

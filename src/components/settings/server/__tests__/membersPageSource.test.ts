@@ -16,6 +16,7 @@ import { resolve } from 'path'
 const read = (p: string) => (existsSync(p) ? readFileSync(p, 'utf8') : '')
 const src = read(resolve(__dirname, '../MembersPage.vue'))
 const modal = read(resolve(__dirname, '../../../modals/ServerSettingsModal.vue'))
+const nav = read(resolve(__dirname, '../../../modals/serverSettingsNav.ts'))
 
 const template = src.slice(src.indexOf('<template>'), src.lastIndexOf('</template>'))
 const script = src.slice(0, src.indexOf('<template>'))
@@ -156,7 +157,7 @@ describe('MembersPage motion', () => {
 
 describe('ServerSettingsModal → Members', () => {
   it('lists Members in the nav', () => {
-    expect(modal).toMatch(/\{ id: 'members', label: 'Members', ready: true \}/)
+    expect(nav).toMatch(/\{ id: 'members', label: 'Members', ready: true \}/)
   })
 
   it('mounts MembersPage for the members page, like RolesPage', () => {
@@ -175,5 +176,30 @@ describe('ServerSettingsModal → Members', () => {
     // a guard line alone passed in source and still failed in a browser.
     expect(modal).toMatch(/import \{ menu \} from '@\/composables\/useContextMenu'/)
     expect(modal).toMatch(/menuWasOpen = menu\.open/)
+  })
+})
+
+describe('MembersPage: Kick and Ban on a row', () => {
+  it('offers each only by its own permission, never for yourself, by the shared rank rule', () => {
+    const rule = fn('canRemove')
+    expect(rule).toMatch(/m\.id !== user\.value\?\.id/)
+    expect(rule).toMatch(/canActOnMemberUI\(me\.value, \{ isOwner: m\.isOwner, highestPosition: m\.highestPosition \}, how\)/)
+    expect(tagWith("emit('kick', m)")).toContain(`v-if="canRemove(m, 'KickMembers')"`)
+    expect(tagWith("emit('ban', m)")).toContain(`v-if="canRemove(m, 'BanMembers')"`)
+  })
+  it('names the person on both, says what each is on hover, and presses like the other icons', () => {
+    for (const [marker, word] of [["emit('kick', m)", 'Kick'], ["emit('ban', m)", 'Ban']] as const) {
+      const tag = tagWith(marker)
+      expect(tag).toContain(':aria-label="`' + word + ' ${nameOf(m)}`"')
+      expect(tag).toContain(`v-tip="'${word}'"`)
+      expect(tag).toContain('v-press="0.94"')
+    }
+  })
+  it('gives a thumb 44px on a phone', () => {
+    expect(style.slice(style.indexOf('@media (max-width: 768px)'))).toMatch(/\.mb-act \{ width: 44px; height: 44px; \}/)
+  })
+  it('hands both up through Server Settings, which owns no dialog of its own', () => {
+    expect(modal).toContain(`@kick="m => emit('kick', m)"`)
+    expect(modal).toContain(`@ban="m => emit('ban', m)"`)
   })
 })
