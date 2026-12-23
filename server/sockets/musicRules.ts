@@ -80,3 +80,12 @@ export function decideSkip(i: { listeners: number; voteSkip: boolean; bypass: bo
 export function nextLoop(mode: LoopMode): LoopMode {
   return mode === 'off' ? 'song' : mode === 'song' ? 'queue' : 'off'
 }
+
+/** A song Autoplay may go on from: who sings it, as well as is known. Nothing about who added it. */
+export interface Seed {
+  artist: string
+  /** Their name in Latin letters, when the source has it. */
+  latinArtist: string | null
+  /** The source's own id for them. */
+  artistId: string | null
+}
