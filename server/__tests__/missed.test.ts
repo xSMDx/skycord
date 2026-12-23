@@ -267,6 +267,18 @@ describe('GET /users/me/missed', () => {
       expect(contents(await missed(c, t0))).toEqual([`<@${a.username}> <@${c.username}> the secret`])
     })
 
+    it('never returns messages from a channel whose history the caller may not read', async () => {
+      const { a, b, sid, cid } = await world()
+      const t0 = Date.now() - 10 * MIN
+      await put(cid, 'channel', b, `<@${a.username}> not for later`, t0 + 1000)
+      expect(contents(await missed(a, t0))).toHaveLength(1)
+
+      await Channel.updateOne({ _id: cid }, {
+        $set: { overwrites: [{ id: await everyoneId(b, sid), type: 'role', allow: '0', deny: PERMISSIONS.ReadMessageHistory.toString() }] },
+      })
+      expect((await missed(a, t0)).body.events).toEqual([])
+    })
+
     it("never returns messages from a server the caller isn't in", async () => {
       const { a, b, sid, cid } = await world()
       const t0 = Date.now() - 10 * MIN
