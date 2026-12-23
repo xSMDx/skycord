@@ -57,8 +57,8 @@ how fast and how often is still to be measured (see "What was tried").
    Links have no singer and are passed over. One of the 5 is chosen at random, newer ones more often.
 2. **Who is that singer?** Look the singer up in MusicBrainz, by the Latin spelling when there is one.
    No confident match (score under 90, or the name does not agree): try another of the 5.
-3. **Who goes with them?** Ask ListenBrainz's artist radio: up to 10 similar singers with 3 songs each,
-   the singer included.
+3. **Who goes with them?** Ask ListenBrainz's artist radio: up to 10 similar singers, the singer included, with
+   songs of each. It picks those at random, so 50 a singer are asked for and the 3 most played are kept.
 4. **Leave some out.** Singers of the last 2 songs, and singers whose autoplay song somebody skipped
    in this channel.
 5. **Find it in our source.** Pick a suggested song at random (the answer does not say which singer is closest) and search the source
@@ -162,8 +162,9 @@ music is unavailable. This part is worth having by itself and is built first.
   gets 8 seconds to answer.
 - **Cost and licence.** MusicBrainz's service is free for non-commercial use and asks commercial users to
   take a plan; the core data itself is public domain (CC0). Both services belong to the MetaBrainz
-  Foundation. If this instance ever makes money, that needs looking at again first. ListenBrainz's own
-  terms page could not be opened while writing this and has to be read before release.
+  Foundation. If this instance ever makes money, that needs looking at again first. ListenBrainz's terms
+  (read 2026-12-23 in its public source) add no rule on keeping answers or giving credit, its data is CC0,
+  and it allows commercial use while asking companies for support.
 - **Asked again when they fail:** after 2, 10, 60 and 300 seconds, for as long as the answer is still
   wanted. A failure is never remembered as "nobody similar".
 - **Remembered in the database,** so a restart, a deploy or an outage does not lose it: who a singer is and

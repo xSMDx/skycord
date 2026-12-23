@@ -111,8 +111,20 @@ describe('finding similar singers', () => {
       { name: 'Mina Sample', names: ['Mina Sample'], titles: ['Window'] },
     ])
     expect(new URL(String(fakeFetch.mock.calls[1][0])).search)
-      .toBe('?mode=easy&max_similar_artists=10&max_recordings_per_artist=3&pop_begin=0&pop_end=100')
+      .toBe('?mode=easy&max_similar_artists=10&max_recordings_per_artist=50&pop_begin=0&pop_end=100')
     expect(to(LB, '/1/metadata')[0].body).toMatchObject({ inc: 'artist' })
+  })
+
+  it('takes the songs people play most, and one of each title', async () => {
+    const plays: [number, unknown, string][] = [
+      [10, 3, 'Rusty Intro'], [11, 900, 'First Rain'], [12, 50, 'Window'], [13, 800, 'First Rain (Live)'], [14, 700, 'Second Rain'], [15, 'many', 'Segment 2'], [16, 2, 'Outro'],
+    ]
+    first[LB] = [
+      { json: { [id(2)]: plays.map(([n, count]) => ({ recording_mbid: id(n), similar_artist_mbid: id(2), similar_artist_name: 'Dara Example', total_listen_count: count })) } },
+      { json: Object.fromEntries(plays.map(([n, , name]) => [id(n), { recording: { name } }])) },
+    ]
+    expect((await ask(seed('Nazm Example')))![0].titles).toEqual(['First Rain', 'Second Rain', 'Window'])
+    expect(to(LB, '/1/metadata')[0].body).toMatchObject({ recording_mbids: [11, 13, 14, 12, 10].map(id) })
   })
 
   it('learns their other names afterwards, for the next time', async () => {

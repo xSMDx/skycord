@@ -130,7 +130,7 @@ Who goes together comes from ListenBrainz and MusicBrainz; the songs come from t
 searchable source, so an instance without one sees no change. A switch on the channel card, a button
 on the phone sheet, and the row that was already in Server Settings. **The release notes must say first
 that it is on by default: after the update, every channel somebody listens to carries on by itself.**
-Before release: read ListenBrainz's own terms page, update the instance's source module, and 30 minutes
+Before release: update the instance's source module, and 30 minutes
 by hand in a real call. Copying playlists is still a later phase. Design:
 `docs/superpowers/specs/2026-12-23-music-autoplay-design.md`.
 

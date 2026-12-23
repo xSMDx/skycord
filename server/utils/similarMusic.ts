@@ -22,7 +22,7 @@ import { config } from '../config/env'
 import { SimilarSingers, type ISimilarSingers } from '../models/SimilarSingers'
 import type { Seed } from '../sockets/musicRules'
 import { BoundedCache } from './musicSearch'
-import { foldName, sameName, singersIn } from './songNames'
+import { cleanTitle, foldName, sameName, singersIn } from './songNames'
 
 export interface SimilarSinger {
   name: string
@@ -54,6 +54,13 @@ const FAILING_AFTER = 3
 
 const SINGERS = 10
 const SONGS_EACH = 3
+/**
+ * The service picks a singer's songs at random, however little they are played.
+ * So many are asked for, the most played looked up, and the first few kept:
+ * a couple more than needed, because one song often comes in several copies.
+ */
+const SONGS_ASKED = 50
+const SONGS_LOOKED_UP = 5
 const NAMES_EACH = 30
 const MAX_TEXT = 200
 const MIN_SCORE = 90
@@ -257,27 +264,32 @@ const findSinger = async (name: string): Promise<string | null | undefined> => {
 /** The singers beside this one, with a few songs of each. Undefined when it could not be asked. */
 const findSimilar = async (mbid: string): Promise<Row[] | undefined> => {
   const radio = await services.listenBrainz.ask(
-    `/1/lb-radio/artist/${mbid}?mode=easy&max_similar_artists=${SINGERS}&max_recordings_per_artist=${SONGS_EACH}&pop_begin=0&pop_end=100`, true)
+    `/1/lb-radio/artist/${mbid}?mode=easy&max_similar_artists=${SINGERS}&max_recordings_per_artist=${SONGS_ASKED}&pop_begin=0&pop_end=100`, true)
   if (radio === undefined) return undefined
-  const rows = new Map<string, { row: Row; songs: string[] }>()
+  const rows = new Map<string, { row: Row; songs: { id: string; plays: number }[] }>()
   for (const r of Object.values(radio ?? {}).flatMap(list)) {
     if (!isObject(r)) continue
     const [who, song, name] = [text(r.similar_artist_mbid), text(r.recording_mbid), text(r.similar_artist_name)]
     if (!UUID.test(who) || !name || who === mbid) continue
     if (!rows.has(who) && rows.size >= SINGERS) continue
     const at = rows.get(who) ?? { row: { mbid: who, name, titles: [] }, songs: [] }
-    if (UUID.test(song) && at.songs.length < SONGS_EACH) at.songs.push(song)
+    if (UUID.test(song)) at.songs.push({ id: song, plays: Number(r.total_listen_count) || 0 })
     rows.set(who, at)
   }
-  const wanted = [...rows.values()].flatMap(r => r.songs)
+  for (const r of rows.values()) r.songs = r.songs.sort((a, b) => b.plays - a.plays).slice(0, SONGS_LOOKED_UP)
+  const wanted = [...rows.values()].flatMap(r => r.songs.map(s => s.id))
   if (wanted.length) {
     const titles = await services.listenBrainz.ask('/1/metadata/recording/', true, { recording_mbids: wanted, inc: 'artist' })
     if (titles === undefined) return undefined
     for (const { row, songs } of rows.values()) {
-      for (const s of songs) {
-        const about = isObject(titles) ? titles[s] : null
+      const had = new Set<string>()
+      for (const { id } of songs) {
+        const about = isObject(titles) ? titles[id] : null
         const title = isObject(about) && isObject(about.recording) ? text(about.recording.name) : ''
-        if (title) row.titles.push(title)
+        const same = foldName(cleanTitle(title)) || title
+        if (!title || had.has(same) || row.titles.length >= SONGS_EACH) continue
+        had.add(same)
+        row.titles.push(title)
       }
     }
   }
