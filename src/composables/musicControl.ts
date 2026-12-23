@@ -44,10 +44,10 @@ export const turnsText = (c: MusicChannelView, people: readonly CallPerson[]): s
   return `Taking turns: ${adders.map(id => nameOf(id, people)).join(', ')}`
 }
 
-/** What Autoplay will do here, under its switch. */
+/** What Autoplay will do here, under its switch; switched off, what it is for. */
 export const autoplayText = (c: MusicChannelView): string =>
-  c.loop !== 'off' ? 'Waits while loop is on'
-    : c.autoplaySeed ? `After the queue: songs like ${c.autoplaySeed}`
+  c.autoplay && c.loop !== 'off' ? 'Waits while loop is on'
+    : c.autoplay && c.autoplaySeed ? `After the queue: songs like ${c.autoplaySeed}`
     : 'Keeps the music going when the queue runs out'
 
 /** The loop button's cycle: off, then the song, then the queue, then off. */

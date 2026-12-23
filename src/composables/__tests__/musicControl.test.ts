@@ -236,6 +236,11 @@ describe('autoplayText', () => {
     expect(autoplayText(chan({ autoplay: true, autoplaySeed: null }))).toBe('Keeps the music going when the queue runs out')
     expect(autoplayText(chan())).toBe('Keeps the music going when the queue runs out')
   })
+  it('promises nothing while it is off, whatever is looping', () => {
+    for (const loop of ['off', 'song', 'queue'] as const) {
+      expect(autoplayText(chan({ autoplay: false, autoplaySeed: 'Ebi', loop }))).toBe('Keeps the music going when the queue runs out')
+    }
+  })
   it('waits while a loop is on', () => {
     for (const loop of ['song', 'queue'] as const) {
       expect(autoplayText(chan({ autoplay: true, autoplaySeed: 'Ebi', loop }))).toBe('Waits while loop is on')

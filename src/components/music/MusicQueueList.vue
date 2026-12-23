@@ -16,6 +16,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ListStart, ArrowUp, ArrowDown, X, Ellipsis, Pin, GripVertical } from 'lucide-vue-next'
+import AutoplayTag from './AutoplayTag.vue'
 import PingPongText from '@/components/ui/PingPongText.vue'
 import SongCover from './SongCover.vue'
 import Avatar from '@/components/ui/Avatar.vue'
@@ -555,7 +556,8 @@ onBeforeUnmount(() => { reset(); listEl.value?.removeEventListener('pointerover'
           <PingPongText class="mq-t" :text="e.title ?? 'Untitled'" />
           <PingPongText class="mq-a" :text="e.artist ?? ''" />
         </span>
-        <span v-if="adders.get(e.id)" class="mq-who"><Avatar :src="adders.get(e.id)!.src" :size="16" still /><span class="mq-whon">{{ adders.get(e.id)!.name }}</span></span>
+        <AutoplayTag v-if="e.addedBy === null" class="mq-who" />
+        <span v-else-if="adders.get(e.id)" class="mq-who"><Avatar :src="adders.get(e.id)!.src" :size="16" still /><span class="mq-whon">{{ adders.get(e.id)!.name }}</span></span>
         <Pin v-if="e.pinned" class="mq-pin" :size="14" :stroke-width="2.25" aria-label="Held in place" />
         <span v-if="e.durationSec" class="mq-d">{{ clock(e.durationSec) }}</span>
         <button
