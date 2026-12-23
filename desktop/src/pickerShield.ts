@@ -49,6 +49,21 @@
     warn: '<path d="M12 8v4"/><path d="M12 16h.01"/>',
   }
   const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  // The owner's springs, sampled into CSS easing (same as the Network window): 500/40 for the surface
+  // that follows the pointer and the choice, 550/30 for a press's release, 300/25 for the switch knob.
+  const springCurve = (stiffness: number, damping: number) => {
+    const w0 = Math.sqrt(stiffness), z = damping / (2 * Math.sqrt(stiffness))
+    const T = Math.min(3, z < 0.999 ? Math.log(500) / (z * w0) : 9 / w0)
+    const x = (t: number) => {
+      if (z < 0.999) { const wd = w0 * Math.sqrt(1 - z * z); return 1 - Math.exp(-z * w0 * t) * (Math.cos(wd * t) + (z * w0 / wd) * Math.sin(wd * t)) }
+      return 1 - Math.exp(-w0 * t) * (1 + w0 * t)
+    }
+    const pts = Array.from({ length: 65 }, (_, i) => (i === 64 ? 1 : x((i / 64) * T)))
+    return { duration: Math.round(T * 1000), easing: `linear(${pts.map(v => +v.toFixed(4)).join(', ')})` }
+  }
+  const GLIDE = springCurve(500, 40)
+  const RELEASE = springCurve(550, 30)
+  const KNOB = springCurve(300, 25)
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
   const text = (tag: string, cls: string | null, value: string) => {
     const e = document.createElement(tag)
@@ -60,6 +75,10 @@
   let view: View | null = null
   let busy = false
   let isOpen = false
+  // Where things were last drawn, so a repaint glides from there instead of jumping.
+  let lastSelTop: number | null = null
+  let lastHoverTop: number | null = null
+  let lastProxyOn: boolean | null = null
 
   const paintIcon = () => {
     if (!view) return
@@ -88,7 +107,12 @@
     sw.type = 'button'; sw.className = 'sw'; sw.setAttribute('role', 'switch')
     sw.setAttribute('aria-checked', String(proxyOn)); sw.setAttribute('aria-disabled', String(adapterChosen))
     sw.setAttribute('aria-labelledby', 'shield-proxy-label')
-    sw.append(Object.assign(document.createElement('span'), { className: 'knob' }))
+    const knob = Object.assign(document.createElement('span'), { className: 'knob' })
+    sw.append(knob)
+    if (lastProxyOn !== null && lastProxyOn !== proxyOn && !reduced()) {
+      knob.animate([{ transform: `translateX(${proxyOn ? -20 : 20}px)` }, { transform: 'translateX(0)' }], KNOB)
+    }
+    lastProxyOn = proxyOn
     sw.addEventListener('click', () => { if (!adapterChosen) void save({ adapter: v.saved.adapter, systemProxy: !v.saved.systemProxy }) })
 
     const proxyRow = document.createElement('div'); proxyRow.className = 'srow'
@@ -98,6 +122,18 @@
     proxyRow.append(what, sw)
 
     const group = document.createElement('div'); group.className = 'sopts'; group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', 'Network adapter')
+    const hoverSurface = Object.assign(document.createElement('div'), { className: 'surface hover' })
+    const selSurface = Object.assign(document.createElement('div'), { className: 'surface sel' })
+    group.append(hoverSurface, selSurface)
+    let hoverTimer: ReturnType<typeof setTimeout> | null = null
+    const glideTo = (surface: HTMLElement, row: HTMLElement, from: number | null) => {
+      const to = `translateY(${row.offsetTop}px)`
+      surface.style.height = `${row.offsetHeight}px`
+      surface.style.opacity = '1'
+      if (from !== null && from !== row.offsetTop && !reduced()) surface.animate([{ transform: `translateY(${from}px)` }, { transform: to }], GLIDE)
+      surface.style.transform = to
+    }
+    group.addEventListener('pointerleave', () => { hoverTimer = setTimeout(() => { hoverSurface.style.opacity = '0' }, 200) })
     const opt = (name: string | null, title: string, addr: string) => {
       const b = document.createElement('button')
       b.type = 'button'; b.className = 'sopt'; b.setAttribute('role', 'radio')
@@ -105,6 +141,12 @@
       b.append(text('span', null, title))
       if (addr) b.append(text('small', null, addr))
       b.addEventListener('click', () => { void save({ adapter: name, systemProxy: v.saved.systemProxy }) })
+      // One surface follows the pointer from row to row; it fades 200ms after the pointer leaves.
+      b.addEventListener('pointerenter', () => {
+        if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null }
+        glideTo(hoverSurface, b, hoverSurface.style.opacity === '1' ? lastHoverTop : null)
+        lastHoverTop = b.offsetTop
+      })
       return b
     }
     group.append(opt(null, 'Automatic', ''))
@@ -118,15 +160,20 @@
     more.addEventListener('click', () => { close(); void net.open() })
 
     panel.replaceChildren(text('h3', null, 'Connection'), proxyRow, text('div', 'ssect', 'Network adapter'), group, note, more)
+    // The chosen row's fill glides from where it was (the panel is in the document by now, so rows have a position).
+    const chosen = group.querySelector<HTMLElement>('.sopt[aria-checked="true"]')
+    if (chosen && !panel.hidden) { glideTo(selSurface, chosen, lastSelTop); lastSelTop = chosen.offsetTop }
   }
 
   const open = async () => {
     const v = await net.state().catch(() => null)
     if (!v) return
-    view = v; paintIcon(); paintPanel()
+    view = v; paintIcon()
     const panel = $('shield-pop')
     panel.hidden = false
     isOpen = true
+    lastSelTop = null; lastHoverTop = null; lastProxyOn = null
+    paintPanel()
     $('shield').setAttribute('aria-expanded', 'true')
     // Grows out of the shield, from a 4px blur (220ms).
     if (!reduced()) panel.animate(
@@ -149,7 +196,7 @@
     btn.hidden = false
     // A press lands at once and springs back.
     btn.addEventListener('pointerdown', () => { btn.style.transform = 'scale(.94)' })
-    const up = () => { if (btn.style.transform) { btn.style.transform = ''; if (!reduced()) btn.animate([{ transform: 'scale(.94)' }, { transform: 'scale(1)' }], { duration: 400, easing: 'cubic-bezier(.34,1.56,.64,1)' }) } }
+    const up = () => { if (btn.style.transform) { btn.style.transform = ''; if (!reduced()) btn.animate([{ transform: 'scale(.94)' }, { transform: 'scale(1)' }], RELEASE) } }
     btn.addEventListener('pointerup', up); btn.addEventListener('pointerleave', up)
     btn.addEventListener('click', () => { if (isOpen) close(); else void open() })
     document.addEventListener('pointerdown', e => {

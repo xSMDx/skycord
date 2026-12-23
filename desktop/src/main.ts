@@ -20,7 +20,7 @@ import { readStore, writeStore } from './store'
 import { opensAtLogin, setOpensAtLogin } from './loginItem'
 import { externalSafe, needsSecureOriginSwitch, permissionAllowed, sameOrigin } from './rules'
 import { handleDisplayMedia } from './displayMedia'
-import { startUpdates, currentUpdateState, checkForUpdatesNow, installUpdateNow, onBeforeInstall } from './updates'
+import { startUpdates, currentUpdateState, checkForUpdatesNow, installUpdateNow, onBeforeInstall, updaterSession } from './updates'
 import { initToasts, showToast, closeAllToasts } from './toasts'
 import { initTray, updateTray, flashTaskbar, destroyTray } from './tray'
 import { parseNotice, parseRing } from './notice'
@@ -164,7 +164,7 @@ let startupNetwork: Effective | null = null
 const startNetwork = async () => {
   if (!NETWORK) return
   network = createNetworkService({
-    session: session.defaultSession,
+    sessions: [session.defaultSession, updaterSession()],
     adapters: () => listAdapters(networkInterfaces()),
     start: (localAddress, onConnectError) => startForwarder({ localAddress, onConnectError }),
   })

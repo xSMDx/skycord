@@ -130,7 +130,7 @@
       box.append(document.createTextNode('Skycord’s connections leave from '), text('b', null, f.adapter), document.createTextNode(` (${f.address}). The Windows proxy is not used.`))
       if (v.health.failures > 0) {
         box.classList.add('warn')
-        box.append(document.createTextNode(` ${v.health.failures} connection${v.health.failures === 1 ? '' : 's'} through it failed${v.health.lastCode ? ` (${v.health.lastCode})` : ''}. If Skycord won’t load, go back to Automatic.`))
+        box.append(document.createTextNode(` ${v.health.failures} connection${v.health.failures === 1 ? '' : 's'} through it failed in the last minute${v.health.lastCode ? ` (${v.health.lastCode})` : ''}. If Skycord won’t load, go back to Automatic.`))
       }
       return
     }

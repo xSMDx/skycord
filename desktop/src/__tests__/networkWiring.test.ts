@@ -61,6 +61,11 @@ describe('what the choice covers', () => {
     expect(main).not.toMatch(/lookupInstance\(\w+\)/)
   })
 
+  it('covers the updater too: electron-updater makes its requests on a session of its own', () => {
+    expect(main).toContain('sessions: [session.defaultSession, updaterSession()]')
+    expect(read('src/updates.ts')).toContain('export const updaterSession = () => autoUpdater.netSession')
+  })
+
   it('is Windows only, and the tray offers a way in', () => {
     expect(main).toContain("const NETWORK = process.platform === 'win32'")
     expect(main).toMatch(/network: NETWORK \? \(\) => openNetwork\(\) : undefined/)
