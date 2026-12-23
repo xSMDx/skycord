@@ -30,6 +30,7 @@ nothing yet.
 
 ## What would make it a failure
 
+- It plays the wrong singer because two names look alike.
 - It cuts somebody's song, or plays to an empty channel.
 - It repeats the same few songs.
 - It uses up the music source's allowance, so people's own searches fail.
@@ -38,7 +39,7 @@ nothing yet.
 
 | | Good | Bad |
 |---|---|---|
-| **A. ListenBrainz suggests, our source plays (picked)** | Closest to Spotify; open data, no account needed | Smaller audience than Spotify, so less variety for some singers |
+| **A. ListenBrainz suggests, our source plays (proposed)** | Closest to Spotify; open data, free while we are non-commercial, no account needed today | Smaller audience than Spotify, so less variety for some singers |
 | B. Learn from this server's own history | No outside service | Weak until there are months of history |
 | C. More songs by the same singers | Simplest | Not what was asked for; kept as the fallback |
 
@@ -60,16 +61,15 @@ how fast and how often is still to be measured (see "What was tried").
    the singer included.
 4. **Leave some out.** Singers of the last 2 songs, and singers whose autoplay song somebody skipped
    in this channel.
-5. **Find the singer in our source.** Pick one, closest ones more often, and search the source for the
-   singer's name alone. A result whose singer agrees says which singer in our source this is.
-   - Found: play one of that singer's popular songs. If one of them is a song ListenBrainz suggested,
-     that one goes first.
-   - Not there: try the next singer. At most 3 searches for one pick.
+5. **Find it in our source.** Pick a suggested song, closest singers more often, and search the source
+   for "singer title", with the title cleaned first (brackets, "feat." and whatever follows " - " taken off).
+   - The suggested song is there: play it.
+   - The singer is there but not the song: play one of that singer's popular songs.
+   - Neither: search the singer's name alone, because a title can push a singer out of the results.
+     Found: one of their popular songs. Not found: that singer is not in our source, try the next.
+   - At most 4 searches for one pick.
 6. **Nothing found:** a popular song by the starting singer (approach C). Still nothing: the channel
    ends as it does today and says "Autoplay ran out of songs".
-
-So the outside service mostly decides *who* plays, and our source which of their songs. Searching for
-the suggested title as well was tried and dropped: it often lost a singer who is there.
 
 A song played in this voice channel's last 50 is never picked, nor one longer than the instance's
 limit. Remixes, live, unplugged and instrumental versions are only used when nothing else by the
@@ -93,6 +93,10 @@ always returns *something*, so a result whose singer does not agree is never pla
   similar ones from the next song on. The music never waits for an outside service.
 - **If the pick itself is late,** the channel goes quiet and starts when it arrives, up to 15 seconds.
   A song queued meanwhile wins.
+- **No singer to start from** (only links were played): Autoplay stays quiet. No song, and no message.
+- **Nobody there any more.** After 3 hours of Autoplay in which nobody queued, skipped, paused, joined
+  or changed anything, it stops after the song that is playing and says so. Adding a song, or turning
+  the switch off and on, starts it again. Without this, one person asleep in a call plays all night.
 - **A pick that will not play** is replaced. After 3 in a row the channel stops, with the "ran out"
   message.
 
@@ -140,17 +144,22 @@ music is unavailable. This part is worth having by itself and is built first.
 - Autoplay only asks when at least half of the minute's allowance is free. Otherwise it waits.
 - A singer's popular songs and their id in our source are remembered for a day, so most picks after
   the first few ask the source nothing.
-- Worst cost of a pick: 3 searches and one list of popular songs, for a song of about four minutes.
+- Worst cost of a pick: 4 searches and one list of popular songs, for a song of about four minutes.
 
 ## The outside services
 
 - Called by the API, never by a member's browser. Only a singer's name or public id is sent: nothing
   about members, servers or channels.
-- One request a second to each at most, 8 seconds to answer, and our app's name and version in the
-  User-Agent, as their guidelines ask.
+- Their rules: at most one request a second to each, ListenBrainz's rate headers obeyed, and a User-Agent
+  with our app's name, version and a way to reach us. Ours carries the project's public page. A request
+  gets 8 seconds to answer.
+- **Cost and licence.** MusicBrainz's service is free for non-commercial use and asks commercial users to
+  take a plan; the core data itself is public domain (CC0). Both services belong to the MetaBrainz
+  Foundation. If this instance ever makes money, that needs looking at again first. ListenBrainz's own
+  terms page could not be opened while writing this and has to be read before release.
 - **Asked again when they fail:** after 2, 10, 60 and 300 seconds, for as long as the answer is still
   wanted. A failure is never remembered as "nobody similar".
-- **Remembered in the database,** so a restart or an outage does not lose it: who a singer is and
+- **Remembered in the database,** so a restart, a deploy or an outage does not lose it: who a singer is and
   their other names for 90 days, who goes with them for 30. An old answer is still used while a new one
   cannot be had. Only public facts about singers are stored, not who listened.
 - `LISTENBRAINZ_TOKEN` is optional. It works without one today; if they start asking for one, an
@@ -158,20 +167,19 @@ music is unavailable. This part is worth having by itself and is built first.
 - `MUSIC_AUTOPLAY_LOOKUP=off` turns the outside calls off for a host who wants none. Autoplay then uses
   the fallback only.
 
-## What was tried (2026-12-23, throwaway script, from a home connection)
+## What was tried (2026-12-23, throwaway script)
 
 - **Similar singers** were found for all four starting singers (three Persian, one Western), 2 to 9 each.
   Most fit well; a few are odd.
-- **Playing them, searching for "singer title":** of 13 suggested singers, 1 gave the exact suggested
-  song, 7 another song by that singer, and 5 nothing.
-- **Why the 5 were missed:** three were searched again by name alone, and all three singers are there.
-  For two of them it was the title that had pushed the singer out of the results. The third is known to
-  our source by a shorter name, which MusicBrainz lists among that singer's other names.
-- **Not tried yet:** the final rule from start to end. The 30 minutes by hand cover it.
-- **Reliability was poor from there:** 2 of 8 MusicBrainz questions and 2 of 6 ListenBrainz questions got an
-  answer. Some of that is the connection itself: ListenBrainz was also answered with a wrong certificate.
-  It has to be measured from the hosted server before building. If it is as bad there, the retries and
-  the memory still make Autoplay work, but it starts on the fallback more often.
+- **Searching for "singer title", titles not cleaned:** of 13 suggestions, 1 gave the exact song, 7 another
+  song by that singer, and 5 nothing. An earlier check on 8 suggested songs gave the exact song 5 times. So
+  expect a mix, with popular songs carrying a good part.
+- **Why the 5 were missed:** they were four singers. All four are there when searched by name alone. For
+  three of them the title was at fault; the fourth is known to our source by a shorter name, which
+  MusicBrainz lists among that singer's other names.
+- **Not tried yet:** the final rule from start to end, and how fast and how reliably the hosted server gets
+  its answers. The second is measured before building starts; if nearly every answer comes within two
+  seconds, memory is enough and the database part is dropped. The 30 minutes by hand cover the first.
 
 ## Parts to change
 
@@ -189,7 +197,8 @@ music is unavailable. This part is worth having by itself and is built first.
 | Release notes, `docs/ROADMAP.md`, `.env.example` | Autoplay is no longer a known limit; the two new settings |
 
 The Latin names and `data` stay on the server. How a source finds its Latin names is its own business.
-A client sees `autoplay`, `autoplaySeed`, and `addedBy: null` on a song nobody added. Installed apps that are older must not break on that empty name: check it.
+A client sees `autoplay`, `autoplaySeed`, and `addedBy: null` on a song nobody added. Installed v0.25.0 apps cope with that empty name (read in the code): the card leaves the
+line out, and the call panel and `/now` say "Someone".
 
 ## Tests
 
@@ -230,3 +239,5 @@ The release notes say so first.
 3. What the outside services say is kept in the database for 30 and 90 days.
 4. Half of the source's allowance is always kept for people.
 5. The search-limit fix ships as part of this, first in line.
+6. Autoplay stops after 3 hours in which nobody touches the channel.
+7. Nothing is said when Autoplay never had a singer to start from.
