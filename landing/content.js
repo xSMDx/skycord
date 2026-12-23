@@ -12,7 +12,7 @@
       'Server Mute, Server Deafen and Disconnect for someone in a voice channel — live now',
       'Dragging channels and categories into whatever order you want — live now',
       'Moving somebody into a different voice channel, rather than only disconnecting them',
-      'Bans. Kicking works today; a ban that stops someone coming back does not exist yet',
+      'Kicking and banning, with a list of who is banned and a message to the person — live now',
       'Per-server notification settings, and hiding muted channels — live now',
       'A per-server profile'
     ]
@@ -121,6 +121,17 @@
 ];
 
   var RELEASES = [{
+    v: 'v0.26.0', date: 'Dec 23, 2026', time: '18:00 UTC+1', title: 'Music that carries on, kick and ban, and your choice of network',
+    items: [
+      ['add', 'The music carries on by itself. Autoplay is on from the start: when a music channel runs out of songs and somebody is still listening, Skycord goes on with songs that fit the last ones people added, by other singers too. A song somebody adds always comes first, and whoever controls the channel can skip an Autoplay song without a vote. After 3 hours in which nobody touched the music, it stops.'],
+      ['add', 'A switch for Autoplay, on the channel’s card and as a button on the phone sheet. For new channels it is in Server Settings › Music. Autoplay needs a music source Skycord can search. On a server without one, none of this is shown.'],
+      ['add', 'Kick and ban. Right-click someone in the member list or a voice channel, or open Server Settings › Members. Both ask first and take a reason if you want to give one. A ban can also delete what they wrote in the last hour, up to the last 7 days. You need the Kick members or Ban members permission, and you can only do it to people below you.'],
+      ['add', 'A Bans page. Server Settings › Bans lists who is banned and why, with a search field and Revoke Ban. Someone who is banned can’t come back with an invite or through Discover.'],
+      ['add', 'The server tells you itself. If you are kicked or banned, the server sends you a message: who did it, when, in your own time, and the reason if one was given. It is waiting for you if Skycord was closed. When a ban is lifted, you get a message too. Each has its own sound, and both follow the Message sound switch in Settings › Notifications.'],
+      ['add', 'Choose the network Skycord uses, in the Windows app. Settings › Network, the tray menu and a shield on the server list let you pick a network adapter, for instance to keep Skycord off a VPN, and choose whether it follows the Windows system proxy. It changes at once, without a restart. It covers Skycord’s web traffic and a call’s connection to the server, not the voice and video themselves. The Windows app needs its v0.26.0 update for this.'],
+      ['fix', 'Ranks are checked every time. There was a gap in the check that keeps moderators from acting on people above them. It is closed. If you run your own server, please update soon.'],
+    ]
+  }, {
     v: 'v0.25.0', date: 'Dec 22, 2026', time: '20:00 UTC+1', title: 'Search your music, and your own keys for mute',
     items: [
       ['add', 'Search your music where you play it. The call’s music panel, the music sheet on a phone and your music room now have a search field. Type a title or an artist and pick what happens: Add, Play next or Play now. A pasted link works in the same field.'],
