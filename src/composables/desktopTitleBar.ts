@@ -9,7 +9,8 @@
 import { watch, onScopeDispose, type ComputedRef } from 'vue'
 import { appBridge } from './desktopBridge'
 
-export type View = 'friends' | 'dm' | 'server' | 'group' | 'discover'
+/** `notices` is a server's own messages to you; its `serverId` says which server's. */
+export type View = 'friends' | 'dm' | 'server' | 'group' | 'discover' | 'notices'
 export interface Place { view: View; serverId: string | null; channelId: string | null; dmId: string | null; groupId: string | null }
 
 export const placeKey = (p: Place): string => [p.view, p.serverId, p.channelId, p.dmId, p.groupId].map(x => x ?? '').join(':')
@@ -55,7 +56,7 @@ export const titleOf = (
     const title = channel ? `${channel.type === 'voice' ? '' : '# '}${channel.name} · ${server.name}` : server.name
     return { title, kind: 'server', icon: absolute(server.img, origin) }
   }
-  if (view === 'dm' || view === 'group') return { title: 'Direct Messages', kind: 'dms', icon: null }
+  if (view === 'dm' || view === 'group' || view === 'notices') return { title: 'Direct Messages', kind: 'dms', icon: null }
   if (view === 'discover') return { title: 'Discover', kind: 'discover', icon: null }
   return { title: 'Friends', kind: 'friends', icon: null }
 }

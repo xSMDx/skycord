@@ -72,6 +72,8 @@ export type Incoming =
       mentionIds?: string[]
     }
   | { type: 'friend'; userId: string; name: string; accepted: boolean }
+  /** A message from a server itself (serverNotices.ts). `good` is a ban lifted. */
+  | { type: 'server'; noticeId: string; serverId: string; serverName: string; content: string; good: boolean }
   | { type: 'call'; room: string; kind: 'dm' | 'group'; convId: string; muteKey: string; name: string }
 
 export const BODY_MAX = 200
@@ -116,6 +118,8 @@ export const classify = (e: Incoming, s: RuleState): Notice['kind'] | null => {
       return forMe ? 'mention' : 'message'
     }
     case 'friend': return 'friend'
+    // Not mutable: muting a server you were in is not a wish to miss being removed from it.
+    case 'server': return 'message'
     case 'call':   return s.isMuted(e.muteKey) ? null : 'call'
   }
 }
@@ -219,12 +223,15 @@ const callChime = (e: Extract<Incoming, { type: 'dm' | 'group' | 'channel' }>, s
  * chime for what is addressed to you — a mention, @everyone, a friend request.
  * Calls ring on their own (soundRingStart). A message in the call's chat
  * follows its own rule (callChime) and never also takes the ordinary one.
+ * A message from a server has cues of its own: 'removed' for a kick or a ban,
+ * 'lifted' for an unban. They play while deafened, being about you, not the room.
  */
-export const chime = (e: Incoming, s: RuleState): 'message' | 'notification' | null => {
+export const chime = (e: Incoming, s: RuleState): 'message' | 'notification' | 'removed' | 'lifted' | null => {
   // Deafened keeps the call's chat quiet even with its switch off; with the
   // switch off and not deafened, a message there takes the ordinary path below.
   if (s.call && (s.call.sound || s.call.deafened) && (e.type === 'dm' || e.type === 'group' || e.type === 'channel') && inCallChat(e, s)) return callChime(e, s, s.call)
   if (s.status === 'dnd' || !s.sounds.messages || e.type === 'call') return null
+  if (e.type === 'server') return e.good ? 'lifted' : 'removed'
   const kind = classify(e, s)
   if (!kind) return null
   if (s.focused && inOpen(e, s.open) && !s.sounds.reading) return null
@@ -269,6 +276,14 @@ export const decide = (e: Incoming, s: RuleState): Notice | null => {
         body: e.accepted ? `${e.name} accepted your friend request.` : `${e.name} sent you a friend request.`,
         icon: null, group: null, canReply: false,
       }
+    case 'server':
+      // No conversation: installed desktop apps drop a notice whose conversation
+      // is a kind they do not know. The click finds its way by the id instead.
+      return {
+        id: `server:${e.serverId}:${e.noticeId}`, kind: 'message', conversation: null,
+        title: e.serverName, body: text(e.content), icon: null,
+        group: { id: `server:${e.serverId}`, title: e.serverName }, canReply: false,
+      }
     case 'call':
       return {
         id: `call:${e.room}`, kind: 'call', conversation: { kind: e.kind, id: e.convId },
@@ -276,6 +291,10 @@ export const decide = (e: Incoming, s: RuleState): Notice | null => {
       }
   }
 }
+
+/** The server a notice from `decide` came from, when a server itself sent it. */
+export const serverOfNotice = (noticeId: string): string | null =>
+  /^server:([^:]+):[^:]+$/.exec(noticeId)?.[1] ?? null
 
 /**
  * What the tray dot and taskbar badge count: conversations holding something

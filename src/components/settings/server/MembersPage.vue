@@ -16,16 +16,18 @@
  * the member:roles and role:* socket events keep live, and a write goes through
  * the same serialised optimistic path as the menu (memberRoleWrites.ts).
  *
- * Each row leaves room after the roles for kick-ban's actions, which that
- * branch adds.
+ * Someone who may kick or ban a member gets a button for each at the end of
+ * that member's row. The page only asks: ChatApp owns the dialogs, the same
+ * ones the member's right-click menu opens.
  */
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
-import { Crown, Plus, Search } from 'lucide-vue-next'
+import { Crown, Gavel, Plus, Search, UserX } from 'lucide-vue-next'
 import type { WireRole } from '@/composables/useApi'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import { useServers, type ServerMember } from '@/composables/useServers'
 import { useServerRoles } from '@/composables/serverRoles'
-import { canManageRoleUI } from '@/composables/permissionMeta'
+import { useAuth } from '@/composables/useAuth'
+import { canActOnMemberUI, canManageRoleUI } from '@/composables/permissionMeta'
 import { memberRolesItems, nextRoleSet, canEditMemberRoles } from '@/composables/contextMenus/memberRolesMenu'
 import { setMemberRolesOptimistic } from '@/composables/memberRoleWrites'
 import { openMenu, type MenuAnchor } from '@/composables/useContextMenu'
@@ -37,10 +39,11 @@ import RoleChip from '@/components/roles/RoleChip.vue'
 import '@/styles/settingsShared.css'
 
 const props = defineProps<{ serverId: string; isOwner: boolean }>()
-const emit = defineEmits<{ toast: [msg: string] }>()
+const emit = defineEmits<{ toast: [msg: string]; kick: [m: ServerMember]; ban: [m: ServerMember] }>()
 
 const { membersByServer, loadServerMembers, myAccessIn, canInServer } = useServers()
 const { rolesByServer, loadServerRoles } = useServerRoles()
+const { user } = useAuth()
 
 const members = computed<ServerMember[]>(() => membersByServer.value[props.serverId] ?? [])
 const membersLoaded = computed(() => !!membersByServer.value[props.serverId])
@@ -59,6 +62,10 @@ const me = computed(() => myAccessIn(props.serverId))
 const hasManageRoles = computed(() => canInServer(props.serverId, 'ManageRoles'))
 const canEdit = (m: ServerMember) => canEditMemberRoles(me.value, m)
 const canManage = (r: WireRole) => canManageRoleUI(me.value, r.position)
+/** Never yourself (leaving is its own flow), never the owner or an equal: canActOnMember's rule. */
+const canRemove = (m: ServerMember, how: 'KickMembers' | 'BanMembers') =>
+  !!me.value && m.id !== user.value?.id
+  && canActOnMemberUI(me.value, { isOwner: m.isOwner, highestPosition: m.highestPosition }, how)
 /**
  * Whether the page is anything but read-only for this viewer. Manage Roles
  * alone is not enough: a moderator who outranks nobody here could change
@@ -95,6 +102,14 @@ const write = (sid: string, uid: string, next: string[]) =>
     .catch((e: any) => emit('toast', e?.message || 'That change did not save'))
 
 const listEl = ref<HTMLElement | null>(null)
+const searchEl = ref<HTMLInputElement | null>(null)
+// Kicking someone takes away the row whose button was pressed. The keyboard
+// goes on from the search box instead of falling out of Settings.
+watch(rows, async () => {
+  if (!listEl.value?.contains(document.activeElement)) return
+  await nextTick()
+  if (document.activeElement === document.body) searchEl.value?.focus({ preventScroll: true })
+}, { flush: 'pre' })
 const rowEl = (uid: string) => listEl.value?.querySelector<HTMLElement>(`.mb-row[data-id="${uid}"]`) ?? null
 
 const removeRole = (uid: string, roleId: string) => {
@@ -297,7 +312,7 @@ onMounted(async () => {
       <div class="rl-search mb-search">
         <Search :size="15" :stroke-width="2" class="rl-search-ic" />
         <input
-          v-model="query" class="st-input rl-search-in"
+          ref="searchEl" v-model="query" class="st-input rl-search-in"
           placeholder="Search members" aria-label="Search members by name or username"
         />
       </div>
@@ -331,6 +346,20 @@ onMounted(async () => {
             </button>
           </li>
         </TransitionGroup>
+        <div v-if="canRemove(m, 'KickMembers') || canRemove(m, 'BanMembers')" class="mb-acts">
+          <button
+            v-if="canRemove(m, 'KickMembers')" v-press="0.94" v-tip="'Kick'"
+            type="button" class="mb-act" :aria-label="`Kick ${nameOf(m)}`" @click="emit('kick', m)"
+          >
+            <UserX :size="16" :stroke-width="2" />
+          </button>
+          <button
+            v-if="canRemove(m, 'BanMembers')" v-press="0.94" v-tip="'Ban'"
+            type="button" class="mb-act" :aria-label="`Ban ${nameOf(m)}`" @click="emit('ban', m)"
+          >
+            <Gavel :size="16" :stroke-width="2" />
+          </button>
+        </div>
       </li>
     </ul>
     <p v-else class="st-hint">
@@ -411,12 +440,25 @@ onMounted(async () => {
   .mb-add:hover { color: var(--text-strong); }
 }
 
+/* Kick and Ban: quiet until you reach for them, then the red they mean. */
+.mb-acts { flex: none; display: flex; gap: 2px; margin-left: auto; }
+.mb-act {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: var(--edge-md); cursor: pointer;
+  background: none; color: var(--text-3); transition: color var(--dur-1) var(--ease-out);
+}
+.mb-act:focus-visible { color: var(--danger-text); }
+@media (hover: hover) and (pointer: fine) {
+  .mb-act:hover { color: var(--danger-text); }
+}
+
 /* Phone: the roles go under the name, lined up with it, and the + is a full
    44px target. */
 @media (max-width: 768px) {
   .mb-row { flex-wrap: wrap; }
   .mb-names { flex: 1 1 0; }
-  .mb-chips { flex: 1 0 100%; padding-left: 44px; }
+  .mb-chips { order: 1; flex: 1 0 100%; padding-left: 44px; }
   .mb-add { width: 44px; height: 44px; }
+  .mb-act { width: 44px; height: 44px; }
 }
 </style>

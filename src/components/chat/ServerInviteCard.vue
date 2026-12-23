@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { Volume2 } from 'lucide-vue-next'
 import { useApi } from '@/composables/useApi'
 import { useServers, serverIconFor, fallBackToInitials } from '@/composables/useServers'
+import { inviteBanView, isBannedError, BANNED_TEXT } from '@/composables/inviteBan'
 
 const props = defineProps<{ code: string }>()
 // The second argument is the voice channel to land in, or null. Emitted on
@@ -22,6 +23,10 @@ type State = 'loading' | 'loaded' | 'terminal' | 'retry' | 'joined'
 const state        = ref<State>('loading')
 const serverInfo   = ref<{ id: string; name: string; icon: string | null; memberCount: number } | null>(null)
 const full         = ref(false)
+// Banned from this server: the Join button is replaced by the reason. Set from
+// the preview, and also when a join attempt is refused for it (a ban can land
+// after the card loaded).
+const banned       = ref(false)
 // Where this invite points, if anywhere. Null for a plain server invite and
 // also once the target channel has been deleted — the server resolves that
 // for us, so a dangling destination simply stops being advertised.
@@ -62,6 +67,7 @@ const loadPreview = async () => {
     const res = await getServerInvite(props.code)
     serverInfo.value = res.server
     full.value = res.full
+    banned.value = inviteBanView(res).banned
     voiceChannel.value = res.channel ?? null
     alreadyMember.value = res.alreadyMember
     // Already in the server → nothing left to do, UNLESS the invite names a
@@ -76,7 +82,7 @@ const loadPreview = async () => {
 onMounted(loadPreview)
 
 const join = async () => {
-  if (joining.value || state.value === 'joined') return
+  if (joining.value || state.value === 'joined' || banned.value) return
   // The cap only blocks people who still have to get in. Someone already
   // inside is not asking for a seat, just for the room.
   if (full.value && !alreadyMember.value) return
@@ -97,6 +103,7 @@ const join = async () => {
     // the channel can be deleted between the two.
     emit('joined', res.server, res.channel ?? null)
   } catch (e: any) {
+    if (isBannedError(e)) { banned.value = true; errorMessage.value = ''; return }
     errorMessage.value = e?.message || 'Something went wrong. Please try again.'
     // Only a message we recognise as permanently invalid replaces the button.
     // Everything else — full server, 5xx, network blip — leaves `state` as
@@ -150,7 +157,10 @@ const join = async () => {
           </template>
         </span>
       </div>
+      <!-- A banned person gets the reason in place of a button that cannot work. -->
+      <span v-if="banned" class="ic-banned" role="status">{{ BANNED_TEXT }}</span>
       <button
+        v-else
         class="ic-btn"
         :class="{ joined: state === 'joined' }"
         :disabled="state === 'joined' || joining || (full && !alreadyMember)"
@@ -194,6 +204,8 @@ const join = async () => {
   display: inline-block; width: 7px; height: 7px;
   border-radius: 50%; background: var(--green); flex-shrink: 0;
 }
+
+.ic-banned { font-size: 13px; font-weight: 600; color: var(--danger-text); max-width: 140px; text-align: right; }
 
 .ic-btn {
   padding: 8px 16px; border-radius: var(--edge-md); border: none;

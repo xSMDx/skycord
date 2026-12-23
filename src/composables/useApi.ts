@@ -7,6 +7,7 @@ import type { ConvPref } from './useConvPrefs'
 import type { LevelChoice } from './notifyLevels'
 import type { AttachmentSummary } from '@/types'
 import type { HistoryEntry } from './musicControl'
+import type { ServerNotice } from './serverNotices'
 
 /**
  * Turn a failed response into something a caller can actually branch on.
@@ -76,8 +77,11 @@ export const useApi = () => {
     return res.json()
   }
 
-  const del = async <T>(path: string): Promise<T> => {
-    const res = await fetch(path, { method: 'DELETE', headers: headers(), credentials: 'include' })
+  const del = async <T>(path: string, body?: unknown): Promise<T> => {
+    const res = await fetch(path, {
+      method: 'DELETE', headers: headers(), credentials: 'include',
+      body: body ? JSON.stringify(body) : undefined,
+    })
     if (!res.ok) return failure(res)
     return res.json()
   }
@@ -376,12 +380,33 @@ export const useApi = () => {
     body: Partial<Pick<WireServer, 'name' | 'icon' | 'iconCrop' | 'bannerColor' | 'description' | 'isPublic' | 'music'>>,
   ) => patch<{ server: WireServer }>(`/servers/${sid}`, body)
 
-  /** Remove someone from a server. Owner-only, enforced server-side. */
-  const removeServerMember = (sid: string, uid: string) =>
-    del<{ ok: true }>(`/servers/${sid}/members/${uid}`)
+  /** Kick someone from a server. Needs Kick Members and a higher rank than them, enforced server-side. */
+  const removeServerMember = (sid: string, uid: string, reason = '') =>
+    del<{ ok: true }>(`/servers/${sid}/members/${uid}`, reason.trim() ? { reason } : undefined)
 
   const leaveServerApi = (sid: string, uid: string) =>
     del<{ ok: boolean }>(`/servers/${sid}/members/${uid}`)
+
+  /**
+   * Ban someone from a server: they are removed if a member, cannot rejoin, and
+   * (optionally) their recent channel messages go. Works on people who already
+   * left. `deleteMessageSeconds` must be one of the server's seven values.
+   */
+  const banServerMember = (
+    sid: string, uid: string,
+    body: { reason?: string; deleteMessageSeconds?: number },
+  ) => put<{ ban: WireBan }>(`/servers/${sid}/bans/${uid}`, body)
+
+  /** Lift a ban. Idempotent; it does not add them back, they need an invite. */
+  const unbanServerMember = (sid: string, uid: string) =>
+    del<{ ok: true }>(`/servers/${sid}/bans/${uid}`)
+
+  const getServerBansApi = (sid: string) =>
+    get<{ bans: WireBan[] }>(`/servers/${sid}/bans`)
+
+  /** What servers told YOU: kicked, banned, a ban lifted. Newest first. */
+  const getServerNotices = () => get<{ notices: ServerNotice[] }>('/users/me/server-notices')
+  const markServerNoticesRead = (sid: string) => put<{ ok: true }>(`/users/me/server-notices/${sid}/read`)
 
   // Server invites (distinct from group invites above — different collection,
   // different join path: /join/<code>, not /invite/<code>).
@@ -457,6 +482,8 @@ export const useApi = () => {
       // channel has since been deleted, which degrades to a plain server
       // invite rather than to an error.
       channel:       { id: string; name: string } | null
+      /** The viewer is banned from this server. Absent from a server that predates bans. */
+      banned?:       boolean
     }>(`/invites/${code}`)
 
   // joinViaInvite's shape matches WireServer/WireChannel/WireCategory exactly
@@ -644,6 +671,8 @@ export const useApi = () => {
     createChannelApi, updateChannelApi, moveChannel, deleteChannelApi,
     createCategoryApi, updateCategoryApi, deleteCategoryApi,
     deleteServerApi, leaveServerApi,
+    banServerMember, unbanServerMember, getServerBansApi,
+    getServerNotices, markServerNoticesRead,
     createServerInvite, listServerInvites, revokeServerInvite,
     getServerInvite, joinServerInvite,
     searchMessagesApi,
@@ -971,6 +1000,19 @@ export interface WireMyAccess {
   /** Decimal string, like every other permission bitfield on the wire. */
   permissions:     string
   highestPosition: number
+}
+
+/** One row of a server's ban list. Mirrors `WireBan` in server/controllers/bansController.ts. */
+export interface WireBan {
+  user: {
+    id: string
+    username: string
+    displayName: string
+    avatar: string | null
+    avatarCrop?: { zoom: number; x: number; y: number } | null
+  }
+  reason:    string | null
+  createdAt: string
 }
 
 /** A member under server mute and/or server deafen. */

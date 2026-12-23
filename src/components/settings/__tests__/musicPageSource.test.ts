@@ -9,6 +9,7 @@ import {
 const read = (p: string) => readFileSync(resolve(__dirname, p), 'utf8')
 const page = read('../server/MusicPage.vue')
 const modal = read('../../modals/ServerSettingsModal.vue')
+const nav = read('../../modals/serverSettingsNav.ts')
 
 const base = { autoplay: true, takeTurns: true, perPerson: 10, control: 'listeners' as const, voteSkip: true }
 
@@ -108,11 +109,11 @@ describe('Music page source', () => {
 
 describe('Music page in the modal', () => {
   it('is listed after Soundboard, ready', () => {
-    expect(modal).toMatch(/\{ id: 'soundboard'[^\n]*\n\s*\{ id: 'music',\s+label: 'Music',\s+ready: true \}/)
+    expect(nav).toMatch(/\{ id: 'soundboard'[^\n]*\n\s*\{ id: 'music',\s+label: 'Music',\s+ready: true, perm: 'ManageServer' \}/)
   })
   it('shows only with Manage Server and mounts the page', () => {
-    expect(modal).toMatch(/canInServer\(props\.serverId, 'ManageServer'\)/)
-    expect(modal).toMatch(/<MusicPage[^>]*v-else-if="page === 'music'/)
+    expect(modal).toMatch(/can: perm => canInServer\(props\.serverId, perm\)/)
+    expect(modal).toMatch(/<MusicPage[^>]*v-else-if="page === 'music' && server && listed\('music'\)"/)
   })
 })
 
