@@ -41,6 +41,20 @@ describe('queueToChannel', () => {
     await expect(q).resolves.toMatchObject({ ok: true, position: null })
   })
 
+  it('a song that takes over from Autoplay has landed, and Autoplay\'s own copy of it has not', async () => {
+    const auto = (id: string, ref: string) => ({ ...entry(id, ref), addedBy: null, startedAt: 0 })
+    const playing = auto(fresh(), 'a1')
+    onMusicState({ channels: [{ ...channel([]), now: playing }] } as never)
+    const p = queueToChannel({ channelId: 'ch', source: { trackId: 't4' }, want: { ref: 't4', kind: 'library' }, me: 'me' })
+    let settled = false
+    void p.then(() => { settled = true })
+    onMusicState({ channels: [{ ...channel([auto(fresh(), 't4') as never]), now: playing }] } as never)
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    onMusicState({ channels: [{ ...channel([]), now: { ...entry(fresh(), 't4'), startedAt: 0 } }] } as never)
+    await expect(p).resolves.toMatchObject({ ok: true, position: null })
+  })
+
   it('answers with the refusal\'s own reason, and clears the error it was waiting on', async () => {
     music.error = 'an old refusal'
     const p = queueToChannel({ channelId: 'ch', source: { trackId: 't1' }, want: { ref: 't1', kind: 'library' }, me: 'me' })
