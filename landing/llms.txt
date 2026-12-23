@@ -35,7 +35,8 @@ central service that self-hosters depend on.
 - Source: https://github.com/xSMDx/skycord
 - Self-host: `curl -fsSL https://skycord.xyz/install.sh | sudo bash`
 - Latest release: v0.26.0 (23 December 2026) — Autoplay, which carries
-  a music channel on with songs that fit when its queue runs out; kick and ban, with a
+  a music channel on with songs that fit when its queue runs out; picking several songs
+  at once in search and in the queues; kick and ban, with a
   Bans page and a message from the server that tells the person who, when and why;
   and in the Windows app, a choice of network adapter and of following the system
   proxy. Before it, v0.25.0 (22 December 2026) added search in your own music from the
