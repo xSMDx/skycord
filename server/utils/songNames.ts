@@ -69,3 +69,13 @@ const VERSION = /(?<![\p{L}\p{N}])(?:remix|live|unplugged|instrumental|karaoke|�
 /** Whether a title says it is another take on a song: played last, and only when there is nothing else. */
 export const isVersion = (title: string): boolean =>
   VERSION.test(title.replace(/[يى]/g, 'ی').replace(/ك/g, 'ک'))
+
+/**
+ * Everybody a singer line may name: the line itself first, since a name can
+ * have a comma or an "&" in it, then each of the names in it. A song by two
+ * singers comes with both in one line.
+ */
+export const singersIn = (line: string): string[] => [...new Set([
+  line.trim(),
+  ...line.split(/\s*[,،&/]\s*|\s+(?:feat|ft)\.?\s+/i).map(s => s.trim()),
+])].filter(s => foldName(s))

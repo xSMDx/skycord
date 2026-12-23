@@ -20,7 +20,7 @@
 import { config } from '../config/env'
 import type { Seed } from '../sockets/musicRules'
 import { BoundedCache } from './musicSearch'
-import { foldName, sameName } from './songNames'
+import { foldName, sameName, singersIn } from './songNames'
 
 export interface SimilarSinger {
   name: string
@@ -262,21 +262,12 @@ const learnNames = (rows: Row[]): void => {
 
 const nameOf = (seed: Seed): string => text(seed.latinArtist) || text(seed.artist)
 
-/**
- * The name, and the first of several when it lists more than one: a song by two
- * singers comes with both in one line, which is nobody's name. The whole is
- * tried first, since some names do have a comma in them.
- */
-const spellings = (name: string): string[] => {
-  const first = name.split(/\s*[,،&/]\s*|\s+(?:feat|ft)\.?\s+/i)[0].trim()
-  return foldName(first) && first !== name ? [name, first] : [name]
-}
-
 const lookUp = async (key: string, name: string): Promise<Row[] | null> => {
   const before = singers.get(key)
   let who = before && !singerIsOld(before) ? before.value : undefined
   if (who === undefined) {
-    for (const n of spellings(name)) {
+    // A line with two singers in it is nobody's name: then the first of them.
+    for (const n of singersIn(name).slice(0, 2)) {
       who = await findSinger(n)
       if (who !== null) break
     }
