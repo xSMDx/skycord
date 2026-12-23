@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref } from 'vue'
 import ModalBase from './ModalBase.vue'
 import { BAN_REASON_MAX } from '@/composables/selfRemoval'
 
@@ -8,6 +8,8 @@ defineProps<{
   serverName: string
   /** Disables both buttons while the request is in flight. */
   busy?:      boolean
+  /** Why it did not work. The dialog stays, with what was typed. */
+  error?:     string
 }>()
 const emit = defineEmits<{ confirm: [payload: { reason: string }]; close: [] }>()
 
@@ -16,8 +18,6 @@ const reason = ref('')
 // Destructive, so Cancel holds focus: Enter out of habit must not kick anyone
 // (same rule as ConfirmModal). The reason goes to the person, in the message the
 // server sends them, so the dialog says so before anything is written.
-const cancelBtn = ref<HTMLButtonElement | null>(null)
-onMounted(() => cancelBtn.value?.focus())
 </script>
 
 <template>
@@ -35,9 +35,10 @@ onMounted(() => cancelBtn.value?.focus())
         />
         <div class="km-count">{{ reason.length }}/{{ BAN_REASON_MAX }}</div>
         <p id="km-told" class="km-told">They get a message from {{ serverName }} with your name and this reason.</p>
+        <p v-if="error" class="km-error" role="alert">{{ error }}</p>
       </div>
       <div class="km-footer">
-        <button ref="cancelBtn" class="km-cancel" :disabled="busy" @click="emit('close')">Cancel</button>
+        <button autofocus class="km-cancel" :disabled="busy" @click="emit('close')">Cancel</button>
         <button class="km-confirm" :disabled="busy" @click="emit('confirm', { reason })">{{ busy ? 'Working…' : 'Kick' }}</button>
       </div>
     </div>
@@ -48,7 +49,9 @@ onMounted(() => cancelBtn.value?.focus())
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 button { background: none; border: none; cursor: pointer; color: inherit; font: inherit; }
 
-.km-modal { display: flex; flex-direction: column; font-family: var(--font-ui); }
+/* Scrolls as one when the screen is short (a phone on its side), so Cancel and
+   Kick can always be reached. */
+.km-modal { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; font-family: var(--font-ui); }
 .km-header { padding: 20px 20px 0; }
 .km-title  { font-size: 18px; font-weight: 700; color: var(--text-strong); overflow-wrap: anywhere; }
 .km-body   { padding: 16px 20px; }
@@ -63,6 +66,7 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 .km-field:focus { border-color: var(--accent); }
 .km-count { font-size: 12px; color: var(--text-3); text-align: right; margin-top: 4px; }
 .km-told { font-size: 13px; color: var(--text-3); line-height: 1.5; margin-top: 6px; overflow-wrap: anywhere; }
+.km-error { font-size: 13px; color: var(--danger-text); line-height: 1.5; margin-top: 10px; overflow-wrap: anywhere; }
 .km-footer {
   display: flex; justify-content: flex-end; gap: 10px;
   padding: 16px 20px; border-top: 1px solid var(--divider);
@@ -76,4 +80,6 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 .km-confirm { background: var(--danger); color: var(--text-on-danger); transition: background var(--dur-1) var(--ease-out); }
 .km-confirm:hover:not(:disabled) { background: var(--danger-hover); color: var(--text-on-danger-hover); }
 .km-cancel:disabled, .km-confirm:disabled { opacity: .5; cursor: not-allowed; }
+/* 16px: below it, iOS zooms the page into the field. */
+@media (max-width: 768px) { .km-field { font-size: 16px; } }
 </style>

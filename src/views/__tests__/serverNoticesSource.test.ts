@@ -4,6 +4,8 @@ import noticeView from '@/components/chat/ServerNoticeView.vue?raw'
 import kickModal from '@/components/modals/KickMemberModal.vue?raw'
 import banModal from '@/components/modals/BanMemberModal.vue?raw'
 import bansPage from '@/components/settings/server/BansPage.vue?raw'
+import serverSettings from '@/components/modals/ServerSettingsModal.vue?raw'
+import modalBase from '@/components/modals/ModalBase.vue?raw'
 
 /**
  * A server's own messages (kicked, banned, a ban lifted) and the dialogs that
@@ -23,7 +25,7 @@ const between = (from: string, to: string) => {
 describe('when a server tells you something', () => {
   const on = between("socketOn('onServerNotice'", '\n  })')
   it('takes it once, brings a closed conversation back, and lets the shared rules decide the rest', () => {
-    expect(on).toMatch(/if \(!receiveNotice\(n\)\) return[\s\S]*unhideConv\(noticeConvId\(n\.serverId\)\)[\s\S]*consider\(\{/)
+    expect(on).toMatch(/removalTold\.add[\s\S]*if \(!receiveNotice\(n\)\) return[\s\S]*unhideConv\(noticeConvId\(n\.serverId\)\)[\s\S]*consider\(\{/)
     expect(on).toContain("good: n.kind === 'unban'")
   })
   it('counts as read only when you are really looking at it', () => {
@@ -43,6 +45,9 @@ describe('when the server is gone from your list', () => {
     expect(between("socketOn('onServerNotice'", '\n  })')).toContain("if (n.kind !== 'unban') removalTold.add(n.serverId)")
     expect(between('const syncNotices', '\n}')).toContain('removalTold.clear()')
   })
+  it('moves you only when that server was on screen: not out of a DM you were writing in', () => {
+    expect(left).toContain("viewingServerId: view.value === 'server' ? activeServerId.value : null")
+  })
   it('closes that server\'s settings', () => {
     expect(left).toContain('if (serverSettingsFor.value === p.serverId) serverSettingsFor.value = null')
   })
@@ -53,6 +58,9 @@ describe('when the server is gone from your list', () => {
     const sync = between('const syncNotices', '\n}')
     expect(sync).toContain('api.getMyServers()')
     expect(sync).toMatch(/if \(mine\.has\(t\.serverId\)\) continue/)
+    // Read on your phone, or followed by an unban: still off your list.
+    expect(sync).toContain('const doubtful = noticeThreads.value.filter(t => servers.value.some(s => s.id === t.serverId))')
+    expect(sync).toMatch(/const asked = noticeAccount\(\)[\s\S]*await api\.getServerNotices\(\)\)\.notices, asked\)\) return/)
     expect(app).toMatch(/watch\(socketConnected, on => \{ if \(on\) void syncNotices\(\)/)
   })
 })
@@ -62,6 +70,12 @@ describe('its place in the app', () => {
     expect(between('const homeUnreadView', '\n\n')).toBeTruthy()
     expect(between('const otherUnread', '\n})')).toContain('noticeThreads.value')
     expect(between('setUnread(unreadCount(', '.length))')).toContain('noticeThreads.value')
+  })
+  it('is on the rail even when you had muted that server, whose own id is the mute key', () => {
+    expect(app).toContain("{ kind: 'server' as const, id: c.id,")
+  })
+  it('is dismissed by closing it, so the next connect does not bring it back', () => {
+    expect(app).toMatch(/label: 'Close', icon: X, onSelect: \(\) => \{ readNotices\(c\.thread\.serverId\); hideConv\(c\.id\) \}/)
   })
   it('is forgotten on sign-out', () => {
     expect(app).toMatch(/resetServers\(\)\n  resetNotices\(\)/)
@@ -84,6 +98,29 @@ describe('the Kick and Ban dialogs', () => {
       expect(m).toContain('They get a message from {{ serverName }} with your name and this reason.')
       expect(m).toContain(':maxlength="BAN_REASON_MAX"')
     }
+  })
+  it('rest on Cancel, by the attribute ModalBase reads: its content does not exist yet when the dialog mounts', () => {
+    for (const m of [kickModal, banModal]) {
+      expect(m).toMatch(/<button autofocus class="(km|bm)-cancel"/)
+      expect(m).not.toContain('onMounted')
+    }
+  })
+  it('give the keyboard back to Server Settings when the row that opened them is gone', () => {
+    expect(serverSettings).toMatch(/class="sv"[^>]*role="dialog" aria-modal="true" aria-label="Server settings" tabindex="-1"/)
+    expect(modalBase).toContain('under[under.length - 1]?.focus()')
+  })
+  it('scroll as one on a short screen, so the buttons can always be reached', () => {
+    for (const [m, c] of [[kickModal, 'km-modal'], [banModal, 'bm-modal'], [bansPage, 'bn-dlg']] as const) {
+      expect(m).toContain(`.${c} { min-height: 0; overflow-y: auto;`)
+    }
+  })
+  it('stay open with what was typed when it did not work, and never linger unseen', () => {
+    const run = between('const runMod', '\n}\n')
+    expect(run).toMatch(/if \(modDismissed \|\| modAction\.value !== a\) \{[\s\S]*else modError\.value = said/)
+    for (const m of [kickModal, banModal]) expect(m).toMatch(/v-if="error" class="(km|bm)-error" role="alert"/)
+  })
+  it('a ban stays open when the person leaves first; a kick has nothing left to do', () => {
+    expect(between("socketOn('onServerMemberLeft'", '\n  })')).toContain("(m.kind === 'kick' && m.id === p.userId)")
   })
   it('hold the push-to-talk and shortcut keys off while one is open', () => {
     expect(app).toMatch(/!!confirmState\.value \|\| !!modAction\.value \|\| !!showUserProfile\.value/)

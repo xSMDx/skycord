@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { Types } from 'mongoose'
 import { requireAuth } from '../middleware/auth'
 import { uploadLimit, writeLimit, searchLimit } from '../middleware/rateLimit'
 import {
@@ -27,6 +28,19 @@ import { banMember, unbanMember, listBans } from '../controllers/bansController'
 const router = Router()
 router.use(requireAuth)
 
+/*
+ * One spelling per person. An id is hex, so the database reads ABC… and abc…
+ * as the same account, while every rule about who may act on whom compares
+ * strings. Written in capitals, the owner's id matched nobody: a moderator
+ * could kick or ban the owner, and the person's devices were never told. Here,
+ * so that no handler behind any of these routes can forget it. Something that
+ * is not an id passes through as it is, for each handler's own answer.
+ */
+router.param('uid', (req, _res, next, uid: string) => {
+  if (Types.ObjectId.isValid(uid)) req.params.uid = new Types.ObjectId(uid).toString()
+  next()
+})
+
 router.post('/',                       writeLimit,  createServer)
 router.get('/',                        getMyServers)
 
@@ -42,13 +56,14 @@ router.delete('/:sid',                 deleteServer)
 router.get('/:sid/members',            getServerMembers)
 // Search reads every channel the member may, so it is limited like user search.
 router.get('/:sid/search',             searchLimit, searchServerMessages)
-router.delete('/:sid/members/:uid',    removeMember)
+router.delete('/:sid/members/:uid',    writeLimit,  removeMember)
 
-// Bans. PUT is a create, so writeLimit'd; DELETE stays unlimited like the other
-// DELETEs. Authorised in the controller on BanMembers (plus rank for a ban).
+// Bans. Both limited, and kicking above too, unlike other DELETEs: each can
+// send another person a message. Authorised in the controller on BanMembers
+// (plus rank for a ban).
 router.get('/:sid/bans',               listBans)
 router.put('/:sid/bans/:uid',          writeLimit,  banMember)
-router.delete('/:sid/bans/:uid',       unbanMember)
+router.delete('/:sid/bans/:uid',       writeLimit,  unbanMember)
 
 // Voice moderation. Authorised on MuteMembers / DeafenMembers / MoveMembers
 // plus role position, the same shape the roles routes below use — not owner

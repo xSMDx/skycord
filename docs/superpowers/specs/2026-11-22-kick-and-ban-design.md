@@ -134,8 +134,8 @@ a bug. The owner wants the person told, by the server itself, with who, when and
    - "Your ban from ‹server› was lifted by ‹admin› on ‹date and time›." then "You can join again
      with an invite."
    - When the admin wrote a reason, it follows as "Reason" and their text. An unban has none.
-3. **It is read-only.** Where the message box would be: "This is an automatic message. You can't
-   reply to it." The conversation can be closed like any other; the next message brings it back.
+3. **It is read-only.** Where the message box would be: "Automatic message. You can't
+   reply." The conversation can be closed like any other; the next message brings it back.
 4. **While Skycord is open:** if you were looking at that server you land on its message, not on
    Friends. If you were in its call, the call ends without its own leave sound or a second toast.
 5. **Sounds.** Kicked and banned share a falling cue; a lifted ban gets a rising one. They follow
@@ -179,7 +179,7 @@ or when a join is undone because a ban landed in the middle of it.
 |---|---|---|---|---|---|
 | Server's row in the list, its rail avatar and count | a notice arrives | the existing DM row and `UnreadBadge` motion | badge 520/46 | none | existing |
 | Opening the conversation | click | none (navigation used all day stays instant) | none | none | n/a |
-| A notice arriving while its conversation is open | arrival | y 8px → 0, opacity 0 → 1 | house | 4px → 0 | fade only |
+| A notice arriving while its conversation is open | arrival | y 8px → 0, opacity 0 → 1 | house | 4px → 0 | as every spring in the app: Reduced halves it, Off is instant |
 | Kick / Ban buttons on a Members row | press | scale 1 → .94 → 1 (`v-press`) | 550/30 | none | none |
 | Members row leaving after a kick or ban | removal | none today; the list closes at once, as when someone leaves | none | none | n/a |
 

@@ -5,6 +5,7 @@ import { Channel } from '../models/Channel'
 import { MusicHistory } from '../models/MusicHistory'
 import { Category } from '../models/Category'
 import { ServerInvite } from '../models/ServerInvite'
+import { ServerBan } from '../models/ServerBan'
 import { VoiceServer } from '../models/VoiceServer'
 import { Role } from '../models/Role'
 import { User } from '../models/User'
@@ -270,7 +271,8 @@ export const joinPublicServer = async (req: Request, res: Response, next: NextFu
     // server until they reconnect. Only the rooms of channels they may see.
     // Gated on an actual join, never on the idempotent already-a-member path
     // whose sockets are already in the rooms.
-    if (!already) joinChannelRooms(userId, viewable)
+    const refused = already ? null : await enterChannelRooms(fresh._id, userId, viewable)
+    if (refused) { res.status(403).json({ message: refused }); return }
 
     res.json({ ...body, joined: !already })
   } catch (err) { next(err) }
@@ -372,6 +374,20 @@ export const serverDetailFor = async (server: any, userId: string) => {
  */
 export const joinChannelRooms = (userId: string, channelIds: string[]): void => {
   if (channelIds.length) getIO()?.in(`user:${userId}`).socketsJoin(channelIds.map(id => `chan:${id}`))
+}
+
+/**
+ * The last step of a join: into the rooms, then a look at whether the person is
+ * still a member. A kick or a ban that ran since the join was written has
+ * already emptied their rooms, and this would have quietly put them back, to
+ * go on receiving a server they were just removed from. Returns what to refuse
+ * the join with, or null when it stands.
+ */
+export const enterChannelRooms = async (serverId: Types.ObjectId, userId: string, channelIds: string[]): Promise<string | null> => {
+  joinChannelRooms(userId, channelIds)
+  if (await Server.exists({ _id: serverId, members: userId })) return null
+  if (channelIds.length) getIO()?.in(`user:${userId}`).socketsLeave(channelIds.map(id => `chan:${id}`))
+  return await bans.isBanned(serverId, userId) ? BANNED_MESSAGE : 'You were removed from this server'
 }
 
 export const getServer = async (req: Request, res: Response, next: NextFunction) => {
@@ -487,6 +503,7 @@ export const deleteServer = async (req: Request, res: Response, next: NextFuncti
     // Invites with expiresAt: null are skipped by the TTL index and would
     // otherwise outlive the server they point at.
     await ServerInvite.deleteMany({ server: server._id })
+    await ServerBan.deleteMany({ server: server._id })
     // Same sweep, and the one with the sharpest edge: a VoiceServer row holds
     // an ENCRYPTED API SECRET. Left behind it is unreachable — nothing lists
     // rows except through their server — so it would sit in the database
@@ -606,9 +623,13 @@ export const removeFromServer = async (
   if (removed) {
     // First, so the message is already there when the server leaves their list.
     if (because) await tellFromServer(server, targetId, because)
-    emitToServer(server, 'server:memberLeft', {
-      serverId: server._id.toString(), userId: targetId,
-    })
+    const left = { serverId: server._id.toString(), userId: targetId }
+    emitToServer(server, 'server:memberLeft', left)
+    // `server` was read before the removal, and maybe before a join that was
+    // under way: then it does not list them, and only they would not hear.
+    if (!server.members.some((m: any) => m.toString() === targetId)) {
+      getIO()?.to(`user:${targetId}`).emit('server:memberLeft', left)
+    }
     // REST is already 403'd for this user going forward, but their sockets
     // joined chan: rooms at connect time and nothing evicted them — live
     // channel traffic kept reaching them for the rest of the socket's

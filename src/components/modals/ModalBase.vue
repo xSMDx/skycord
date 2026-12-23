@@ -144,7 +144,11 @@ onMounted(async () => {
 // Coming back out where you went in. Without this, dismissing a modal drops
 // focus on <body> and the next Tab restarts from the top of the app.
 onBeforeUnmount(() => {
-  if (restoreTo && document.contains(restoreTo)) restoreTo.focus()
+  if (restoreTo && document.contains(restoreTo)) { restoreTo.focus(); return }
+  // What opened it is gone (the row of someone just kicked). Then the dialog
+  // underneath takes it, or the next Tab would start in the app behind both.
+  const under = [...document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')].filter(d => d !== sheet.value)
+  under[under.length - 1]?.focus()
 })
 
 /**

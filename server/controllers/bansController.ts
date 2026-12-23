@@ -9,6 +9,7 @@ import { getIO } from '../sockets/chatSocket'
 import { loadServer, removeFromServer } from './serversController'
 import { loadAccess, requirePerm } from '../utils/access'
 import { canActOnMember } from '../permissions'
+import { keyedLock } from '../utils/keyedLock'
 import { readReason, tellFromServer, wasToldOfBan } from '../services/serverNotices'
 
 /**
@@ -81,6 +82,17 @@ const shapeBan = (ban: { reason?: string | null; createdAt: Date }, user: any, u
 })
 
 /**
+ * One ban or unban of a person in a server at a time. A ban is a record and a
+ * message about it; lifting it between the two told the person "you can't
+ * rejoin unless the ban is lifted" about a ban that no longer existed, with
+ * nothing left to ever tell them otherwise. Its own lock, not the server's:
+ * ending the person's call waits on a media server, and nobody else's work
+ * should wait with it.
+ */
+const withBanLock = keyedLock()
+const banKey = (server: { _id: Types.ObjectId }, target: string): string => `${server._id.toString()}:${target}`
+
+/**
  * PUT /servers/:sid/bans/:uid — ban someone, member or not.
  *
  * Authorisation is canActOnMember with BanMembers, the same rule kicking uses:
@@ -121,23 +133,26 @@ export const banMember = async (req: Request, res: Response, next: NextFunction)
     const user = await User.findById(target).select('username displayName avatar avatarCrop').lean()
     if (!user) { res.status(404).json({ message: 'That user does not exist' }); return }
 
-    // $setOnInsert so a second ban keeps the first record — who banned and
-    // why stay as first recorded. Two requests racing the upsert can both
-    // attempt the insert; the loser hits the unique index, and the ban it
-    // wanted exists, so that error is swallowed.
-    try {
-      await ServerBan.updateOne(
-        { server: server._id, user: target },
-        { $setOnInsert: { reason, bannedBy: me } },
-        { upsert: true },
-      )
-    } catch (err: any) {
-      if (err?.code !== 11000) throw err
-    }
-    const ban = await ServerBan.findOne({ server: server._id, user: target }).lean()
+    const ban = await withBanLock(banKey(server, target), async () => {
+      // $setOnInsert so a second ban keeps the first record — who banned and
+      // why stay as first recorded. Two requests racing the upsert can both
+      // attempt the insert; the loser hits the unique index, and the ban it
+      // wanted exists, so that error is swallowed.
+      try {
+        await ServerBan.updateOne(
+          { server: server._id, user: target },
+          { $setOnInsert: { reason, bannedBy: me } },
+          { upsert: true },
+        )
+      } catch (err: any) {
+        if (err?.code !== 11000) throw err
+      }
+      const written = await ServerBan.findOne({ server: server._id, user: target }).lean()
+      if (written) await removeFromServer(server, target, { kind: 'ban', byId: me, reason })
+      return written
+    })
     if (!ban) { res.status(500).json({ message: 'Could not record the ban' }); return }
 
-    await removeFromServer(server, target, { kind: 'ban', byId: me, reason })
     // After the ban and the removal, so the person cannot post more while their
     // history is being cleared. If this throws the ban stands and the
     // moderator sees an error; banning again reruns the deletion (the first
@@ -158,12 +173,14 @@ export const unbanMember = async (req: Request, res: Response, next: NextFunctio
     if (!await requirePerm(server, req.user!.sub, 'BanMembers', res)) return
     const target = req.params.uid
     if (Types.ObjectId.isValid(target)) {
-      const { deletedCount } = await ServerBan.deleteOne({ server: server._id, user: target })
-      // Only the request that really lifted it says so: a second click, or two
-      // moderators at once, must not send the message twice.
-      if (deletedCount === 1 && await wasToldOfBan(server._id, target)) {
-        await tellFromServer(server, target, { kind: 'unban', byId: req.user!.sub })
-      }
+      await withBanLock(banKey(server, target), async () => {
+        const { deletedCount } = await ServerBan.deleteOne({ server: server._id, user: target })
+        // Only the request that really lifted it says so: a second click, or two
+        // moderators at once, must not send the message twice.
+        if (deletedCount === 1 && await wasToldOfBan(server._id, target)) {
+          await tellFromServer(server, target, { kind: 'unban', byId: req.user!.sub })
+        }
+      })
     }
     res.json({ ok: true })
   } catch (err) { next(err) }

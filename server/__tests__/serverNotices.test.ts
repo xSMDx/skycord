@@ -8,7 +8,10 @@ import {
 import { Server } from '../models/Server'
 import { ServerBan } from '../models/ServerBan'
 import { ServerNotice } from '../models/ServerNotice'
+import { Channel } from '../models/Channel'
+import * as bansUtil from '../utils/bans'
 import { undoJoinIfBanned } from '../controllers/serversController'
+import { getIO } from '../sockets/chatSocket'
 
 /** What a server tells one person itself: kicked, banned, a ban lifted. */
 vi.mock('livekit-server-sdk', async (orig) => ({
@@ -221,5 +224,50 @@ describe('reading them', () => {
     const list = await told(member)
     expect(list).toHaveLength(100)
     expect(list[0].serverName).toBe('n102')
+  })
+})
+
+describe('two things at once', () => {
+  it('a ban lifted while the message about it is being written is still told as lifted', async () => {
+    const { owner, member, sid } = await setup()
+    // The unban starts at the worst moment: the ban is recorded, its message is not.
+    const write = ServerNotice.create.bind(ServerNotice)
+    let lifting: Promise<unknown> | undefined
+    vi.spyOn(ServerNotice, 'create').mockImplementationOnce((async (doc: any) => {
+      lifting = unban(owner, sid, member.id).then(r => r)
+      await new Promise(r => setTimeout(r, 200))
+      return write(doc)
+    }) as never)
+    expect((await ban(owner, sid, member.id)).status).toBe(200)
+    await lifting
+    expect(await ServerBan.countDocuments()).toBe(0)
+    expect((await told(member)).map(n => n.kind)).toEqual(['unban', 'ban'])
+  })
+
+  it('a join overtaken by a ban is refused, and their devices hear nothing more from the server', async () => {
+    const { owner, sid } = await setup()
+    const joiner = await register()
+    const { code } = (await app().post(`/servers/${sid}/invites`).set(auth(owner)).send({})).body.invite
+    const channel = await Channel.findOne({ server: sid, type: 'text' })
+    const s = await connectSocket(sockets.url, joiner.token); open.push(s)
+    const left = nextEvent(s, 'server:memberLeft')
+    // Both checks of the join pass; the whole ban runs just after the second.
+    vi.spyOn(bansUtil, 'isBanned')
+      .mockResolvedValueOnce(false)
+      .mockImplementationOnce(async () => { await ban(owner, sid, joiner.id); return false })
+    const res = await app().post(`/invites/${code}`).set(auth(joiner))
+    expect([res.status, res.body.message]).toEqual([403, 'You are banned from this server'])
+    expect(await left).toEqual({ serverId: sid, userId: joiner.id })
+    expect((await getIO()!.in(`chan:${channel!._id}`).fetchSockets()).map(x => x.id)).not.toContain(s.id)
+  })
+})
+
+describe('a deleted server', () => {
+  it('leaves no bans behind, but keeps what it told people', async () => {
+    const { owner, member, sid } = await setup()
+    await ban(owner, sid, member.id)
+    expect((await app().delete(`/servers/${sid}`).set(auth(owner))).status).toBe(200)
+    expect(await ServerBan.countDocuments()).toBe(0)
+    expect(await told(member)).toHaveLength(1)
   })
 })

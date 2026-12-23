@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 vi.mock('@/composables/useAppearance', () => ({ appearance: { emojiPack: 'native' } }))
 import {
   noticeText, noticePreview, threadsOf, mergeNotices, noticeThreads, receiveNotice, markNoticesRead,
-  applyFetchedNotices, resetNotices, noticeConvId, type ServerNotice,
+  applyFetchedNotices, noticeAccount, resetNotices, noticeConvId, serverOfConv, type ServerNotice,
 } from '../serverNotices'
 import { formatTimeToken } from '@/utils/richText'
 
@@ -61,6 +61,7 @@ describe('one conversation per server', () => {
   })
   it('names the conversation apart from any DM or group id', () => {
     expect(noticeConvId('s1')).toBe('server:s1')
+    expect(serverOfConv(noticeConvId('s1'))).toBe('s1')
   })
 })
 
@@ -72,7 +73,7 @@ describe('the list held this session', () => {
   })
   it('keeps one that arrived while the fetch was in flight', () => {
     receiveNotice(n({ id: 'live' }))
-    applyFetchedNotices([n({ id: 'old', read: true })])
+    applyFetchedNotices([n({ id: 'old', read: true })], noticeAccount())
     expect(noticeThreads.value[0].notices.map(x => x.id).sort()).toEqual(['live', 'old'])
   })
   it('does not bring back as unread what was read here before the fetch answered', () => {
@@ -87,5 +88,12 @@ describe('the list held this session', () => {
   it('is empty for the next account on the device', () => {
     receiveNotice(n()); resetNotices()
     expect(noticeThreads.value).toEqual([])
+  })
+  it('drops an answer that comes in after its account signed out', () => {
+    const asked = noticeAccount()
+    resetNotices()
+    expect(applyFetchedNotices([n()], asked)).toBe(false)
+    expect(noticeThreads.value).toEqual([])
+    expect(applyFetchedNotices([n()], noticeAccount())).toBe(true)
   })
 })

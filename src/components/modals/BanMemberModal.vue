@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref } from 'vue'
 import ModalBase from './ModalBase.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import { BAN_DELETE_OPTIONS, BAN_REASON_MAX } from '@/composables/selfRemoval'
@@ -9,6 +9,8 @@ defineProps<{
   serverName: string
   /** Disables the form while the request is in flight. */
   busy?: boolean
+  /** Why it did not work. The dialog stays, with what was typed. */
+  error?: string
 }>()
 const emit = defineEmits<{
   confirm: [payload: { reason: string; deleteMessageSeconds: number }]
@@ -20,8 +22,6 @@ const reason = ref('')
 const windows = BAN_DELETE_OPTIONS.map(o => ({ value: o.seconds, label: o.label }))
 
 // Destructive, so Cancel holds focus (see ConfirmModal for the reasoning).
-const cancelBtn = ref<HTMLButtonElement | null>(null)
-onMounted(() => cancelBtn.value?.focus())
 
 const submit = () => emit('confirm', { reason: reason.value, deleteMessageSeconds: deleteMessageSeconds.value })
 </script>
@@ -45,9 +45,10 @@ const submit = () => emit('confirm', { reason: reason.value, deleteMessageSecond
         />
         <div class="bm-count">{{ reason.length }}/{{ BAN_REASON_MAX }}</div>
         <p id="bm-told" class="bm-told">They get a message from {{ serverName }} with your name and this reason.</p>
+        <p v-if="error" class="bm-error" role="alert">{{ error }}</p>
       </div>
       <div class="bm-footer">
-        <button ref="cancelBtn" class="bm-cancel" :disabled="busy" @click="emit('close')">Cancel</button>
+        <button autofocus class="bm-cancel" :disabled="busy" @click="emit('close')">Cancel</button>
         <button class="bm-confirm" :disabled="busy" @click="submit">{{ busy ? 'Working…' : 'Ban' }}</button>
       </div>
     </div>
@@ -58,7 +59,9 @@ const submit = () => emit('confirm', { reason: reason.value, deleteMessageSecond
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 button { background: none; border: none; cursor: pointer; color: inherit; font: inherit; }
 
-.bm-modal { display: flex; flex-direction: column; font-family: var(--font-ui); }
+/* Scrolls as one when the screen is short (a phone on its side), so Cancel and
+   Ban can always be reached. */
+.bm-modal { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; font-family: var(--font-ui); }
 .bm-header { padding: 20px 20px 0; }
 .bm-title  { font-size: 18px; font-weight: 700; color: var(--text-strong); overflow-wrap: anywhere; }
 .bm-body   { padding: 16px 20px; display: flex; flex-direction: column; }
@@ -78,6 +81,7 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 .bm-select { min-height: 44px; }
 .bm-reason { resize: vertical; min-height: 76px; }
 .bm-count  { font-size: 12px; color: var(--text-3); text-align: right; margin-top: 4px; }
+.bm-error { font-size: 13px; color: var(--danger-text); line-height: 1.5; margin-top: 10px; overflow-wrap: anywhere; }
 .bm-footer {
   display: flex; justify-content: flex-end; gap: 10px;
   padding: 16px 20px; border-top: 1px solid var(--divider);
@@ -91,4 +95,6 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 .bm-confirm { background: var(--danger); color: var(--text-on-danger); transition: background var(--dur-1) var(--ease-out); }
 .bm-confirm:hover:not(:disabled) { background: var(--danger-hover); color: var(--text-on-danger-hover); }
 .bm-cancel:disabled, .bm-confirm:disabled { opacity: .5; cursor: not-allowed; }
+/* 16px: below it, iOS zooms the page into the field. */
+@media (max-width: 768px) { .bm-field { font-size: 16px; } }
 </style>

@@ -83,7 +83,7 @@ const revoke = async () => {
 
 <template>
   <div class="bn-page">
-    <h2 class="st-page-title">Bans</h2>
+    <h1 class="st-page-title">Bans</h1>
     <p class="st-page-sub">People banned from this server can't rejoin until the ban is revoked.</p>
 
     <p v-if="error" class="empty bn-error" role="alert">{{ error }}</p>
@@ -101,7 +101,7 @@ const revoke = async () => {
       <ul v-else class="bn-list">
         <li v-for="b in shown" :key="b.user.id">
           <button class="bn-row" @click="open = b">
-            <Avatar class="bn-av" :size="32" :src="b.user.avatar || avatarFor(b.user.username)" :alt="nameOf(b)" :crop="b.user.avatarCrop ?? undefined" />
+            <Avatar class="bn-av" :size="32" :src="b.user.avatar || avatarFor(b.user.username)" alt="" still :crop="b.user.avatarCrop ?? undefined" />
             <span class="bn-name">{{ nameOf(b) }}</span>
             <span class="bn-user">{{ b.user.username }}</span>
           </button>
@@ -149,10 +149,13 @@ const revoke = async () => {
 .bn-user { font-size: 13px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bn-error { color: var(--danger-text); }
 
-.bn-dlg { padding: 20px; font-family: var(--font-ui); }
+/* A long reason scrolls here, so Revoke Ban is never pushed off the end. */
+.bn-dlg { min-height: 0; overflow-y: auto; padding: 20px; font-family: var(--font-ui); }
 .bn-dlg-title { font-size: 18px; font-weight: 700; color: var(--text-strong); overflow-wrap: anywhere; }
 .bn-dlg-user { font-size: 13px; color: var(--text-3); margin: 2px 0 16px; overflow-wrap: anywhere; }
 .bn-dlg-reason { font-size: 14px; line-height: 1.5; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bn-dlg-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 .bn-btn { min-height: 44px; }
+/* 16px: below it, iOS zooms the page into the field. */
+@media (max-width: 768px) { .bn-search input { font-size: 16px; } }
 </style>

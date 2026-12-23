@@ -7,7 +7,7 @@
  * It is drawn here rather than through MessageList because these are not
  * Messages: no author to open, nothing to reply to, edit, pin or react to.
  */
-import { computed } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, Lock } from 'lucide-vue-next'
 import Avatar from '@/components/ui/Avatar.vue'
 import { serverIconFor } from '@/composables/useServers'
@@ -19,6 +19,18 @@ const emit = defineEmits<{ back: [] }>()
 
 const icon = computed(() => serverIconFor(props.thread.name, props.thread.icon))
 const shown = computed(() => props.thread.notices.map(n => ({ n, ...noticeText(n) })))
+
+// The newest is at the bottom, so that is where it opens and where it stays,
+// unless you have scrolled up to read an older one.
+const scroller = ref<HTMLElement | null>(null)
+const toEnd = () => { const s = scroller.value; if (s) s.scrollTop = s.scrollHeight }
+onMounted(toEnd)
+watch(() => props.thread.notices.length, async () => {
+  const s = scroller.value
+  const atEnd = !s || s.scrollHeight - s.scrollTop - s.clientHeight < 80
+  await nextTick()
+  if (atEnd) toEnd()
+}, { flush: 'pre' })
 
 // Only what lands while you are looking comes into focus; opening the
 // conversation is navigation, and stays instant (no `appear` below).
@@ -46,7 +58,7 @@ const onEnter = (el: Element, done: () => void) => {
       <span class="sn-tag">Server</span>
     </header>
 
-    <div class="sn-scroll">
+    <div ref="scroller" class="sn-scroll">
       <div class="sn-intro">
         <Avatar :src="icon" :crop="thread.crop" :alt="thread.name" :size="72" square />
         <p class="sn-intro-name">{{ thread.name }}</p>

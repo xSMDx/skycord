@@ -45,6 +45,7 @@ export interface NoticeThread {
 
 /** The id a server's conversation goes by where DMs and groups use theirs (closing, muting). */
 export const noticeConvId = (serverId: string): string => `server:${serverId}`
+export const serverOfConv = (convId: string): string => convId.replace(/^server:/, '')
 
 const at = (iso: string): string => formatTimeToken(Math.floor(new Date(iso).getTime() / 1000), 'F')
 
@@ -116,8 +117,19 @@ const notices = ref<ServerNotice[]>([])
 
 export const noticeThreads = computed(() => threadsOf(notices.value))
 
-export const applyFetchedNotices = (fetched: ServerNotice[]): void => {
+/**
+ * Whose list this is, as a number that changes on sign-out. Taken before asking
+ * the server and handed back with the answer: one that comes in after somebody
+ * else signed in on this device is not theirs to see, and is dropped.
+ */
+let account = 0
+export const noticeAccount = (): number => account
+
+/** False when the answer was for an account that has signed out since. */
+export const applyFetchedNotices = (fetched: ServerNotice[], askedFor: number): boolean => {
+  if (askedFor !== account) return false
   notices.value = mergeNotices(notices.value, fetched)
+  return true
 }
 
 /** One arrived. False when it was already here (a replay), so it is not announced twice. */
@@ -135,4 +147,4 @@ export const markNoticesRead = (serverId: string): boolean => {
 }
 
 /** Signing out: the next account on this device starts with none of these. */
-export const resetNotices = (): void => { notices.value = [] }
+export const resetNotices = (): void => { notices.value = []; account++ }

@@ -8,7 +8,7 @@ import { User } from '../models/User'
 import { generateInviteCode } from '../utils/inviteCode'
 import {
   loadServer, requireOwner, shapeServer, shapeChannel, shapeCategory, emitToServer,
-  serverDetailFor, joinChannelRooms, undoJoinIfBanned, BANNED_MESSAGE,
+  serverDetailFor, enterChannelRooms, undoJoinIfBanned, BANNED_MESSAGE,
 } from './serversController'
 import * as bans from '../utils/bans'
 import { effectiveStatus } from '../state/presence'
@@ -265,7 +265,8 @@ export const joinViaInvite = async (req: Request, res: Response, next: NextFunct
     // (true only for a genuine new join here), never for the idempotent
     // "already a member" / lost-the-race branches above, whose sockets are
     // already in the right rooms.
-    if (joined) joinChannelRooms(userId, viewable)
+    const refused = joined ? await enterChannelRooms(server._id, userId, viewable) : null
+    if (refused) { res.status(403).json({ message: refused }); return }
 
     res.json({
       ...body,

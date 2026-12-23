@@ -58,7 +58,7 @@ import BanMemberModal      from '@/components/modals/BanMemberModal.vue'
 import { onSelfRemoved }   from '@/composables/selfRemoval'
 import ServerNoticeView    from '@/components/chat/ServerNoticeView.vue'
 import {
-  noticeThreads, noticeConvId, noticePreview, applyFetchedNotices, receiveNotice, markNoticesRead, resetNotices,
+  noticeThreads, noticeConvId, serverOfConv, noticePreview, noticeAccount, applyFetchedNotices, receiveNotice, markNoticesRead, resetNotices,
   type NoticeThread, type ServerNotice,
 } from '@/composables/serverNotices'
 import { leavePrompt, answerLeave } from '@/composables/leavePrompt'
@@ -2621,12 +2621,12 @@ const homeUnreadView = computed(() => homeUnread(
   conversations.value.map(c => c.kind === 'dm'
     ? { kind: 'dm' as const, id: c.id, ts: c.ts, unread: c.dm.unread, name: c.dm.name, avatar: c.dm.avatar, crop: c.dm.avatarCrop ?? null }
     : c.kind === 'server'
-    ? { kind: 'server' as const, id: c.thread.serverId, ts: c.ts, unread: c.thread.unread, name: c.thread.name, avatar: serverIconFor(c.thread.name, c.thread.icon), crop: c.thread.crop }
+    ? { kind: 'server' as const, id: c.id, ts: c.ts, unread: c.thread.unread, name: c.thread.name, avatar: serverIconFor(c.thread.name, c.thread.icon), crop: c.thread.crop }
     : { kind: 'group' as const, id: c.id, ts: c.ts, unread: c.group.unread, name: groupDisplayName(c.group), avatar: c.group.avatar, crop: null }),
   isConvMuted,
 ))
 const openHomeUnread = (u: { kind: 'dm' | 'group' | 'server'; id: string }): void => {
-  if (u.kind === 'server') { openNotices(u.id); return }
+  if (u.kind === 'server') { openNotices(serverOfConv(u.id)); return }
   if (u.kind === 'dm') { const dm = dmsData.value.find(d => d.id === u.id); if (dm) void openDM(dm) }
   else { const g = groupsData.value.find(x => x.id === u.id); if (g) void openGroup(g) }
 }
@@ -3475,7 +3475,7 @@ const setupSocket = () => {
     // doLeaveServer first, and everything here is then a no-op).
     const act = onSelfRemoved(p, {
       myId: authUser.value?.id ?? '',
-      viewingServerId: activeServerId.value,
+      viewingServerId: view.value === 'server' ? activeServerId.value : null,
       callServerId: myVoiceServerId.value,
     })
     // The server's own message arrives before this event, so it is already here
@@ -3489,15 +3489,19 @@ const setupSocket = () => {
       if (serverSettingsFor.value === p.serverId) serverSettingsFor.value = null
     }
     if (act.openFriends) { if (told) openNotices(p.serverId); else openFriends() }
-    // Same server's dialog open on a person who is now gone (or on us).
-    if (modAction.value?.sid === p.serverId && (act.removeServer || modAction.value?.id === p.userId)) modAction.value = null
+    // Same server's dialog open on a person who is now gone (or on us). A ban
+    // stays: it works on someone who has left, and that may be why they left.
+    const m = modAction.value
+    if (m && m.sid === p.serverId && (act.removeServer || (m.kind === 'kick' && m.id === p.userId))) modAction.value = null
   })
 
   // A server telling you, and only you, that you were kicked or banned, or that
   // a ban was lifted. Before `onServerMemberLeft` for the first two.
   socketOn('onServerNotice', (n: ServerNotice) => {
-    if (!receiveNotice(n)) return
+    // Before the check below: a reconnect's fetch may have brought it already,
+    // and the removal this announces is still on its way.
     if (n.kind !== 'unban') removalTold.add(n.serverId)
+    if (!receiveNotice(n)) return
     unhideConv(noticeConvId(n.serverId))
     consider({
       type: 'server', noticeId: n.id, serverId: n.serverId, serverName: n.serverName,
@@ -3578,15 +3582,18 @@ const openNotices = (sid: string): void => {
 /**
  * What servers have told you, fetched on every connect: at boot, and after a
  * drop, when a kick may have come and gone unheard. In that case the server is
- * still on the rail, so a removal notice for one that is there is checked
- * against the server's own list (you may have rejoined since).
+ * still on the rail, so any server that has ever told you something and is
+ * there is checked against your real list. Any, not only one with an unread
+ * removal: it may have been read on your phone, or followed by an unban, and
+ * you may equally have rejoined.
  */
 const syncNotices = async (): Promise<void> => {
   removalTold.clear()   // whatever followed those messages was lost with the old connection
-  applyFetchedNotices((await api.getServerNotices()).notices)
-  const fresh = noticeThreads.value.filter(t => t.unread > 0)
-  for (const t of fresh) unhideConv(noticeConvId(t.serverId))
-  const doubtful = fresh.filter(t => t.notices[t.notices.length - 1].kind !== 'unban' && servers.value.some(s => s.id === t.serverId))
+  const asked = noticeAccount()
+  if (!applyFetchedNotices((await api.getServerNotices()).notices, asked)) return
+  for (const t of noticeThreads.value) if (t.unread > 0) unhideConv(noticeConvId(t.serverId))
+  if (appFocused.value && openThread.value) readNotices(openThread.value.serverId)
+  const doubtful = noticeThreads.value.filter(t => servers.value.some(s => s.id === t.serverId))
   if (!doubtful.length) return
   const mine = new Set((await api.getMyServers()).servers.map(s => s.id))
   for (const t of doubtful) {
@@ -3839,36 +3846,39 @@ const voiceModerationFor = (sid: string, uid: string) => {
 const modAction = ref<{ kind: 'kick' | 'ban'; sid: string; id: string; name: string } | null>(null)
 const modBusy = ref(false)
 const nameOf = (u: MenuUser) => u.displayName || u.username || 'Unknown'
-const askKick = (sid: string, u: MenuUser) => { modAction.value = { kind: 'kick', sid, id: u.id, name: nameOf(u) } }
-const askBan  = (sid: string, u: MenuUser) => { modAction.value = { kind: 'ban',  sid, id: u.id, name: nameOf(u) } }
-const runKick = async (p: { reason: string }) => {
+const askKick = (sid: string, u: MenuUser) => { modError.value = ''; modAction.value = { kind: 'kick', sid, id: u.id, name: nameOf(u) } }
+const askBan  = (sid: string, u: MenuUser) => { modError.value = ''; modAction.value = { kind: 'ban',  sid, id: u.id, name: nameOf(u) } }
+/**
+ * What went wrong, said inside the dialog, which stays with what was typed: a
+ * dropped connection must not cost someone the reason they just wrote.
+ */
+const modError = ref('')
+let modDismissed = false
+const closeMod = () => { if (modBusy.value) modDismissed = true; else modAction.value = null }
+const runMod = async (send: (a: { sid: string; id: string }) => Promise<unknown>, done: string, failed: string) => {
   const a = modAction.value
   if (!a || modBusy.value) return
-  modBusy.value = true
+  modBusy.value = true; modError.value = ''; modDismissed = false
   try {
-    await api.removeServerMember(a.sid, a.id, p.reason)
-    showToast(`${a.name} was kicked`)
+    await send(a)
+    showToast(`${a.name} was ${done}`)
+    if (modAction.value === a) modAction.value = null
   } catch (e: any) {
-    showToast(e?.message || 'Could not kick them')
+    const said = e?.message || failed
+    // Dismissed while it was working, or closed from outside: nothing is on
+    // screen to say it in, and nothing must stay open behind the scenes.
+    if (modDismissed || modAction.value !== a) {
+      showToast(said)
+      if (modAction.value === a) modAction.value = null
+    } else modError.value = said
   } finally {
     modBusy.value = false
-    if (modAction.value === a) modAction.value = null
   }
 }
-const runBan = async (p: { reason: string; deleteMessageSeconds: number }) => {
-  const a = modAction.value
-  if (!a || modBusy.value) return
-  modBusy.value = true
-  try {
-    await api.banServerMember(a.sid, a.id, { reason: p.reason, deleteMessageSeconds: p.deleteMessageSeconds })
-    showToast(`${a.name} was banned`)
-  } catch (e: any) {
-    showToast(e?.message || 'Could not ban them')
-  } finally {
-    modBusy.value = false
-    if (modAction.value === a) modAction.value = null
-  }
-}
+const runKick = (p: { reason: string }) =>
+  runMod(a => api.removeServerMember(a.sid, a.id, p.reason), 'kicked', 'Could not kick them')
+const runBan = (p: { reason: string; deleteMessageSeconds: number }) =>
+  runMod(a => api.banServerMember(a.sid, a.id, p), 'banned', 'Could not ban them')
 
 const copyText = (text: string, what: string) => {
   navigator.clipboard.writeText(text)
@@ -3931,7 +3941,9 @@ const openConversationMenu = (e: MouseEvent, c: any) => {
   if (c.kind === 'server') {
     openMenu(e, [
       ...(c.thread.unread ? [{ label: 'Mark as Read', icon: CheckCheck, onSelect: () => readNotices(c.thread.serverId) }] : []),
-      { label: 'Close', icon: X, onSelect: () => hideConv(c.id) },
+      // Closing it unread is dismissing it. Left unread, it would be back on the
+      // next connect.
+      { label: 'Close', icon: X, onSelect: () => { readNotices(c.thread.serverId); hideConv(c.id) } },
     ])
     return
   }
@@ -5773,17 +5785,17 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       v-if="modAction?.kind === 'kick'"
       :name="modAction.name"
       :server-name="servers.find(x => x.id === modAction!.sid)?.name ?? 'this server'"
-      :busy="modBusy"
+      :busy="modBusy" :error="modError"
       @confirm="runKick"
-      @close="modBusy ? undefined : (modAction = null)"
+      @close="closeMod"
     />
     <BanMemberModal
       v-if="modAction?.kind === 'ban'"
       :name="modAction.name"
       :server-name="servers.find(x => x.id === modAction!.sid)?.name ?? 'this server'"
-      :busy="modBusy"
+      :busy="modBusy" :error="modError"
       @confirm="runBan"
-      @close="modBusy ? undefined : (modAction = null)"
+      @close="closeMod"
     />
     <!-- Asked by the music room before playing something just for you would
          take you out of the channel you are tuned into. It always opens after
@@ -6127,6 +6139,9 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <div
               v-else-if="c.kind === 'server'"
               class="dm-item" :class="{ active: view==='notices' && noticeServerId===c.thread.serverId }"
+              role="button" tabindex="0"
+              @keydown.self.enter.prevent="openNotices(c.thread.serverId)"
+              @keydown.self.space.prevent="openNotices(c.thread.serverId)"
               @click.stop="openNotices(c.thread.serverId)"
               @contextmenu="openConversationMenu($event, c)"
             >

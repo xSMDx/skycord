@@ -138,7 +138,12 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <div class="sv-overlay" data-overlay>
-      <div class="sv" :class="{ mobile: isMobile, 'm-detail': mobileDetail }">
+      <!-- Named and focusable, so a dialog opened on top (Kick, Ban) has somewhere
+           to give the keyboard back to when the row that opened it is gone. -->
+      <div
+        class="sv" :class="{ mobile: isMobile, 'm-detail': mobileDetail }"
+        role="dialog" aria-modal="true" aria-label="Server settings" tabindex="-1"
+      >
 
         <!-- ── Nav ── -->
         <nav class="sv-nav" :inert="isMobile && mobileDetail ? true : undefined">
@@ -258,6 +263,7 @@ onBeforeUnmount(() => {
   position: fixed; inset: 0; z-index: 1000;
   background: var(--bg-raised);
 }
+.sv:focus { outline: none; }
 .sv { display: flex; height: 100%; width: 100%; position: relative; }
 
 /* ── Nav ── */

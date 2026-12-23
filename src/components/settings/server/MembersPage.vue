@@ -102,6 +102,14 @@ const write = (sid: string, uid: string, next: string[]) =>
     .catch((e: any) => emit('toast', e?.message || 'That change did not save'))
 
 const listEl = ref<HTMLElement | null>(null)
+const searchEl = ref<HTMLInputElement | null>(null)
+// Kicking someone takes away the row whose button was pressed. The keyboard
+// goes on from the search box instead of falling out of Settings.
+watch(rows, async () => {
+  if (!listEl.value?.contains(document.activeElement)) return
+  await nextTick()
+  if (document.activeElement === document.body) searchEl.value?.focus({ preventScroll: true })
+}, { flush: 'pre' })
 const rowEl = (uid: string) => listEl.value?.querySelector<HTMLElement>(`.mb-row[data-id="${uid}"]`) ?? null
 
 const removeRole = (uid: string, roleId: string) => {
@@ -304,7 +312,7 @@ onMounted(async () => {
       <div class="rl-search mb-search">
         <Search :size="15" :stroke-width="2" class="rl-search-ic" />
         <input
-          v-model="query" class="st-input rl-search-in"
+          ref="searchEl" v-model="query" class="st-input rl-search-in"
           placeholder="Search members" aria-label="Search members by name or username"
         />
       </div>
