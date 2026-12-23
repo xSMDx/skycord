@@ -10,14 +10,16 @@
  * manners. Each service is asked one question at a time and at most one a
  * second, its own limit headers are obeyed, a question that fails is asked again
  * after 2, 10, 60 and 300 seconds and then left, and what was learned is kept
- * for weeks. Autoplay asks while a song is still playing, so none of that waiting
+ * for weeks, in memory and in the database (models/SimilarSingers.ts). Autoplay asks while a song is still playing, so none of that waiting
  * is heard.
  *
  * What can be had is a list, or an empty list (they were asked and know nobody),
  * or null (not known in time: ask again later). A failure is never turned into
  * "nobody".
  */
+import mongoose from 'mongoose'
 import { config } from '../config/env'
+import { SimilarSingers, type ISimilarSingers } from '../models/SimilarSingers'
 import type { Seed } from '../sockets/musicRules'
 import { BoundedCache } from './musicSearch'
 import { foldName, sameName, singersIn } from './songNames'
@@ -168,7 +170,7 @@ const singers = new BoundedCache<Known<string | null>>({ max: KEPT, now, lru: tr
 /** A MusicBrainz id -> the singers beside them. */
 const beside = new BoundedCache<Known<Row[]>>({ max: KEPT, now, lru: true })
 /** A MusicBrainz id -> what they are also known as. */
-const known = new BoundedCache<string[]>({ max: KEPT * 2, ttlMs: SINGER_MS, now })
+const known = new BoundedCache<Known<string[]>>({ max: KEPT * 2, now, lru: true })
 const jobs = new Map<string, Promise<Row[] | null>>()
 /** Singers whose other names are being asked for, so that nobody is asked about twice at once. */
 const naming = new Set<string>()
@@ -181,7 +183,46 @@ export const resetSimilarMusic = (o: { fetch?: typeof fetch } = {}): void => {
   services = lanes()
 }
 
+// ── The database's copy ─────────────────────────────────────────────────────
+
+// Memory is asked first and is enough by itself: with no database, or one that
+// fails, Autoplay only has more to ask after a restart.
+const connected = () => mongoose.connection.readyState === 1
+const READ_MS = 1_000
+
+/** What the database has under these keys; nothing when it cannot say. */
+const stored = async (ids: string[]): Promise<ISimilarSingers[]> => {
+  if (!connected() || !ids.length) return []
+  try { return await SimilarSingers.find({ _id: { $in: ids } }).maxTimeMS(READ_MS).lean<ISimilarSingers[]>() } catch { return [] }
+}
+
+/** Keep one answer. Nobody waits for it, and two that are kept at once are the same answer. */
+const store = (id: string, fields: Partial<ISimilarSingers>, at: number): void => {
+  if (!connected()) return
+  void (async () => {
+    try { await SimilarSingers.updateOne({ _id: id }, { $set: { ...fields, checkedAt: new Date(at) } }, { upsert: true }) } catch { /* asked again another day */ }
+  })()
+}
+
+/** Bring into memory who this name is, if memory does not know. */
+const recallSinger = async (key: string): Promise<void> => {
+  if (singers.get(key)) return
+  const [d] = await stored([`singer:${key}`])
+  if (d && d.mbid !== undefined && !singers.get(key)) singers.set(key, { value: d.mbid, at: d.checkedAt.getTime() })
+}
+
+/** Bring into memory who goes with this singer, and what those are also known as. */
+const recallNear = async (mbid: string): Promise<void> => {
+  if (beside.get(mbid)) return
+  const [d] = await stored([`near:${mbid}`])
+  if (!d?.similar || beside.get(mbid)) return
+  const names = await stored(d.similar.filter(r => !known.get(r.mbid)).map(r => `names:${r.mbid}`))
+  for (const n of names) if (n.names) known.set(n._id.slice('names:'.length), { value: n.names, at: n.checkedAt.getTime() })
+  if (!beside.get(mbid)) beside.set(mbid, { value: d.similar, at: d.checkedAt.getTime() })
+}
+
 const singerIsOld = (k: Known<string | null>) => now() - k.at > (k.value === null ? NOBODY_MS : SINGER_MS)
+const namesAreOld = (k: Known<string[]>) => now() - k.at > SINGER_MS
 const listIsOld = (k: Known<Row[]>) => now() - k.at > (k.value.length ? SIMILAR_MS : NOBODY_MS)
 
 /** The list for a name as far as it is known, and whether any of it is old. Undefined: not known. */
@@ -249,11 +290,15 @@ const findSimilar = async (mbid: string): Promise<Row[] | undefined> => {
  */
 const learnNames = (rows: Row[]): void => {
   for (const row of rows) {
-    if (known.get(row.mbid) || naming.has(row.mbid)) continue
+    const have = known.get(row.mbid)
+    if ((have && !namesAreOld(have)) || naming.has(row.mbid)) continue
     naming.add(row.mbid)
     void services.musicBrainz.ask(`/ws/2/artist/${row.mbid}?fmt=json&inc=aliases`, false).then(said => {
       naming.delete(row.mbid)
-      if (said !== undefined) known.set(row.mbid, isObject(said) ? namesIn(said) : [])
+      if (said === undefined) return
+      const names = isObject(said) ? namesIn(said).slice(0, NAMES_EACH) : []
+      known.set(row.mbid, { value: names, at: now() })
+      store(`names:${row.mbid}`, { names }, now())
     })
   }
 }
@@ -273,14 +318,17 @@ const lookUp = async (key: string, name: string): Promise<Row[] | null> => {
     }
     if (who === undefined) return null
     singers.set(key, { value: who, at: now() })
+    store(`singer:${key}`, { mbid: who }, now())
   }
   if (who === null) return []
 
+  await recallNear(who)
   const near = beside.get(who)
   if (near && !listIsOld(near)) return near.value
   const rows = await findSimilar(who)
   if (!rows) return null
   beside.set(who, { value: rows, at: now() })
+  store(`near:${who}`, { similar: rows }, now())
   learnNames(rows)
   return rows
 }
@@ -296,12 +344,23 @@ const job = (key: string, name: string): Promise<Row[] | null> => {
   return started
 }
 
+/** The list from the database, if a restart has emptied memory; else from the services. */
+const learn = async (key: string, name: string): Promise<Row[] | null> => {
+  await recallSinger(key)
+  const who = singers.get(key)?.value
+  if (who) await recallNear(who)
+  const have = recall(key)
+  if (have && !have.old) return have.rows
+  const looking = job(key, name)
+  return have ? have.rows : looking
+}
+
 /** The list as it is handed out, with every other name known by now; the ones that are not are asked for. */
 const shown = (rows: Row[]): SimilarSinger[] => {
   learnNames(rows)
   return rows.map(r => ({
     name: r.name,
-    names: [...new Set([r.name, ...(known.get(r.mbid) ?? [])])].slice(0, NAMES_EACH),
+    names: [...new Set([r.name, ...(known.get(r.mbid)?.value ?? [])])].slice(0, NAMES_EACH),
     titles: [...r.titles],
   }))
 }
@@ -320,7 +379,7 @@ export const similarSingers = async (seed: Seed, waitMs: number, signal: AbortSi
     if (have.old) void job(key, name)
     return shown(have.rows)
   }
-  const looking = job(key, name)
+  const looking = learn(key, name)
   if (signal.aborted) return null
   const rows = await new Promise<Row[] | null>(done => {
     const end = () => { clearTimeout(timer); signal.removeEventListener('abort', end); done(null) }
