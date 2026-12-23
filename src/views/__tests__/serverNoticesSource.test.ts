@@ -38,6 +38,11 @@ describe('when the server is gone from your list', () => {
     expect(left).toContain('void (told ? leaveQuietly() : vLeave())')
     expect(left).toContain('if (told) openNotices(p.serverId); else openFriends()')
   })
+  it('goes by the message that came just before it, not by any unread one: that may be about a kick you came back from', () => {
+    expect(left).toContain('const told = removalTold.delete(p.serverId)')
+    expect(between("socketOn('onServerNotice'", '\n  })')).toContain("if (n.kind !== 'unban') removalTold.add(n.serverId)")
+    expect(between('const syncNotices', '\n}')).toContain('removalTold.clear()')
+  })
   it('closes that server\'s settings', () => {
     expect(left).toContain('if (serverSettingsFor.value === p.serverId) serverSettingsFor.value = null')
   })

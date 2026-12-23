@@ -5,7 +5,7 @@ import type { Directive } from 'vue'
 // layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
 import { glideHeight, glideWidth, springAnimate, tweenAnimate, EASE_CONTENT, PALETTE, createSpring, type SpringHandle } from '@/motion'
 import {
-  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload, CheckCheck,
+  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload, CheckCheck, ShieldCheck,
 } from 'lucide-vue-next'
 
 import { useAuth }                          from '@/composables/useAuth'
@@ -462,6 +462,8 @@ onBeforeUnmount(() => { if (callsRelearning !== null) clearTimeout(callsRelearni
 const view          = ref<'friends' | 'dm' | 'server' | 'group' | 'discover' | 'notices'>('friends')
 /** The server whose own messages are on screen, while `view` is 'notices'. */
 const noticeServerId = ref<string | null>(null)
+/** Servers that just told you of a kick or a ban, until the removal itself arrives. */
+const removalTold = new Set<string>()
 // Home logo: accent + auto-spin in the "friend zone" (friends/DMs), neutral
 // themed colour + hover-spin once you're inside a server channel.
 const homeActive    = computed(() => view.value === 'friends' || view.value === 'dm' || view.value === 'notices')
@@ -3478,8 +3480,9 @@ const setupSocket = () => {
     })
     // The server's own message arrives before this event, so it is already here
     // when this was a kick or a ban: its sound replaces the call's, and it is
-    // where you land instead of Friends.
-    const told = noticeThreads.value.some(t => t.serverId === p.serverId && t.unread > 0)
+    // where you land instead of Friends. Not "is there an unread one": that
+    // could be about a kick you have since come back from.
+    const told = removalTold.delete(p.serverId)
     if (act.leaveVoice) void (told ? leaveQuietly() : vLeave())
     if (act.removeServer) {
       removeServer(p.serverId)
@@ -3494,6 +3497,7 @@ const setupSocket = () => {
   // a ban was lifted. Before `onServerMemberLeft` for the first two.
   socketOn('onServerNotice', (n: ServerNotice) => {
     if (!receiveNotice(n)) return
+    if (n.kind !== 'unban') removalTold.add(n.serverId)
     unhideConv(noticeConvId(n.serverId))
     consider({
       type: 'server', noticeId: n.id, serverId: n.serverId, serverName: n.serverName,
@@ -3578,6 +3582,7 @@ const openNotices = (sid: string): void => {
  * against the server's own list (you may have rejoined since).
  */
 const syncNotices = async (): Promise<void> => {
+  removalTold.clear()   // whatever followed those messages was lost with the old connection
   applyFetchedNotices((await api.getServerNotices()).notices)
   const fresh = noticeThreads.value.filter(t => t.unread > 0)
   for (const t of fresh) unhideConv(noticeConvId(t.serverId))
@@ -6129,7 +6134,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                 <Avatar :src="serverIconFor(c.thread.name, c.thread.icon)" :alt="c.thread.name" :crop="c.thread.crop" square />
               </div>
               <div class="dm-info">
-                <span class="dm-name dm-name-srv"><span class="dm-srv-name">{{ c.thread.name }}</span> <span class="dm-srv-tag">Server</span></span>
+                <span class="dm-name dm-name-srv"><span class="dm-srv-name">{{ c.thread.name }}</span> <ShieldCheck class="dm-srv-mark" :size="13" :stroke-width="2.25" role="img" aria-label="Server" /></span>
                 <span class="dm-last">{{ c.thread.preview }}</span>
               </div>
               <UnreadBadge :count="c.thread.unread" :cap="BADGE_CAP" />
@@ -7395,10 +7400,11 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .dm-info{flex:1;min-width:0}
 .dm-name{display:block;font-size:14px;font-weight:500;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dm-last{display:block;font-size:12px;color:var(--text-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* The name gives way, never the tag: it is what tells this from a person. */
-.dm-name-srv{display:flex;align-items:center;gap:6px;min-width:0}
+/* The name gives way, never the mark: it is what tells this from a person. A
+   word there ("Server") left "Night …" of the name beside an unread count. */
+.dm-name-srv{display:flex;align-items:center;gap:4px;min-width:0}
 .dm-srv-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dm-srv-tag{flex:none;padding:1px 5px;border-radius:var(--edge-sm);background:var(--hover-strong);color:var(--text-2);font-size:10.5px;font-weight:600}
+.dm-srv-mark{flex:none;color:var(--text-2)}
 /* Muted: the count still matters, it just stops shouting. */
 .dm-pin{display:flex;align-items:center;color:var(--text-3);flex-shrink:0}
 .dm-muted{display:flex;align-items:center;color:var(--text-3);flex-shrink:0}
