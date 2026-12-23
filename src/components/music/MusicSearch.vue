@@ -75,6 +75,15 @@ const myName = computed(() => user.value?.displayName || user.value?.username ||
 const { searchMusic } = useApi()
 const s = createSearch(q => searchMusic(q, { type: 'songs' }))
 
+// Picking several (below): the state is here, above the field's watchers that read it.
+const selecting = ref(false)
+const sel = ref<Sel.Selection>(Sel.createSelection())
+/** What the last run said, on the bar: how far it got and why it stopped. */
+const note = ref('')
+const bulk = reactive({ verb: 'Adding', done: 0, total: 0 })
+let runStop: AbortController | null = null
+let gone = false
+
 onMounted(() => {
   void loadMusicSources()
   if (props.autofocus) void nextTick(() => input.value?.focus({ preventScroll: true }))
@@ -316,13 +325,6 @@ const hl = useSharedHighlight(listEl, '.ms-row')
  * waits for its answer, the first refusal ends the run, and what was not taken
  * stays picked. With no channel they go to your own queue, all at once.
  */
-const selecting = ref(false)
-const sel = ref<Sel.Selection>(Sel.createSelection())
-/** What the last run said, on the bar: how far it got and why it stopped. */
-const note = ref('')
-const bulk = reactive({ verb: 'Adding', done: 0, total: 0 })
-let runStop: AbortController | null = null
-let gone = false
 const selectBtn = ref<HTMLButtonElement | null>(null)
 /** The rows' keys in the order they are drawn. */
 const order = computed(() => shownKeys(s.shown.value))
@@ -661,6 +663,8 @@ watch(pane, () => { if (bulk.total) { stopRun(); return } leaveSelection() })
   .ms-ib, .ms-clear { min-width: 44px; min-height: 44px; }
   .ms-select { min-height: 44px; }
   .ms-check { width: 44px; height: 44px; margin-inline: -8px; }
+  /* While picking, a tap picks: the row's own acts give their room to the title. */
+  .ms-list:has(.ms-check) .ms-acts { display: none; }
   .ms-chip { min-height: 44px; }
   .ms-add { min-height: 44px; padding: 0 14px; background: var(--sheet-fill, var(--bg-raised)); color: var(--text-strong); }
   .ms-more { display: none; }

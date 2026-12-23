@@ -113,7 +113,7 @@ const filled = computed(() => {
 .lsb {
   position: sticky; bottom: 12px; z-index: 1;
   flex-shrink: 0;
-  display: flex; align-items: center; gap: 12px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
   margin: auto 14px 12px;
   padding: 8px 8px 8px 16px;
   background: var(--bg-chat);
@@ -124,7 +124,7 @@ const filled = computed(() => {
 }
 
 /* The count, and beside it the way to pick everything. */
-.lsb-lead { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.lsb-lead { flex: 1 1 150px; min-width: 0; display: flex; align-items: center; gap: 10px; }
 .lsb-all {
   flex: none; height: 28px; padding: 0 10px; border: 0; border-radius: var(--edge-pill);
   background: none; color: var(--text-2); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
@@ -135,13 +135,13 @@ const filled = computed(() => {
 @media (hover: hover) and (pointer: fine) { .lsb-all:hover:not(:disabled) { background: var(--hover); color: var(--text-1); } }
 
 .lsb-status {
-  flex: 0 1 auto; min-width: 0;
+  flex: 0 1 auto; min-width: 0; white-space: nowrap;
   font-size: 13px; font-weight: 600; line-height: 18px; color: var(--text-1);
   font-variant-numeric: tabular-nums;
 }
 /* A reason is read, not scanned: it wraps rather than being cut short. */
 .lsb-note {
-  display: block; margin-top: 2px;
+  display: block; margin-top: 2px; white-space: normal;
   font-size: 12px; font-weight: 500; line-height: 16px; color: var(--danger-text);
   overflow-wrap: anywhere;
 }
