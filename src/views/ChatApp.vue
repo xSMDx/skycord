@@ -5,7 +5,7 @@ import type { Directive } from 'vue'
 // layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
 import { glideHeight, glideWidth, springAnimate, tweenAnimate, EASE_CONTENT, PALETTE, createSpring, type SpringHandle } from '@/motion'
 import {
-  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload, CheckCheck, ShieldCheck,
+  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, SmilePlus, Lock, Inbox, Moon, CameraOff, Music2, Upload, CheckCheck, ShieldCheck,
 } from 'lucide-vue-next'
 
 import { useAuth }                          from '@/composables/useAuth'
@@ -106,6 +106,8 @@ import { savedThemes, applySavedTheme, type SavedTheme } from '@/composables/use
 import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream, chosenStream, isDeafened } from '@/composables/useVoice'
 import { endsMyCall } from '@/composables/voiceEviction'
 import { saveEdit } from '@/composables/editSave'
+import { channelAbilities } from '@/composables/channelAbilities'
+import { buildMessageMenu } from '@/composables/contextMenus/messageMenu'
 import { followMove } from '@/composables/voiceMoveFollow'
 import { MEMBER_DRAG_TYPE, memberDropTarget, memberDragIsStale } from '@/composables/memberDrop'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
@@ -268,6 +270,7 @@ const {
   myAccessIn, canInServer, voiceRestrictionOf, applyVoiceRestriction, refreshServerAccess,
   reorderCategories,
   reorderChannels, applyMemberRoles, applyRolePositions,
+  canInChannel, isPrivateChannel,
 } = useServers()
 
 // ── Socket ─────────────────────────────────────────────────────────────────
@@ -1325,6 +1328,7 @@ const railPreviewStyle = computed(() => ({
  * watch below.
  */
 const joinVoiceChannel = (ch: Channel) => {
+  if (ch.locked) { showToast(NO_ACCESS); return }
   // The stage lives in the .chat pane, which on a phone is the pushed screen.
   // Without this you joined the call — occupant row, connected panel, audio —
   // while the stage itself sat entirely off screen at x=375, the exact mirror
@@ -3007,8 +3011,10 @@ const openGroup = async (group: Group) => {
  * keeps a voice channel harmless if one ever reaches it (the create-channel
  * flow calls straight in here with whatever was just made).
  */
+const NO_ACCESS = "You don't have access to that channel"
 const selectChannel = async (ch: Channel) => {
   if (ch.type !== 'text') return
+  if (ch.locked) { showToast(NO_ACCESS); return }
   // Push to the conversation screen, same as openDM/openGroup/openFriends.
   // A no-op on desktop. This was missing because until the rail came back a
   // channel could not be tapped on a phone at all, so opening one loaded the
@@ -4170,21 +4176,22 @@ const openServerMenu = (e: MouseEvent | KeyboardEvent) => {
   }, items)
 }
 
-// Ownership gates one thing in this file: the slowmode exemption below, which
-// the API grants the owner alone. Channel and category management is Manage
-// Channels (`canManageChannels`), pinned there by
-// views/__tests__/chatAppGates.test.ts.
-const isServerOwner = computed(() =>
-  !!activeServer.value && activeServer.value.owner === authUser.value?.id)
+// What may be done in the conversation on screen. A direct message and a group
+// have no roles; in a server it is the channel's own answer. Nothing here reads
+// ownership: the owner simply holds everything.
+const abilities = computed(() => channelAbilities(
+  view.value === 'server'
+    ? perm => canInChannel(activeServerId.value, activeChannelId.value, perm)
+    : null))
 
 // ── Slowmode ────────────────────────────────────────────────────────────────
 /** The active channel's setting, in seconds. Only channels have one. */
 const slowmodeSeconds = computed(() =>
   view.value === 'server' ? (activeChannel.value?.slowmode ?? 0) : 0)
 
-/** The API exempts the owner; the composer says so rather than leaving them to
- *  wonder why the timer they configured never appears for them. */
-const slowmodeExempt = computed(() => isServerOwner.value)
+/** The API exempts whoever may manage messages here; the composer says so rather
+ *  than leaving them to wonder why the timer never appears for them. */
+const slowmodeExempt = computed(() => abilities.value.slowmodeExempt)
 
 /**
  * When this person may next post, per channel, as epoch ms.
@@ -4633,9 +4640,8 @@ const convKey = computed(() =>
   : view.value === 'group' && activeGroup.value ? `group:${activeGroup.value.id}`
   : view.value === 'server' && activeChannelId.value ? `chan:${activeChannelId.value}`
   : 'none')
-/** DMs and groups have no roles; a server's say so. Presentation only — the
- *  send is checked again, against the channel's own overwrites too. */
-const canAttach = computed(() => view.value !== 'server' || canInServer(activeServerId.value, 'AttachFiles'))
+/** Presentation only — the send is checked again on the server. */
+const canAttach = computed(() => abilities.value.attach)
 const attachLimits = computed(() => instanceProfile.value?.attachments ?? { maxBytes: 25 * 1024 * 1024, maxFiles: 10 })
 const dropTarget = computed(() =>
   view.value === 'dm' && activeDM.value ? `@${activeDM.value.name}`
@@ -5121,22 +5127,19 @@ const openCtx = (e: MouseEvent, msg: Message) => {
   }
   const isOwn = msg.authorId === (authUser.value?.id || "me")
   ctxMsg.value = msg
-  openMenu(e, [
-    { label: "Add Reaction", icon: Smile, onSelect: () => openReactionPicker(msg) },
-    { label: "Reply", icon: CornerUpLeft, onSelect: () => handleReply(msg) },
-    ...(msg.replyTo
-      ? [{ label: "View Reply Chain", icon: GitBranch, onSelect: () => openReplyTree(msg) }]
-      : []),
-    ...(isOwn
-      ? [{ label: "Edit Message", icon: Pencil, onSelect: () => handleCtxEdit(msg) }]
-      : []),
-    { sep: true },
-    { label: "Copy Text", icon: Copy, onSelect: () => handleCopy(msg) },
-    { label: msg.pinned ? "Unpin Message" : "Pin Message", icon: Pin, onSelect: () => handlePin(msg) },
-    { label: "Copy Message ID", icon: Copy, onSelect: () => handleCopyId(msg) },
-    { sep: true },
-    { label: "Delete Message", icon: Trash2, danger: true, onSelect: () => handleDelete(msg) },
-  ])
+  openMenu(e, buildMessageMenu(
+    { isOwn, hasReplyChain: !!msg.replyTo, pinned: !!msg.pinned, can: abilities.value },
+    {
+      addReaction: () => openReactionPicker(msg),
+      reply:       () => handleReply(msg),
+      replyChain:  () => openReplyTree(msg),
+      edit:        () => handleCtxEdit(msg),
+      copyText:    () => handleCopy(msg),
+      pin:         () => handlePin(msg),
+      copyId:      () => handleCopyId(msg),
+      remove:      () => handleDelete(msg),
+    },
+  ))
 }
 const closeCtx = () => closeMenu()
 
@@ -6044,7 +6047,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
            a list of rows — so it rides the header slot the shared menu already
            provides for one-off content. -->
       <template #header>
-        <div v-if="ctxMsg" class="qr-strip">
+        <div v-if="ctxMsg && abilities.react" class="qr-strip">
           <button
             v-for="e in QUICK_REACTIONS" :key="e"
             class="qr"
@@ -6456,7 +6459,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                  changes their height and nudges the list under the pointer. -->
             <div v-if="dragChannelId && dropBeforeId === ch.id" class="ch-drop-line" aria-hidden="true" />
             <div
-              class="ch-item" :class="{ active: activeChannelId===ch.id && !voiceStageOpen, unread: !!shownUnread(ch), muted: channelMuted(ch), dragging: dragChannelId===ch.id }"
+              class="ch-item" :class="{ active: activeChannelId===ch.id && !voiceStageOpen, unread: !!shownUnread(ch), muted: channelMuted(ch), dragging: dragChannelId===ch.id, 'no-access': ch.locked }"
               :draggable="canManageChannels"
               @dragstart="onChannelDragStart($event, ch)"
               @dragend="endChannelDrag"
@@ -6473,8 +6476,14 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                 :tabindex="rowFolded(group, ch) ? -1 : 0"
                 :aria-current="activeChannelId===ch.id && !voiceStageOpen ? 'page' : undefined"
                 @click="selectChannel(ch)">
-                <Hash class="ch-icon" :size="16" :stroke-width="1.5"/>
+                <Lock v-if="ch.locked" class="ch-icon" :size="16" :stroke-width="1.5"/>
+                <Hash v-else class="ch-icon" :size="16" :stroke-width="1.5"/>
                 <span class="ch-name">{{ ch.name }}</span>
+                <span v-if="ch.locked" class="sr-only">(no access)</span>
+                <template v-else-if="isPrivateChannel(ch.serverId, ch.id)">
+                  <Lock class="ch-private" :size="11" :stroke-width="2.5" v-tip="'Private channel'" aria-hidden="true"/>
+                  <span class="sr-only">(private)</span>
+                </template>
               </button>
               <!-- Outside the button: a count is a description of the row, not
                    part of the name of the control that opens it. -->
@@ -6507,7 +6516,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
               <div class="ch-fold-in">
               <div v-if="dragChannelId && dropBeforeId === ch.id" class="ch-drop-line" aria-hidden="true" />
-              <div class="ch-item voice" :class="{ active: liveVoiceChannel?.id === ch.id, dragging: dragChannelId===ch.id, 'member-drop': memberDropOn === ch.id }"
+              <div class="ch-item voice" :class="{ active: liveVoiceChannel?.id === ch.id, dragging: dragChannelId===ch.id, 'member-drop': memberDropOn === ch.id, 'no-access': ch.locked }"
                 :draggable="canManageChannels"
                 @dragstart="onChannelDragStart($event, ch)"
                 @dragend="endChannelDrag"
@@ -6522,8 +6531,14 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                   :tabindex="rowFolded(group, ch) ? -1 : 0"
                   :aria-current="liveVoiceChannel?.id === ch.id ? 'true' : undefined"
                   @click="joinVoiceChannel(ch)">
-                  <Volume2 class="ch-icon" :class="{ occupied: voiceOccupants(ch.id).length > 0 }" :size="16" :stroke-width="1.5"/>
+                  <Lock v-if="ch.locked" class="ch-icon" :size="16" :stroke-width="1.5"/>
+                  <Volume2 v-else class="ch-icon" :class="{ occupied: voiceOccupants(ch.id).length > 0 }" :size="16" :stroke-width="1.5"/>
                   <span class="ch-name">{{ ch.name }}</span>
+                  <span v-if="ch.locked" class="sr-only">(no access)</span>
+                  <template v-else-if="isPrivateChannel(ch.serverId, ch.id)">
+                    <Lock class="ch-private" :size="11" :stroke-width="2.5" v-tip="'Private channel'" aria-hidden="true"/>
+                    <span class="sr-only">(private)</span>
+                  </template>
                 </button>
                 <!-- A folded channel shows who is in it as faces on the row itself
                      (owner-approved N-08). Siblings of the label, not inside it:
@@ -7140,10 +7155,14 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             @jumpToMessage="jumpToMessage"
             @groupJoined="handleGroupJoined"
             @serverJoined="handleServerJoined"
+            :can-send="abilities.send"
+            :can-react="abilities.react"
+            :can-read-history="abilities.readHistory"
           />
 
           <!-- Message input (modular component) — reply strip lives inside it -->
           <MessageInput
+            v-if="abilities.send"
             ref="composerRef"
             v-model="newMessage"
             :conv-key="convKey"
@@ -7165,6 +7184,10 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             @clearReply="clearReplyTarget"
             @clearAllReply="replyTargets = []"
           />
+          <p v-else class="composer-locked">
+            <Lock :size="15" :stroke-width="2" aria-hidden="true" />
+            You don't have permission to send messages in this channel.
+          </p>
         </section>
 
         <!-- Scrim behind the members sheet. Mobile only — on desktop the panel
@@ -7643,6 +7666,12 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .ch-group.drop-target{outline:1px dashed var(--accent);outline-offset:1px;border-radius: var(--edge-md);background:rgba(var(--accent-rgb),.07);min-height:26px}
 /* Where a dragged person would go. Still, like the channel drag's mark. */
 .ch-item.voice.member-drop{outline:1px dashed var(--accent);outline-offset:-1px;background:rgba(var(--accent-rgb),.07)}
+/* Where the composer would be, for a channel that can only be read. */
+.composer-locked{
+  flex:none;display:flex;align-items:center;gap:8px;margin:0 16px 16px;padding:12px 14px;
+  border-radius:var(--edge-lg);background:var(--bg-chatbar);color:var(--text-2);font-size:14px;line-height:1.4;
+}
+.composer-locked svg{flex:none}
 /* Off-screen until focused. Not display:none — that is unfocusable, and an
    unfocusable skip link is decoration. */
 .skip-link{
@@ -7739,6 +7768,8 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .ch-item.unread{color:var(--text-2);font-weight:600}
 /* Muted: dimmed like a muted DM (.dm-muted), except the open one. */
 .ch-item.muted:not(.active) .ch-open{opacity:.55}
+.ch-item.no-access .ch-open{opacity:.5;cursor:not-allowed}
+.ch-private{flex:none;color:var(--text-3)}
 .ch-muted{display:flex;align-items:center;color:var(--text-3);flex-shrink:0}
 .ch-more{opacity:0;color:var(--text-faint);width:18px;height:18px;display:flex;align-items:center;justify-content:center;border-radius: var(--edge-sm);transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);flex-shrink:0}
 .ch-item:hover .ch-more,.ch-item:focus-within .ch-more{opacity:1}

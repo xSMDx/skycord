@@ -213,6 +213,8 @@ export const useApi = () => {
        *  every endpoint re-checks, so this can never grant anything. */
       me?: WireMyAccess
       voiceRestrictions?: WireVoiceRestriction[]
+      /** Channels hidden from @everyone. Absent from an older server. */
+      privateChannels?: string[]
     }>(`/servers/${sid}`)
 
   /**
@@ -274,8 +276,11 @@ export const useApi = () => {
   // explicitly costs nothing and keeps the request self-describing. It must
   // never be `''` — resolveCategory rejects an empty string with a 400 on
   // purpose, reading it as a stale/forgotten selection rather than "none".
-  const createChannelApi = (sid: string, name: string, type: 'text' | 'voice', category: string | null = null) =>
-    post<{ channel: WireChannel }>(`/servers/${sid}/channels`, { name, type, category })
+  const createChannelApi = (
+    sid: string, name: string, type: 'text' | 'voice', category: string | null = null, isPrivate = false,
+  ) => post<{ channel: WireChannel }>(
+    `/servers/${sid}/channels`, { name, type, category, ...(isPrivate ? { private: true } : {}) },
+  )
 
   // Per-field, matching updateChannel server-side: `name` and `category` are
   // independent, so a channel can be moved between categories without also
@@ -363,8 +368,8 @@ export const useApi = () => {
     del<{ ok: boolean }>(`/servers/${sid}`)
 
   /**
-   * Publish or unpublish a server in Discover. Owner-only, enforced server
-   * side by requireOwner in updateServer.
+   * Publish or unpublish a server in Discover. Needs Manage Server, enforced
+   * server side in updateServer.
    *
    * Deliberately not wired to any UI yet: the toggle belongs in Server
    * Settings, which does not exist. Until it does, nothing can be published
@@ -1006,6 +1011,8 @@ export interface WireMyAccess {
   /** Decimal string, like every other permission bitfield on the wire. */
   permissions:     string
   highestPosition: number
+  /** The same per channel, after overwrites. Absent from an older server. */
+  channels?:       Record<string, string>
 }
 
 /** One row of a server's ban list. Mirrors `WireBan` in server/controllers/bansController.ts. */

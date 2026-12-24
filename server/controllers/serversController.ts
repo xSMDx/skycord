@@ -445,9 +445,8 @@ export const updateServer = async (req: Request, res: Response, next: NextFuncti
       else { res.status(400).json({ message: 'Banner colour must be a #rrggbb hex' }); return }
     }
     if (description !== undefined) server.description = description === null ? null : wellFormed(String(description).slice(0, 300))
-    // Owner-only, and requireOwner above already guarantees that. Coerced
-    // rather than trusted: this one field decides whether the server is
-    // visible to everyone on the instance.
+    // Manage Server, checked above. Coerced rather than trusted: this one field
+    // decides whether the server is visible to everyone on the instance.
     if (isPublic !== undefined) server.isPublic = Boolean(isPublic)
     if (iconCrop !== undefined) {
       const c = iconCrop

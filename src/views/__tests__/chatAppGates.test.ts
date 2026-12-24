@@ -11,16 +11,22 @@ import source from '../ChatApp.vue?raw'
  *
  * Read from the source because each gate is one identifier at a call site, and
  * mounting all of ChatApp to find three of them would test everything else.
- * The invariant is the useful part: ownership gates exactly one thing here,
- * the slowmode exemption the API grants the owner alone.
+ * The invariant is the useful part: ownership gates nothing here by itself.
+ * The owner simply holds every permission.
  */
 describe('ChatApp permission gates', () => {
-  it('gates nothing on ownership but the slowmode exemption', () => {
-    const uses = source.split('\n')
-      .filter(l => /\bisServerOwner\b/.test(l))
-      .filter(l => !/const isServerOwner = computed|const slowmodeExempt = computed/.test(l))
-      .map(l => l.trim())
-    expect(uses).toEqual([])
+  it('gates nothing on ownership', () => {
+    expect(source).not.toContain('isServerOwner')
+  })
+
+  it('replaces the composer where the person may not send', () => {
+    expect(source).toMatch(/<MessageInput\s+v-if="abilities\.send"/)
+  })
+
+  it('tells the message list what may be done with a message', () => {
+    expect(source).toContain(':can-send="abilities.send"')
+    expect(source).toContain(':can-react="abilities.react"')
+    expect(source).toContain('buildMessageMenu(')
   })
 })
 
