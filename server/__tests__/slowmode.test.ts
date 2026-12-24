@@ -9,6 +9,7 @@ import { beforeAll, afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { app, connectDb, disconnectDb, resetDb, register, auth, type TestUser } from './helpers'
 import { Server } from '../models/Server'
 import { Message } from '../models/Message'
+import { PERMISSIONS, serializeBits } from '../permissions'
 import { Types } from 'mongoose'
 
 beforeAll(connectDb)
@@ -67,6 +68,21 @@ describe('slowmode', () => {
     await setSlowmode(owner, sid, cid, 30)
     expect((await send(owner, sid, cid)).status).toBe(201)
     expect((await send(owner, sid, cid)).status).toBe(201)
+  })
+
+  it('exempts somebody who may manage messages there, and only there', async () => {
+    const { owner, member, sid, cid } = await withMember()
+    await setSlowmode(owner, sid, cid, 30)
+    const role = (await app().post(`/servers/${sid}/roles`).set(auth(owner))
+      .send({ name: 'mods', permissions: serializeBits(PERMISSIONS.ManageMessages) })).body.role
+    await app().put(`/servers/${sid}/members/${member.id}/roles`).set(auth(owner)).send({ roles: [role.id] })
+    expect((await send(member, sid, cid)).status).toBe(201)
+    expect((await send(member, sid, cid)).status).toBe(201)
+
+    await app().patch(`/servers/${sid}/channels/${cid}`).set(auth(owner)).send({
+      overwrites: [{ id: role.id, type: 'role', allow: '0', deny: serializeBits(PERMISSIONS.ManageMessages) }],
+    })
+    expect((await send(member, sid, cid)).status).toBe(429)
   })
 
   it('is per person, not per channel', async () => {

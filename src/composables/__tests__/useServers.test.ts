@@ -857,6 +857,53 @@ describe('useServers', () => {
     expect(s.canInServer('sx', 'ManageChannels')).toBe(true)
   })
 
+  describe('per-channel permissions', () => {
+    // SendMessages is bit 12, ManageMessages bit 18.
+    const SEND = String(1 << 12), MODERATE = String(1 << 18)
+    const seed = (me: object, privates?: string[]) => s.receiveDetail(
+      wireServer('sp'),
+      [wireChannel('p1', 'sp', 'general', 'text', 0), wireChannel('p2', 'sp', 'news', 'text', 1)],
+      [], { ...MEMBER_ACCESS, ...me }, [], privates,
+    )
+
+    it('answers from the channel’s own bits', () => {
+      seed({ permissions: SEND, channels: { p1: SEND, p2: MODERATE } })
+      expect(s.canInChannel('sp', 'p1', 'SendMessages')).toBe(true)
+      expect(s.canInChannel('sp', 'p2', 'SendMessages')).toBe(false)
+      expect(s.canInChannel('sp', 'p2', 'ManageMessages')).toBe(true)
+    })
+
+    it('falls back to the server-wide answer for a channel it was not told about', () => {
+      // A channel just created, or an older server that sends no map at all.
+      seed({ permissions: SEND })
+      expect(s.canInChannel('sp', 'p1', 'SendMessages')).toBe(true)
+      expect(s.canInChannel('sp', 'p1', 'ManageMessages')).toBe(false)
+    })
+
+    it('gives the owner everything, and nothing to somebody whose access is unknown', () => {
+      seed({ isOwner: true, channels: { p1: '0' } })
+      expect(s.canInChannel('sp', 'p1', 'ManageMessages')).toBe(true)
+      expect(s.canInChannel('nowhere', 'p1', 'SendMessages')).toBe(false)
+    })
+
+    it('knows which channels are private, and whether the server says at all', () => {
+      seed({}, ['p2'])
+      expect(s.isPrivateChannel('sp', 'p2')).toBe(true)
+      expect(s.isPrivateChannel('sp', 'p1')).toBe(false)
+      expect(s.knowsPrivacy('sp')).toBe(true)
+      expect(s.knowsPrivacy('older')).toBe(false)
+    })
+
+    it('never lands on a channel shown only as locked', () => {
+      s.receiveDetail(wireServer('sl'), [
+        { ...wireChannel('l1', 'sl', 'staff', 'text', 0), locked: true },
+        wireChannel('l2', 'sl', 'general', 'text', 1),
+      ], [], MEMBER_ACCESS)
+      s.selectLanding('sl')
+      expect(s.activeChannelId.value).toBe('l2')
+    })
+  })
+
   describe('refreshServerAccess', () => {
     // Unique ids: `me` lands in module state this suite's reset does not
     // clear, and a stray one on a shared id would change what openServer does.
@@ -900,6 +947,30 @@ describe('useServers', () => {
       api.getServerDetail.mockResolvedValue(detail(['general', 'secret']))
       await s.refreshServerAccess('sr')
       expect(s.activeChannelId.value).toBe('secret')
+    })
+
+    // Still listed, as a locked stub: a server that shows people what they cannot open.
+    const locking = (ids: string[], locked: string) => {
+      const d = detail(ids)
+      return { ...d, channels: d.channels.map(c => c.id === locked ? { ...c, locked: true } : c) }
+    }
+
+    it('moves someone off the channel on screen when it locks', async () => {
+      load(['general', 'secret'])
+      s.activeServerId.value = 'sr'
+      s.openChannel('secret')
+      api.getServerDetail.mockResolvedValue(locking(['general', 'secret'], 'secret'))
+      await s.refreshServerAccess('sr')
+      expect(s.activeChannelId.value).toBe('general')
+    })
+
+    it('closes a voice stage for a channel that locks', async () => {
+      load(['general', 'vstage'])
+      s.activeServerId.value = 'sr'
+      s.viewVoiceChannel('vstage')
+      api.getServerDetail.mockResolvedValue(locking(['general', 'vstage'], 'vstage'))
+      await s.refreshServerAccess('sr')
+      expect(s.viewedVoiceId.value).toBeNull()
     })
 
     it('closes a voice stage for a channel they can no longer see', async () => {
