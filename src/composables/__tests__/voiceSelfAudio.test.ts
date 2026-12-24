@@ -912,3 +912,26 @@ describe('a microphone that was never opened', () => {
     expect(opened(room)).toBe(true)
   })
 })
+
+// ── Being moved to another channel ────────────────────────────────────────
+describe('a switch of channels, as a moderator move makes it', () => {
+  it('keeps you deafened: nothing is heard and nothing is sent in the new room', async () => {
+    h.seed = () => ({ u1: [mic()] })
+    await join()
+    V.useVoice().toggleDeafen()
+    const before = h.rooms.length
+    await V.useVoice().connect('c2', 'channel', 'Games')
+    await vi.waitFor(() => expect(h.rooms.length).toBe(before + 1))
+    await vi.waitFor(() => expect(V.voice.connected).toBe(true))
+    const room = h.rooms.at(-1)!
+    expect(room.remoteParticipants.size).toBe(1)
+    expect(V.voice.activeConvId).toBe('c2')
+    expect(V.voice.localDeafened).toBe(true)
+    expect(V.voice.localMuted).toBe(true)
+    expect(room.localParticipant.setMicrophoneEnabled.mock.calls.some(([on]) => on === true)).toBe(false)
+    const heard = [...room.remoteParticipants.values()]
+      .flatMap(p => [...(p as any).trackPublications.values()])
+      .filter((pub: any) => pub.desired && !pub.track?.el?.muted)
+    expect(heard).toEqual([])
+  })
+})

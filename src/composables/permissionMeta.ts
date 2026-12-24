@@ -207,7 +207,7 @@ export const PERMISSION_META: Record<PermissionName, PermissionMeta> = {
   },
   MoveMembers: {
     label: 'Move members',
-    desc: 'Disconnect another member from voice. They stay in the server and can rejoin straight away, so it ends a situation without ending a membership. Moving somebody into a different channel is not built yet.',
+    desc: 'Move members between voice channels, or disconnect them. They can also join a full voice channel and move others into one.',
   },
 
   ManageMusic: {
