@@ -14,7 +14,7 @@ import { getIO, rememberChannelServer, forgetChannelServer } from '../sockets/ch
 import { emptyVoiceChannels } from '../sockets/callAccess'
 import {
   loadAccess, channelBits, has, requirePerm, requireBits, validateOverwrites,
-  overwritesKey, STALE_OVERWRITES, everyoneOnly,
+  overwritesKey, STALE_OVERWRITES, hiddenByRules,
 } from '../utils/access'
 import { parseOverwrites, serializeBits, PERMISSIONS, type StoredOverwrite } from '../permissions'
 import { emitChannelEvent, refreshChannelAccess } from '../sockets/visibility'
@@ -143,13 +143,14 @@ const privateOverwrites = async (
 ) => {
   const access = await loadAccess(server, userId)
   const outer = parseOverwrites(categoryRules)
-  if (!has(channelBits(everyoneOnly(access), outer, []), 'ViewChannels')) return []
+  if (hiddenByRules(access, outer, [])) return []
   const lock = type === 'voice' ? PERMISSIONS.ViewChannels | PERMISSIONS.Connect : PERMISSIONS.ViewChannels
   const rows: { id: Types.ObjectId; type: 'role' | 'member'; allow: string; deny: string }[] =
     [{ id: new Types.ObjectId(access.everyoneRoleId), type: 'role', allow: '0', deny: serializeBits(lock) }]
   if (!has(channelBits(access, outer, parseOverwrites(rows)), 'ViewChannels')) {
-    // Only what they hold already: letting themselves in never adds to it.
-    rows.push({ id: new Types.ObjectId(userId), type: 'member', allow: serializeBits(lock & access.base), deny: '0' })
+    // Only what they hold in this category: letting themselves in adds nothing.
+    const mine = lock & channelBits(access, outer, [])
+    if (mine) rows.push({ id: new Types.ObjectId(userId), type: 'member', allow: serializeBits(mine), deny: '0' })
   }
   return rows
 }

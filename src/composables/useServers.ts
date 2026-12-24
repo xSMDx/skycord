@@ -870,16 +870,16 @@ export const useServers = () => {
    * second copy of the resolution rules.
    *
    * Only for a server already loaded; one never opened holds nothing stale.
-   * Whatever was on screen and is no longer visible is left behind: the text
-   * channel lands somewhere visible, a voice stage closes, and an unread count
-   * for a channel that has gone is dropped.
+   * Whatever was on screen and can no longer be opened (gone, or now a locked
+   * stub) is left behind: the text channel lands somewhere else, a voice stage
+   * closes, and its unread count is dropped.
    */
   const refreshServerAccess = async (sid: string) => {
     const before = channelsByServer.value[sid]
     if (!before) return
     const had = new Set(before.map(c => c.id))
     await loadServerDetail(sid)
-    const now = new Set((channelsByServer.value[sid] ?? []).map(c => c.id))
+    const now = new Set((channelsByServer.value[sid] ?? []).filter(c => !c.locked).map(c => c.id))
     const gone = (id: string | null): id is string => !!id && had.has(id) && !now.has(id)
     for (const id of had) if (gone(id)) delete unreadChannels.value[id]
     if (gone(viewedVoiceId.value)) viewedVoiceId.value = null

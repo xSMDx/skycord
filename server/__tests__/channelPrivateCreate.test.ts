@@ -13,6 +13,7 @@ import {
 } from './helpers'
 import { Server } from '../models/Server'
 import { Channel } from '../models/Channel'
+import { Role } from '../models/Role'
 import { PERMISSIONS, serializeBits } from '../permissions'
 
 let sockets: Awaited<ReturnType<typeof withSocketServer>>
@@ -112,6 +113,46 @@ describe('creating a private channel', () => {
     expect(res.status).toBe(201)
     expect(await sees(member, sid, res.body.channel.id)).toBe(true)
     expect((await Channel.findById(res.body.channel.id).lean())!.overwrites ?? []).toHaveLength(0)
+  })
+})
+
+describe('where @everyone sees nothing by default and a role lets people in', () => {
+  const membersOnly = async () => {
+    const world = await seed()
+    await Role.updateOne({ server: world.sid, isEveryone: true }, { $set: { permissions: serializeBits(0n) } })
+    await giveRole(world.owner, world.sid, world.member.id, 'member', PERMISSIONS.ViewChannels)
+    return world
+  }
+
+  it('a private channel is still hidden from that role', async () => {
+    const { owner, member, sid } = await membersOnly()
+    const res = await create(owner, sid, { private: true })
+    expect(res.status).toBe(201)
+    expect(await sees(member, sid, res.body.channel.id)).toBe(false)
+    expect((await detail(owner, sid)).privateChannels).toEqual([res.body.channel.id])
+  })
+
+  it('an ordinary channel is not called private', async () => {
+    const { owner, member, sid } = await membersOnly()
+    const res = await create(owner, sid, {})
+    expect(await sees(member, sid, res.body.channel.id)).toBe(true)
+    expect((await detail(owner, sid)).privateChannels).toEqual([])
+  })
+})
+
+describe('a private channel inside a category with rules for a role', () => {
+  it('gives its creator nothing the category refuses them', async () => {
+    const { owner, member, sid } = await seed()
+    const role = await giveRole(owner, sid, member.id, 'builders', PERMISSIONS.ManageChannels | PERMISSIONS.ManageRoles)
+    const cat = (await app().post(`/servers/${sid}/categories`).set(auth(owner)).send({ name: 'quiet' })).body.category
+    await app().patch(`/servers/${sid}/categories/${cat.id}`).set(auth(owner)).send({
+      overwrites: [{ id: role.id, type: 'role', allow: '0', deny: serializeBits(PERMISSIONS.Connect) }],
+    })
+    const res = await create(member, sid, { private: true, type: 'voice', name: 'huddle', category: cat.id })
+    expect(res.status).toBe(201)
+    const rows = (await Channel.findById(res.body.channel.id).lean())!.overwrites!
+    const mine = rows.find((o: any) => o.type === 'member')!
+    expect(mine.allow).toBe(serializeBits(PERMISSIONS.ViewChannels))
   })
 })
 

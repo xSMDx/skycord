@@ -949,6 +949,30 @@ describe('useServers', () => {
       expect(s.activeChannelId.value).toBe('secret')
     })
 
+    // Still listed, as a locked stub: a server that shows people what they cannot open.
+    const locking = (ids: string[], locked: string) => {
+      const d = detail(ids)
+      return { ...d, channels: d.channels.map(c => c.id === locked ? { ...c, locked: true } : c) }
+    }
+
+    it('moves someone off the channel on screen when it locks', async () => {
+      load(['general', 'secret'])
+      s.activeServerId.value = 'sr'
+      s.openChannel('secret')
+      api.getServerDetail.mockResolvedValue(locking(['general', 'secret'], 'secret'))
+      await s.refreshServerAccess('sr')
+      expect(s.activeChannelId.value).toBe('general')
+    })
+
+    it('closes a voice stage for a channel that locks', async () => {
+      load(['general', 'vstage'])
+      s.activeServerId.value = 'sr'
+      s.viewVoiceChannel('vstage')
+      api.getServerDetail.mockResolvedValue(locking(['general', 'vstage'], 'vstage'))
+      await s.refreshServerAccess('sr')
+      expect(s.viewedVoiceId.value).toBeNull()
+    })
+
     it('closes a voice stage for a channel they can no longer see', async () => {
       load(['general', 'vstage'])
       s.activeServerId.value = 'sr'

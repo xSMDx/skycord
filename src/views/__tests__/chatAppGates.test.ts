@@ -20,7 +20,32 @@ describe('ChatApp permission gates', () => {
   })
 
   it('replaces the composer where the person may not send', () => {
-    expect(source).toMatch(/<MessageInput\s+v-if="abilities\.send"/)
+    expect(source).toMatch(/<MessageInput\s+v-if="!composerLocked"/)
+    // Only once their access is known: a server still loading is not a refusal.
+    expect(source).toMatch(/const composerLocked = computed\([\s\S]{0,200}myAccessIn\([\s\S]{0,200}!abilities\.value\.send/)
+  })
+
+  it('sends a notification reply only into the conversation it named', () => {
+    // A locked channel refuses to open and leaves another one on screen.
+    expect(source).toContain('return activeChannelId.value === home.ch.id')
+  })
+
+  it('steps over locked channels with the keyboard', () => {
+    expect(source).toMatch(/flatMap\(g => g\.text\)\.filter\(c => !c\.locked\)/)
+  })
+
+  it('reloads the history when the right to read it changes', () => {
+    expect(source).toContain('abilities.value.readHistory !== couldRead')
+  })
+
+  it('offers only moves the server will take', () => {
+    // The list under Move To, and what accepts a drop.
+    expect(source.match(/canMoveInto\(/g)).toHaveLength(2)
+    expect(source).toMatch(/canDragMember[\s\S]{0,400}canInChannel\(sid, channelId, 'MoveMembers'\)/)
+  })
+
+  it('tells the reply tree whether editing is allowed', () => {
+    expect(source).toMatch(/<ReplyTreeModal[\s\S]{0,300}:can-send="abilities\.send"/)
   })
 
   it('tells the message list what may be done with a message', () => {

@@ -17,7 +17,7 @@ import { emptyVoiceChannels } from '../sockets/callAccess'
 import * as bans from '../utils/bans'
 import { readReason, tellFromServer } from '../services/serverNotices'
 import {
-  loadAccess, channelBits, categoryOverwriteMap, channelViewOf, everyoneOnly, has, requirePerm,
+  loadAccess, channelBits, categoryOverwriteMap, channelViewOf, hiddenByRules, has, requirePerm,
 } from '../utils/access'
 import { parseOverwrites, canActOnMember, serializeBits } from '../permissions'
 import { wellFormed } from '../utils/wellFormed'
@@ -321,7 +321,6 @@ export const serverDetailFor = async (server: any, userId: string) => {
   const viewable: string[] = []
   const mine: Record<string, string> = {}
   const privateChannels: string[] = []
-  const anyone = everyoneOnly(access)
   for (const c of channels) {
     // A locked stub carries the name and nothing else; messages and voice
     // tokens are refused separately, so a visible lock cannot be talked through.
@@ -332,7 +331,7 @@ export const serverDetailFor = async (server: any, userId: string) => {
     const outer = catOverwrites.get(c.category ? String(c.category) : '') ?? []
     const inner = parseOverwrites(c.overwrites)
     mine[id] = serializeBits(channelBits(access, outer, inner))
-    if (!has(channelBits(anyone, outer, inner), 'ViewChannels')) privateChannels.push(id)
+    if (hiddenByRules(access, outer, inner)) privateChannels.push(id)
     if (view === 'full') viewable.push(id)
   }
 

@@ -109,7 +109,7 @@ import { saveEdit } from '@/composables/editSave'
 import { channelAbilities } from '@/composables/channelAbilities'
 import { buildMessageMenu } from '@/composables/contextMenus/messageMenu'
 import { followMove } from '@/composables/voiceMoveFollow'
-import { MEMBER_DRAG_TYPE, memberDropTarget, memberDragIsStale } from '@/composables/memberDrop'
+import { MEMBER_DRAG_TYPE, canMoveInto, memberDropTarget, memberDragIsStale } from '@/composables/memberDrop'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
 import { useVoiceMedia }     from '@/composables/useVoiceMedia'
 import { whenJoined, type JoinWait } from '@/composables/whenJoined'
@@ -2365,7 +2365,7 @@ const memberDropOn = ref<string | null>(null)
 const canDragMember = (channelId: string, o: { id: string }): boolean => {
   if (noPushToTalkKey.value || o.id === authUser.value?.id) return false
   const sid = serverOfChannel(channelId)
-  return !!sid && !!voiceModerationFor(sid, o.id)?.canMove
+  return !!sid && canInChannel(sid, channelId, 'MoveMembers') && !!voiceModerationFor(sid, o.id)?.canMove
 }
 const onMemberDragStart = (e: DragEvent, channelId: string, o: { id: string; name: string }) => {
   dragMember.value = { userId: o.id, name: o.name, fromChannelId: channelId }
@@ -2376,8 +2376,11 @@ const onMemberDragStart = (e: DragEvent, channelId: string, o: { id: string; nam
 }
 const endMemberDrag = () => { dragMember.value = null; memberDropOn.value = null }
 
-const memberDrop = (e: DragEvent, ch: Channel): string | null =>
-  memberDropTarget(Array.from(e.dataTransfer?.types ?? []), { channelId: ch.id, type: ch.type }, dragMember.value)
+const memberDrop = (e: DragEvent, ch: Channel): string | null => {
+  const sid = serverOfChannel(ch.id)
+  if (!sid || !canMoveInto(ch, perm => canInChannel(sid, ch.id, perm))) return null
+  return memberDropTarget(Array.from(e.dataTransfer?.types ?? []), { channelId: ch.id, type: ch.type }, dragMember.value)
+}
 
 /** True when this dragover belongs to a person drag, valid here or not. */
 const onMemberDragOver = (e: DragEvent, ch: Channel): boolean => {
@@ -3483,12 +3486,13 @@ const setupSocket = () => {
     accessRefresh.set(sid, setTimeout(async () => {
       accessRefresh.delete(sid)
       const before = activeChannelId.value
+      const couldRead = abilities.value.readHistory
       try { await refreshServerAccess(sid) }
       catch (e) { console.error('[onServerAccessChanged]', e); return }
-      // The channel on screen is no longer theirs to see, and the store has
-      // landed them on one that is. Same recovery as a deleted channel.
-      if (view.value === 'server' && activeServerId.value === sid
-          && activeChannelId.value && activeChannelId.value !== before) {
+      // The store has landed them on another channel (the same recovery as a
+      // deleted one), or their right to read this one's history has changed.
+      if (view.value === 'server' && activeServerId.value === sid && activeChannelId.value
+          && (activeChannelId.value !== before || abilities.value.readHistory !== couldRead)) {
         loadChannelHistory(activeChannelId.value)
       }
     }, 150))
@@ -3846,6 +3850,8 @@ const openVoiceOccupantMenu = (e: MouseEvent, channelId: string, o: { id: string
       inCallWithThem: liveVoiceChannel.value?.id === channelId,
       moveTargets: sid ? voiceMoveTargets(sid) : [],
       ...(mod ?? {}),
+      // The channel they are in can take Move Members away.
+      ...(sid && mod ? { canMove: mod.canMove && canInChannel(sid, channelId, 'MoveMembers') } : {}),
     }, handlers)
   })
 }
@@ -3929,7 +3935,9 @@ const voiceMoveTargets = (sid: string): { id: string; name: string }[] => {
   const channels = sid === activeServerId.value
     ? groupedChannels.value.flatMap(g => g.voice)
     : (channelsByServer.value[sid] ?? []).filter(c => c.type === 'voice')
-  return channels.filter(c => !c.locked).map(c => ({ id: c.id, name: c.name }))
+  return channels
+    .filter(c => canMoveInto(c, perm => canInChannel(sid, c.id, perm)))
+    .map(c => ({ id: c.id, name: c.name }))
 }
 
 const voiceModerationFor = (sid: string, uid: string) => {
@@ -4183,6 +4191,12 @@ const abilities = computed(() => channelAbilities(
   view.value === 'server'
     ? perm => canInChannel(activeServerId.value, activeChannelId.value, perm)
     : null))
+
+// The note takes the composer's place only once their access is known: a
+// server still loading is not a refusal.
+const composerLocked = computed(() =>
+  view.value === 'server' && !!activeServerId.value && !!myAccessIn(activeServerId.value)
+    && !abilities.value.send)
 
 // ── Slowmode ────────────────────────────────────────────────────────────────
 /** The active channel's setting, in seconds. Only channels have one. */
@@ -5197,7 +5211,7 @@ useShortcuts({
   // so Alt+Down goes to what is visually next rather than to whatever the
   // unordered channel map happens to yield.
   cycleChannel: (dir) => {
-    const flat = sidebarGroups.value.flatMap(g => g.text)
+    const flat = sidebarGroups.value.flatMap(g => g.text).filter(c => !c.locked)
     if (flat.length < 2) return
     const at = flat.findIndex(c => c.id === activeChannelId.value)
     const next = flat[(Math.max(0, at) + dir + flat.length) % flat.length]
@@ -5415,7 +5429,9 @@ const openConversationRef = async (c: ConvRef): Promise<boolean> => {
   if (!home) return false
   await openServer(home.srv)
   await selectChannel(home.ch)
-  return true
+  // It refuses a locked channel and leaves another on screen. A reply from a
+  // notification must not be sent there.
+  return activeChannelId.value === home.ch.id
 }
 
 const markConversationRead = (c: ConvRef | null): void => {
@@ -5493,7 +5509,9 @@ const openFromApp = async (c: ConvRef, opts: { quiet?: boolean } = {}): Promise<
     try { await loadServerDetail(c.serverId) } catch { /* not found, said below */ }
   }
   const opened = await openConversationRef(c)
-  if (!opened && !opts.quiet) showToast(CONVERSATION_GONE)
+  // A locked channel is still there, and has said why it did not open.
+  const locked = c.kind === 'channel' && !!channelHome(c.id)?.ch.locked
+  if (!opened && !opts.quiet && !locked) showToast(CONVERSATION_GONE)
   return opened
 }
 const stopOpenFromApp = appBridge()?.onOpenConversation?.(c => { void openFromApp(c) })
@@ -6035,6 +6053,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       :graph="replyTreeData"
       :loading="replyTreeLoading"
       :myId="authUser?.id || 'me'"
+      :can-send="abilities.send"
       @close="closeReplyTree"
       @jumpTo="(dbId) => { closeReplyTree(); jumpToMessage(dbId) }"
       @edit="(msg) => { closeReplyTree(); msgListRef?.startEditExternal?.(msg) }"
@@ -7162,7 +7181,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
 
           <!-- Message input (modular component) — reply strip lives inside it -->
           <MessageInput
-            v-if="abilities.send"
+            v-if="!composerLocked"
             ref="composerRef"
             v-model="newMessage"
             :conv-key="convKey"
