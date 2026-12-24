@@ -20,7 +20,7 @@ import {
 import {
   listVoiceServers, createVoiceServer, updateVoiceServer, deleteVoiceServer,
 } from '../controllers/voiceServersController'
-import { setMemberVoice, disconnectMember } from '../controllers/voiceModerationController'
+import { setMemberVoice, disconnectMember, moveMember } from '../controllers/voiceModerationController'
 import { reorderChannels, reorderCategories } from '../controllers/reorderController'
 import { searchServerMessages } from '../controllers/searchController'
 import { banMember, unbanMember, listBans } from '../controllers/bansController'
@@ -71,6 +71,7 @@ router.delete('/:sid/bans/:uid',       writeLimit,  unbanMember)
 // costs more than a database round trip.
 router.patch('/:sid/members/:uid/voice',            writeLimit, setMemberVoice)
 router.post('/:sid/members/:uid/voice/disconnect',  writeLimit, disconnectMember)
+router.post('/:sid/members/:uid/voice/move',        writeLimit, moveMember)
 
 // Channel writes create/rename records, same class as the server/friend writes
 // above — DELETE stays unlimited to match deleteServer/removeMember/removeFriend.

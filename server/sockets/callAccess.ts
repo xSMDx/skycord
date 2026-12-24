@@ -1,5 +1,6 @@
 import { Channel } from '../models/Channel'
-import { getIO, liveVoiceRooms, dropFromCall } from './chatSocket'
+import { getIO, liveVoiceRooms, dropFromCall, voiceRoomOfUser } from './chatSocket'
+import { recordMove, awaitSwitch, wasMovedInto, arrived } from '../utils/movedIn'
 import { loadRoomAccess, mayStayInVoice } from '../utils/voiceAccess'
 import { voiceForRoom } from '../utils/callRoster'
 import {
@@ -55,6 +56,24 @@ export const emptyVoiceChannels = async (serverId: string, channelIds: string[])
   void Promise.all(media).catch(err => console.error('[voice] media server', err))
 }
 
+/**
+ * Send somebody to another voice channel. Their app does the moving, joining
+ * the new one the ordinary way; one that has not left the old channel by the
+ * time it is given is taken out of it.
+ */
+export const sendToVoice = (serverId: string, userId: string, from: string, to: string): void => {
+  recordMove(userId, to)
+  getIO()?.to(`user:${userId}`)
+    .emit('voice:moved', { serverId, userId, fromChannelId: from, toChannelId: to })
+  const room = `voice:${from}`
+  awaitSwitch(userId, from, () => {
+    if (voiceRoomOfUser(userId) !== room) return
+    void mediaServerOf(room)
+      .then(voice => removeFromVoice(serverId, room, userId, voice))
+      .catch(err => console.error('[voice] could not take somebody out of the channel they left', err))
+  })
+}
+
 /** Bring a participant who is staying in line with what they may now publish. */
 const applyGrant = async (
   voice: ResolvedVoice, room: string, userId: string, grant: PublishGrant,
@@ -78,8 +97,12 @@ export const checkVoiceRoom = async (room: string, present: Set<string>): Promis
   const access = await loadRoomAccess(room.slice(6))
   if (!access || !present.size) return
   const voice = await mediaServerOf(room)
+  const channelId = room.slice(6)
   for (const userId of [...present]) {
-    if (mayStayInVoice(access.of(userId))) continue
+    const movedIn = wasMovedInto(userId, channelId)
+    // Listed here, so they are in it: the wait for them to arrive is over.
+    if (movedIn) arrived(userId, channelId)
+    if (mayStayInVoice(access.of(userId), movedIn)) continue
     present.delete(userId)
     void removeFromVoice(access.serverId ?? '', room, userId, voice)
       .catch(err => console.error('[voice] media server', err))
@@ -115,7 +138,9 @@ export const enforceCallAccess = async (serverId: string, only?: string[]): Prom
       const voice = await mediaServerOf(room)
       for (const userId of targets) {
         const a = access.of(userId)
-        if (!mayStayInVoice(a)) media.push(removeFromVoice(serverId, room, userId, voice))
+        if (!mayStayInVoice(a, wasMovedInto(userId, room.slice(6)))) {
+          media.push(removeFromVoice(serverId, room, userId, voice))
+        }
         else if (voice) media.push(applyGrant(voice, room, userId, publishGrantFor(a.permits, a.restriction)))
       }
     }

@@ -8,6 +8,8 @@ import { loadAccess, channelBits, has } from '../utils/access'
 import { canActOnMember, parseOverwrites } from '../permissions'
 import { resolveForChannel } from '../utils/resolveVoiceServer'
 import { voiceRoomOfUser, dropFromCall } from '../sockets/chatSocket'
+import { sendToVoice } from '../sockets/callAccess'
+import { loadRoomAccess } from '../utils/voiceAccess'
 import {
   applyLiveRestriction, evictFromVoice, restrictionOf,
   publishGrantFor, UNRESTRICTED_PERMITS,
@@ -237,5 +239,73 @@ export const disconnectMember = async (req: Request, res: Response, next: NextFu
     })
 
     res.json({ userId: target, live })
+  } catch (err) { next(err) }
+}
+
+/**
+ * POST /servers/:sid/members/:uid/voice/move — send somebody to another voice
+ * channel of this server.
+ *
+ * The rules are Discord's: the mover needs Move Members over them, and must be
+ * able to see and join the destination. The person moved needs only to see it,
+ * since their app has to know the channel to show them in it, so a moderator
+ * can put somebody into a channel they could not join alone.
+ */
+export const moveMember = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const server = await loadServer(req, res); if (!server) return
+    const me = req.user!.sub
+    const target = req.params.uid
+    const serverId = server._id.toString()
+
+    if (!Types.ObjectId.isValid(target) || !server.members.some((m: any) => m.toString() === target)) {
+      res.status(404).json({ message: 'That person is not a member' }); return
+    }
+    if (target === me) {
+      res.status(400).json({ message: 'Click the channel to move yourself' }); return
+    }
+
+    const actor = await loadAccess(server, me)
+    const victim = await loadAccess(server, target)
+    if (!canActOnMember(
+      { isOwner: actor.isOwner, highestPosition: actor.highestPosition, bits: actor.base },
+      { isOwner: victim.isOwner, highestPosition: victim.highestPosition },
+      'MoveMembers',
+    )) {
+      res.status(403).json({ message: 'You cannot move that member' }); return
+    }
+
+    const fromId = voiceRoomOfUser(target)?.slice(6)
+    const from = fromId ? await loadRoomAccess(fromId) : null
+    // A call in another server's channel is not ours to move them out of, and
+    // one in a channel the mover cannot see is not theirs to know about.
+    if (!fromId || !from || from.serverId !== serverId || !from.of(me).view) {
+      res.status(409).json({ message: 'They are not in a voice channel' }); return
+    }
+
+    const { channelId } = (req.body ?? {}) as { channelId?: unknown }
+    if (!channelId) {
+      res.status(400).json({ message: 'Pick a channel to move them to' }); return
+    }
+    const to = typeof channelId === 'string' && Types.ObjectId.isValid(channelId)
+      ? await loadRoomAccess(channelId)
+      : null
+    if (!to || to.serverId !== serverId) {
+      res.status(404).json({ message: 'That is not a voice channel of this server' }); return
+    }
+    const toId = channelId as string
+    if (toId === fromId) {
+      res.status(400).json({ message: 'They are already in that channel' }); return
+    }
+    const mover = to.of(me)
+    if (!mover.view || !mover.connect) {
+      res.status(403).json({ message: "You can't join that channel" }); return
+    }
+    if (!to.of(target).view) {
+      res.status(403).json({ message: "They can't see that channel" }); return
+    }
+
+    sendToVoice(serverId, target, fromId, toId)
+    res.json({ userId: target, fromChannelId: fromId, toChannelId: toId })
   } catch (err) { next(err) }
 }
