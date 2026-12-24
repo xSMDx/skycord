@@ -317,9 +317,11 @@ const startEditExternal = (msg: Message) => startEdit(msg)
  * false when it is not in the list, so the caller can load around it first.
  */
 const revealMessage = async (dbId: string): Promise<boolean> => {
+  // First: called straight after a window is loaded around the message, and the
+  // list does not have those rows until it is redrawn.
+  await nextTick()
   const target = props.messages.find(m => m.dbId === dbId)
   if (!target) return false
-  await nextTick()
   const node = el.value?.querySelector<HTMLElement>(`[data-msg-id="${target.id}"]`)
   if (!node) return false
   node.scrollIntoView({ block: 'center' })
