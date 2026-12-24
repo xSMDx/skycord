@@ -127,17 +127,17 @@ const distanceFromBottom = () => {
 const NEAR_TOP_PX = 300
 
 /**
- * Distance from the bottom captured when an older page was asked for, so the
- * rows already on screen stay put when it lands above them. Without it the
- * browser keeps scrollTop, the new rows push everything down, and you are
- * thrown a page further back than you were reading.
+ * Set from asking for an older page until it lands or fails, so it is asked for
+ * once, and so the reader is kept on their message when it lands above them.
+ * Without that the browser keeps scrollTop, the new rows push everything down,
+ * and you are thrown a page further back than you were reading.
  */
-let anchorFromBottom: number | null = null
+let olderAsked = false
 
 const askForOlder = () => {
   const n = el.value
-  if (n && n.scrollTop <= NEAR_TOP_PX && props.hasOlder && !props.loadingOlder && anchorFromBottom === null) {
-    anchorFromBottom = n.scrollHeight - n.scrollTop
+  if (n && n.scrollTop <= NEAR_TOP_PX && props.hasOlder && !props.loadingOlder && !olderAsked) {
+    olderAsked = true
     emit('loadOlder')
   }
 }
@@ -227,20 +227,21 @@ const onScroll = () => {
   if (atBottom.value && props.live === false && !props.loadingNewer) emit('loadNewer')
 }
 
-// An older page has landed above: restore the reading position.
+// An older page has landed above: keep the reader on the message they are on.
 watch(() => props.messages[0]?.id, async () => {
-  // Read now: loadingOlder turns false in this same flush, before the rows are drawn.
-  const fromBottom = anchorFromBottom
-  if (fromBottom === null || placed !== conversation.value) return
-  anchorFromBottom = null
+  if (!olderAsked || placed !== conversation.value) return
+  olderAsked = false
+  // Read before the new rows are drawn: where the reader is now, which is not
+  // where they were when the page was asked for if they scrolled while waiting.
+  const spot = viewSpot()
   await nextTick()
-  const n = el.value
-  if (n) goTo(n.scrollHeight - fromBottom)
+  const row = spot ? rowOf(spot.id) : null
+  if (spot && row) goTo(row.offsetTop - spot.offset)
   // The page may have changed what sits round the spot: note it as it is now.
   remember()
 })
 // The request finished without anything landing (an error, or nothing older).
-watch(() => props.loadingOlder, loading => { if (!loading) anchorFromBottom = null }, { flush: 'post' })
+watch(() => props.loadingOlder, loading => { if (!loading) olderAsked = false }, { flush: 'post' })
 
 /**
  * Jump to the newest message.
@@ -293,7 +294,7 @@ watch(
 watch([conversation, () => props.loadingMsgs], () => {
   placed = null
   held = null
-  anchorFromBottom = null
+  olderAsked = false
   missed.value = 0
 }, { flush: 'pre' })
 // …and once they are drawn, go to where it was left.
