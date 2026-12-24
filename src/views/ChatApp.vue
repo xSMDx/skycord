@@ -2865,8 +2865,9 @@ const loadOlderMessages = async () => {
   loadingOlder.value = true
   try {
     const page = await fetchHistory(c, { before: first.dbId })
-    // The view may have moved on while the page was in flight.
-    if (sameConv(c)) prependOlder(c.kind, c.id, toClient(page), page.hasOlder)
+    // The view may have moved on while the page was in flight, or left and come
+    // back to a list loaded afresh, which this page would not join.
+    if (sameConv(c) && getMsgList().find(m => m.dbId)?.dbId === first.dbId) prependOlder(c.kind, c.id, toClient(page), page.hasOlder)
   } catch (e) { console.error('[loadOlderMessages]', e) }
   finally { loadingOlder.value = false }
 }
@@ -2880,7 +2881,8 @@ const loadNewerMessages = async () => {
   loadingNewer.value = true
   try {
     const page = await fetchHistory(c, { after: last.dbId })
-    if (sameConv(c)) appendNewer(c.kind, c.id, toClient(page), page.hasNewer)
+    // As for an older page: only onto the list it was asked for.
+    if (sameConv(c) && [...getMsgList()].reverse().find(m => m.dbId)?.dbId === last.dbId) appendNewer(c.kind, c.id, toClient(page), page.hasNewer)
   } catch (e) { console.error('[loadNewerMessages]', e) }
   finally { loadingNewer.value = false }
 }

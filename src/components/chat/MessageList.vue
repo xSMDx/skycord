@@ -130,6 +130,10 @@ const NEAR_TOP_PX = 300
 let anchorFromBottom: number | null = null
 
 const onScroll = () => {
+  // A list still loading scrolls only because its rows left. Acting on that
+  // asked for the next page of the window being replaced, which then landed on
+  // the new one.
+  if (props.loadingMsgs) return
   const wasAtBottom = atBottom.value
   atBottom.value = distanceFromBottom() <= NEAR_BOTTOM_PX
   // Scrolling back down to the bottom clears the badge — you've seen them.
