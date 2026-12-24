@@ -11,7 +11,8 @@
  * A headless browser signs in as A, who has a long and a short DM, a group and
  * a server with a long and a short channel. It checks a wide window, one on
  * Light (only one conversation kept in memory, so coming back fetches again)
- * and a phone.
+ * and a phone. A third DM holds GIF links, which have no size until they
+ * arrive; they are held back and then let through, without leaving the machine.
  *
  * Needs MongoDB on 127.0.0.1:27017 (this uses its own database, which it
  * empties first) and playwright-core (PLAYWRIGHT_CORE=<path to the package>),
@@ -42,6 +43,16 @@ const CFG = {
 const WEB = `http://localhost:${CFG.web}`
 /** More than two pages of history, so there is something older to load and to jump to. */
 const LONG = 131
+/** Never looked up: the browser is answered here. */
+const GIF_HOST = 'https://gifs.e2e.test'
+/** A 320×240 GIF. The screen size is what a page lays out, so one pixel of picture does. */
+const GIF = Buffer.from([
+  0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x40, 0x01, 0xf0, 0x00, 0x80, 0x00, 0x00,
+  0x30, 0x80, 0x60, 0xff, 0xff, 0xff,
+  0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+  0x02, 0x02, 0x44, 0x01, 0x00,
+  0x3b,
+])
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const log = (...a) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...a)
@@ -200,8 +211,9 @@ const main = async () => {
     const A = await mk('a', 'Ada E2E')
     const B = await mk('b', 'Bo E2E')
     const C = await mk('c', 'Cy E2E')
+    const D = await mk('d', 'Di E2E')
     const oid = id => new mongoose.Types.ObjectId(id)
-    await mongoose.connection.db.collection('friendships').insertMany([B, C].map(x => ({
+    await mongoose.connection.db.collection('friendships').insertMany([B, C, D].map(x => ({
       requester: oid(A.id), receiver: oid(x.id), status: 'accepted', createdAt: new Date(), updatedAt: new Date(),
     })))
 
@@ -227,6 +239,13 @@ const main = async () => {
     // The second message is the one searched for: far older than the newest page.
     await fill(`/messages/dm/${A.id}`, B.token, 'b', LONG, i => (i === 2 ? ' zebrafinch' : ''))
     await fill(`/messages/dm/${A.id}`, C.token, 'c', 3)
+    // GIFs well above the newest screenful, and a couple just before the end.
+    for (let i = 1; i <= 40; i++) {
+      await api(`/messages/dm/${A.id}`, { token: D.token, body: { content: line('d', i) } })
+      if ([4, 6, 8, 36, 38].includes(i)) {
+        await api(`/messages/dm/${A.id}`, { token: D.token, body: { content: `${GIF_HOST}/${i}.gif` } })
+      }
+    }
 
     browser = await chromium.launch({ headless: true, channel: process.env.E2E_CHROME_CHANNEL || undefined })
 
@@ -425,6 +444,46 @@ const main = async () => {
       await back()
       v = await open(pBo)
       check('P4 closing and reopening the same chat keeps the spot', sameSpot(reading, v), spotDetail(reading, v))
+    })
+
+    // ── Pictures that arrive late ───────────────────────────────────────────
+    /** A fresh window, so nothing is cached, with every GIF held until it is let through. */
+    const withHeldGifs = async (name, options, fn) => {
+      const context = await browser.newContext(options)
+      let release
+      const held = new Promise(r => { release = r })
+      await context.route(`${GIF_HOST}/**`, async route => {
+        await held
+        await route.fulfill({ contentType: 'image/gif', body: GIF })
+      })
+      const p = await signIn(context)
+      const arrived = () => p.evaluate(() => [...document.querySelectorAll('.ml .gif img')].filter(i => i.naturalWidth === 320).length)
+      const letThrough = async () => {
+        release()
+        await waitFor(async () => await arrived() >= 2, 10_000)
+        return settle(p)
+      }
+      await section(name, () => fn(p, letThrough, arrived))
+      await context.close()
+    }
+    await withHeldGifs('late pictures', { viewport: { width: 1280, height: 800 } }, async (p, letThrough, arrived) => {
+      const before = await open(chatRow(p, D.name))
+      const v = await letThrough()
+      check('G1 a chat at its newest message stays there when its pictures arrive',
+        await arrived() >= 2 && v.height > before.height && atNewest(v, 'd40'), `grew ${v.height - before.height}, ${brief(v)}`)
+    })
+    await withHeldGifs('late pictures above', { viewport: { width: 1280, height: 800 } }, async (p, letThrough, arrived) => {
+      await open(chatRow(p, D.name))
+      const reading = await scrollBy(p, -500)
+      const v = await letThrough()
+      check('G2 pictures arriving do not move a reader who has scrolled up',
+        await arrived() >= 2 && v.height > reading.height && sameSpot(reading, v), `grew ${v.height - reading.height}, ${spotDetail(reading, v)}`)
+    })
+    await withHeldGifs('late pictures, phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async (p, letThrough, arrived) => {
+      const before = await open(chatRow(p, D.name))
+      const v = await letThrough()
+      check('G3 on a phone too, pictures arriving leave the newest message in view',
+        await arrived() >= 2 && v.height > before.height && atNewest(v, 'd40'), `grew ${v.height - before.height}, ${brief(v)}`)
     })
   } catch (e) {
     check('run', false, e?.stack ?? String(e))
