@@ -76,18 +76,24 @@ the conversation (server member with View Channels; group member; DM participant
 The app greys out what the server would refuse. It decides nothing: every endpoint checks again.
 
 - `GET /servers/:sid` carries the caller's permissions per channel (`me.channels`) and which
-  channels are hidden from @everyone (`privateChannels`). A channel missing from the map gets the
+  channels are private (`privateChannels`): kept from @everyone by the category's or the
+  channel's own rules, whatever @everyone holds server-wide. A channel missing from the map gets the
   server-wide answer, which is right for one with no rules of its own; one created with rules
   asks everybody who has the app open to refetch.
 - Without Send Messages a short note stands where the composer was, and reply and edit are not
   offered. Starting a reaction needs Add Reactions; joining one does not. Pin and deleting other
   people's messages need Manage Messages, which also skips slowmode. Without Read Message History
-  the empty channel says so.
+  the empty channel says so. Losing or gaining it reloads the channel on screen.
+- A channel that locks while open is left, and the keyboard steps over locked channels. A reply
+  from a notification goes only to the channel it named. Until a server's detail has loaded the
+  composer stays, rather than showing a refusal.
+- Move To and dragging offer only channels the mover may connect to and move into.
 - A private channel carries a small lock. A channel shown only as locked is greyed out, says so
   when clicked, and is never the one the app lands on.
 - `POST /servers/:sid/channels` takes `private`, which needs Manage Roles. The rules are written
   with the channel, so the name is never announced to somebody who cannot see it. @everyone loses
-  View Channels; a creator who would be shut out is let in by name; inside a category that is
+  View Channels (and Connect in a voice channel); a creator who would be shut out is let in by
+  name, with no more than they hold in that category; inside a category that is
   already private nothing is added, so the roles it lets in keep the channel. The switch is not
   offered on a server too old to have this.
 
