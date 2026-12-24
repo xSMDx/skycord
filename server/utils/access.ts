@@ -141,6 +141,16 @@ export const channelBits = (
   layers: [categoryOverwrites, channelOverwrites],
 })
 
+/** What somebody holding nothing but @everyone would have: how public a channel is. */
+export const everyoneOnly = (access: ServerAccess): ServerAccess => ({
+  ...access,
+  isOwner: false,
+  userId: '',
+  roleIds: [],
+  // @everyone's bits are always the first of them.
+  roleBits: access.roleBits.slice(0, 1),
+})
+
 /** Overwrites for every category in a server, keyed by id, fetched once. */
 export const categoryOverwriteMap = async (
   categories: { _id: Types.ObjectId; overwrites?: StoredOverwrite[] }[],

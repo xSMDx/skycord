@@ -468,17 +468,16 @@ export const sendChannelMessage = async (req: Request, res: Response, next: Next
      * door to hold shut. If a socket send is ever added for channels, this
      * check has to move somewhere both can reach.
      *
-     * The owner is exempt, which is what the dialog has always promised and
-     * what the client shows as "Slowmode Immune". Exempting them is not a
-     * convenience: slowmode exists so one person cannot flood a room, and the
-     * person who set it is the one deciding what the room is for.
+     * The owner is exempt, and so is anybody who may manage messages here: the
+     * app shows them "Slowmode Immune". Slowmode exists so one person cannot
+     * flood a room, and they are the people who keep it.
      *
      * Measured from the last message that person actually landed, not from a
      * timer the client keeps — a refresh, a second tab, or a script would all
      * reset a client-side clock, and none of them can move a stored timestamp.
      */
     const slowmode = found.channel.slowmode ?? 0
-    const exempt = found.server.owner.toString() === userId
+    const exempt = found.server.owner.toString() === userId || has(found.bits, 'ManageMessages')
     if (slowmode > 0 && !exempt) {
       const last = await Message
         .findOne({ conversationId: found.channel._id.toString(), authorId: userId })
