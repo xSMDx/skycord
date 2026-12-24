@@ -107,7 +107,7 @@ import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume,
 import { endsMyCall } from '@/composables/voiceEviction'
 import { saveEdit } from '@/composables/editSave'
 import { followMove } from '@/composables/voiceMoveFollow'
-import { MEMBER_DRAG_TYPE, memberDropTarget } from '@/composables/memberDrop'
+import { MEMBER_DRAG_TYPE, memberDropTarget, memberDragIsStale } from '@/composables/memberDrop'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
 import { useVoiceMedia }     from '@/composables/useVoiceMedia'
 import { whenJoined, type JoinWait } from '@/composables/whenJoined'
@@ -2377,6 +2377,7 @@ const memberDrop = (e: DragEvent, ch: Channel): string | null =>
 
 /** True when this dragover belongs to a person drag, valid here or not. */
 const onMemberDragOver = (e: DragEvent, ch: Channel): boolean => {
+  if (memberDragIsStale(Array.from(e.dataTransfer?.types ?? []), dragMember.value)) endMemberDrag()
   if (!dragMember.value) return false
   if (memberDrop(e, ch)) {
     e.preventDefault()

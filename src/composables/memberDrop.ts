@@ -9,6 +9,10 @@
  */
 export const MEMBER_DRAG_TYPE = 'application/x-skycord-voice-member'
 
+/** A person still noted while something else is being dragged: their drag ended unseen. */
+export const memberDragIsStale = (types: readonly string[], dragged: unknown): boolean =>
+  !!dragged && !types.includes(MEMBER_DRAG_TYPE)
+
 /** The channel to move them to, or null when this is not a valid drop. */
 export const memberDropTarget = (
   types: readonly string[],

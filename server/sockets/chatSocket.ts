@@ -1371,10 +1371,10 @@ const concludeCallEnd = async (room: string, author: CallAuthor, timer: NodeJS.T
  * evidence a call ended; an eviction is precisely that evidence.
  */
 export const dropFromCall = (room: string, userId: string): boolean => {
+  // Taken out, whoever put them there and whether or not they hold a seat yet.
+  if (room.startsWith('voice:')) leftForGood(userId, room.slice(6))
   const set = activeCalls.get(room)
   if (!set || !set.has(userId)) return false
-  // Taken out, whoever put them there.
-  if (room.startsWith('voice:')) leftForGood(userId, room.slice(6))
   // Every seat they hold, on every device: the moderator acted on the person.
   // And LiveKit may still list them for a moment after the eviction.
   callSeats.get(room)?.delete(userId)

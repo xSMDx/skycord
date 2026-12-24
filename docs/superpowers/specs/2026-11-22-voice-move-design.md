@@ -51,6 +51,9 @@ muscle memory (PRODUCT.md).
   `voiceModerationController.ts` next to `disconnectMember`:
   - target must be a member (404), not yourself (400 "Click the channel to move yourself"),
     and `canActOnMember(…, 'MoveMembers')` (403 "You cannot move that member");
+  - Move Members must also survive the channel rules of the source and of the destination (403, the
+    same message): a channel can take it away from a role. A channel rule alone grants nothing, and
+    Disconnect and server mute stay server-wide;
   - target must be in a voice channel of this server (409 "They are not in a voice channel");
   - destination must be a voice channel of this server (404) other than their current one
     (400 "They are already in that channel");
@@ -58,7 +61,8 @@ muscle memory (PRODUCT.md).
     not revealed);
   - the mover needs View Channels and Connect in the destination, the target View Channels,
     resolved through category and channel overwrites like the token mint (403 "You can't join
-    that channel" / "They can't see that channel");
+    that channel" / "They can't see that channel"; a destination the mover cannot see answers
+    404, like one that does not exist);
   - then: record that they were **moved in** to that channel, emit
     `voice:moved { serverId, userId, fromChannelId, toChannelId }` to `user:<target>`, and wait
     8 seconds: if they have not left the old channel, remove them from it.
@@ -66,7 +70,8 @@ muscle memory (PRODUCT.md).
   access rules hold for as long as a call runs, so a pass spent at the door would have them
   removed at the next check. It lets them sit there without Connect for 30 seconds to arrive,
   then for as long as they are seated, and 60 seconds to come back after a dropped connection.
-  Hanging up, switching channel or being removed ends it. It never gets anyone past View.
+  Hanging up, switching channel, being removed or being disconnected ends it, even before they
+  have arrived. It never gets anyone past View.
   - Response `{ userId, fromChannelId, toChannelId }`.
 - Token mint (`voiceController.ts`): somebody moved in skips the Connect refusal and the
   full-channel refusal; holding Move Members in that channel skips the full-channel refusal. View Channels, Speak, Video and server mute and deafen

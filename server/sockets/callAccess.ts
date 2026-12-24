@@ -100,9 +100,11 @@ export const checkVoiceRoom = async (room: string, present: Set<string>): Promis
   const channelId = room.slice(6)
   for (const userId of [...present]) {
     const movedIn = wasMovedInto(userId, channelId)
-    // Listed here, so they are in it: the wait for them to arrive is over.
-    if (movedIn) arrived(userId, channelId)
-    if (mayStayInVoice(access.of(userId), movedIn)) continue
+    if (mayStayInVoice(access.of(userId), movedIn)) {
+      // Listed here, so they are in it: the wait for them to arrive is over.
+      if (movedIn) arrived(userId, channelId)
+      continue
+    }
     present.delete(userId)
     void removeFromVoice(access.serverId ?? '', room, userId, voice)
       .catch(err => console.error('[voice] media server', err))

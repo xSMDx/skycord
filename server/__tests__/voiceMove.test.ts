@@ -16,9 +16,10 @@ import { Role } from '../models/Role'
 import { Channel } from '../models/Channel'
 import { PERMISSIONS, serializeBits } from '../permissions'
 import {
-  voiceRoomOfUser, cancelAllCallEnds, setRosterProbe, sweepCallRosters,
+  voiceRoomOfUser, cancelAllCallEnds, setRosterProbe, sweepCallRosters, dropFromCall,
 } from '../sockets/chatSocket'
-import { resetMoves } from '../utils/movedIn'
+import { checkVoiceRoom } from '../sockets/callAccess'
+import { recordMove, resetMoves, wasMovedInto } from '../utils/movedIn'
 
 const lk = vi.hoisted(() => ({
   remove: vi.fn(async (_room: string, _identity: string) => undefined),
@@ -231,6 +232,57 @@ describe('POST /servers/:sid/members/:uid/voice/move: who may', () => {
   })
 })
 
+describe('a channel’s own rules count too', () => {
+  /** Deny `bits` on a channel to one role, written straight to it. */
+  const denyRole = (channelId: string, roleId: unknown, bits: bigint) =>
+    Channel.updateOne({ _id: channelId }, { $set: { overwrites: [
+      { id: roleId, type: 'role', allow: '0', deny: serializeBits(bits) },
+    ] } })
+  const roleOf = async (name: string, sid: string) => (await Role.findOne({ server: sid, name }))!._id
+
+  it('nobody is moved out of a channel that denies the mover Move Members', async () => {
+    const { mod, target, server, from, to } = await scene()
+    await denyRole(from.id, await roleOf('granted', server.id), PERMISSIONS.MoveMembers)
+    await seat(target, from.id)
+    const res = await moveTo(mod, server.id, target.id, to.id)
+    expect(res.status).toBe(403)
+    expect(res.body.message).toBe('You cannot move that member')
+  })
+
+  it('nor into one', async () => {
+    const { mod, target, server, from, to } = await scene()
+    await denyRole(to.id, await roleOf('granted', server.id), PERMISSIONS.MoveMembers)
+    await seat(target, from.id)
+    const res = await moveTo(mod, server.id, target.id, to.id)
+    expect(res.status).toBe(403)
+    expect(res.body.message).toBe('You cannot move that member')
+  })
+
+  it('a destination hidden from the mover answers like one that does not exist', async () => {
+    const { mod, target, server, from, to } = await scene()
+    await denyRole(to.id, await roleOf('granted', server.id), PERMISSIONS.ViewChannels)
+    await seat(target, from.id)
+    const res = await moveTo(mod, server.id, target.id, to.id)
+    expect(res.status).toBe(404)
+    expect(res.body.message).toBe('That is not a voice channel of this server')
+  })
+
+  it('somebody who hangs up while the move is being checked is not moved', async () => {
+    const { mod, target, server, from, to } = await scene()
+    await seat(target, from.id)
+    // The destination is the last thing read before the move is sent.
+    const find = Channel.findById.bind(Channel)
+    const spy = vi.spyOn(Channel, 'findById').mockImplementation(((id: unknown, ...rest: any[]) => {
+      if (String(id) === to.id) dropFromCall(`voice:${from.id}`, target.id)
+      return (find as any)(id, ...rest)
+    }) as never)
+    const res = await moveTo(mod, server.id, target.id, to.id)
+    spy.mockRestore()
+    expect(res.status).toBe(409)
+    expect(wasMovedInto(target.id, to.id)).toBe(false)
+  })
+})
+
 describe('somebody moved into a channel they cannot connect to', () => {
   const moved = async () => {
     const s = await scene()
@@ -276,6 +328,23 @@ describe('somebody moved into a channel they cannot connect to', () => {
     await deny(s.owner, s.server.id, s.to.id, PERMISSIONS.ViewChannels)
     await eventually(() => expect(voiceRoomOfUser(s.target.id)).toBeNull())
     expect(lk.remove).toHaveBeenCalledWith(s.room, s.target.id)
+  })
+
+  it('loses the pass when a check removes somebody listed but not seated', async () => {
+    const { owner, server, target, to } = await scene()
+    recordMove(target.id, to.id)
+    await deny(owner, server.id, to.id, PERMISSIONS.ViewChannels)
+    await checkVoiceRoom(`voice:${to.id}`, new Set([target.id]))
+    expect(wasMovedInto(target.id, to.id)).toBe(false)
+  })
+
+  it('loses the pass when disconnected before they get there', async () => {
+    const { mod, server, target, from, to } = await scene()
+    await seat(target, from.id)
+    expect((await moveTo(mod, server.id, target.id, to.id)).status).toBe(200)
+    const res = await app().post(`/servers/${server.id}/members/${target.id}/voice/disconnect`).set(auth(mod))
+    expect(res.status).toBe(200)
+    expect(wasMovedInto(target.id, to.id)).toBe(false)
   })
 
   it('cannot come back once they have left', async () => {
