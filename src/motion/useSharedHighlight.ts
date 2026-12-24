@@ -63,6 +63,9 @@ export function useSharedHighlight(
   }
   const fade = (on: boolean) => el.value?.animate([{ opacity: on ? 0 : 1 }, { opacity: on ? 1 : 0 }],
     { duration: motionMode().snap ? 1 : 200 * motionMode().timeScale, easing: 'ease', fill: 'forwards' })
+  // A surface that is not shown takes no room. It is positioned inside the
+  // group, often a scroller, so wherever it is left can still be scrolled to.
+  const collapse = () => sp?.jump([0, 0, 0, 0])
 
   const act = (action: HighlightAction, item?: Element) => {
     if (!el.value || !sp) return
@@ -70,7 +73,13 @@ export function useSharedHighlight(
     else if (action === 'spring' && item) { clearTimeout(timer); current.value = item; void sp.to(rectOf(item)) }
     else if (action === 'schedule-fade-out') {
       clearTimeout(timer)
-      timer = setTimeout(() => { if (shown) { shown = false; current.value = null; fade(false) } }, exitDelay * motionMode().timeScale)
+      timer = setTimeout(() => {
+        if (!shown) return
+        shown = false
+        current.value = null
+        // Once it has faded out, unless the pointer came back meanwhile.
+        void fade(false)?.finished?.then(() => { if (!shown) collapse() }, () => {})
+      }, exitDelay * motionMode().timeScale)
     }
   }
   /** Drop the surface at once (a channel switch: the rows under it are gone). */
@@ -80,6 +89,7 @@ export function useSharedHighlight(
     current.value = null
     el.value?.getAnimations?.().forEach(a => a.cancel())
     if (el.value) el.value.style.opacity = '0'
+    collapse()
   }
   /**
    * Re-measure after rows moved under the surface (a page loaded above, an
