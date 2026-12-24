@@ -71,6 +71,26 @@ the conversation (server member with View Channels; group member; DM participant
 - An invite can only point at a voice channel its creator can see.
 - Missed-message summaries leave out channels whose history the person may not read.
 
+## Slice 3: the app
+
+The app greys out what the server would refuse. It decides nothing: every endpoint checks again.
+
+- `GET /servers/:sid` carries the caller's permissions per channel (`me.channels`) and which
+  channels are hidden from @everyone (`privateChannels`). A channel missing from the map gets the
+  server-wide answer, which is right for one with no rules of its own; one created with rules
+  asks everybody who has the app open to refetch.
+- Without Send Messages a short note stands where the composer was, and reply and edit are not
+  offered. Starting a reaction needs Add Reactions; joining one does not. Pin and deleting other
+  people's messages need Manage Messages, which also skips slowmode. Without Read Message History
+  the empty channel says so.
+- A private channel carries a small lock. A channel shown only as locked is greyed out, says so
+  when clicked, and is never the one the app lands on.
+- `POST /servers/:sid/channels` takes `private`, which needs Manage Roles. The rules are written
+  with the channel, so the name is never announced to somebody who cannot see it. @everyone loses
+  View Channels; a creator who would be shut out is let in by name; inside a category that is
+  already private nothing is added, so the roles it lets in keep the channel. The switch is not
+  offered on a server too old to have this.
+
 ## Approaches considered
 
 - **Check on every change, and again in the roster sweep (chosen).** One rule, applied where
