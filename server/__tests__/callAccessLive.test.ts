@@ -25,6 +25,9 @@ const lk = vi.hoisted(() => ({
   update: vi.fn(async (_room: string, _identity: string, _options: any) => undefined),
   mute: vi.fn(async (_room: string, _identity: string, _sid: string, _muted: boolean) => undefined),
   tracks: [] as { sid: string; type: number; source: number }[],
+  /** What the media server says one participant, or the room, may publish now. */
+  permission: undefined as object | undefined,
+  participants: [] as { identity: string; permission?: object }[],
 }))
 vi.mock('livekit-server-sdk', async (orig) => ({
   ...(await orig<typeof import('livekit-server-sdk')>()),
@@ -32,8 +35,8 @@ vi.mock('livekit-server-sdk', async (orig) => ({
     removeParticipant = lk.remove
     updateParticipant = lk.update
     mutePublishedTrack = lk.mute
-    getParticipant = async () => ({ tracks: lk.tracks })
-    listParticipants = async () => []
+    getParticipant = async () => ({ tracks: lk.tracks, permission: lk.permission })
+    listParticipants = async () => lk.participants
   },
 }))
 
@@ -58,6 +61,8 @@ beforeEach(async () => {
   cancelAllCallEnds()
   lk.remove.mockClear(); lk.update.mockClear(); lk.mute.mockClear()
   lk.tracks = []
+  lk.permission = undefined
+  lk.participants = []
   roster.clear()
   await resetDb()
 })
@@ -337,5 +342,55 @@ describe('the voice token', () => {
     expect(res.status).toBe(200)
     const claims = JSON.parse(Buffer.from(res.body.token.split('.')[1], 'base64url').toString())
     expect(claims.exp - claims.nbf).toBe(600)
+  })
+})
+
+/** A live permission that lets everything through. */
+const WIDE_OPEN = { canPublish: true, canSubscribe: true, canPublishSources: [] as number[] }
+
+describe('what somebody may publish is corrected, and only when it differs', () => {
+  const denySpeak = (s: Seed) => patchChannel(s.owner, s.server.id, s.voice.id, {
+    overwrites: [{ id: s.everyone.id, type: 'role', allow: '0', deny: serializeBits(PERMISSIONS.Speak) }],
+  })
+  const listed = (s: Seed, permission: object) => {
+    roster.set(s.room, [s.member.id])
+    lk.participants = [{ identity: s.member.id, permission }]
+  }
+
+  // Lost Speak while still connecting, or came back on an older token.
+  it('the sweep narrows somebody publishing more than they may', async () => {
+    const s = await seed()
+    await join(s.member, s.voice.id)
+    await denySpeak(s)
+    await eventually(() => expect(lk.update).toHaveBeenCalled())
+    lk.update.mockClear()
+
+    listed(s, WIDE_OPEN)
+    lk.permission = WIDE_OPEN
+    await sweepCallRosters()
+    expect(lk.update).toHaveBeenCalledTimes(1)
+    expect(lk.update.mock.calls[0][2].permission.canPublishSources).not.toContain(TrackSource.MICROPHONE)
+  })
+
+  it('the sweep leaves a permission that already matches alone', async () => {
+    const s = await seed()
+    await join(s.member, s.voice.id)
+    listed(s, WIDE_OPEN)
+    await sweepCallRosters()
+    expect(lk.update).not.toHaveBeenCalled()
+    expect(lk.mute).not.toHaveBeenCalled()
+  })
+
+  it('a change that alters nothing for them touches nobody', async () => {
+    const s = await seed()
+    await join(s.member, s.voice.id)
+    lk.permission = WIDE_OPEN
+
+    const res = await app().post(`/servers/${s.server.id}/channels`).set(auth(s.owner))
+      .send({ name: 'more', type: 'text' })
+    expect(res.status).toBe(201)
+    await settle()
+    expect(lk.update).not.toHaveBeenCalled()
+    expect(lk.remove).not.toHaveBeenCalled()
   })
 })

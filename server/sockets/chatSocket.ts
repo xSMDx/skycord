@@ -14,7 +14,7 @@ import { dmConvId, canDM, dmReceivePayload, buildReplyPreviews } from '../contro
 import { wellFormed } from '../utils/wellFormed'
 import { messageAccessFor, allowsInChannel } from '../utils/messageAccess'
 import { loadRoomAccess, mayStayInVoice } from '../utils/voiceAccess'
-import { evictIntruders } from './callAccess'
+import { checkVoiceRoom } from './callAccess'
 import { createWithAttachments, hasKeys, wireAttachments, removeAttachmentsOf } from '../services/attachments'
 import * as presence from '../state/presence'
 import { config }   from '../config/env'
@@ -988,7 +988,7 @@ const reconcileRoom = async (room: string): Promise<boolean> => {
     return false
   }
   unanswered.delete(room)
-  if (room.startsWith('voice:')) await evictIntruders(room, present)
+  if (room.startsWith('voice:')) await checkVoiceRoom(room, present)
   let changed = false
   for (const [userId, holders] of [...(callSeats.get(room) ?? [])]) {
     if (!holders.has(LIVEKIT) || present.has(userId)) continue

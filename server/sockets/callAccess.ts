@@ -3,7 +3,7 @@ import { getIO, liveVoiceRooms, dropFromCall } from './chatSocket'
 import { loadRoomAccess, mayStayInVoice } from '../utils/voiceAccess'
 import { voiceForRoom } from '../utils/callRoster'
 import {
-  applyLiveRestriction, evictFromVoice, publishGrantFor, type PublishGrant,
+  applyLiveRestriction, evictFromVoice, publishGrantFor, grantMatches, listLive, type PublishGrant,
 } from '../utils/voiceModeration'
 import type { ResolvedVoice } from '../utils/resolveVoiceServer'
 
@@ -55,25 +55,6 @@ export const emptyVoiceChannels = async (serverId: string, channelIds: string[])
   void Promise.all(media).catch(err => console.error('[voice] media server', err))
 }
 
-/**
- * The sweep's half. Whoever the media server lists in a voice room but who may
- * not be there is removed: they reconnected with a token they still held, or
- * lost access while the media server could not be told. `present` holds user
- * ids only, and the ones removed are taken out of it.
- */
-export const evictIntruders = async (room: string, present: Set<string>): Promise<void> => {
-  const access = await loadRoomAccess(room.slice(6))
-  if (!access) return
-  const out = [...present].filter(userId => !mayStayInVoice(access.of(userId)))
-  if (!out.length) return
-  const voice = await mediaServerOf(room)
-  for (const userId of out) {
-    present.delete(userId)
-    void removeFromVoice(access.serverId ?? '', room, userId, voice)
-      .catch(err => console.error('[voice] media server', err))
-  }
-}
-
 /** Bring a participant who is staying in line with what they may now publish. */
 const applyGrant = async (
   voice: ResolvedVoice, room: string, userId: string, grant: PublishGrant,
@@ -81,6 +62,35 @@ const applyGrant = async (
   // 'evicted' is the fallback for a media server that refused the change: they
   // are out of the room, so they are out of the list.
   if (await applyLiveRestriction(voice, room, userId, grant) === 'evicted') dropFromCall(room, userId)
+}
+
+/**
+ * The sweep's half, for one voice room. `present` holds the user ids the media
+ * server lists there.
+ *
+ * Whoever may not be there is removed, and taken out of `present`: they came
+ * back on a token they still held, or lost access while the media server could
+ * not be told. Whoever stays is brought back to what they may publish if it
+ * differs: a permission taken away while they were still connecting, an older
+ * token, or two changes that reached the media server in the wrong order.
+ */
+export const checkVoiceRoom = async (room: string, present: Set<string>): Promise<void> => {
+  const access = await loadRoomAccess(room.slice(6))
+  if (!access || !present.size) return
+  const voice = await mediaServerOf(room)
+  for (const userId of [...present]) {
+    if (mayStayInVoice(access.of(userId))) continue
+    present.delete(userId)
+    void removeFromVoice(access.serverId ?? '', room, userId, voice)
+      .catch(err => console.error('[voice] media server', err))
+  }
+  if (!voice || !present.size) return
+  for (const p of await listLive(voice, room)) {
+    if (!present.has(p.identity)) continue
+    const a = access.of(p.identity)
+    const grant = publishGrantFor(a.permits, a.restriction)
+    if (!grantMatches(p.permission, grant)) await applyGrant(voice, room, p.identity, grant)
+  }
 }
 
 /**
