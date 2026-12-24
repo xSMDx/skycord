@@ -44,7 +44,8 @@ import {
   effectiveInputMode, noPushToTalkKey, noiseNodeFor,
 } from './useVoiceSettings'
 import { permits, setPermits, resetPermits, permitsFromGrant } from './voicePermits'
-import { addRemoteVideo, removeRemoteVideo, onRemoteVideoMuted, onRemoteVideoUnmuted, purgeParticipantVideos, onLocalTrackUnpublished, stopMedia, syncRemoteStreams, media } from './useVoiceMedia'
+import { addRemoteVideo, removeRemoteVideo, onRemoteVideoMuted, onRemoteVideoUnmuted, purgeParticipantVideos, onLocalTrackUnpublished, stopMedia, stopOwnVideo, syncRemoteStreams, media } from './useVoiceMedia'
+import { videoWasTaken } from './voiceEviction'
 import { resetRtcStats } from './useRtcStats'
 
 export interface VoiceParticipant {
@@ -1075,7 +1076,9 @@ const onLocalPermissionsChanged = (r: Room) => {
     deafened: voice.localDeafened,
     ptt: effectiveInputMode() === 'ptt',
   })
+  const hadVideo = permits.video
   setPermits(next)
+  if (videoWasTaken(hadVideo, permits.video)) void stopOwnVideo()
 
   if (step === 'forbid') {
     liveWhenAllowed = !voice.localMuted && !voice.localDeafened
@@ -1614,9 +1617,11 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
         voice.mic = 'insecure'
       } else if (!permits.audio) {
         voice.mic = 'forbidden'
-        // They joined to talk — unless they muted or deafened themselves — so
-        // if the server mute is lifted mid-call, they are on the air.
-        liveWhenAllowed = !holdMic
+        // Silenced by a moderator, they joined to talk — unless they muted or
+        // deafened themselves — so lifting that puts them on the air. A channel
+        // that does not let them speak is different: whenever it starts to,
+        // their microphone stays shut until they open it.
+        liveWhenAllowed = !holdMic && (voice.serverMuted || voice.serverDeafened)
       } else if (holdMic) {
         // Muted or deafened by choice: nothing is captured, nothing is sent.
         // This is what keeps a rejoin after a dropped connection from putting

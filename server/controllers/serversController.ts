@@ -13,6 +13,7 @@ import { effectiveStatus } from '../state/presence'
 import { getIO, voiceRoomOfUser, dropFromCall, rebroadcastMusic } from '../sockets/chatSocket'
 import { resolveForChannel } from '../utils/resolveVoiceServer'
 import { evictFromVoice } from '../utils/voiceModeration'
+import { emptyVoiceChannels } from '../sockets/callAccess'
 import * as bans from '../utils/bans'
 import { readReason, tellFromServer } from '../services/serverNotices'
 import { loadAccess, channelBits, categoryOverwriteMap, channelViewOf, has, requirePerm } from '../utils/access'
@@ -471,6 +472,10 @@ export const deleteServer = async (req: Request, res: Response, next: NextFuncti
     // both are gone once the deletes below run.
     const channels = await Channel.find({ server: server._id }).select('_id').lean()
     const rooms = channels.map(c => `chan:${c._id.toString()}`)
+
+    // Running calls end first, while the channels still say where they are and
+    // members' apps still have the server to leave from.
+    await emptyVoiceChannels(server._id.toString(), channels.map(c => c._id.toString()))
 
     // There was no event at all for this, so a member's client had no way
     // to make the server disappear from their rail. Must fire before the

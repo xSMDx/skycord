@@ -265,6 +265,19 @@ export const toggleScreenShare = async (): Promise<string | null> => {
   }
 }
 
+/** Video was taken away mid-call: let go of the camera and any screen share. */
+export const stopOwnVideo = async (): Promise<void> => {
+  const room = getRoom(); if (!room) return
+  if (room.localParticipant.isCameraEnabled) await toggleCamera()
+  if (room.localParticipant.isScreenShareEnabled) await toggleScreenShare()
+  else {
+    // Already unpublished by the media server: nothing left to switch off, but
+    // the audio captured for it (by the desktop app) is still ours to stop.
+    await stopShareAudioTrack()
+    appBridge()?.stopShareAudio?.()
+  }
+}
+
 export const addRemoteVideo = (track: RemoteTrack, participant: RemoteParticipant) => {
   if (track.kind !== Track.Kind.Video) return
   const s = srcOf(track.source); if (!s) return

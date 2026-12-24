@@ -104,6 +104,8 @@ import { resolveAccentHex } from '@/composables/onAccent'
 import { THEME_OPTS, STUDIO_OPTS, ALL_PRESETS, type ThemeOpt } from '@/composables/themePresets'
 import { savedThemes, applySavedTheme, type SavedTheme } from '@/composables/useSavedThemes'
 import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream, chosenStream, isDeafened } from '@/composables/useVoice'
+import { endsMyCall } from '@/composables/voiceEviction'
+import { saveEdit } from '@/composables/editSave'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
 import { useVoiceMedia }     from '@/composables/useVoiceMedia'
 import { whenJoined, type JoinWait } from '@/composables/whenJoined'
@@ -231,7 +233,7 @@ const {
   pushDMMessage, pushGroupMessage, pushChannelMessage,
   sendDM, sendGroup,
   toggleDMReaction, toggleChannelReaction,
-  deleteMessage, editMessage,
+  deleteMessage,
   windowOf, setWindow, prependOlder, appendNewer, holdIfAway,
   touchConversation, evict,
 } = useMessages()
@@ -3451,7 +3453,11 @@ const setupSocket = () => {
     // Kicked or banned from the whole server: onServerMemberLeft, sent first,
     // has ended the call and the server's message says why. One notice, not two.
     if (!servers.value.some(s => s.id === p.serverId)) return
-    if (liveVoiceChannel.value?.id === p.channelId) {
+    const mine = {
+      id: authUser.value?.id,
+      kind: voice.activeKind, convId: voice.activeConvId, joiningId: voice.connectingConvId,
+    }
+    if (endsMyCall(p, mine)) {
       void vLeave()
       showToast('You were disconnected from voice')
     }
@@ -4739,12 +4745,13 @@ const doAccept = async (req: PendingRequest) => {
 // ── Message actions ────────────────────────────────────────────────────────
 // getMsgList lives up beside currentMessages — see the comment there.
 
-// Edit — update local + broadcast to partner via socket
+// Edit — shown at once, sent to the server, and taken back if it refuses
 const handleEditSave = async (msg: Message) => {
-  editMessage(getMsgList(), msg.id, msg.content)
-  if ((msg as any).dbId && socketConnected.value) {
-    await sendEditSocket((msg as any).dbId, msg.content)
-  }
+  const dbId = (msg as any).dbId
+  const refused = await saveEdit(getMsgList(), msg, dbId && socketConnected.value
+    ? () => sendEditSocket(dbId, msg.content)
+    : null)
+  if (refused) showToast(refused)
 }
 // Context menu version: msg there is a snapshot, re-fetch live message to edit in place
 const handleCtxEdit = (msg: Message) => {

@@ -6,7 +6,8 @@ import { Server } from '../models/Server'
 import { Channel } from '../models/Channel'
 import { Category } from '../models/Category'
 import { Conversation } from '../models/Conversation'
-import { loadAccess, categoryOverwriteMap, channelViewOf } from '../utils/access'
+import { loadAccess, categoryOverwriteMap, channelBits, has } from '../utils/access'
+import { parseOverwrites } from '../permissions'
 import { wireAttachments } from '../services/attachments'
 
 /**
@@ -50,11 +51,10 @@ interface ChannelInfo { serverId: string; categoryId: string | null; all: boolea
  * The text channels this person may read, in servers they belong to, each with
  * where it sits and whether its effective level is All messages.
  *
- * Readability is the one rule every path that hands a channel to a client goes
- * through — loadAccess once per server, channelViewOf once per channel, and
- * only 'full' counts — so a channel hidden from someone is never summarised
- * for them here either. A locked stub shows a name and never a message, so it
- * is no more readable here than anywhere else.
+ * loadAccess once per server, the channel's bits once per channel: View
+ * Channels, so a channel hidden from someone (or shown only as a locked stub)
+ * is never summarised for them, and Read Message History, because what was
+ * said while they were away is history.
  */
 const readableChannels = async (userId: string, prefs: Prefs): Promise<Map<string, ChannelInfo>> => {
   const servers = await Server.find({ members: new Types.ObjectId(userId) })
@@ -74,7 +74,13 @@ const readableChannels = async (userId: string, prefs: Prefs): Promise<Map<strin
   for (const c of channels) {
     const serverId = c.server.toString()
     const categoryId = c.category ? c.category.toString() : null
-    if (channelViewOf(accessOf.get(serverId)!, c, categoryOverwrites) !== 'full') continue
+    const bits = channelBits(
+      accessOf.get(serverId)!,
+      categoryOverwrites.get(categoryId ?? '') ?? [],
+      parseOverwrites(c.overwrites),
+    )
+    // A summary of what was said while away is history: it takes both.
+    if (!has(bits, 'ViewChannels') || !has(bits, 'ReadMessageHistory')) continue
     const chain = categoryId ? [c._id.toString(), categoryId, serverId] : [c._id.toString(), serverId]
     found.set(c._id.toString(), { serverId, categoryId, all: levelAt(prefs, chain) === 'all' })
   }

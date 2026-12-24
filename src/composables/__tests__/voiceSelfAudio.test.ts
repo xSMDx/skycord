@@ -884,3 +884,31 @@ describe("a moderator's server deafen goes quiet the same way", () => {
     expect(comeAndGo(room)).toEqual([1, 1])
   })
 })
+
+// ── Joining without permission to speak ───────────────────────────────────
+describe('a microphone that was never opened', () => {
+  /** What the media server does with a live member: a new grant, and the event for it. */
+  const allowSpeaking = (room: FakeRoomShape) => {
+    const me = room.localParticipant as unknown as { permissions: unknown }
+    me.permissions = { canPublish: true, canSubscribe: true, canPublishSources: [] }
+    room.emit(RoomEvent.ParticipantPermissionsChanged, undefined, room.localParticipant)
+  }
+  const opened = (room: FakeRoomShape) =>
+    room.localParticipant.setMicrophoneEnabled.mock.calls.some(([on]) => on === true)
+
+  it('stays shut when the channel starts letting you speak', async () => {
+    const room = await join({ mayPublishAudio: false })
+    allowSpeaking(room)
+    await new Promise(r => setTimeout(r, 20))
+    expect(opened(room)).toBe(false)
+    expect(V.voice.localMuted).toBe(true)
+    expect(V.voice.mic).toBe('muted')
+  })
+
+  it('opens when the server mute you joined under is lifted', async () => {
+    const room = await join({ mayPublishAudio: false, serverMute: true })
+    allowSpeaking(room)
+    await vi.waitFor(() => expect(V.voice.mic).toBe('live'))
+    expect(opened(room)).toBe(true)
+  })
+})

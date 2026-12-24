@@ -3,6 +3,7 @@ import { Server } from '../models/Server'
 import { Channel } from '../models/Channel'
 import { Category } from '../models/Category'
 import { getIO } from './chatSocket'
+import { enforceCallAccess } from './callAccess'
 import {
   loadMemberAccess, categoryOverwriteMap, channelViewOf, type VisibleChannelLike,
 } from '../utils/access'
@@ -55,7 +56,8 @@ const guarded = async (what: string, run: () => Promise<void>): Promise<void> =>
  *
  * Call after anything that can change who sees what: an overwrite on a channel
  * or a category, a channel changing category, a category deleted, a role's
- * permissions, a role deleted, a member's roles, a channel created.
+ * permissions, a role deleted, a member's roles, a channel created. It also
+ * checks everyone in the server's voice channels again (enforceCallAccess).
  *
  * `announce` (on by default) also tells each of them to refetch the server.
  * That is how a sidebar drops a channel it may no longer show, and how a
@@ -74,6 +76,9 @@ export const refreshChannelAccess = (
   const channels = await Channel.find({ server: serverId })
     .select('_id category overwrites hideWhenDenied').lean()
   const sid = serverId.toString()
+  // Calls first: somebody who is about to lose a channel is told they are out
+  // of it while their app still knows which channel that is.
+  await enforceCallAccess(sid, opts.only)
   for (const uid of targets) {
     const join: string[] = [], leave: string[] = []
     for (const c of channels) (view.viewOf(uid, c as never) === 'full' ? join : leave).push(room(c._id))
