@@ -43,6 +43,7 @@ import { watchersFor, facesOf } from '@/composables/streamWatchers'
 import { phoneCall, minimizePhoneCall } from '@/composables/phoneCall'
 import { callSubtitle, type FocusKind } from '@/composables/phoneCallRules'
 import { joinProgress, failedCallId } from '@/composables/callStatus'
+import { DROP_NOTICE } from '@/composables/callDrops'
 import { micNotice } from '@/composables/micState'
 import { soundDialStart, soundDialStop } from '@/composables/useSocket'
 // Aliased: this component already has its own `openMenu` ref for the flyouts.
@@ -513,6 +514,10 @@ const phoneSubtitle = computed(() => {
 const phoneSubtitleFailing = computed(() =>
   (connectingHere.value || failedHere.value) && joinProgress(voice)?.failing === true)
 
+/** The line under that: a call that keeps dropping, else the microphone's trouble. */
+const phoneNotice = computed(() =>
+  (voice.unstable && inCall.value ? DROP_NOTICE : null) ?? (joinedHere.value ? micNotice(voice.mic) : null))
+
 /** The sheet is pulled up: the controls never fade while it is. */
 const sheetExpanded = ref(false)
 /** The shut sheet's measured height, which the stage keeps its small tiles above. */
@@ -615,7 +620,7 @@ onBeforeUnmount(() => {
     :name="name"
     :subtitle="phoneSubtitle"
     :subtitle-failing="phoneSubtitleFailing"
-    :notice="joinedHere ? micNotice(voice.mic) : null"
+    :notice="phoneNotice"
     :tiles="stageTiles"
     :videos="videoList"
     :self-id="selfId"
