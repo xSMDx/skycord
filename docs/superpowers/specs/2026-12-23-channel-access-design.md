@@ -38,6 +38,10 @@ Out of this round: server nicknames, the per-server "Allow DMs from members" swi
   category change, everyone in that server's voice channels is checked again. Whoever may not
   stay is told and removed. Whoever stays gets their current Speak and Video (with any server
   mute or deafen) applied to the live call.
+- The roster check does the same for anybody whose live permission differs from what it should be
+  (taken while they were still connecting, an older token, two changes landing out of order).
+  Nothing is sent when it already matches, so a save that changes nothing for somebody never
+  touches their call.
 - Losing Speak silences the microphone only; screen-share audio belongs to Video. Losing Video
   stops the camera and screen share.
 - Deleting a voice channel, or the server, removes the people in it.
@@ -45,6 +49,9 @@ Out of this round: server nicknames, the per-server "Allow DMs from members" swi
   Cloud feature), so the roster sweep also removes anybody it finds in a voice room who may not
   be there, and a token lasts 10 minutes instead of 6 hours. LiveKit refreshes the token of a
   connected client by itself; the app's rejoin asks for a new one.
+- In the app, a microphone that was never opened stays shut when Speak is granted; one silenced by
+  a moderator comes back when that is lifted. (A choice made here.) A removal notice also calls
+  off a join still in progress.
 - A lookup that fails removes nobody. The music service's participant is never touched.
 - Direct and group calls are unchanged.
 
@@ -56,7 +63,8 @@ the conversation (server member with View Channels; group member; DM participant
 - React and pin keep their extra permissions (Add Reactions, Manage Messages).
 - Deleting your own message needs the rule above. Deleting another's also needs Manage Messages.
 - Editing needs it and, in a channel, Send Messages: a read-only channel takes no new words.
-  (A choice made here; Discord lets an edit through.)
+  (A choice made here; Discord lets an edit through.) The app takes a refused edit back and says
+  so.
 
 ### Smaller
 
@@ -74,7 +82,5 @@ the conversation (server member with View Channels; group member; DM participant
 
 ## Not covered
 
-- Somebody who loses Speak or Video and reconnects on the old token keeps them until it expires
-  (10 minutes at most).
-- What a real media server does with an already published track is not covered by the tests,
-  which fake LiveKit.
+The tests fake LiveKit: what a real media server does with an already published track, or with a
+call that runs past a token's 10 minutes, has not been tried.
