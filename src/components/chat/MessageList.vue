@@ -218,6 +218,8 @@ const bar = ref<HTMLElement | null>(null)
 const placeBar = ([x, y, w]: number[]) => {
   const b = bar.value, n = el.value
   if (!b || !n) return
+  // The surface has been put away: the bar goes with it, taking no room.
+  if (!w) { b.style.transform = ''; return }
   // Above the row's top edge, as before, unless that would put it above the
   // visible top of the list; then just inside the row.
   const top = y - 16 < n.scrollTop ? y + 2 : y - 16
@@ -235,8 +237,9 @@ const barShown = computed(() => !!barMsg.value && editingId.value !== barMsg.val
 // Rows can move under the surface: a page loads above, a message is deleted, a
 // reaction is added to a row above, an image grows. While the surface is up,
 // any change in the list re-measures it (once a frame), or lets go when its row
-// is gone. A new conversation drops it at once.
-watch(() => props.channelName, () => hl.hide())
+// is gone. A new conversation, or a reload of this one, drops it at once: left
+// where it was, it kept a short chat as tall as the long one before it.
+watch([() => props.channelName, () => props.loadingMsgs], () => hl.hide())
 let refreshQueued = false
 const queueRefresh = () => {
   if (refreshQueued) return

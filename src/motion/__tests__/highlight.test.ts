@@ -147,3 +147,71 @@ describe('relativeRect and a bordered group', () => {
     expect(relativeRect(group, { left: 301, top: 207, width: 198, height: 31 })).toEqual([0, 6, 198, 31])
   })
 })
+
+describe('a surface that is not shown takes no room', () => {
+  // It is absolutely positioned inside a scroller, so wherever it is left is
+  // part of what can be scrolled to. Left at the foot of a long chat, it kept
+  // a three-message chat as tall as the long one, which then opened below its
+  // own messages (reported 2026-12-24).
+  const setup = async () => {
+    const faded: (() => void)[] = []
+    const surface = {
+      style: {} as Record<string, string>, className: '', setAttribute() {}, remove() {}, getAnimations: () => [],
+      animate: () => ({ finished: new Promise<void>(r => faded.push(r)) }),
+    }
+    vi.stubGlobal('document', { createElement: () => surface })
+    vi.stubGlobal('getComputedStyle', () => ({ position: 'relative' }))
+    const box = (top: number, height: number) => ({ left: 0, top, width: 800, height })
+    const group = ref({
+      offsetWidth: 800, offsetHeight: 600, scrollLeft: 0, scrollTop: 0, clientLeft: 0, clientTop: 0,
+      getBoundingClientRect: () => box(0, 600), prepend() {}, addEventListener() {}, removeEventListener() {}, style: {},
+    } as unknown as HTMLElement)
+    const frames: number[][] = []
+    const hl = effectScope().run(() => useSharedHighlight(group, '.item', { onFrame: r => frames.push(r) }))!
+    await nextTick()
+    const item = (top: number) => ({ getBoundingClientRect: () => box(top, 28), isConnected: true }) as unknown as Element
+    return { hl, surface, frames, faded, item }
+  }
+  const empty = { transform: 'translate(0px, 0px)', width: '0px', height: '0px' }
+
+  it('when it is hidden', async () => {
+    try {
+      const t = await setup()
+      t.hl.jump(t.item(1800))
+      expect(t.surface.style.transform).toBe('translate(0px, 1800px)')
+      t.hl.hide()
+      expect(t.surface.style).toMatchObject(empty)
+      expect(t.frames.at(-1)).toEqual([0, 0, 0, 0])
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('when it has faded after the pointer left', async () => {
+    vi.useFakeTimers()
+    try {
+      const t = await setup()
+      t.hl.jump(t.item(1800))
+      t.hl.leave()
+      vi.advanceTimersByTime(250)
+      // Still where it was while it fades.
+      expect(t.surface.style.height).toBe('28px')
+      t.faded.at(-1)!()
+      await Promise.resolve()
+      expect(t.surface.style).toMatchObject(empty)
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
+  })
+
+  it('but not when the pointer came back before the fade ended', async () => {
+    vi.useFakeTimers()
+    try {
+      const t = await setup()
+      t.hl.jump(t.item(1800))
+      t.hl.leave()
+      vi.advanceTimersByTime(250)
+      const fadeOut = t.faded.at(-1)!
+      t.hl.jump(t.item(1700))
+      fadeOut()
+      await Promise.resolve()
+      expect(t.surface.style).toMatchObject({ transform: 'translate(0px, 1700px)', height: '28px' })
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
+  })
+})
