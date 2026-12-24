@@ -144,14 +144,16 @@ const onScroll = () => {
 
 // An older page has landed above: restore the reading position.
 watch(() => props.messages[0]?.id, async () => {
-  if (anchorFromBottom === null) return
+  // Read now: loadingOlder turns false in this same flush, before the rows are drawn.
+  const fromBottom = anchorFromBottom
+  if (fromBottom === null) return
+  anchorFromBottom = null
   await nextTick()
   const n = el.value
-  if (n) n.scrollTop = n.scrollHeight - anchorFromBottom
-  anchorFromBottom = null
+  if (n) n.scrollTop = n.scrollHeight - fromBottom
 })
 // The request finished without anything landing (an error, or nothing older).
-watch(() => props.loadingOlder, loading => { if (!loading) anchorFromBottom = null })
+watch(() => props.loadingOlder, loading => { if (!loading) anchorFromBottom = null }, { flush: 'post' })
 
 /**
  * Jump to the newest message.
