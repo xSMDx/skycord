@@ -32,14 +32,14 @@ const submit = async () => {
   busy.value  = true
   error.value = ''
   try {
-    const { server, channels, categories, me, voiceRestrictions } = await createServerApi(n)
+    const { server, channels, categories, me, voiceRestrictions, privateChannels } = await createServerApi(n)
     // Fold it into state here rather than refetching: the 201 is the same
     // detail GET /servers/:sid sends, so the caller can enter the server
     // without a second round trip. Every part of it is load-bearing —
     // `categories` is the server's own empty list for a server this new, a
     // fact rather than a default; and without `me` the creator's own access
     // reads as unknown, which every permission gate treats as "no".
-    receiveDetail(server, channels, categories, me, voiceRestrictions)
+    receiveDetail(server, channels, categories, me, voiceRestrictions, privateChannels)
     if (gone) return
     emit('created', server.id)
     emit('close')

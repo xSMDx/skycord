@@ -83,6 +83,19 @@ describe('creating a private channel', () => {
     expect(await Channel.countDocuments({ server: sid, name: 'plans' })).toBe(0)
   })
 
+  it('shuts the door of a voice channel too, which is what the Permissions tab calls private', async () => {
+    const { owner, member, sid } = await seed()
+    await giveRole(owner, sid, member.id, 'builders', PERMISSIONS.ManageChannels | PERMISSIONS.ManageRoles)
+    const res = await create(member, sid, { private: true, type: 'voice', name: 'huddle' })
+    expect(res.status).toBe(201)
+    const locked = serializeBits(PERMISSIONS.ViewChannels | PERMISSIONS.Connect)
+    const rows = (await Channel.findById(res.body.channel.id).lean())!.overwrites!
+    expect(rows.map((o: any) => [o.type, o.allow, o.deny])).toEqual([
+      ['role', '0', locked],
+      ['member', locked, '0'],
+    ])
+  })
+
   it('adds nothing inside a category that is private already', async () => {
     const { owner, member, sid } = await seed()
     const role = await giveRole(owner, sid, member.id, 'staff', 0n)

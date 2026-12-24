@@ -193,6 +193,7 @@ export const useApi = () => {
     post<{
       server: WireServer; channels: WireChannel[]; categories: WireCategory[]
       me: WireMyAccess; voiceRestrictions: WireVoiceRestriction[]
+      privateChannels?: string[]
     }>('/servers', { name })
 
   const getMyServers = () =>
@@ -511,6 +512,7 @@ export const useApi = () => {
     post<{
       server: WireServer; channels: WireChannel[]; categories: WireCategory[]; joined: boolean
       me: WireMyAccess; voiceRestrictions: WireVoiceRestriction[]
+      privateChannels?: string[]
       // Returned for an already-member too (joined: false) — there is no join
       // to perform, but the destination is the point of the link.
       channel: { id: string; name: string } | null

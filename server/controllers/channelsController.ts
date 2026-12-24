@@ -133,19 +133,23 @@ const resolveCategory = async (
 const CATEGORY_REJECTED = 'That category does not belong to this server'
 
 /**
- * What makes a new channel private: @everyone loses View Channels, and the
+ * What makes a new channel private: @everyone loses View Channels (and Connect
+ * in a voice channel, the same bits the Permissions tab calls private), and the
  * creator is let in by name if that would shut them out too. Nothing at all
  * when the category already hides it, so the roles the category lets in keep it.
  */
-const privateOverwrites = async (server: any, userId: string, categoryRules: StoredOverwrite[]) => {
+const privateOverwrites = async (
+  server: any, userId: string, type: 'text' | 'voice', categoryRules: StoredOverwrite[],
+) => {
   const access = await loadAccess(server, userId)
   const outer = parseOverwrites(categoryRules)
   if (!has(channelBits(everyoneOnly(access), outer, []), 'ViewChannels')) return []
-  const view = serializeBits(PERMISSIONS.ViewChannels)
+  const lock = type === 'voice' ? PERMISSIONS.ViewChannels | PERMISSIONS.Connect : PERMISSIONS.ViewChannels
   const rows: { id: Types.ObjectId; type: 'role' | 'member'; allow: string; deny: string }[] =
-    [{ id: new Types.ObjectId(access.everyoneRoleId), type: 'role', allow: '0', deny: view }]
+    [{ id: new Types.ObjectId(access.everyoneRoleId), type: 'role', allow: '0', deny: serializeBits(lock) }]
   if (!has(channelBits(access, outer, parseOverwrites(rows)), 'ViewChannels')) {
-    rows.push({ id: new Types.ObjectId(userId), type: 'member', allow: view, deny: '0' })
+    // Only what they hold already: letting themselves in never adds to it.
+    rows.push({ id: new Types.ObjectId(userId), type: 'member', allow: serializeBits(lock & access.base), deny: '0' })
   }
   return rows
 }
@@ -186,7 +190,8 @@ export const createChannel = async (req: Request, res: Response, next: NextFunct
 
       const parent = category ? await Category.findById(category).select('overwrites').lean() : null
       const categoryRules = (parent?.overwrites ?? []) as unknown as StoredOverwrite[]
-      const overwrites = wantsPrivate ? await privateOverwrites(server, req.user!.sub, categoryRules) : []
+      const overwrites = wantsPrivate
+        ? await privateOverwrites(server, req.user!.sub, type, categoryRules) : []
 
       const channel = await Channel.create({ server: server._id, name, type, position, category, overwrites })
       return { channel, ruled: overwrites.length > 0 || categoryRules.length > 0 } as const
