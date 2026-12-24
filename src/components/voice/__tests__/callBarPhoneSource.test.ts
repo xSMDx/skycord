@@ -106,8 +106,15 @@ describe('CallBar on a touch phone in a call', () => {
     expect(screenTag()).toContain(':ring-again="dialing && rangOut"')
   })
 
+  const noticeRule = () => between(bar, 'const phoneNotice', '/** The sheet is pulled up')
+
   it('shows the microphone trouble line, once joined', () => {
-    expect(screenTag()).toContain(':notice="joinedHere ? micNotice(voice.mic) : null"')
+    expect(screenTag()).toContain(':notice="phoneNotice"')
+    expect(noticeRule()).toContain('joinedHere.value ? micNotice(voice.mic) : null')
+  })
+
+  it('says the call keeps dropping, ahead of the microphone and through a rejoin', () => {
+    expect(noticeRule()).toContain('(voice.unstable && inCall.value ? DROP_NOTICE : null) ??')
   })
 })
 

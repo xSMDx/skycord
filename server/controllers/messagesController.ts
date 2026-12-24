@@ -4,6 +4,7 @@ import { User } from '../models/User'
 import mongoose from 'mongoose'
 import { loadHistoryWindow, type HistoryQuery } from '../utils/historyWindow'
 import { wellFormed } from '../utils/wellFormed'
+import { messageAccessFor, allowsInChannel } from '../utils/messageAccess'
 import { getIO } from '../sockets/chatSocket'
 import { summarize, createWithAttachments, hasKeys, wireAttachments, removeAttachmentsOf, type AttachmentSummary } from '../services/attachments'
 import type { EmbeddedAttachment } from '../models/Attachment'
@@ -275,6 +276,8 @@ export const sendDMMessage = async (req: Request, res: Response, next: NextFunct
   } catch (err) { next(err) }
 }
 
+const NO_ACCESS = 'You no longer have access to this conversation'
+
 // ── Delete a message ─────────────────────────────────────────────────────────
 export const deleteMessage = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -285,6 +288,9 @@ export const deleteMessage = async (req: Request, res: Response, next: NextFunct
     if (!msg) { res.status(404).json({ message: 'Message not found' }); return }
     if (msg.authorId.toString() !== userId) {
       res.status(403).json({ message: 'Cannot delete another user\'s message' }); return
+    }
+    if (!(await messageAccessFor(msg, userId)).open) {
+      res.status(403).json({ message: NO_ACCESS }); return
     }
 
     await msg.deleteOne()
@@ -304,6 +310,11 @@ export const editMessageContent = async (req: Request, res: Response, next: Next
     if (!msg) { res.status(404).json({ message: 'Message not found' }); return }
     if (msg.authorId.toString() !== userId) {
       res.status(403).json({ message: 'Cannot edit another user\'s message' }); return
+    }
+    const access = await messageAccessFor(msg, userId)
+    if (!access.open) { res.status(403).json({ message: NO_ACCESS }); return }
+    if (!allowsInChannel(access.bits, 'SendMessages')) {
+      res.status(403).json({ message: 'You cannot send messages here' }); return
     }
     // A caption can be emptied while the files stay; a text-only message
     // cannot be edited down to nothing.

@@ -8,8 +8,11 @@ import { loadAccess, channelBits, has } from '../utils/access'
 import { canActOnMember, parseOverwrites } from '../permissions'
 import { resolveForChannel } from '../utils/resolveVoiceServer'
 import { voiceRoomOfUser, dropFromCall } from '../sockets/chatSocket'
+import { sendToVoice } from '../sockets/callAccess'
+import { loadRoomAccess } from '../utils/voiceAccess'
+import { leftForGood } from '../utils/movedIn'
 import {
-  applyLiveRestriction, evictFromVoice, NO_RESTRICTION,
+  applyLiveRestriction, evictFromVoice, restrictionOf,
   publishGrantFor, UNRESTRICTED_PERMITS,
   type VoiceRestriction, type LiveOutcome, type VoicePermits,
 } from '../utils/voiceModeration'
@@ -33,12 +36,6 @@ import {
  *      immediate courtesy. Doing it the other way round would leave a mute that
  *      worked until the person pressed refresh.
  */
-
-/** The stored restriction for a member, or none. */
-const restrictionOf = (server: any, userId: string): VoiceRestriction => {
-  const row = (server.memberVoice ?? []).find((v: any) => v.user.toString() === userId)
-  return row ? { mute: !!row.mute, deafen: !!row.deafen } : NO_RESTRICTION
-}
 
 /** Exported for the token mint, which has to ask the same question. */
 export const voiceRestrictionFor = restrictionOf
@@ -217,6 +214,10 @@ export const disconnectMember = async (req: Request, res: Response, next: NextFu
       res.status(403).json({ message: 'You cannot disconnect that member' }); return
     }
 
+    // A move they have not arrived from yet goes with it.
+    const voiceChannels = await Channel.find({ server: server._id, type: 'voice' }).select('_id').lean()
+    for (const c of voiceChannels) leftForGood(target, c._id.toString())
+
     const room = voiceRoomOfUser(target)
     // Already out. Answered as success rather than 404 so the button is
     // idempotent — two moderators clicking at once should not produce an error
@@ -243,5 +244,87 @@ export const disconnectMember = async (req: Request, res: Response, next: NextFu
     })
 
     res.json({ userId: target, live })
+  } catch (err) { next(err) }
+}
+
+/**
+ * POST /servers/:sid/members/:uid/voice/move — send somebody to another voice
+ * channel of this server.
+ *
+ * The rules are Discord's: the mover needs Move Members over them, and must be
+ * able to see and join the destination. The person moved needs only to see it,
+ * since their app has to know the channel to show them in it, so a moderator
+ * can put somebody into a channel they could not join alone.
+ */
+export const moveMember = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const server = await loadServer(req, res); if (!server) return
+    const me = req.user!.sub
+    const target = req.params.uid
+    const serverId = server._id.toString()
+
+    if (!Types.ObjectId.isValid(target) || !server.members.some((m: any) => m.toString() === target)) {
+      res.status(404).json({ message: 'That person is not a member' }); return
+    }
+    if (target === me) {
+      res.status(400).json({ message: 'Click the channel to move yourself' }); return
+    }
+
+    const actor = await loadAccess(server, me)
+    const victim = await loadAccess(server, target)
+    if (!canActOnMember(
+      { isOwner: actor.isOwner, highestPosition: actor.highestPosition, bits: actor.base },
+      { isOwner: victim.isOwner, highestPosition: victim.highestPosition },
+      'MoveMembers',
+    )) {
+      res.status(403).json({ message: 'You cannot move that member' }); return
+    }
+
+    const fromId = voiceRoomOfUser(target)?.slice(6)
+    const from = fromId ? await loadRoomAccess(fromId) : null
+    // A call in another server's channel is not ours to move them out of, and
+    // one in a channel the mover cannot see is not theirs to know about.
+    if (!fromId || !from || from.serverId !== serverId || !from.of(me).view) {
+      res.status(409).json({ message: 'They are not in a voice channel' }); return
+    }
+
+    // Held server-wide (above) AND not taken away by this channel's rules. A
+    // channel rule alone grants nothing here.
+    if (!from.of(me).move) {
+      res.status(403).json({ message: 'You cannot move that member' }); return
+    }
+
+    const { channelId } = (req.body ?? {}) as { channelId?: unknown }
+    if (!channelId) {
+      res.status(400).json({ message: 'Pick a channel to move them to' }); return
+    }
+    const to = typeof channelId === 'string' && Types.ObjectId.isValid(channelId)
+      ? await loadRoomAccess(channelId)
+      : null
+    // One hidden from the mover answers like one that does not exist.
+    const mover = to?.of(me)
+    if (!to || to.serverId !== serverId || !mover?.view) {
+      res.status(404).json({ message: 'That is not a voice channel of this server' }); return
+    }
+    const toId = channelId as string
+    if (toId === fromId) {
+      res.status(400).json({ message: 'They are already in that channel' }); return
+    }
+    if (!mover.move) {
+      res.status(403).json({ message: 'You cannot move that member' }); return
+    }
+    if (!mover.connect) {
+      res.status(403).json({ message: "You can't join that channel" }); return
+    }
+    if (!to.of(target).view) {
+      res.status(403).json({ message: "They can't see that channel" }); return
+    }
+
+    // They may have left while the above was being read.
+    if (voiceRoomOfUser(target) !== `voice:${fromId}`) {
+      res.status(409).json({ message: 'They are not in a voice channel' }); return
+    }
+    sendToVoice(serverId, target, fromId, toId)
+    res.json({ userId: target, fromChannelId: fromId, toChannelId: toId })
   } catch (err) { next(err) }
 }

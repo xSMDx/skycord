@@ -22,6 +22,8 @@
  */
 import { beforeAll, afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { app, connectDb, disconnectDb, resetDb, register, auth, type TestUser } from './helpers'
+import { Server } from '../models/Server'
+import { PERMISSIONS, DEFAULT_EVERYONE, serializeBits } from '../permissions'
 import { Channel } from '../models/Channel'
 
 beforeAll(connectDb)
@@ -183,5 +185,31 @@ describe('joining through one', () => {
 
     expect(res.body.joined).toBe(true)
     expect(res.body.channel ?? null).toBeNull()
+  })
+})
+
+describe('an invite can only point where its creator can see', () => {
+  it('refuses a voice channel hidden from them, as it would an unknown one', async () => {
+    const owner = await register()
+    const s = await mkServer(owner)
+    const hidden = await mkVoice(owner, s.id, 'Staff')
+    const member = await register()
+    await Server.updateOne({ _id: s.id }, { $push: { members: member.id } })
+    const everyone = (await app().get(`/servers/${s.id}/roles`).set(auth(owner))).body.roles
+      .find((r: any) => r.isEveryone)
+    // CreateInvite for everyone, and the channel private.
+    await app().patch(`/servers/${s.id}/roles/${everyone.id}`).set(auth(owner)).send({
+      permissions: serializeBits(DEFAULT_EVERYONE | PERMISSIONS.CreateInvite),
+    })
+    await app().patch(`/servers/${s.id}/channels/${hidden.id}`).set(auth(owner)).send({
+      overwrites: [{ id: everyone.id, type: 'role', allow: '0', deny: serializeBits(PERMISSIONS.ViewChannels) }],
+    })
+
+    const res = await mkInvite(member, s.id, { channel: hidden.id })
+    expect(res.status).toBe(400)
+    expect(JSON.stringify(res.body)).not.toContain('Staff')
+    // The owner still can, and the member can still invite to the server.
+    expect((await mkInvite(owner, s.id, { channel: hidden.id })).status).toBe(201)
+    expect((await mkInvite(member, s.id)).status).toBe(201)
   })
 })

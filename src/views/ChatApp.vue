@@ -5,7 +5,7 @@ import type { Directive } from 'vue'
 // layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
 import { glideHeight, glideWidth, springAnimate, tweenAnimate, EASE_CONTENT, PALETTE, createSpring, type SpringHandle } from '@/motion'
 import {
-  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, Smile, CornerUpLeft, Trash2, SmilePlus, GitBranch, Inbox, Moon, CameraOff, Music2, Upload, CheckCheck, ShieldCheck,
+  Hash, Volume2, Plus, ChevronRight, ChevronLeft, Search, Users, ChevronDown, Mic, Headphones, Settings, Pin, BellOff, PanelLeft, Compass, MessageCircle, X, UserPlus, Check, Ellipsis, Pencil, UsersRound, Copy, Phone, Camera, PhoneOff, SmilePlus, Lock, Inbox, Moon, CameraOff, Music2, Upload, CheckCheck, ShieldCheck,
 } from 'lucide-vue-next'
 
 import { useAuth }                          from '@/composables/useAuth'
@@ -105,6 +105,12 @@ import { resolveAccentHex } from '@/composables/onAccent'
 import { THEME_OPTS, STUDIO_OPTS, ALL_PRESETS, type ThemeOpt } from '@/composables/themePresets'
 import { savedThemes, applySavedTheme, type SavedTheme } from '@/composables/useSavedThemes'
 import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream, chosenStream, isDeafened } from '@/composables/useVoice'
+import { endsMyCall } from '@/composables/voiceEviction'
+import { saveEdit } from '@/composables/editSave'
+import { channelAbilities } from '@/composables/channelAbilities'
+import { buildMessageMenu } from '@/composables/contextMenus/messageMenu'
+import { followMove } from '@/composables/voiceMoveFollow'
+import { MEMBER_DRAG_TYPE, canMoveInto, memberDropTarget, memberDragIsStale } from '@/composables/memberDrop'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
 import { useVoiceMedia }     from '@/composables/useVoiceMedia'
 import { whenJoined, type JoinWait } from '@/composables/whenJoined'
@@ -232,7 +238,7 @@ const {
   pushDMMessage, pushGroupMessage, pushChannelMessage,
   sendDM, sendGroup,
   toggleDMReaction, toggleChannelReaction,
-  deleteMessage, editMessage,
+  deleteMessage,
   windowOf, setWindow, prependOlder, appendNewer, holdIfAway,
   touchConversation, evict,
 } = useMessages()
@@ -265,6 +271,7 @@ const {
   myAccessIn, canInServer, voiceRestrictionOf, applyVoiceRestriction, refreshServerAccess,
   reorderCategories,
   reorderChannels, applyMemberRoles, applyRolePositions,
+  canInChannel, isPrivateChannel,
 } = useServers()
 
 // ── Socket ─────────────────────────────────────────────────────────────────
@@ -1322,6 +1329,7 @@ const railPreviewStyle = computed(() => ({
  * watch below.
  */
 const joinVoiceChannel = (ch: Channel) => {
+  if (ch.locked) { showToast(NO_ACCESS); return }
   // The stage lives in the .chat pane, which on a phone is the pushed screen.
   // Without this you joined the call — occupant row, connected panel, audio —
   // while the stage itself sat entirely off screen at x=375, the exact mirror
@@ -2343,6 +2351,67 @@ const onChannelDragStart = (e: DragEvent, ch: Channel) => {
 
 const endChannelDrag = () => { dragChannelId.value = null; dropBeforeId.value = null }
 
+/*
+ * Dragging a PERSON onto a voice channel (desktop; a phone uses Move To).
+ *
+ * Kept apart from the channel drag above: a person drag never sets
+ * `dragChannelId` and carries MEMBER_DRAG_TYPE only, so the channel handlers
+ * ignore it, and the handlers below ignore a channel drag. Who is being dragged
+ * lives in a ref because a browser hides drag data during dragover.
+ */
+const dragMember = ref<{ userId: string; name: string; fromChannelId: string } | null>(null)
+const memberDropOn = ref<string | null>(null)
+
+/** Draggable only when you may move them, and never on a phone. */
+const canDragMember = (channelId: string, o: { id: string }): boolean => {
+  if (noPushToTalkKey.value || o.id === authUser.value?.id) return false
+  const sid = serverOfChannel(channelId)
+  return !!sid && canInChannel(sid, channelId, 'MoveMembers') && !!voiceModerationFor(sid, o.id)?.canMove
+}
+const onMemberDragStart = (e: DragEvent, channelId: string, o: { id: string; name: string }) => {
+  dragMember.value = { userId: o.id, name: o.name, fromChannelId: channelId }
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData(MEMBER_DRAG_TYPE, o.id)
+  }
+}
+const endMemberDrag = () => { dragMember.value = null; memberDropOn.value = null }
+
+const memberDrop = (e: DragEvent, ch: Channel): string | null => {
+  const sid = serverOfChannel(ch.id)
+  if (!sid || !canMoveInto(ch, perm => canInChannel(sid, ch.id, perm))) return null
+  return memberDropTarget(Array.from(e.dataTransfer?.types ?? []), { channelId: ch.id, type: ch.type }, dragMember.value)
+}
+
+/** True when this dragover belongs to a person drag, valid here or not. */
+const onMemberDragOver = (e: DragEvent, ch: Channel): boolean => {
+  if (memberDragIsStale(Array.from(e.dataTransfer?.types ?? []), dragMember.value)) endMemberDrag()
+  if (!dragMember.value) return false
+  if (memberDrop(e, ch)) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    memberDropOn.value = ch.id
+  }
+  return true
+}
+/** Leaving for something inside the same target is not leaving it. */
+const onMemberDragLeave = (e: DragEvent, ch: Channel) => {
+  if (memberDropOn.value !== ch.id) return
+  if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) return
+  memberDropOn.value = null
+}
+const onMemberDrop = (e: DragEvent, ch: Channel) => {
+  const dest = memberDrop(e, ch)
+  const dragged = dragMember.value
+  if (!dest || !dragged) return
+  e.preventDefault()
+  e.stopPropagation()
+  endMemberDrag()
+  const sid = serverOfChannel(ch.id)
+  if (sid) void moveVoiceMember(sid, { id: dragged.userId, name: dragged.name }, dest)
+}
+
 /**
  * Dragging over a ROW rather than over the group as a whole.
  *
@@ -2951,8 +3020,10 @@ const openGroup = async (group: Group) => {
  * keeps a voice channel harmless if one ever reaches it (the create-channel
  * flow calls straight in here with whatever was just made).
  */
+const NO_ACCESS = "You don't have access to that channel"
 const selectChannel = async (ch: Channel) => {
   if (ch.type !== 'text') return
+  if (ch.locked) { showToast(NO_ACCESS); return }
   // Push to the conversation screen, same as openDM/openGroup/openFriends.
   // A no-op on desktop. This was missing because until the rail came back a
   // channel could not be tapped on a phone at all, so opening one loaded the
@@ -3421,12 +3492,13 @@ const setupSocket = () => {
     accessRefresh.set(sid, setTimeout(async () => {
       accessRefresh.delete(sid)
       const before = activeChannelId.value
+      const couldRead = abilities.value.readHistory
       try { await refreshServerAccess(sid) }
       catch (e) { console.error('[onServerAccessChanged]', e); return }
-      // The channel on screen is no longer theirs to see, and the store has
-      // landed them on one that is. Same recovery as a deleted channel.
-      if (view.value === 'server' && activeServerId.value === sid
-          && activeChannelId.value && activeChannelId.value !== before) {
+      // The store has landed them on another channel (the same recovery as a
+      // deleted one), or their right to read this one's history has changed.
+      if (view.value === 'server' && activeServerId.value === sid && activeChannelId.value
+          && (activeChannelId.value !== before || abilities.value.readHistory !== couldRead)) {
         loadChannelHistory(activeChannelId.value)
       }
     }, 150))
@@ -3457,10 +3529,27 @@ const setupSocket = () => {
     // Kicked or banned from the whole server: onServerMemberLeft, sent first,
     // has ended the call and the server's message says why. One notice, not two.
     if (!servers.value.some(s => s.id === p.serverId)) return
-    if (liveVoiceChannel.value?.id === p.channelId) {
+    const mine = {
+      id: authUser.value?.id,
+      kind: voice.activeKind, convId: voice.activeConvId, joiningId: voice.connectingConvId,
+    }
+    if (endsMyCall(p, mine)) {
       void vLeave()
       showToast('You were disconnected from voice')
     }
+  })
+
+  // A moderator sent this person elsewhere: the call follows, the view does
+  // not, unless it was showing the channel they were moved out of.
+  socketOn('onVoiceMoved', (p: any) => {
+    const here = voice.activeKind === 'channel' ? voice.activeConvId : voice.connectingConvId
+    const { switchTo } = followMove(p, { myId: authUser.value?.id ?? '', inChannelId: here })
+    if (!switchTo) return
+    const dest = Object.values(channelsByServer.value).flat().find(c => c.id === switchTo && c.type === 'voice')
+    if (!dest) return
+    if (viewedVoiceId.value === p.fromChannelId) viewVoiceChannel(dest.id)
+    void vConnect(dest.id, 'channel', voiceChannelLabel(dest))
+    showToast(`You were moved to ${dest.name}`)
   })
 
   socketOn('onServerDeleted', (p: any) => {
@@ -3729,6 +3818,10 @@ const openVoiceOccupantMenu = (e: MouseEvent, channelId: string, o: { id: string
     setServerMute:   (t: MenuUser, next: boolean) => moderateVoice(channelId, t, { mute: next }),
     setServerDeafen: (t: MenuUser, next: boolean) => moderateVoice(channelId, t, { deafen: next }),
     disconnectFromVoice: (t: MenuUser) => disconnectFromVoice(channelId, t),
+    move: (t: MenuUser, toChannelId: string) => {
+      const sid = serverOfChannel(channelId)
+      if (sid) return moveVoiceMember(sid, { id: t.id, name: nameOf(t) }, toChannelId)
+    },
     kick: (t: MenuUser) => { const sid = serverOfChannel(channelId); if (sid) askKick(sid, t) },
     ban:  (t: MenuUser) => { const sid = serverOfChannel(channelId); if (sid) askBan(sid, t) },
   }
@@ -3761,7 +3854,10 @@ const openVoiceOccupantMenu = (e: MouseEvent, channelId: string, o: { id: string
       // while you share a room; from a channel you are merely looking at
       // there is nothing behind them.
       inCallWithThem: liveVoiceChannel.value?.id === channelId,
+      moveTargets: sid ? voiceMoveTargets(sid) : [],
       ...(mod ?? {}),
+      // The channel they are in can take Move Members away.
+      ...(sid && mod ? { canMove: mod.canMove && canInChannel(sid, channelId, 'MoveMembers') } : {}),
     }, handlers)
   })
 }
@@ -3822,6 +3918,34 @@ const disconnectFromVoice = async (channelId: string, target: { id: string; name
   }
 }
 
+/**
+ * Move a person to another voice channel of their server.
+ *
+ * Not optimistic: it is a claim about somebody else's call, and the occupancy
+ * broadcast is what moves their row. A refusal shows the server's own reason.
+ */
+const moveVoiceMember = async (sid: string, target: { id: string; name?: string }, channelId: string) => {
+  try {
+    await api.moveMemberVoiceApi(sid, target.id, channelId)
+    const dest = (channelsByServer.value[sid] ?? []).find(c => c.id === channelId)
+    showToast(`Moved ${target.name ?? 'that member'} to ${dest?.name ?? 'that channel'}`)
+  } catch (e: any) {
+    showToast(e?.message || 'Could not move them')
+  }
+}
+
+/** The server's voice channels, in the sidebar's order where it is the one shown. */
+const voiceMoveTargets = (sid: string): { id: string; name: string }[] => {
+  // groupedChannels covers only the open server; the rail's hover preview can
+  // show another server's call.
+  const channels = sid === activeServerId.value
+    ? groupedChannels.value.flatMap(g => g.voice)
+    : (channelsByServer.value[sid] ?? []).filter(c => c.type === 'voice')
+  return channels
+    .filter(c => canMoveInto(c, perm => canInChannel(sid, c.id, perm)))
+    .map(c => ({ id: c.id, name: c.name }))
+}
+
 const voiceModerationFor = (sid: string, uid: string) => {
   const me = myAccessIn(sid)
   if (!me) return null
@@ -3838,6 +3962,7 @@ const voiceModerationFor = (sid: string, uid: string) => {
     canServerMute:   canActOnMemberUI(me, t, 'MuteMembers'),
     canServerDeafen: canActOnMemberUI(me, t, 'DeafenMembers'),
     canDisconnect:   canActOnMemberUI(me, t, 'MoveMembers'),
+    canMove:         canActOnMemberUI(me, t, 'MoveMembers'),
     canKick:         canActOnMemberUI(me, t, 'KickMembers'),
     canBan:          canActOnMemberUI(me, t, 'BanMembers'),
   }
@@ -4065,21 +4190,28 @@ const openServerMenu = (e: MouseEvent | KeyboardEvent) => {
   }, items)
 }
 
-// Ownership gates one thing in this file: the slowmode exemption below, which
-// the API grants the owner alone. Channel and category management is Manage
-// Channels (`canManageChannels`), pinned there by
-// views/__tests__/chatAppGates.test.ts.
-const isServerOwner = computed(() =>
-  !!activeServer.value && activeServer.value.owner === authUser.value?.id)
+// What may be done in the conversation on screen. A direct message and a group
+// have no roles; in a server it is the channel's own answer. Nothing here reads
+// ownership: the owner simply holds everything.
+const abilities = computed(() => channelAbilities(
+  view.value === 'server'
+    ? perm => canInChannel(activeServerId.value, activeChannelId.value, perm)
+    : null))
+
+// The note takes the composer's place only once their access is known: a
+// server still loading is not a refusal.
+const composerLocked = computed(() =>
+  view.value === 'server' && !!activeServerId.value && !!myAccessIn(activeServerId.value)
+    && !abilities.value.send)
 
 // ── Slowmode ────────────────────────────────────────────────────────────────
 /** The active channel's setting, in seconds. Only channels have one. */
 const slowmodeSeconds = computed(() =>
   view.value === 'server' ? (activeChannel.value?.slowmode ?? 0) : 0)
 
-/** The API exempts the owner; the composer says so rather than leaving them to
- *  wonder why the timer they configured never appears for them. */
-const slowmodeExempt = computed(() => isServerOwner.value)
+/** The API exempts whoever may manage messages here; the composer says so rather
+ *  than leaving them to wonder why the timer never appears for them. */
+const slowmodeExempt = computed(() => abilities.value.slowmodeExempt)
 
 /**
  * When this person may next post, per channel, as epoch ms.
@@ -4528,9 +4660,8 @@ const convKey = computed(() =>
   : view.value === 'group' && activeGroup.value ? `group:${activeGroup.value.id}`
   : view.value === 'server' && activeChannelId.value ? `chan:${activeChannelId.value}`
   : 'none')
-/** DMs and groups have no roles; a server's say so. Presentation only — the
- *  send is checked again, against the channel's own overwrites too. */
-const canAttach = computed(() => view.value !== 'server' || canInServer(activeServerId.value, 'AttachFiles'))
+/** Presentation only — the send is checked again on the server. */
+const canAttach = computed(() => abilities.value.attach)
 const attachLimits = computed(() => instanceProfile.value?.attachments ?? { maxBytes: 25 * 1024 * 1024, maxFiles: 10 })
 const dropTarget = computed(() =>
   view.value === 'dm' && activeDM.value ? `@${activeDM.value.name}`
@@ -4745,12 +4876,13 @@ const doAccept = async (req: PendingRequest) => {
 // ── Message actions ────────────────────────────────────────────────────────
 // getMsgList lives up beside currentMessages — see the comment there.
 
-// Edit — update local + broadcast to partner via socket
+// Edit — shown at once, sent to the server, and taken back if it refuses
 const handleEditSave = async (msg: Message) => {
-  editMessage(getMsgList(), msg.id, msg.content)
-  if ((msg as any).dbId && socketConnected.value) {
-    await sendEditSocket((msg as any).dbId, msg.content)
-  }
+  const dbId = (msg as any).dbId
+  const refused = await saveEdit(getMsgList(), msg, dbId && socketConnected.value
+    ? () => sendEditSocket(dbId, msg.content)
+    : null)
+  if (refused) showToast(refused)
 }
 // Context menu version: msg there is a snapshot, re-fetch live message to edit in place
 const handleCtxEdit = (msg: Message) => {
@@ -5015,22 +5147,19 @@ const openCtx = (e: MouseEvent, msg: Message) => {
   }
   const isOwn = msg.authorId === (authUser.value?.id || "me")
   ctxMsg.value = msg
-  openMenu(e, [
-    { label: "Add Reaction", icon: Smile, onSelect: () => openReactionPicker(msg) },
-    { label: "Reply", icon: CornerUpLeft, onSelect: () => handleReply(msg) },
-    ...(msg.replyTo
-      ? [{ label: "View Reply Chain", icon: GitBranch, onSelect: () => openReplyTree(msg) }]
-      : []),
-    ...(isOwn
-      ? [{ label: "Edit Message", icon: Pencil, onSelect: () => handleCtxEdit(msg) }]
-      : []),
-    { sep: true },
-    { label: "Copy Text", icon: Copy, onSelect: () => handleCopy(msg) },
-    { label: msg.pinned ? "Unpin Message" : "Pin Message", icon: Pin, onSelect: () => handlePin(msg) },
-    { label: "Copy Message ID", icon: Copy, onSelect: () => handleCopyId(msg) },
-    { sep: true },
-    { label: "Delete Message", icon: Trash2, danger: true, onSelect: () => handleDelete(msg) },
-  ])
+  openMenu(e, buildMessageMenu(
+    { isOwn, hasReplyChain: !!msg.replyTo, pinned: !!msg.pinned, can: abilities.value },
+    {
+      addReaction: () => openReactionPicker(msg),
+      reply:       () => handleReply(msg),
+      replyChain:  () => openReplyTree(msg),
+      edit:        () => handleCtxEdit(msg),
+      copyText:    () => handleCopy(msg),
+      pin:         () => handlePin(msg),
+      copyId:      () => handleCopyId(msg),
+      remove:      () => handleDelete(msg),
+    },
+  ))
 }
 const closeCtx = () => closeMenu()
 
@@ -5088,7 +5217,7 @@ useShortcuts({
   // so Alt+Down goes to what is visually next rather than to whatever the
   // unordered channel map happens to yield.
   cycleChannel: (dir) => {
-    const flat = sidebarGroups.value.flatMap(g => g.text)
+    const flat = sidebarGroups.value.flatMap(g => g.text).filter(c => !c.locked)
     if (flat.length < 2) return
     const at = flat.findIndex(c => c.id === activeChannelId.value)
     const next = flat[(Math.max(0, at) + dir + flat.length) % flat.length]
@@ -5306,7 +5435,9 @@ const openConversationRef = async (c: ConvRef): Promise<boolean> => {
   if (!home) return false
   await openServer(home.srv)
   await selectChannel(home.ch)
-  return true
+  // It refuses a locked channel and leaves another on screen. A reply from a
+  // notification must not be sent there.
+  return activeChannelId.value === home.ch.id
 }
 
 const markConversationRead = (c: ConvRef | null): void => {
@@ -5384,7 +5515,9 @@ const openFromApp = async (c: ConvRef, opts: { quiet?: boolean } = {}): Promise<
     try { await loadServerDetail(c.serverId) } catch { /* not found, said below */ }
   }
   const opened = await openConversationRef(c)
-  if (!opened && !opts.quiet) showToast(CONVERSATION_GONE)
+  // A locked channel is still there, and has said why it did not open.
+  const locked = c.kind === 'channel' && !!channelHome(c.id)?.ch.locked
+  if (!opened && !opts.quiet && !locked) showToast(CONVERSATION_GONE)
   return opened
 }
 const stopOpenFromApp = appBridge()?.onOpenConversation?.(c => { void openFromApp(c) })
@@ -5926,6 +6059,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       :graph="replyTreeData"
       :loading="replyTreeLoading"
       :myId="authUser?.id || 'me'"
+      :can-send="abilities.send"
       @close="closeReplyTree"
       @jumpTo="(dbId) => { closeReplyTree(); jumpToMessage(dbId) }"
       @edit="(msg) => { closeReplyTree(); msgListRef?.startEditExternal?.(msg) }"
@@ -5938,7 +6072,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
            a list of rows — so it rides the header slot the shared menu already
            provides for one-off content. -->
       <template #header>
-        <div v-if="ctxMsg" class="qr-strip">
+        <div v-if="ctxMsg && abilities.react" class="qr-strip">
           <button
             v-for="e in QUICK_REACTIONS" :key="e"
             class="qr"
@@ -6350,7 +6484,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                  changes their height and nudges the list under the pointer. -->
             <div v-if="dragChannelId && dropBeforeId === ch.id" class="ch-drop-line" aria-hidden="true" />
             <div
-              class="ch-item" :class="{ active: activeChannelId===ch.id && !voiceStageOpen, unread: !!shownUnread(ch), muted: channelMuted(ch), dragging: dragChannelId===ch.id }"
+              class="ch-item" :class="{ active: activeChannelId===ch.id && !voiceStageOpen, unread: !!shownUnread(ch), muted: channelMuted(ch), dragging: dragChannelId===ch.id, 'no-access': ch.locked }"
               :draggable="canManageChannels"
               @dragstart="onChannelDragStart($event, ch)"
               @dragend="endChannelDrag"
@@ -6367,8 +6501,14 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                 :tabindex="rowFolded(group, ch) ? -1 : 0"
                 :aria-current="activeChannelId===ch.id && !voiceStageOpen ? 'page' : undefined"
                 @click="selectChannel(ch)">
-                <Hash class="ch-icon" :size="16" :stroke-width="1.5"/>
+                <Lock v-if="ch.locked" class="ch-icon" :size="16" :stroke-width="1.5"/>
+                <Hash v-else class="ch-icon" :size="16" :stroke-width="1.5"/>
                 <span class="ch-name">{{ ch.name }}</span>
+                <span v-if="ch.locked" class="sr-only">(no access)</span>
+                <template v-else-if="isPrivateChannel(ch.serverId, ch.id)">
+                  <Lock class="ch-private" :size="11" :stroke-width="2.5" v-tip="'Private channel'" aria-hidden="true"/>
+                  <span class="sr-only">(private)</span>
+                </template>
               </button>
               <!-- Outside the button: a count is a description of the row, not
                    part of the name of the control that opens it. -->
@@ -6401,11 +6541,13 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
               <div class="ch-fold-in">
               <div v-if="dragChannelId && dropBeforeId === ch.id" class="ch-drop-line" aria-hidden="true" />
-              <div class="ch-item voice" :class="{ active: liveVoiceChannel?.id === ch.id, dragging: dragChannelId===ch.id }"
+              <div class="ch-item voice" :class="{ active: liveVoiceChannel?.id === ch.id, dragging: dragChannelId===ch.id, 'member-drop': memberDropOn === ch.id, 'no-access': ch.locked }"
                 :draggable="canManageChannels"
                 @dragstart="onChannelDragStart($event, ch)"
                 @dragend="endChannelDrag"
-                @dragover="onChannelRowDragOver($event, ch, group.category?.id ?? null)"
+                @dragover="onMemberDragOver($event, ch) || onChannelRowDragOver($event, ch, group.category?.id ?? null)"
+                @dragleave="onMemberDragLeave($event, ch)"
+                @drop="onMemberDrop($event, ch)"
                 @contextmenu.prevent.stop="openChannelMenu($event, ch)">
                 <!-- Same shape as the text row above: the label is the button,
                      `.ch-more` is its sibling. See the comment there. -->
@@ -6414,8 +6556,14 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                   :tabindex="rowFolded(group, ch) ? -1 : 0"
                   :aria-current="liveVoiceChannel?.id === ch.id ? 'true' : undefined"
                   @click="joinVoiceChannel(ch)">
-                  <Volume2 class="ch-icon" :class="{ occupied: voiceOccupants(ch.id).length > 0 }" :size="16" :stroke-width="1.5"/>
+                  <Lock v-if="ch.locked" class="ch-icon" :size="16" :stroke-width="1.5"/>
+                  <Volume2 v-else class="ch-icon" :class="{ occupied: voiceOccupants(ch.id).length > 0 }" :size="16" :stroke-width="1.5"/>
                   <span class="ch-name">{{ ch.name }}</span>
+                  <span v-if="ch.locked" class="sr-only">(no access)</span>
+                  <template v-else-if="isPrivateChannel(ch.serverId, ch.id)">
+                    <Lock class="ch-private" :size="11" :stroke-width="2.5" v-tip="'Private channel'" aria-hidden="true"/>
+                    <span class="sr-only">(private)</span>
+                  </template>
                 </button>
                 <!-- A folded channel shows who is in it as faces on the row itself
                      (owner-approved N-08). Siblings of the label, not inside it:
@@ -6462,9 +6610,16 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                    Their own fold, inside the category's, so folding the channel
                    to faces glides the list shut the way a category does. -->
               <div class="ch-fold vc-fold" :class="{ folded: voiceFolded(ch.id) }" v-fold="voiceFolded(ch.id)">
-              <div class="ch-fold-in">
+              <!-- Dropping among a channel's people means the same as on its name. -->
+              <div class="ch-fold-in"
+                @dragover="onMemberDragOver($event, ch)"
+                @dragleave="onMemberDragLeave($event, ch)"
+                @drop="onMemberDrop($event, ch)">
                 <VoiceOccupantList
                   :occupants="voiceOccupants(ch.id)"
+                  :can-drag="o => canDragMember(ch.id, o)"
+                  @drag-start="(e, o) => onMemberDragStart(e, ch.id, o)"
+                  @drag-end="endMemberDrag"
                   :tabbable="!rowFolded(group, ch) && !voiceFolded(ch.id)"
                   @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar }, 'above', activeServerId)"
                   @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
@@ -7027,10 +7182,14 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             @jumpToMessage="jumpToMessage"
             @groupJoined="handleGroupJoined"
             @serverJoined="handleServerJoined"
+            :can-send="abilities.send"
+            :can-react="abilities.react"
+            :can-read-history="abilities.readHistory"
           />
 
           <!-- Message input (modular component) — reply strip lives inside it -->
           <MessageInput
+            v-if="!composerLocked"
             ref="composerRef"
             v-model="newMessage"
             :conv-key="convKey"
@@ -7052,6 +7211,10 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             @clearReply="clearReplyTarget"
             @clearAllReply="replyTargets = []"
           />
+          <p v-else class="composer-locked">
+            <Lock :size="15" :stroke-width="2" aria-hidden="true" />
+            You don't have permission to send messages in this channel.
+          </p>
         </section>
 
         <!-- Scrim behind the members sheet. Mobile only — on desktop the panel
@@ -7528,6 +7691,14 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    group hittable while it is empty — during a drag it is the only visible
    thing saying "you can put this outside every category". */
 .ch-group.drop-target{outline:1px dashed var(--accent);outline-offset:1px;border-radius: var(--edge-md);background:rgba(var(--accent-rgb),.07);min-height:26px}
+/* Where a dragged person would go. Still, like the channel drag's mark. */
+.ch-item.voice.member-drop{outline:1px dashed var(--accent);outline-offset:-1px;background:rgba(var(--accent-rgb),.07)}
+/* Where the composer would be, for a channel that can only be read. */
+.composer-locked{
+  flex:none;display:flex;align-items:center;gap:8px;margin:0 16px 16px;padding:12px 14px;
+  border-radius:var(--edge-lg);background:var(--bg-chatbar);color:var(--text-2);font-size:14px;line-height:1.4;
+}
+.composer-locked svg{flex:none}
 /* Off-screen until focused. Not display:none — that is unfocusable, and an
    unfocusable skip link is decoration. */
 .skip-link{
@@ -7624,6 +7795,8 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .ch-item.unread{color:var(--text-2);font-weight:600}
 /* Muted: dimmed like a muted DM (.dm-muted), except the open one. */
 .ch-item.muted:not(.active) .ch-open{opacity:.55}
+.ch-item.no-access .ch-open{opacity:.5;cursor:not-allowed}
+.ch-private{flex:none;color:var(--text-3)}
 .ch-muted{display:flex;align-items:center;color:var(--text-3);flex-shrink:0}
 .ch-more{opacity:0;color:var(--text-faint);width:18px;height:18px;display:flex;align-items:center;justify-content:center;border-radius: var(--edge-sm);transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);flex-shrink:0}
 .ch-item:hover .ch-more,.ch-item:focus-within .ch-more{opacity:1}

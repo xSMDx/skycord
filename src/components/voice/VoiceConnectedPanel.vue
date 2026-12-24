@@ -13,6 +13,7 @@ import { rtc, retainRtcStats, releaseRtcStats, avgPing, outLossPct } from '@/com
 import { useApi, type WireMyVoiceServer } from '@/composables/useApi'
 import { micNotice } from '@/composables/micState'
 import { joinProgress } from '@/composables/callStatus'
+import { DROP_NOTICE } from '@/composables/callDrops'
 import { shareTip } from './shareTip'
 
 // Persistent "Voice Connected" strip above the user panel — stays put while you
@@ -249,6 +250,12 @@ onBeforeUnmount(() => {
       <button class="vcp-leave" v-tip="voice.connecting ? 'Cancel' : 'Disconnect'" @click.stop="leave"><PhoneOff :size="18" :stroke-width="2.25" /></button>
     </div>
 
+    <!-- Its own line, not the one above: it has to wrap, and to stay while the
+         call rejoins. -->
+    <Transition name="vcp-drops">
+      <p v-if="voice.unstable" class="vcp-drops" role="status">{{ DROP_NOTICE }}</p>
+    </Transition>
+
     <!-- Camera · back to call · screen share. The middle slot used to be a
          button crammed into the user panel below, where it squeezed the
          username; this row already had the space for it. -->
@@ -315,6 +322,10 @@ onBeforeUnmount(() => {
 .vcp-status { font-size: 13px; font-weight: 700; }
 .vcp-name { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vcp-warn { color: var(--warning-text); }
+.vcp-drops { margin: 0; font-size: 12px; line-height: 16px; color: var(--warning-text); }
+.vcp-drops-enter-active { transition: opacity var(--dur-2) var(--ease-out), filter var(--dur-2) var(--ease-out); }
+.vcp-drops-leave-active { transition: opacity var(--dur-exit) var(--ease-in), filter var(--dur-exit) var(--ease-in); }
+.vcp-drops-enter-from, .vcp-drops-leave-to { opacity: 0; filter: blur(var(--blur-pop)); }
 .vcp-leave {
   width: 32px; height: 32px; border-radius: var(--edge-lg); flex-shrink: 0;
   background: var(--hover); color: var(--text-1);

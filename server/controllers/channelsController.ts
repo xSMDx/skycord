@@ -11,11 +11,12 @@ import { User } from '../models/User'
 import { resolveMessages, toReplyPreview } from './messagesController'
 import { createWithAttachments, hasKeys, wireAttachments } from '../services/attachments'
 import { getIO, rememberChannelServer, forgetChannelServer } from '../sockets/chatSocket'
+import { emptyVoiceChannels } from '../sockets/callAccess'
 import {
   loadAccess, channelBits, has, requirePerm, requireBits, validateOverwrites,
-  overwritesKey, STALE_OVERWRITES,
+  overwritesKey, STALE_OVERWRITES, hiddenByRules,
 } from '../utils/access'
-import { parseOverwrites } from '../permissions'
+import { parseOverwrites, serializeBits, PERMISSIONS, type StoredOverwrite } from '../permissions'
 import { emitChannelEvent, refreshChannelAccess } from '../sockets/visibility'
 import { loadHistoryWindow, type HistoryQuery } from '../utils/historyWindow'
 import { wellFormed } from '../utils/wellFormed'
@@ -131,10 +132,37 @@ const resolveCategory = async (
 
 const CATEGORY_REJECTED = 'That category does not belong to this server'
 
+/**
+ * What makes a new channel private: @everyone loses View Channels (and Connect
+ * in a voice channel, the same bits the Permissions tab calls private), and the
+ * creator is let in by name if that would shut them out too. Nothing at all
+ * when the category already hides it, so the roles the category lets in keep it.
+ */
+const privateOverwrites = async (
+  server: any, userId: string, type: 'text' | 'voice', categoryRules: StoredOverwrite[],
+) => {
+  const access = await loadAccess(server, userId)
+  const outer = parseOverwrites(categoryRules)
+  if (hiddenByRules(access, outer, [])) return []
+  const lock = type === 'voice' ? PERMISSIONS.ViewChannels | PERMISSIONS.Connect : PERMISSIONS.ViewChannels
+  const rows: { id: Types.ObjectId; type: 'role' | 'member'; allow: string; deny: string }[] =
+    [{ id: new Types.ObjectId(access.everyoneRoleId), type: 'role', allow: '0', deny: serializeBits(lock) }]
+  if (!has(channelBits(access, outer, parseOverwrites(rows)), 'ViewChannels')) {
+    // Only what they hold in this category: letting themselves in adds nothing.
+    const mine = lock & channelBits(access, outer, [])
+    if (mine) rows.push({ id: new Types.ObjectId(userId), type: 'member', allow: serializeBits(mine), deny: '0' })
+  }
+  return rows
+}
+
 export const createChannel = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const server = await loadServer(req, res); if (!server) return
     if (!await requirePerm(server, req.user!.sub, 'ManageChannels', res)) return
+    // Starting a channel private decides who may see it, which is Manage Roles
+    // wherever else it is done.
+    const wantsPrivate = req.body.private === true
+    if (wantsPrivate && !await requirePerm(server, req.user!.sub, 'ManageRoles', res)) return
 
     const name = wellFormed(String(req.body.name ?? '').trim())
     const type = req.body.type === 'voice' ? 'voice' : req.body.type === 'text' ? 'text' : null
@@ -161,8 +189,13 @@ export const createChannel = async (req: Request, res: Response, next: NextFunct
       const last = await Channel.find({ server: server._id, type }).sort({ position: -1 }).limit(1).lean()
       const position = last.length ? last[0].position + 1 : 0
 
-      const channel = await Channel.create({ server: server._id, name, type, position, category })
-      return { channel } as const
+      const parent = category ? await Category.findById(category).select('overwrites').lean() : null
+      const categoryRules = (parent?.overwrites ?? []) as unknown as StoredOverwrite[]
+      const overwrites = wantsPrivate
+        ? await privateOverwrites(server, req.user!.sub, type, categoryRules) : []
+
+      const channel = await Channel.create({ server: server._id, name, type, position, category, overwrites })
+      return { channel, ruled: overwrites.length > 0 || categoryRules.length > 0 } as const
     })
     if ('error' in result) { res.status(400).json({ message: result.error }); return }
 
@@ -183,8 +216,10 @@ export const createChannel = async (req: Request, res: Response, next: NextFunct
     // Members with the app open must also start RECEIVING the new channel,
     // not merely see it appear: their sockets joined rooms at connect time,
     // and this channel did not exist then. Only those who may see it.
-    // Nobody's permissions changed, so nobody is told to refetch.
-    await refreshChannelAccess(server._id, { announce: false })
+    // The app holds what each person may do per channel. With no rules of its
+    // own or its category's, the server-wide answer it falls back on is right;
+    // with some, only a refetch can tell it.
+    await refreshChannelAccess(server._id, { announce: result.ruled })
     res.status(201).json({ channel: shaped })
   } catch (err) { next(err) }
 }
@@ -370,6 +405,8 @@ export const deleteChannel = async (req: Request, res: Response, next: NextFunct
         }
       }
       const channelId = found.channel._id.toString()
+      // Before the delete: the channel says which media server its call is on.
+      if (found.channel.type === 'voice') await emptyVoiceChannels(serverId, [channelId])
       await found.channel.deleteOne()
       // Messages are addressed by conversationId, which for a channel IS the
       // channel id — so once the channel is gone nothing can ever reach them
@@ -465,17 +502,16 @@ export const sendChannelMessage = async (req: Request, res: Response, next: Next
      * door to hold shut. If a socket send is ever added for channels, this
      * check has to move somewhere both can reach.
      *
-     * The owner is exempt, which is what the dialog has always promised and
-     * what the client shows as "Slowmode Immune". Exempting them is not a
-     * convenience: slowmode exists so one person cannot flood a room, and the
-     * person who set it is the one deciding what the room is for.
+     * The owner is exempt, and so is anybody who may manage messages here: the
+     * app shows them "Slowmode Immune". Slowmode exists so one person cannot
+     * flood a room, and they are the people who keep it.
      *
      * Measured from the last message that person actually landed, not from a
      * timer the client keeps — a refresh, a second tab, or a script would all
      * reset a client-side clock, and none of them can move a stored timestamp.
      */
     const slowmode = found.channel.slowmode ?? 0
-    const exempt = found.server.owner.toString() === userId
+    const exempt = found.server.owner.toString() === userId || has(found.bits, 'ManageMessages')
     if (slowmode > 0 && !exempt) {
       const last = await Message
         .findOne({ conversationId: found.channel._id.toString(), authorId: userId })

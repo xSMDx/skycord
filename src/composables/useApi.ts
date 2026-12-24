@@ -193,6 +193,7 @@ export const useApi = () => {
     post<{
       server: WireServer; channels: WireChannel[]; categories: WireCategory[]
       me: WireMyAccess; voiceRestrictions: WireVoiceRestriction[]
+      privateChannels?: string[]
     }>('/servers', { name })
 
   const getMyServers = () =>
@@ -213,6 +214,8 @@ export const useApi = () => {
        *  every endpoint re-checks, so this can never grant anything. */
       me?: WireMyAccess
       voiceRestrictions?: WireVoiceRestriction[]
+      /** Channels hidden from @everyone. Absent from an older server. */
+      privateChannels?: string[]
     }>(`/servers/${sid}`)
 
   /**
@@ -238,6 +241,12 @@ export const useApi = () => {
 
   const disconnectMemberVoice = (sid: string, uid: string) =>
     post<{ userId: string; live: string }>(`/servers/${sid}/members/${uid}/voice/disconnect`, {})
+
+  /** Move someone in voice to another voice channel of this server (Move Members). */
+  const moveMemberVoiceApi = (sid: string, uid: string, channelId: string) =>
+    post<{ userId: string; fromChannelId: string; toChannelId: string }>(
+      `/servers/${sid}/members/${uid}/voice/move`, { channelId },
+    )
 
   // Exactly `getServerMembers` in server/controllers/serversController.ts:226.
   // `status` there is `effectiveStatus(u.status, u._id)` — computed server-side,
@@ -268,8 +277,11 @@ export const useApi = () => {
   // explicitly costs nothing and keeps the request self-describing. It must
   // never be `''` — resolveCategory rejects an empty string with a 400 on
   // purpose, reading it as a stale/forgotten selection rather than "none".
-  const createChannelApi = (sid: string, name: string, type: 'text' | 'voice', category: string | null = null) =>
-    post<{ channel: WireChannel }>(`/servers/${sid}/channels`, { name, type, category })
+  const createChannelApi = (
+    sid: string, name: string, type: 'text' | 'voice', category: string | null = null, isPrivate = false,
+  ) => post<{ channel: WireChannel }>(
+    `/servers/${sid}/channels`, { name, type, category, ...(isPrivate ? { private: true } : {}) },
+  )
 
   // Per-field, matching updateChannel server-side: `name` and `category` are
   // independent, so a channel can be moved between categories without also
@@ -357,8 +369,8 @@ export const useApi = () => {
     del<{ ok: boolean }>(`/servers/${sid}`)
 
   /**
-   * Publish or unpublish a server in Discover. Owner-only, enforced server
-   * side by requireOwner in updateServer.
+   * Publish or unpublish a server in Discover. Needs Manage Server, enforced
+   * server side in updateServer.
    *
    * Deliberately not wired to any UI yet: the toggle belongs in Server
    * Settings, which does not exist. Until it does, nothing can be published
@@ -500,6 +512,7 @@ export const useApi = () => {
     post<{
       server: WireServer; channels: WireChannel[]; categories: WireCategory[]; joined: boolean
       me: WireMyAccess; voiceRestrictions: WireVoiceRestriction[]
+      privateChannels?: string[]
       // Returned for an already-member too (joined: false) — there is no join
       // to perform, but the destination is the point of the link.
       channel: { id: string; name: string } | null
@@ -666,7 +679,7 @@ export const useApi = () => {
     listVoiceServers, createVoiceServer, updateVoiceServer, deleteVoiceServer,
     listRolesApi, createRoleApi, updateRoleApi, deleteRoleApi, reorderRolesApi, setMemberRolesApi,
     createServerApi, getMyServers, getDiscoverServers, joinPublicServer, setServerPublic, updateServerApi, removeServerMember, getServerDetail, getServerMembers, getChannelMessagesApi, sendChannelRest,
-    setMemberVoiceApi, disconnectMemberVoice,
+    setMemberVoiceApi, disconnectMemberVoice, moveMemberVoiceApi,
     reorderChannelsApi, reorderCategoriesApi,
     createChannelApi, updateChannelApi, moveChannel, deleteChannelApi,
     createCategoryApi, updateCategoryApi, deleteCategoryApi,
@@ -1000,6 +1013,8 @@ export interface WireMyAccess {
   /** Decimal string, like every other permission bitfield on the wire. */
   permissions:     string
   highestPosition: number
+  /** The same per channel, after overwrites. Absent from an older server. */
+  channels?:       Record<string, string>
 }
 
 /** One row of a server's ban list. Mirrors `WireBan` in server/controllers/bansController.ts. */

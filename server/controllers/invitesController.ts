@@ -14,6 +14,7 @@ import * as bans from '../utils/bans'
 import { effectiveStatus } from '../state/presence'
 import { getIO } from '../sockets/chatSocket'
 import { requirePerm } from '../utils/access'
+import { loadRoomAccess } from '../utils/voiceAccess'
 
 const DAY = 24 * 60 * 60 * 1000
 const expiryFor = (v: unknown): Date | null =>
@@ -35,15 +36,15 @@ const expiryFor = (v: unknown): Date | null =>
  * a 400 — distinct from `null`, which is a legitimate "no destination".
  */
 const resolveInviteChannel = async (
-  raw: unknown, serverId: string,
+  raw: unknown, serverId: string, userId: string,
 ): Promise<Types.ObjectId | null | undefined> => {
   if (raw === undefined || raw === null || raw === '') return null
   if (typeof raw !== 'string' || !Types.ObjectId.isValid(raw)) return undefined
-  const ch = await Channel.findById(raw).select('server type').lean()
-  if (!ch) return undefined
-  if (ch.server.toString() !== serverId) return undefined
-  if (ch.type !== 'voice') return undefined
-  return ch._id
+  // A voice channel of this server that the person can see. One they cannot
+  // is answered as if it did not exist: the invite carries its name.
+  const room = await loadRoomAccess(raw)
+  if (!room || room.serverId !== serverId || !room.of(userId).view) return undefined
+  return new Types.ObjectId(raw)
 }
 
 /**
@@ -78,7 +79,7 @@ export const createInvite = async (req: Request, res: Response, next: NextFuncti
     let code = generateInviteCode()
     for (let i = 0; i < 5 && await ServerInvite.exists({ code }); i++) code = generateInviteCode()
 
-    const channel = await resolveInviteChannel(req.body.channel, server._id.toString())
+    const channel = await resolveInviteChannel(req.body.channel, server._id.toString(), req.user!.sub)
     if (channel === undefined) {
       res.status(400).json({ message: 'That voice channel is not part of this server' }); return
     }

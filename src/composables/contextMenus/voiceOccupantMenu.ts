@@ -24,15 +24,13 @@
  *   Mention, Add Note      — no composer insertion API, no per-relationship data
  *   Mute Soundboard, Apps  — no such subsystem
  *   Ignore, Block          — no backend; Block needs its own design
- *   Move to                — no move-participant endpoint yet (Disconnect is the
- *                            half of MoveMembers that is built)
  *   Edit Per-server Profile — no per-server profile
  * A row that cannot work is worse than a row that is not there, which is the
  * rule the rest of this menu family follows.
  */
 import {
   User, MicOff, Headphones, VideoOff, Copy, MessageCircle, Phone,
-  UserPlus, SlidersHorizontal, Volume2, HeadphoneOff, PhoneOff, UserX, Gavel,
+  UserPlus, SlidersHorizontal, Volume2, HeadphoneOff, PhoneOff, UserX, Gavel, ArrowRightLeft,
 } from 'lucide-vue-next'
 import { isSeparator, type MenuItem } from '../useContextMenu'
 import type { MenuUser } from './userMenu'
@@ -62,6 +60,8 @@ export interface VoiceOccupantHandlers {
   setServerMute?:   (u: MenuUser, next: boolean) => void | Promise<void>
   setServerDeafen?: (u: MenuUser, next: boolean) => void | Promise<void>
   disconnectFromVoice?: (u: MenuUser) => void | Promise<void>
+  /** Move To: send them to another voice channel of this server. */
+  move?: (u: MenuUser, channelId: string) => void | Promise<void>
   /** Remove them from the SERVER, not just the call. Each opens a confirm dialog. */
   kick?: (u: MenuUser) => void
   ban?:  (u: MenuUser) => void
@@ -94,6 +94,11 @@ export interface VoiceOccupantState {
   canServerMute?:   boolean
   canServerDeafen?: boolean
   canDisconnect?:   boolean
+  /** Move Members over them. */
+  canMove?:         boolean
+  /** The server's voice channels in sidebar order. The one they are in is left
+   *  out here, so a caller passes the whole list. */
+  moveTargets?:     { id: string; name: string }[]
   /** Kick Members / Ban Members, same resolution as the three above. */
   canKick?:         boolean
   canBan?:          boolean
@@ -136,7 +141,9 @@ export const voiceOccupantMenu = (
    * somebody who is not muted. Disconnect is not a toggle and is last, below
    * the reversible pair — it is the one row here that ends something.
    */
-  const canModerate = s.canServerMute || s.canServerDeafen || s.canDisconnect
+  const moveTargets = (s.moveTargets ?? []).filter(c => c.id !== s.channelId)
+  const canMoveRow = !!s.canMove && !!h.move && moveTargets.length > 0
+  const canModerate = s.canServerMute || s.canServerDeafen || s.canDisconnect || canMoveRow
   const kick = s.canKick && h.kick
   const ban  = s.canBan && h.ban
   if (canModerate || kick || ban) {
@@ -151,6 +158,16 @@ export const voiceOccupantMenu = (
       items.push({
         label: 'Server Deafen', icon: HeadphoneOff, check: !!s.serverDeafened, keepOpen: true,
         onSelect: () => void h.setServerDeafen!(u, !s.serverDeafened),
+      })
+    }
+    // Between the reversible pair and Disconnect, as in the reference: it moves
+    // them rather than ending anything.
+    if (canMoveRow) {
+      items.push({
+        label: 'Move To', icon: ArrowRightLeft,
+        submenu: moveTargets.map(c => ({
+          label: c.name, icon: Volume2, onSelect: () => void h.move!(u, c.id),
+        })),
       })
     }
     // Only while they are actually in a call with us to disconnect them FROM —

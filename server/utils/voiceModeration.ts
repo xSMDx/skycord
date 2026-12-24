@@ -39,6 +39,12 @@ export interface VoiceRestriction { mute: boolean; deafen: boolean }
 
 export const NO_RESTRICTION: VoiceRestriction = { mute: false, deafen: false }
 
+/** The restriction stored for a member on their server, or none. */
+export const restrictionOf = (server: any, userId: string): VoiceRestriction => {
+  const row = (server.memberVoice ?? []).find((v: any) => v.user.toString() === userId)
+  return row ? { mute: !!row.mute, deafen: !!row.deafen } : NO_RESTRICTION
+}
+
 /**
  * Whether a restriction lets someone transmit.
  *
@@ -149,8 +155,34 @@ const permissionFor = (g: PublishGrant) => ({
 export const adminUrlFor = (voice: ResolvedVoice, internal = config.livekit.adminUrl): string =>
   voice.id === null && internal ? internal : adminUrl(voice.url)
 
+/** Seconds. The sweep asks room by room, and one slow server must not hold the rest up long. */
+const ADMIN_TIMEOUT_S = 4
+
 const clientFor = (voice: ResolvedVoice) =>
-  new RoomServiceClient(adminUrlFor(voice), voice.apiKey, voice.apiSecret)
+  new RoomServiceClient(adminUrlFor(voice), voice.apiKey, voice.apiSecret, { requestTimeout: ADMIN_TIMEOUT_S })
+
+/** Whether what a participant may publish now is already what the grant says. */
+export const grantMatches = (
+  have: { canPublish: boolean; canSubscribe: boolean; canPublishSources?: readonly TrackSource[] } | undefined,
+  want: PublishGrant,
+): boolean => {
+  if (!have) return false
+  if (have.canPublish !== want.canPublish || have.canSubscribe !== want.canSubscribe) return false
+  if (!want.canPublish) return true
+  // An empty list is "every source" on both sides.
+  const sources = have.canPublishSources ?? []
+  const wanted = want.sources ?? []
+  return sources.length === wanted.length && wanted.every(s => sources.includes(s))
+}
+
+/** Who is in a room and what each may publish; nobody when it cannot be asked. */
+export const listLive = async (voice: ResolvedVoice, room: string) => {
+  try {
+    return await clientFor(voice).listParticipants(room)
+  } catch {
+    return []
+  }
+}
 
 /**
  * What happened, so the caller can be honest with the moderator rather than
@@ -184,17 +216,20 @@ export const applyLiveRestriction = async (
     return 'absent'
   }
 
+  // Nothing to change. A save that alters nothing for this person must not
+  // touch their call: a media server that then refused would cost them it.
+  if (grantMatches(present.permission, grant)) return 'applied'
+
   try {
-    const micAllowed = grant.canPublish
-      && (grant.sources === undefined || grant.sources.includes(TrackSource.MICROPHONE))
-    if (!micAllowed) {
-      // Audio only. A screen share is not speech, and Discord's server mute
-      // does not stop one — killing it here would be a second punishment
-      // nobody asked for and no label describes.
-      const audio = (present.tracks ?? []).filter(t => t.type === TrackType.AUDIO)
-      for (const t of audio) {
-        try { await svc.mutePublishedTrack(room, identity, t.sid, true) } catch { /* permission change below still applies */ }
-      }
+    // Audio only, and only what the grant no longer allows: a shared screen is
+    // not speech, and its sound stays for someone who has merely lost Speak.
+    // A server mute leaves that source out of the grant, so it goes too.
+    const allowed = (source: TrackSource) =>
+      grant.canPublish && (grant.sources === undefined || grant.sources.includes(source))
+    const silenced = (present.tracks ?? [])
+      .filter(t => t.type === TrackType.AUDIO && !allowed(t.source))
+    for (const t of silenced) {
+      try { await svc.mutePublishedTrack(room, identity, t.sid, true) } catch { /* permission change below still applies */ }
     }
     await svc.updateParticipant(room, identity, { permission: permissionFor(grant) })
     return 'applied'

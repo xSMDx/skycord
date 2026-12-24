@@ -225,6 +225,8 @@ const _h: Record<string, CB<any>> = {
   /** A moderator pulled somebody out of voice. Sent to the whole server, so
    *  every client corrects its occupancy and the target tears its call down. */
   onVoiceDisconnected:  ((_p: any) => {}) as CB<any>,
+  /** A moderator sent this person to another voice channel. */
+  onVoiceMoved:         ((_p: any) => {}) as CB<any>,
   /** Somebody's roles changed. The server has emitted this since roles
    *  shipped; until now nothing on the client listened for it. */
   onMemberRoles:        ((_p: any) => {}) as CB<any>,
@@ -467,6 +469,7 @@ export const useSocket = () => {
     _socket.on('categories:reordered', (p: any) => _h.onCategoriesReordered(p))
     _socket.on('server:voiceModeration', (p: any) => _h.onVoiceModeration(p))
     _socket.on('voice:disconnected',     (p: any) => _h.onVoiceDisconnected(p))
+    _socket.on('voice:moved',            (p: any) => _h.onVoiceMoved(p))
     _socket.on('member:roles',           (p: any) => _h.onMemberRoles(p))
     _socket.on('server:accessChanged',   (p: any) => _h.onServerAccessChanged(p))
     _socket.on('role:created',           (p: any) => _h.onRoleCreated(p))
