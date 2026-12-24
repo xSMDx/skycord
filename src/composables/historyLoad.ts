@@ -1,6 +1,7 @@
 /**
- * Opening a conversation: load its newest messages, then keep the store
- * inside its memory limit.
+ * Opening a conversation: load its newest messages — or, where you had
+ * scrolled up further back than those, the page around the message you left
+ * at (scrollMemory.ts) — then keep the store inside its memory limit.
  *
  * Lifted out of ChatApp, where the same three steps were written out once
  * each for DMs, groups and channels, so the sequence can be tested without
@@ -31,15 +32,22 @@ import type { ConvKind } from './useMessages'
 export interface Conv { kind: ConvKind; id: string }
 /** The newest page of a conversation, already in the client's shape. */
 export interface NewestPage { messages: Message[]; hasOlder: boolean }
+/** A page around one message, which may stop short of the present. */
+export interface AroundPage extends NewestPage { hasNewer: boolean }
 
 export interface HistoryLoadDeps {
   fetchNewest: (c: Conv) => Promise<NewestPage>
+  fetchAround: (c: Conv, id: string) => Promise<AroundPage>
+  /** The dbId of the message this conversation was left scrolled up at, if it was. */
+  spotOf: (c: Conv) => string | null
+  forgetSpot: (c: Conv) => void
   setWindow: (kind: ConvKind, id: string, msgs: Message[], page: { hasOlder: boolean; hasNewer: boolean }) => void
   /** Empty a conversation's list, as a failed load leaves it. */
   clear: (c: Conv) => void
   touch: (kind: ConvKind, id: string) => void
   evict: (current: Conv | null) => void
-  /** Show the newest message, once the list has drawn. */
+  /** Show the newest message, once the list has drawn. Only when that was
+   *  asked for: otherwise the list goes where the conversation was left. */
   scrollToBottom: () => void
   /** The conversation on screen, read when a load lands. */
   onScreen: () => Conv | null
@@ -65,29 +73,46 @@ export const createHistoryLoad = (d: HistoryLoadDeps) => {
     return !!s && inFlight.has(keyOf(s))
   })
 
+  /** The newest page, or the page around the spot left at when that is older. */
+  const fetchFor = async (c: Conv, isNewest: () => boolean): Promise<AroundPage> => {
+    const page = { ...await d.fetchNewest(c), hasNewer: false }
+    const spot = d.spotOf(c)
+    if (!spot || page.messages.some(m => m.dbId === spot)) return page
+    try { return await d.fetchAround(c, spot) }
+    catch (e) {
+      // Deleted since: forget it. Anything else (a lost connection), the newest
+      // for now and the spot again next time.
+      if ((e as { status?: number })?.status === 404 && isNewest()) d.forgetSpot(c)
+      return page
+    }
+  }
+
   /**
-   * Load a conversation's newest page into the store. True when it landed as
-   * the newest load of the conversation on screen.
+   * Load a conversation's page into the store. True when it landed as the
+   * newest load of the conversation on screen. `latest` asks for the newest
+   * messages whatever was left behind: "Jump to present", a send.
    */
-  const load = async (c: Conv): Promise<boolean> => {
+  const load = async (c: Conv, { latest = false } = {}): Promise<boolean> => {
     const key = keyOf(c)
     const mine = ++counter
     newest.set(key, mine)
     inFlight.add(key)
-    let page: NewestPage | null = null
+    if (latest) d.forgetSpot(c)
+    let page: AroundPage | null = null
     let error: unknown = null
-    try { page = await d.fetchNewest(c) } catch (e) { error = e }
+    try { page = latest ? { ...await d.fetchNewest(c), hasNewer: false } : await fetchFor(c, () => newest.get(key) === mine) } catch (e) { error = e }
 
     if (newest.get(key) !== mine) return false
     newest.delete(key)
     inFlight.delete(key)
-    // Always overwrite from the database. This is the newest page, so the window is live.
-    if (page) d.setWindow(c.kind, c.id, page.messages, { hasOlder: page.hasOlder, hasNewer: false })
+    // Always overwrite from the database. The newest page makes the window live;
+    // one around an older spot does not reach the present.
+    if (page) d.setWindow(c.kind, c.id, page.messages, { hasOlder: page.hasOlder, hasNewer: page.hasNewer })
     else { console.error(`[history ${c.kind}]`, error); d.clear(c) }
 
     if (!isOnScreen(c)) return false
     await nextTick()
-    d.scrollToBottom()
+    if (latest) d.scrollToBottom()
     return true
   }
 
