@@ -270,6 +270,12 @@ export const stopOwnVideo = async (): Promise<void> => {
   const room = getRoom(); if (!room) return
   if (room.localParticipant.isCameraEnabled) await toggleCamera()
   if (room.localParticipant.isScreenShareEnabled) await toggleScreenShare()
+  else {
+    // Already unpublished by the media server: nothing left to switch off, but
+    // the audio captured for it (by the desktop app) is still ours to stop.
+    await stopShareAudioTrack()
+    appBridge()?.stopShareAudio?.()
+  }
 }
 
 export const addRemoteVideo = (track: RemoteTrack, participant: RemoteParticipant) => {

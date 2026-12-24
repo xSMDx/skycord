@@ -5,6 +5,12 @@ vi.stubGlobal('localStorage', {
   getItem: () => null, setItem: () => {}, removeItem: () => {}, clear: () => {},
 })
 
+vi.mock('../shareAudioTrack', () => ({
+  takeShareAudioTrack: vi.fn(async () => null),
+  stopShareAudioTrack: vi.fn(async () => {}),
+}))
+
+const { stopShareAudioTrack } = await import('../shareAudioTrack')
 const { setRoom } = await import('../voiceRoom')
 const { stopOwnVideo, media } = await import('../useVoiceMedia')
 
@@ -28,6 +34,16 @@ describe('stopOwnVideo', () => {
     await stopOwnVideo()
     expect(room.localParticipant.setCameraEnabled).toHaveBeenCalledWith(false)
     expect(media.localCamOn).toBe(false)
+  })
+
+  // The share can be unpublished before this runs; its captured audio must
+  // still be let go of.
+  it('lets go of captured share audio even when the share is already gone', async () => {
+    const room = fakeRoom(false)
+    setRoom(room as never)
+    vi.mocked(stopShareAudioTrack).mockClear()
+    await stopOwnVideo()
+    expect(stopShareAudioTrack).toHaveBeenCalled()
   })
 
   it('does nothing with no camera on', async () => {

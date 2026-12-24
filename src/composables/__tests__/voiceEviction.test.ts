@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { endsMyCall, videoWasTaken } from '../voiceEviction'
 
-const me = { id: 'me', kind: 'channel', convId: 'c1' }
+const me = { id: 'me', kind: 'channel', convId: 'c1', joiningId: null }
 
 describe('endsMyCall', () => {
   it('is true for the channel this app is in', () => {
@@ -18,7 +18,15 @@ describe('endsMyCall', () => {
     expect(endsMyCall({ userId: 'you', channelId: 'c1' }, me)).toBe(false)
     expect(endsMyCall({ userId: 'me', channelId: 'c2' }, me)).toBe(false)
     expect(endsMyCall({ userId: 'me', channelId: 'c1' }, { ...me, kind: 'group' })).toBe(false)
-    expect(endsMyCall({ userId: 'me', channelId: 'c1' }, { id: 'me', kind: null, convId: null })).toBe(false)
+    expect(endsMyCall({ userId: 'me', channelId: 'c1' }, { id: 'me', kind: null, convId: null, joiningId: null })).toBe(false)
+  })
+
+  // On a first join nothing is "active" yet, and the join must still be called off.
+  it('is true for a channel still being joined', () => {
+    const joining = { id: 'me', kind: null, convId: null, joiningId: 'c1' }
+    expect(endsMyCall({ userId: 'me', channelId: 'c1' }, joining)).toBe(true)
+    expect(endsMyCall({ userId: 'me', channelId: 'c2' }, joining)).toBe(false)
+    expect(endsMyCall({ userId: 'you', channelId: 'c1' }, joining)).toBe(false)
   })
 })
 

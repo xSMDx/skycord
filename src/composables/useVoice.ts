@@ -1617,9 +1617,11 @@ const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: s
         voice.mic = 'insecure'
       } else if (!permits.audio) {
         voice.mic = 'forbidden'
-        // They joined to talk — unless they muted or deafened themselves — so
-        // if the server mute is lifted mid-call, they are on the air.
-        liveWhenAllowed = !holdMic
+        // Silenced by a moderator, they joined to talk — unless they muted or
+        // deafened themselves — so lifting that puts them on the air. A channel
+        // that does not let them speak is different: whenever it starts to,
+        // their microphone stays shut until they open it.
+        liveWhenAllowed = !holdMic && (voice.serverMuted || voice.serverDeafened)
       } else if (holdMic) {
         // Muted or deafened by choice: nothing is captured, nothing is sent.
         // This is what keeps a rejoin after a dropped connection from putting
