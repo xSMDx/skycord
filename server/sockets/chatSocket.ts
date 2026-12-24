@@ -15,6 +15,7 @@ import { wellFormed } from '../utils/wellFormed'
 import { messageAccessFor, allowsInChannel } from '../utils/messageAccess'
 import { loadRoomAccess, mayStayInVoice } from '../utils/voiceAccess'
 import { checkVoiceRoom } from './callAccess'
+import { arrived, unseated, leftForGood, wasMovedInto } from '../utils/movedIn'
 import { createWithAttachments, hasKeys, wireAttachments, removeAttachmentsOf } from '../services/attachments'
 import * as presence from '../state/presence'
 import { config }   from '../config/env'
@@ -857,6 +858,8 @@ const musicPersonLeft = (room: string, userId: string): void => {
  * hang-up says so, anything else waits out the grace period (scheduleCallEnd).
  */
 const personLeft = (room: string, userId: string, conclusive: boolean, author: CallAuthor): void => {
+  // Somebody moved here may come back after a drop, not after hanging up.
+  if (room.startsWith('voice:')) (conclusive ? leftForGood : unseated)(userId, room.slice(6))
   musicPersonLeft(room, userId)
   const st = voiceStates.get(room)
   if (st) { st.delete(userId); if (st.size === 0) voiceStates.delete(room) }
@@ -1368,6 +1371,8 @@ const concludeCallEnd = async (room: string, author: CallAuthor, timer: NodeJS.T
  * evidence a call ended; an eviction is precisely that evidence.
  */
 export const dropFromCall = (room: string, userId: string): boolean => {
+  // Taken out, whoever put them there and whether or not they hold a seat yet.
+  if (room.startsWith('voice:')) leftForGood(userId, room.slice(6))
   const set = activeCalls.get(room)
   if (!set || !set.has(userId)) return false
   // Every seat they hold, on every device: the moderator acted on the person.
@@ -1458,7 +1463,7 @@ const canJoinCall = async (
   try {
     if (kind === 'channel') {
       const access = await loadRoomAccess(conversationId)
-      return !!access && mayStayInVoice(access.of(userId))
+      return !!access && mayStayInVoice(access.of(userId), wasMovedInto(userId, conversationId))
     }
     if (kind === 'dm') {
       if (conversationId === userId) return false
@@ -2097,6 +2102,7 @@ export const initSocket = (httpServer: HttpServer): IOServer => {
     const seatHere = (room: string): boolean => {
       for (const other of [...joinedCallRooms]) if (other !== room) leaveCall(other, 'hang-up')
       const isNew = takeSeat(room, userId, socket.id)
+      if (room.startsWith('voice:')) arrived(userId, room.slice(6))
       // A connection vouches for them now: LiveKit's stand-in goes, and a
       // recent hang-up no longer holds the roster back.
       releaseSeat(room, userId, LIVEKIT)

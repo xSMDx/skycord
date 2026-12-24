@@ -15,6 +15,8 @@ import { restrictionOf, NO_RESTRICTION, type VoicePermits, type VoiceRestriction
 export interface VoiceAccess {
   view: boolean
   connect: boolean
+  /** Holds Move Members here. A channel can take it away from a role. */
+  move: boolean
   permits: VoicePermits
   restriction: VoiceRestriction
 }
@@ -27,7 +29,7 @@ export const mayStayInVoice = (a: { view: boolean; connect: boolean }, movedIn =
   a.view && (a.connect || movedIn)
 
 const NOBODY: VoiceAccess = {
-  view: false, connect: false,
+  view: false, connect: false, move: false,
   permits: { speak: false, video: false }, restriction: NO_RESTRICTION,
 }
 
@@ -67,6 +69,7 @@ export const loadRoomAccess = async (channelId: string): Promise<RoomAccess | nu
         return {
           view: has(bits, 'ViewChannels'),
           connect: has(bits, 'Connect'),
+          move: has(bits, 'MoveMembers'),
           permits: { speak: has(bits, 'Speak'), video: has(bits, 'Video') },
           restriction: restrictionOf(server, userId),
         }

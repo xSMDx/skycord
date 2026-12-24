@@ -16,13 +16,19 @@ import { PALETTE } from '@/motion/springs'
 import { springAnimate, tweenAnimate } from '@/motion/dom'
 import type { GroupOccupant } from './VoiceAvatarGroup.vue'
 
-const props = withDefaults(defineProps<{ occupants: GroupOccupant[]; tabbable?: boolean }>(), { tabbable: true })
+const props = withDefaults(defineProps<{
+  occupants: GroupOccupant[]; tabbable?: boolean
+  /** Who may be picked up and dropped on another channel (a moderator's move). */
+  canDrag?: (o: GroupOccupant) => boolean
+}>(), { tabbable: true, canDrag: () => false })
 const emit = defineEmits<{
   'open-profile': [e: MouseEvent, o: GroupOccupant]
   context: [e: MouseEvent, o: GroupOccupant]
   /** The mouse (or keyboard focus) is on the row of someone who is sharing: ChatApp opens the LIVE card. */
   'live-hover': [anchor: HTMLElement, o: GroupOccupant]
   'live-leave': []
+  'drag-start': [e: DragEvent, o: GroupOccupant]
+  'drag-end': []
 }>()
 
 // Only a mouse opens the card from a pointer (a tap opens the profile and
@@ -58,6 +64,9 @@ const onLeave = (el: Element, done: () => void) => {
       v-for="o in props.occupants" :key="o.id"
       class="vc-occ" type="button"
       :tabindex="props.tabbable ? 0 : -1"
+      :draggable="props.canDrag(o)"
+      @dragstart="emit('drag-start', $event, o)"
+      @dragend="emit('drag-end')"
       @click.stop="emit('open-profile', $event, o)"
       @contextmenu.prevent.stop="emit('context', $event, o)"
       @pointerenter="onEnterRow($event, o)"

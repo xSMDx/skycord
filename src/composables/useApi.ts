@@ -239,6 +239,12 @@ export const useApi = () => {
   const disconnectMemberVoice = (sid: string, uid: string) =>
     post<{ userId: string; live: string }>(`/servers/${sid}/members/${uid}/voice/disconnect`, {})
 
+  /** Move someone in voice to another voice channel of this server (Move Members). */
+  const moveMemberVoiceApi = (sid: string, uid: string, channelId: string) =>
+    post<{ userId: string; fromChannelId: string; toChannelId: string }>(
+      `/servers/${sid}/members/${uid}/voice/move`, { channelId },
+    )
+
   // Exactly `getServerMembers` in server/controllers/serversController.ts:226.
   // `status` there is `effectiveStatus(u.status, u._id)` — computed server-side,
   // never the user's raw stored column — so it is only ever a fetch-time
@@ -666,7 +672,7 @@ export const useApi = () => {
     listVoiceServers, createVoiceServer, updateVoiceServer, deleteVoiceServer,
     listRolesApi, createRoleApi, updateRoleApi, deleteRoleApi, reorderRolesApi, setMemberRolesApi,
     createServerApi, getMyServers, getDiscoverServers, joinPublicServer, setServerPublic, updateServerApi, removeServerMember, getServerDetail, getServerMembers, getChannelMessagesApi, sendChannelRest,
-    setMemberVoiceApi, disconnectMemberVoice,
+    setMemberVoiceApi, disconnectMemberVoice, moveMemberVoiceApi,
     reorderChannelsApi, reorderCategoriesApi,
     createChannelApi, updateChannelApi, moveChannel, deleteChannelApi,
     createCategoryApi, updateCategoryApi, deleteCategoryApi,

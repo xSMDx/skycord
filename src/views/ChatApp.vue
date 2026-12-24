@@ -106,6 +106,8 @@ import { savedThemes, applySavedTheme, type SavedTheme } from '@/composables/use
 import { useVoice, isConnectedVoiceRoom, userPref, setUserPref, setStreamVolume, userVolumeMax, joinedStreams, joinStream, leaveStream, chosenStream, isDeafened } from '@/composables/useVoice'
 import { endsMyCall } from '@/composables/voiceEviction'
 import { saveEdit } from '@/composables/editSave'
+import { followMove } from '@/composables/voiceMoveFollow'
+import { MEMBER_DRAG_TYPE, memberDropTarget, memberDragIsStale } from '@/composables/memberDrop'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
 import { useVoiceMedia }     from '@/composables/useVoiceMedia'
 import { whenJoined, type JoinWait } from '@/composables/whenJoined'
@@ -2344,6 +2346,64 @@ const onChannelDragStart = (e: DragEvent, ch: Channel) => {
 
 const endChannelDrag = () => { dragChannelId.value = null; dropBeforeId.value = null }
 
+/*
+ * Dragging a PERSON onto a voice channel (desktop; a phone uses Move To).
+ *
+ * Kept apart from the channel drag above: a person drag never sets
+ * `dragChannelId` and carries MEMBER_DRAG_TYPE only, so the channel handlers
+ * ignore it, and the handlers below ignore a channel drag. Who is being dragged
+ * lives in a ref because a browser hides drag data during dragover.
+ */
+const dragMember = ref<{ userId: string; name: string; fromChannelId: string } | null>(null)
+const memberDropOn = ref<string | null>(null)
+
+/** Draggable only when you may move them, and never on a phone. */
+const canDragMember = (channelId: string, o: { id: string }): boolean => {
+  if (noPushToTalkKey.value || o.id === authUser.value?.id) return false
+  const sid = serverOfChannel(channelId)
+  return !!sid && !!voiceModerationFor(sid, o.id)?.canMove
+}
+const onMemberDragStart = (e: DragEvent, channelId: string, o: { id: string; name: string }) => {
+  dragMember.value = { userId: o.id, name: o.name, fromChannelId: channelId }
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData(MEMBER_DRAG_TYPE, o.id)
+  }
+}
+const endMemberDrag = () => { dragMember.value = null; memberDropOn.value = null }
+
+const memberDrop = (e: DragEvent, ch: Channel): string | null =>
+  memberDropTarget(Array.from(e.dataTransfer?.types ?? []), { channelId: ch.id, type: ch.type }, dragMember.value)
+
+/** True when this dragover belongs to a person drag, valid here or not. */
+const onMemberDragOver = (e: DragEvent, ch: Channel): boolean => {
+  if (memberDragIsStale(Array.from(e.dataTransfer?.types ?? []), dragMember.value)) endMemberDrag()
+  if (!dragMember.value) return false
+  if (memberDrop(e, ch)) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    memberDropOn.value = ch.id
+  }
+  return true
+}
+/** Leaving for something inside the same target is not leaving it. */
+const onMemberDragLeave = (e: DragEvent, ch: Channel) => {
+  if (memberDropOn.value !== ch.id) return
+  if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) return
+  memberDropOn.value = null
+}
+const onMemberDrop = (e: DragEvent, ch: Channel) => {
+  const dest = memberDrop(e, ch)
+  const dragged = dragMember.value
+  if (!dest || !dragged) return
+  e.preventDefault()
+  e.stopPropagation()
+  endMemberDrag()
+  const sid = serverOfChannel(ch.id)
+  if (sid) void moveVoiceMember(sid, { id: dragged.userId, name: dragged.name }, dest)
+}
+
 /**
  * Dragging over a ROW rather than over the group as a whole.
  *
@@ -3463,6 +3523,19 @@ const setupSocket = () => {
     }
   })
 
+  // A moderator sent this person elsewhere: the call follows, the view does
+  // not, unless it was showing the channel they were moved out of.
+  socketOn('onVoiceMoved', (p: any) => {
+    const here = voice.activeKind === 'channel' ? voice.activeConvId : voice.connectingConvId
+    const { switchTo } = followMove(p, { myId: authUser.value?.id ?? '', inChannelId: here })
+    if (!switchTo) return
+    const dest = Object.values(channelsByServer.value).flat().find(c => c.id === switchTo && c.type === 'voice')
+    if (!dest) return
+    if (viewedVoiceId.value === p.fromChannelId) viewVoiceChannel(dest.id)
+    void vConnect(dest.id, 'channel', voiceChannelLabel(dest))
+    showToast(`You were moved to ${dest.name}`)
+  })
+
   socketOn('onServerDeleted', (p: any) => {
     const wasHere = activeServerId.value === p.serverId
     removeServer(p.serverId)
@@ -3729,6 +3802,10 @@ const openVoiceOccupantMenu = (e: MouseEvent, channelId: string, o: { id: string
     setServerMute:   (t: MenuUser, next: boolean) => moderateVoice(channelId, t, { mute: next }),
     setServerDeafen: (t: MenuUser, next: boolean) => moderateVoice(channelId, t, { deafen: next }),
     disconnectFromVoice: (t: MenuUser) => disconnectFromVoice(channelId, t),
+    move: (t: MenuUser, toChannelId: string) => {
+      const sid = serverOfChannel(channelId)
+      if (sid) return moveVoiceMember(sid, { id: t.id, name: nameOf(t) }, toChannelId)
+    },
     kick: (t: MenuUser) => { const sid = serverOfChannel(channelId); if (sid) askKick(sid, t) },
     ban:  (t: MenuUser) => { const sid = serverOfChannel(channelId); if (sid) askBan(sid, t) },
   }
@@ -3761,6 +3838,7 @@ const openVoiceOccupantMenu = (e: MouseEvent, channelId: string, o: { id: string
       // while you share a room; from a channel you are merely looking at
       // there is nothing behind them.
       inCallWithThem: liveVoiceChannel.value?.id === channelId,
+      moveTargets: sid ? voiceMoveTargets(sid) : [],
       ...(mod ?? {}),
     }, handlers)
   })
@@ -3822,6 +3900,32 @@ const disconnectFromVoice = async (channelId: string, target: { id: string; name
   }
 }
 
+/**
+ * Move a person to another voice channel of their server.
+ *
+ * Not optimistic: it is a claim about somebody else's call, and the occupancy
+ * broadcast is what moves their row. A refusal shows the server's own reason.
+ */
+const moveVoiceMember = async (sid: string, target: { id: string; name?: string }, channelId: string) => {
+  try {
+    await api.moveMemberVoiceApi(sid, target.id, channelId)
+    const dest = (channelsByServer.value[sid] ?? []).find(c => c.id === channelId)
+    showToast(`Moved ${target.name ?? 'that member'} to ${dest?.name ?? 'that channel'}`)
+  } catch (e: any) {
+    showToast(e?.message || 'Could not move them')
+  }
+}
+
+/** The server's voice channels, in the sidebar's order where it is the one shown. */
+const voiceMoveTargets = (sid: string): { id: string; name: string }[] => {
+  // groupedChannels covers only the open server; the rail's hover preview can
+  // show another server's call.
+  const channels = sid === activeServerId.value
+    ? groupedChannels.value.flatMap(g => g.voice)
+    : (channelsByServer.value[sid] ?? []).filter(c => c.type === 'voice')
+  return channels.filter(c => !c.locked).map(c => ({ id: c.id, name: c.name }))
+}
+
 const voiceModerationFor = (sid: string, uid: string) => {
   const me = myAccessIn(sid)
   if (!me) return null
@@ -3838,6 +3942,7 @@ const voiceModerationFor = (sid: string, uid: string) => {
     canServerMute:   canActOnMemberUI(me, t, 'MuteMembers'),
     canServerDeafen: canActOnMemberUI(me, t, 'DeafenMembers'),
     canDisconnect:   canActOnMemberUI(me, t, 'MoveMembers'),
+    canMove:         canActOnMemberUI(me, t, 'MoveMembers'),
     canKick:         canActOnMemberUI(me, t, 'KickMembers'),
     canBan:          canActOnMemberUI(me, t, 'BanMembers'),
   }
@@ -6402,11 +6507,13 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               <div class="ch-fold" :class="{ folded: rowFolded(group, ch) }" v-fold="rowFolded(group, ch)">
               <div class="ch-fold-in">
               <div v-if="dragChannelId && dropBeforeId === ch.id" class="ch-drop-line" aria-hidden="true" />
-              <div class="ch-item voice" :class="{ active: liveVoiceChannel?.id === ch.id, dragging: dragChannelId===ch.id }"
+              <div class="ch-item voice" :class="{ active: liveVoiceChannel?.id === ch.id, dragging: dragChannelId===ch.id, 'member-drop': memberDropOn === ch.id }"
                 :draggable="canManageChannels"
                 @dragstart="onChannelDragStart($event, ch)"
                 @dragend="endChannelDrag"
-                @dragover="onChannelRowDragOver($event, ch, group.category?.id ?? null)"
+                @dragover="onMemberDragOver($event, ch) || onChannelRowDragOver($event, ch, group.category?.id ?? null)"
+                @dragleave="onMemberDragLeave($event, ch)"
+                @drop="onMemberDrop($event, ch)"
                 @contextmenu.prevent.stop="openChannelMenu($event, ch)">
                 <!-- Same shape as the text row above: the label is the button,
                      `.ch-more` is its sibling. See the comment there. -->
@@ -6463,9 +6570,16 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                    Their own fold, inside the category's, so folding the channel
                    to faces glides the list shut the way a category does. -->
               <div class="ch-fold vc-fold" :class="{ folded: voiceFolded(ch.id) }" v-fold="voiceFolded(ch.id)">
-              <div class="ch-fold-in">
+              <!-- Dropping among a channel's people means the same as on its name. -->
+              <div class="ch-fold-in"
+                @dragover="onMemberDragOver($event, ch)"
+                @dragleave="onMemberDragLeave($event, ch)"
+                @drop="onMemberDrop($event, ch)">
                 <VoiceOccupantList
                   :occupants="voiceOccupants(ch.id)"
+                  :can-drag="o => canDragMember(ch.id, o)"
+                  @drag-start="(e, o) => onMemberDragStart(e, ch.id, o)"
+                  @drag-end="endMemberDrag"
                   :tabbable="!rowFolded(group, ch) && !voiceFolded(ch.id)"
                   @open-profile="(e, o) => openProfilePopout(e, o.id, { id: o.id, displayName: o.name, avatar: o.avatar }, 'above', activeServerId)"
                   @context="(e, o) => openVoiceOccupantMenu(e, ch.id, o)"
@@ -7527,6 +7641,8 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    group hittable while it is empty — during a drag it is the only visible
    thing saying "you can put this outside every category". */
 .ch-group.drop-target{outline:1px dashed var(--accent);outline-offset:1px;border-radius: var(--edge-md);background:rgba(var(--accent-rgb),.07);min-height:26px}
+/* Where a dragged person would go. Still, like the channel drag's mark. */
+.ch-item.voice.member-drop{outline:1px dashed var(--accent);outline-offset:-1px;background:rgba(var(--accent-rgb),.07)}
 /* Off-screen until focused. Not display:none — that is unfocusable, and an
    unfocusable skip link is decoration. */
 .skip-link{

@@ -20,8 +20,8 @@ Open: the owner has not said what they tried with roles or privacy that did not 
 ## Three slices, three pull requests
 
 1. **Access rules** (this document, below).
-2. **Voice move:** `voice-move-member`'s design of 2026-11-22, ported onto today's main, with
-   the "moved in" rule below.
+2. **Voice move:** the design of 2026-11-22 (`2026-11-22-voice-move-design.md`, added with that
+   slice), with the "moved in" rule below.
 3. **The app:** composer, reactions, pin and delete follow the channel's permissions; locked and
    private channels are marked; a Private switch when creating a channel; Manage Server can edit
    the server profile; people with Manage Messages skip slowmode.
