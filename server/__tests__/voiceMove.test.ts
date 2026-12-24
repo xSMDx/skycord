@@ -409,6 +409,8 @@ describe('somebody who does not switch', () => {
     expect(voiceRoomOfUser(s.target.id)).toBe(`voice:${s.from.id}`)
     await eventually(() => expect(voiceRoomOfUser(s.target.id)).toBeNull())
     expect(lk.remove).toHaveBeenCalledWith(`voice:${s.from.id}`, s.target.id)
-    expect(c.told).toContainEqual({ serverId: s.server.id, userId: s.target.id, channelId: s.from.id })
+    // Sent before the seat clears, but still on its way to the client.
+    await eventually(() =>
+      expect(c.told).toContainEqual({ serverId: s.server.id, userId: s.target.id, channelId: s.from.id }))
   }, 30_000)
 })
