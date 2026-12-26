@@ -13,8 +13,9 @@ import { useViewport }                      from '@/composables/useViewport'
 import { useMobileNav }                     from '@/composables/useMobileNav'
 import { useEdgeSwipe }                     from '@/composables/useEdgeSwipe'
 import { useMessages, type ConvKind }       from '@/composables/useMessages'
+import { createScrollMemory }               from '@/composables/scrollMemory'
 import { createHistoryLoad }                from '@/composables/historyLoad'
-import { useApi, type ApiUser, type PendingRequest, type ApiMessage, type WireChannel, type WireServer , type WireCategory, type HistoryCursor, type HistoryPage, type SearchScope } from '@/composables/useApi'
+import { useApi, type ApiUser, type PendingRequest, type WireChannel, type WireServer , type WireCategory, type HistoryCursor, type HistoryPage, type SearchScope } from '@/composables/useApi'
 import { avatarFor, colorForUsername } from '@/composables/useAvatar'
 import { useUpdates } from '@/composables/useUpdates'
 import { shouldPrompt } from '@/composables/updatePrompt'
@@ -2849,13 +2850,28 @@ const loadFriends = async () => {
  * historyLoad.ts. Reply previews arrive resolved from the server, so nothing
  * is patched up here after a load.
  */
+const fetchHistory = (c: { kind: ConvKind; id: string }, cursor: HistoryCursor): Promise<HistoryPage> =>
+  c.kind === 'dm'      ? fetchDMMessages(c.id, cursor)
+  : c.kind === 'group' ? fetchGroupMessages(c.id, cursor)
+  : getChannelMessagesApi(activeServerId.value!, c.id, cursor)
+const toClient = (p: HistoryPage) => p.messages.map(m => toClientMessage(m, authUser.value?.id))
+
+// Where each conversation was left scrolled up. Here rather than in MessageList,
+// which is gone while Friends or Discover is on screen; gone at sign-out.
+const scrollMemory = createScrollMemory()
+/** A conversation's name in that memory. */
+const convId = (c: { kind: ConvKind; id: string }) => `${c.kind}:${c.id}`
 const history = createHistoryLoad({
   fetchNewest: async (c) => {
-    const page = c.kind === 'dm' ? await fetchDMMessages(c.id)
-      : c.kind === 'group' ? await fetchGroupMessages(c.id)
-      : await getChannelMessagesApi(activeServerId.value!, c.id)
-    return { messages: page.messages.map((m: ApiMessage) => toClientMessage(m, authUser.value?.id)), hasOlder: !!page.hasOlder }
+    const page = await fetchHistory(c, {})
+    return { messages: toClient(page), hasOlder: !!page.hasOlder }
   },
+  fetchAround: async (c, id) => {
+    const page = await fetchHistory(c, { around: id })
+    return { messages: toClient(page), hasOlder: !!page.hasOlder, hasNewer: !!page.hasNewer }
+  },
+  spotOf: c => scrollMemory.spotOf(convId(c))?.id ?? null,
+  forgetSpot: c => scrollMemory.leave(convId(c), null),
   setWindow,
   clear: c => (c.kind === 'dm' ? initDM : c.kind === 'group' ? initGroup : initChannel)(c.id, []),
   touch: touchConversation,
@@ -2865,7 +2881,6 @@ const history = createHistoryLoad({
   onScreen: () => activeConv.value,
 })
 const loadingMsgs = history.loading
-const loadDMHistory = (partnerId: string) => history.load({ kind: 'dm', id: partnerId })
 
 // ── Group helpers ──────────────────────────────────────────────────────────
 const groupDisplayName = (g: Group) =>
@@ -2894,8 +2909,6 @@ const loadMyGroups = async () => {
   } catch (e) { console.error('[loadMyGroups]', e) }
 }
 
-const loadGroupHistory = (groupId: string) => history.load({ kind: 'group', id: groupId })
-
 // Declared here (a sibling of the other loaders) rather than beside the socket
 // handlers below that call it: setupSocket() only runs on mount, by which
 // point this const is long since defined, but a definition placed after the
@@ -2919,12 +2932,6 @@ const activeWindow = computed(() =>
 const sameConv = (c: { kind: ConvKind; id: string }) =>
   activeConv.value?.kind === c.kind && activeConv.value.id === c.id
 
-const fetchHistory = (c: { kind: ConvKind; id: string }, cursor: HistoryCursor): Promise<HistoryPage> =>
-  c.kind === 'dm'      ? fetchDMMessages(c.id, cursor)
-  : c.kind === 'group' ? fetchGroupMessages(c.id, cursor)
-  : getChannelMessagesApi(activeServerId.value!, c.id, cursor)
-const toClient = (p: HistoryPage) => p.messages.map(m => toClientMessage(m, authUser.value?.id))
-
 /** The next older page, above what is on screen. MessageList asks near the top. */
 const loadOlderMessages = async () => {
   const c = activeConv.value
@@ -2934,8 +2941,9 @@ const loadOlderMessages = async () => {
   loadingOlder.value = true
   try {
     const page = await fetchHistory(c, { before: first.dbId })
-    // The view may have moved on while the page was in flight.
-    if (sameConv(c)) prependOlder(c.kind, c.id, toClient(page), page.hasOlder)
+    // The view may have moved on while the page was in flight, or left and come
+    // back to a list loaded afresh, which this page would not join.
+    if (sameConv(c) && getMsgList().find(m => m.dbId)?.dbId === first.dbId) prependOlder(c.kind, c.id, toClient(page), page.hasOlder)
   } catch (e) { console.error('[loadOlderMessages]', e) }
   finally { loadingOlder.value = false }
 }
@@ -2949,7 +2957,8 @@ const loadNewerMessages = async () => {
   loadingNewer.value = true
   try {
     const page = await fetchHistory(c, { after: last.dbId })
-    if (sameConv(c)) appendNewer(c.kind, c.id, toClient(page), page.hasNewer)
+    // As for an older page: only onto the list it was asked for.
+    if (sameConv(c) && [...getMsgList()].reverse().find(m => m.dbId)?.dbId === last.dbId) appendNewer(c.kind, c.id, toClient(page), page.hasNewer)
   } catch (e) { console.error('[loadNewerMessages]', e) }
   finally { loadingNewer.value = false }
 }
@@ -2982,13 +2991,10 @@ const catchUpConversation = async (c: { kind: ConvKind; id: string }, anchor: st
   } catch (e) { console.error('[catchUpConversation]', e) }
 }
 
-/** Back to the newest messages: reload the conversation as if just opened. */
+/** Back to the newest messages: reload the conversation, whatever spot was left in it. */
 const jumpToPresent = async () => {
   const c = activeConv.value
-  if (!c) return
-  if (c.kind === 'dm') await loadDMHistory(c.id)
-  else if (c.kind === 'group') await loadGroupHistory(c.id)
-  else await loadChannelHistory(c.id)
+  if (c) await history.load(c, { latest: true })
 }
 
 const openGroup = async (group: Group) => {
@@ -7148,6 +7154,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           <MessageList
             ref="msgListRef"
             :messages="currentMessages"
+            :conversation="activeConv ? convId(activeConv) : ''"
+            :memory="scrollMemory"
             :myId="authUser?.id || 'me'"
             :typers="currentTypers"
             :channelName="activeChannel?.name || ''"

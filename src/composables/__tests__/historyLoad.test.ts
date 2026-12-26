@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 import type { Message } from '@/types'
-import type { Conv, NewestPage } from '../historyLoad'
+import type { Conv, NewestPage, AroundPage } from '../historyLoad'
 
 /*
  * Switching conversations faster than their history arrives.
@@ -41,19 +41,27 @@ const msg = (n: number, text = `m${n}`): Message => ({
 const page = (...msgs: Message[]): NewestPage => ({ messages: msgs, hasOlder: false })
 
 interface Pending { conv: Conv; resolve: (p: NewestPage) => void; reject: (e: unknown) => void }
+interface PendingAround { conv: Conv; id: string; resolve: (p: AroundPage) => void; reject: (e: unknown) => void }
 
 /** The app as these tests see it: a store, a screen, and loads that land when told. */
 const setup = () => {
   const m = useMessages()
   const pending: Pending[] = []
+  const around: PendingAround[] = []
+  /** The message each conversation was left scrolled up at (scrollMemory.ts). */
+  const spots = new Map<string, string>()
+  const scrolls: number[] = []
   let screen: Conv | null = null
   const history = createHistoryLoad({
     fetchNewest: conv => new Promise<NewestPage>((resolve, reject) => { pending.push({ conv, resolve, reject }) }),
+    fetchAround: (conv, id) => new Promise<AroundPage>((resolve, reject) => { around.push({ conv, id, resolve, reject }) }),
+    spotOf: c => spots.get(`${c.kind}:${c.id}`) ?? null,
+    forgetSpot: c => { spots.delete(`${c.kind}:${c.id}`) },
     setWindow: m.setWindow,
     clear: c => (c.kind === 'dm' ? m.initDM : c.kind === 'group' ? m.initGroup : m.initChannel)(c.id, []),
     touch: m.touchConversation,
     evict: m.evict,
-    scrollToBottom: () => {},
+    scrollToBottom: () => { scrolls.push(1) },
     onScreen: () => screen,
   })
   const listOf = (c: Conv) =>
@@ -63,7 +71,9 @@ const setup = () => {
   /** The nth load made for a conversation, in the order they were made. */
   const loadFor = (c: Conv, nth = 0) => pending.filter(p => p.conv.kind === c.kind && p.conv.id === c.id)[nth]
   const settle = () => new Promise<void>(r => setTimeout(r, 0))
-  return { m, history, open, loadFor, listOf, settle, onScreen: () => screen }
+  const leftAt = (c: Conv, id: string) => spots.set(`${c.kind}:${c.id}`, id)
+  const spotLeft = (c: Conv) => spots.get(`${c.kind}:${c.id}`) ?? null
+  return { m, history, open, loadFor, listOf, settle, onScreen: () => screen, around, leftAt, spotLeft, scrolls }
 }
 
 const A: Conv = { kind: 'dm', id: 'dmA' }
@@ -175,5 +185,102 @@ describe('switching conversations while history is loading', () => {
     await a
     expect(t.listOf(A)).toEqual([])
     expect(t.history.loading.value).toBe(false)
+  })
+})
+
+describe('coming back to a conversation left scrolled up', () => {
+  beforeEach(() => {
+    const m = useMessages()
+    for (const c of [A, B]) m.initDM(c.id, [])
+    setPerfLevel('max')
+  })
+  const newestPage = (): NewestPage => ({ messages: [msg(8), msg(9)], hasOlder: true })
+  const aroundOld: AroundPage = { messages: [msg(1), msg(2), msg(3)], hasOlder: false, hasNewer: true }
+
+  it('loads the page around the message left at, when it is older than the newest page', async () => {
+    const t = setup()
+    t.leftAt(A, 'db2')
+    const a = t.open(A)
+    t.loadFor(A).resolve(newestPage())
+    await t.settle()
+    expect(t.around.map(x => x.id)).toEqual(['db2'])
+    expect(t.history.loading.value).toBe(true)
+    t.around[0].resolve(aroundOld)
+    await a
+    expect(t.listOf(A).map(x => x.dbId)).toEqual(['db1', 'db2', 'db3'])
+    expect(t.m.windowOf('dm', A.id)).toMatchObject({ live: false, hasOlder: false })
+    expect(t.history.loading.value).toBe(false)
+    expect(t.spotLeft(A)).toBe('db2')
+  })
+
+  it('asks for nothing more when the newest page has that message', async () => {
+    const t = setup()
+    t.leftAt(A, 'db8')
+    const a = t.open(A)
+    t.loadFor(A).resolve(newestPage())
+    await a
+    expect(t.around).toEqual([])
+    expect(t.listOf(A).map(x => x.dbId)).toEqual(['db8', 'db9'])
+  })
+
+  it('leaves the scrolling to the list, which knows where the message is drawn', async () => {
+    const t = setup()
+    const a = t.open(A)
+    t.loadFor(A).resolve(newestPage())
+    await a
+    expect(t.scrolls).toEqual([])
+  })
+
+  it('shows the newest page when the message left at is gone', async () => {
+    const t = setup()
+    t.leftAt(A, 'db2')
+    const a = t.open(A)
+    t.loadFor(A).resolve(newestPage())
+    await t.settle()
+    // As useApi throws it: the server's body and the status.
+    t.around[0].reject({ status: 404, message: 'That message is no longer here' })
+    await a
+    expect(t.listOf(A).map(x => x.dbId)).toEqual(['db8', 'db9'])
+    expect(t.m.windowOf('dm', A.id).live).toBe(true)
+    expect(t.spotLeft(A)).toBeNull()
+  })
+
+  it('keeps the spot for next time when the page around it could not be fetched', async () => {
+    const t = setup()
+    t.leftAt(A, 'db2')
+    const a = t.open(A)
+    t.loadFor(A).resolve(newestPage())
+    await t.settle()
+    t.around[0].reject(new TypeError('Failed to fetch'))
+    await a
+    expect(t.listOf(A).map(x => x.dbId)).toEqual(['db8', 'db9'])
+    expect(t.spotLeft(A)).toBe('db2')
+  })
+
+  it('goes to the newest message, and forgets the spot, when that was asked for', async () => {
+    const t = setup()
+    void t.open(A)
+    t.leftAt(A, 'db2')
+    const present = t.history.load(A, { latest: true })
+    t.loadFor(A, 1).resolve(newestPage())
+    await present
+    expect(t.around).toEqual([])
+    expect(t.spotLeft(A)).toBeNull()
+    expect(t.scrolls).toEqual([1])
+  })
+
+  it('a newer load still wins while the page around the spot is on its way', async () => {
+    const t = setup()
+    t.leftAt(A, 'db2')
+    const first = t.open(A)
+    t.loadFor(A).resolve(newestPage())
+    await t.settle()
+    const present = t.history.load(A, { latest: true })
+    t.loadFor(A, 1).resolve(newestPage())
+    await present
+    t.around[0].resolve(aroundOld)
+    await first
+    expect(t.listOf(A).map(x => x.dbId)).toEqual(['db8', 'db9'])
+    expect(t.m.windowOf('dm', A.id).live).toBe(true)
   })
 })
