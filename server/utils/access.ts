@@ -2,7 +2,7 @@ import type { Response } from 'express'
 import { Types } from 'mongoose'
 import { Role } from '../models/Role'
 import {
-  DEFAULT_EVERYONE, ALL_PERMISSIONS, canManageRole, canActOnMember,
+  DEFAULT_EVERYONE, ALL_PERMISSIONS, PERMISSIONS, canManageRole, canActOnMember,
   parseBits, serializeBits, resolve, resolveChannel, parseOverwrites,
   has as hasPerm,
   type Overwrite, type StoredOverwrite, type PermissionName,
@@ -140,6 +140,24 @@ export const channelBits = (
   roleBits: access.roleBits,
   layers: [categoryOverwrites, channelOverwrites],
 })
+
+/**
+ * Private: the category's or the channel's own rules keep it from @everyone.
+ *
+ * The rules alone, as the Permissions tab reads them. @everyone is taken to
+ * hold View Channels server-wide: on a server where it does not, every channel
+ * would otherwise count as private, and none could be made so.
+ */
+export const hiddenByRules = (
+  access: ServerAccess, categoryOverwrites: Overwrite[], channelOverwrites: Overwrite[],
+): boolean => !hasPerm(channelBits({
+  ...access,
+  isOwner: false,
+  userId: '',
+  roleIds: [],
+  // @everyone's bits are always the first of them.
+  roleBits: [access.roleBits[0] | PERMISSIONS.ViewChannels],
+}, categoryOverwrites, channelOverwrites), 'ViewChannels')
 
 /** Overwrites for every category in a server, keyed by id, fetched once. */
 export const categoryOverwriteMap = async (

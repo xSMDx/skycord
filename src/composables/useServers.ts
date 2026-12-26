@@ -43,6 +43,8 @@ const membersByServer    = ref<Record<string, ServerMember[]>>({})
  * than to offering something that 403s.
  */
 const myAccessByServer = ref<Record<string, WireMyAccess>>({})
+/** Channels hidden from @everyone, per server. Absent from an older server. */
+const privateByServer = ref<Record<string, string[]>>({})
 /** Who is server-muted or server-deafened, per server. Almost always empty. */
 const voiceRestrictionsByServer = ref<Record<string, WireVoiceRestriction[]>>({})
 /** Bumped per openServer call, so a superseded fetch's tail can bail. */
@@ -220,6 +222,7 @@ const toClientChannel = (w: WireChannel): Channel => ({
   voiceServer: w.voiceServer ?? null,
   overwrites: w.overwrites ?? [],
   hideWhenDenied: w.hideWhenDenied ?? true,
+  locked: !!w.locked,
 })
 
 const toClientCategory = (w: WireCategory): Category => ({
@@ -296,6 +299,7 @@ export const resetServers = () => {
   categoriesByServer.value = {}
   membersByServer.value    = {}
   myAccessByServer.value   = {}
+  privateByServer.value    = {}
   voiceRestrictionsByServer.value = {}
   // Roles are per-server and module-level too: the next account must not read
   // the last one's.
@@ -388,7 +392,7 @@ export const useServers = () => {
    */
   const receiveDetail = (
     w: WireServer, chans: WireChannel[], cats?: WireCategory[],
-    me?: WireMyAccess, restrictions?: WireVoiceRestriction[],
+    me?: WireMyAccess, restrictions?: WireVoiceRestriction[], privates?: string[],
   ) => {
     upsertServer(w)
     channelsByServer.value[w.id] = chans.map(toClientChannel).sort(byPosition)
@@ -397,6 +401,7 @@ export const useServers = () => {
     // payload that says nothing must not be recorded as "you may do nothing".
     if (me) myAccessByServer.value[w.id] = me
     if (restrictions) voiceRestrictionsByServer.value[w.id] = restrictions
+    if (privates) privateByServer.value[w.id] = privates
   }
 
   const upsertChannel = (w: WireChannel) => {
@@ -560,9 +565,10 @@ export const useServers = () => {
   const selectLanding = (sid: string) => {
     const list = channelsByServer.value[sid] ?? []
     const remembered = lastChannelIn.value[sid]
-    const target = (remembered && list.some(c => c.id === remembered))
+    // A locked stub names a channel that cannot be opened.
+    const target = (remembered && list.some(c => c.id === remembered && !c.locked))
       ? remembered
-      : list.find(c => c.type === 'text')?.id ?? null
+      : list.find(c => c.type === 'text' && !c.locked)?.id ?? null
     activeChannelId.value = target
     // Entering a server — whether for the first time or by switching rails —
     // always lands you on a text channel, never mid-voice-stage. Runs
@@ -642,6 +648,23 @@ export const useServers = () => {
     return (parseWireBits(me.permissions) & bit) === bit
   }
 
+  /** May the caller do this IN this channel? The server-wide answer stands in
+   *  for a channel it has not described: one just created, or an older server. */
+  const canInChannel = (sid: string | null, cid: string | null, perm: PermissionName): boolean => {
+    if (!sid) return false
+    const me = myAccessIn(sid)
+    if (!me) return false
+    if (me.isOwner) return true
+    const bit = PERMISSION_BIT[perm]
+    return (parseWireBits((cid ? me.channels?.[cid] : undefined) ?? me.permissions) & bit) === bit
+  }
+
+  const isPrivateChannel = (sid: string | null, cid: string): boolean =>
+    !!sid && !!privateByServer.value[sid]?.includes(cid)
+
+  /** False for an older server, which also cannot create a channel private. */
+  const knowsPrivacy = (sid: string | null): boolean => !!sid && !!privateByServer.value[sid]
+
   /**
    * Apply an order to one bucket, locally.
    *
@@ -682,8 +705,8 @@ export const useServers = () => {
   }
 
   const loadServerDetail = async (sid: string) => {
-    const { server, channels, categories, me, voiceRestrictions } = await api.getServerDetail(sid)
-    receiveDetail(server, channels, categories, me, voiceRestrictions)
+    const { server, channels, categories, me, voiceRestrictions, privateChannels } = await api.getServerDetail(sid)
+    receiveDetail(server, channels, categories, me, voiceRestrictions, privateChannels)
   }
 
   /**
@@ -847,16 +870,16 @@ export const useServers = () => {
    * second copy of the resolution rules.
    *
    * Only for a server already loaded; one never opened holds nothing stale.
-   * Whatever was on screen and is no longer visible is left behind: the text
-   * channel lands somewhere visible, a voice stage closes, and an unread count
-   * for a channel that has gone is dropped.
+   * Whatever was on screen and can no longer be opened (gone, or now a locked
+   * stub) is left behind: the text channel lands somewhere else, a voice stage
+   * closes, and its unread count is dropped.
    */
   const refreshServerAccess = async (sid: string) => {
     const before = channelsByServer.value[sid]
     if (!before) return
     const had = new Set(before.map(c => c.id))
     await loadServerDetail(sid)
-    const now = new Set((channelsByServer.value[sid] ?? []).map(c => c.id))
+    const now = new Set((channelsByServer.value[sid] ?? []).filter(c => !c.locked).map(c => c.id))
     const gone = (id: string | null): id is string => !!id && had.has(id) && !now.has(id)
     for (const id of had) if (gone(id)) delete unreadChannels.value[id]
     if (gone(viewedVoiceId.value)) viewedVoiceId.value = null
@@ -1027,6 +1050,7 @@ export const useServers = () => {
     upsertCategory, removeCategory, toggleCategory, toggleVoiceCollapsed,
     upsertMember, removeMember,
     markUnread, clearUnread, serverUnread, selectLanding, openChannel, viewVoiceChannel,
+    canInChannel, isPrivateChannel, knowsPrivacy,
     loadingServerDetail,
     loadServers, loadServerDetail, loadServerMembers, openServer, refreshServerAccess, moveChannel,
     myAccessIn, canInServer, voiceRestrictionOf, applyVoiceRestriction,

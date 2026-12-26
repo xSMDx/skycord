@@ -208,7 +208,7 @@ onBeforeUnmount(() => {
                 v-if="page === 'profile' && server"
                 key="profile"
                 :server="server"
-                :is-owner="isOwner"
+                :can-manage="canInServer(serverId, 'ManageServer')"
                 @toast="m => emit('toast', m)"
               />
               <RolesPage

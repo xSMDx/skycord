@@ -16,7 +16,9 @@ import { evictFromVoice } from '../utils/voiceModeration'
 import { emptyVoiceChannels } from '../sockets/callAccess'
 import * as bans from '../utils/bans'
 import { readReason, tellFromServer } from '../services/serverNotices'
-import { loadAccess, channelBits, categoryOverwriteMap, channelViewOf, has, requirePerm } from '../utils/access'
+import {
+  loadAccess, channelBits, categoryOverwriteMap, channelViewOf, hiddenByRules, has, requirePerm,
+} from '../utils/access'
 import { parseOverwrites, canActOnMember, serializeBits } from '../permissions'
 import { wellFormed } from '../utils/wellFormed'
 import { mergeMusicSettings, parseMusicSettings, applyMusicSettings } from '../utils/musicSettings'
@@ -317,13 +319,20 @@ export const serverDetailFor = async (server: any, userId: string) => {
   const catOverwrites = await categoryOverwriteMap(categories as never)
   const shown: ReturnType<typeof shapeChannel>[] = []
   const viewable: string[] = []
+  const mine: Record<string, string> = {}
+  const privateChannels: string[] = []
   for (const c of channels) {
     // A locked stub carries the name and nothing else; messages and voice
     // tokens are refused separately, so a visible lock cannot be talked through.
     const view = channelViewOf(access, c, catOverwrites)
     if (view === 'none') continue
     shown.push(shapeChannel(c, view === 'locked'))
-    if (view === 'full') viewable.push(c._id.toString())
+    const id = c._id.toString()
+    const outer = catOverwrites.get(c.category ? String(c.category) : '') ?? []
+    const inner = parseOverwrites(c.overwrites)
+    mine[id] = serializeBits(channelBits(access, outer, inner))
+    if (hiddenByRules(access, outer, inner)) privateChannels.push(id)
+    if (view === 'full') viewable.push(id)
   }
 
   return {
@@ -332,6 +341,8 @@ export const serverDetailFor = async (server: any, userId: string) => {
       server:     shapeServer(server),
       channels:   shown,
       categories: categories.map(shapeCategory),
+      /** Hidden from @everyone: the app marks these with a lock. */
+      privateChannels,
       /*
        * What the CALLER may do here, resolved server-side.
        *
@@ -353,6 +364,8 @@ export const serverDetailFor = async (server: any, userId: string) => {
         isOwner:         access.isOwner,
         permissions:     serializeBits(access.base),
         highestPosition: access.highestPosition,
+        /** The same, per channel shown, after the channel's and category's overwrites. */
+        channels:        mine,
       },
       /*
        * Who is under a voice restriction, so the sidebar can badge them and the
@@ -431,9 +444,8 @@ export const updateServer = async (req: Request, res: Response, next: NextFuncti
       else { res.status(400).json({ message: 'Banner colour must be a #rrggbb hex' }); return }
     }
     if (description !== undefined) server.description = description === null ? null : wellFormed(String(description).slice(0, 300))
-    // Owner-only, and requireOwner above already guarantees that. Coerced
-    // rather than trusted: this one field decides whether the server is
-    // visible to everyone on the instance.
+    // Manage Server, checked above. Coerced rather than trusted: this one field
+    // decides whether the server is visible to everyone on the instance.
     if (isPublic !== undefined) server.isPublic = Boolean(isPublic)
     if (iconCrop !== undefined) {
       const c = iconCrop

@@ -9,6 +9,12 @@
  */
 export const MEMBER_DRAG_TYPE = 'application/x-skycord-voice-member'
 
+/** Somebody can be moved into it: the server asks for both of these there. */
+export const canMoveInto = (
+  channel: { locked?: boolean },
+  can: (perm: 'Connect' | 'MoveMembers') => boolean,
+): boolean => !channel.locked && can('Connect') && can('MoveMembers')
+
 /** A person still noted while something else is being dragged: their drag ended unseen. */
 export const memberDragIsStale = (types: readonly string[], dragged: unknown): boolean =>
   !!dragged && !types.includes(MEMBER_DRAG_TYPE)

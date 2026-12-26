@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, onBeforeUnmount } from 'vue'
-import { X, Hash, Volume2 } from 'lucide-vue-next'
+import { X, Hash, Volume2, Lock } from 'lucide-vue-next'
 import ModalBase from './ModalBase.vue'
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import { useApi } from '@/composables/useApi'
 import { useServers } from '@/composables/useServers'
 import type { WireChannel } from '@/composables/useApi'
@@ -25,7 +26,12 @@ const props = withDefaults(
 const emit = defineEmits<{ close: []; created: [channel: WireChannel] }>()
 
 const { createChannelApi } = useApi()
-const { upsertChannel } = useServers()
+const { upsertChannel, canInServer, knowsPrivacy } = useServers()
+
+// Deciding who may see a channel is Manage Roles. A server too old to say which
+// channels are private would ignore the request and make a public one.
+const canBePrivate = computed(() => knowsPrivacy(props.serverId) && canInServer(props.serverId, 'ManageRoles'))
+const isPrivate = ref(false)
 
 const name  = ref('')
 const type  = ref<'text' | 'voice'>('text')
@@ -50,7 +56,8 @@ const submit = async () => {
   busy.value  = true
   error.value = ''
   try {
-    const { channel } = await createChannelApi(props.serverId, n, type.value, props.category)
+    const { channel } = await createChannelApi(
+      props.serverId, n, type.value, props.category, canBePrivate.value && isPrivate.value)
     // Fold it into state here rather than waiting for the channel:created
     // echo — the echo is harmless since upsertChannel updates in place by id.
     upsertChannel(channel)
@@ -116,6 +123,14 @@ const submit = async () => {
           />
         </div>
         <p v-if="type === 'text' && name.trim()" class="ccm-preview">Channel will be created as <strong>#{{ display }}</strong></p>
+        <div v-if="canBePrivate" class="ccm-private">
+          <Lock :size="16" :stroke-width="2" aria-hidden="true" />
+          <div class="ccm-private-text">
+            <span class="ccm-private-name">Private channel</span>
+            <span class="ccm-private-sub">Hidden from everyone else. Choose who gets in under Edit Channel, Permissions.</span>
+          </div>
+          <ToggleSwitch v-model="isPrivate" label="Private channel" />
+        </div>
         <p v-if="error" class="ccm-err">{{ error }}</p>
       </div>
 
@@ -186,6 +201,11 @@ input  { background: none; border: none; outline: none; color: inherit; font: in
 .ccm-input::placeholder { color: var(--text-faint); }
 .ccm-preview { font-size: 12px; color: var(--text-3); margin-top: 8px; }
 .ccm-preview strong { color: var(--text-2); font-weight: 600; }
+.ccm-private { display: flex; align-items: center; gap: 10px; margin-top: 12px; color: var(--text-3); }
+.ccm-private > svg { flex: none; }
+.ccm-private-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ccm-private-name { font-size: 14px; font-weight: 600; color: var(--text-1); }
+.ccm-private-sub { font-size: 12px; line-height: 1.4; }
 .ccm-err { font-size: 12px; color: var(--danger-text); margin-top: 8px; }
 
 .ccm-footer {

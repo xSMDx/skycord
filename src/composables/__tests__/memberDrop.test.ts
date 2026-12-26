@@ -1,8 +1,20 @@
 import { describe, it, expect } from 'vitest'
-import { MEMBER_DRAG_TYPE, memberDropTarget, memberDragIsStale } from '../memberDrop'
+import { MEMBER_DRAG_TYPE, memberDropTarget, memberDragIsStale, canMoveInto } from '../memberDrop'
 
 const from = { fromChannelId: 'a' }
 const member = [MEMBER_DRAG_TYPE]
+
+describe('canMoveInto', () => {
+  const holding = (...held: string[]) => (perm: string) => held.includes(perm)
+  it('takes Connect and Move Members there', () => {
+    expect(canMoveInto({}, holding('Connect', 'MoveMembers'))).toBe(true)
+    expect(canMoveInto({}, holding('Connect'))).toBe(false)
+    expect(canMoveInto({}, holding('MoveMembers'))).toBe(false)
+  })
+  it('is never a locked channel', () => {
+    expect(canMoveInto({ locked: true }, holding('Connect', 'MoveMembers'))).toBe(false)
+  })
+})
 
 describe('memberDragIsStale', () => {
   const from = { fromChannelId: 'a' }

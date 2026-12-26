@@ -97,7 +97,7 @@ const join = async () => {
     // payload a joiner gets before entering. Leaving categories out once
     // rendered every channel flat; leaving `me` out hid every
     // permission-gated control from the new member until a reload.
-    receiveDetail(res.server, res.channels, res.categories, res.me, res.voiceRestrictions)
+    receiveDetail(res.server, res.channels, res.categories, res.me, res.voiceRestrictions, res.privateChannels)
     state.value = 'joined'
     // The join response is the authority on the destination, not the preview:
     // the channel can be deleted between the two.

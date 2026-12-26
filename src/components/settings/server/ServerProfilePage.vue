@@ -19,7 +19,8 @@ import { avatarFor } from '@/composables/useAvatar'
 import type { WireServer } from '@/composables/useApi'
 import '@/styles/settingsShared.css'
 
-const props = defineProps<{ server: WireServer; isOwner: boolean }>()
+/** `canManage` is Manage Server, which is what the server checks to change these. */
+const props = defineProps<{ server: WireServer; canManage: boolean }>()
 defineEmits<{ toast: [msg: string] }>()
 
 /**
@@ -77,7 +78,7 @@ const traits = reactive<string[]>(['', '', '', '', ''])
       <label class="st-label" for="sp-name">Name</label>
       <input
         id="sp-name" v-model="form.name" class="st-input"
-        maxlength="100" :disabled="!isOwner"
+        maxlength="100" :disabled="!canManage"
       />
 
       <hr class="st-hr" />
@@ -85,10 +86,10 @@ const traits = reactive<string[]>(['', '', '', '', ''])
       <span id="sp-icon-h" class="st-label">Icon</span>
       <p class="st-hint">Square, and at least 512×512 if you have it that big.</p>
       <div class="st-actions" role="group" aria-labelledby="sp-icon-h">
-        <button class="st-btn st-btn--primary" :disabled="!isOwner">
+        <button class="st-btn st-btn--primary" :disabled="!canManage">
           <ImageIcon :size="15" :stroke-width="2" /> Change icon
         </button>
-        <button v-if="server.icon" class="st-btn st-btn--danger" :disabled="!isOwner">Remove icon</button>
+        <button v-if="server.icon" class="st-btn st-btn--danger" :disabled="!canManage">Remove icon</button>
       </div>
 
       <hr class="st-hr" />
@@ -101,7 +102,7 @@ const traits = reactive<string[]>(['', '', '', '', ''])
           class="sp-swatch" :class="{ on: form.bannerColor === c }"
           role="radio" :aria-checked="form.bannerColor === c" :aria-label="`Banner colour ${c}`"
           :style="{ background: c }"
-          :disabled="!isOwner"
+          :disabled="!canManage"
           @click="form.bannerColor = c"
         />
       </div>
@@ -125,13 +126,13 @@ const traits = reactive<string[]>(['', '', '', '', ''])
       <p class="st-hint">How did this server get started? Why should someone join?</p>
       <textarea
         id="sp-desc" v-model="form.description" class="st-input st-area"
-        maxlength="300" rows="4" :disabled="!isOwner"
+        maxlength="300" rows="4" :disabled="!canManage"
         placeholder="Tell people a bit about this server."
       />
       <p class="st-count">{{ 300 - form.description.length }}</p>
 
-      <p v-if="!isOwner" class="st-hint sp-readonly">
-        Only the server owner can change these.
+      <p v-if="!canManage" class="st-hint sp-readonly">
+        You need the Manage Server permission to change these.
       </p>
     </div>
 

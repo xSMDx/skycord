@@ -16,7 +16,11 @@ const SK_GROUPS = [
   { k: 3, name: 88,  lines: ['55%'] },
 ] as const
 
-const props = defineProps<{ messages: Message[]; myId: string; typers: string[]; channelName: string; isDM: boolean; dmPartner?: { name: string; avatar: string | null }; group?: { name: string; avatar?: string | null }; loadingMsgs: boolean; serverId?: string | null; hasOlder?: boolean; live?: boolean; awayCount?: number; loadingOlder?: boolean; loadingNewer?: boolean }>()
+const props = withDefaults(
+  defineProps<{ messages: Message[]; myId: string; typers: string[]; channelName: string; isDM: boolean; dmPartner?: { name: string; avatar: string | null }; group?: { name: string; avatar?: string | null }; loadingMsgs: boolean; serverId?: string | null; hasOlder?: boolean; live?: boolean; awayCount?: number; loadingOlder?: boolean; loadingNewer?: boolean; canSend?: boolean; canReact?: boolean; canReadHistory?: boolean }>(),
+  // Vue reads a missing boolean as false; a list that is not told may do all.
+  { canSend: true, canReact: true, canReadHistory: true },
+)
 const emit  = defineEmits<{
   react:         [msgId: number, emoji: string]
   openEmoji:     [msgId: number]
@@ -379,7 +383,10 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
         </div>
       </div>
     </div>
-    <div v-else-if="messages.length===0 && !isDM" class="empty ml-empty"><p>No messages yet. Say something! 👋</p></div>
+    <div v-else-if="messages.length===0 && !isDM" class="empty ml-empty">
+      <p v-if="!canReadHistory">You can't read earlier messages in this channel.</p>
+      <p v-else>No messages yet.<template v-if="canSend"> Say something! 👋</template></p>
+    </div>
 
     <!-- v-if, not v-show: the outgoing channel's rows must leave the DOM, or
          the skeleton renders above stale content from wherever you just were. -->
@@ -395,6 +402,8 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
           :editText="editingText"
           :myId="myId"
           :serverId="serverId"
+          :can-send="canSend"
+          :can-react="canReact"
           :typeIn="shouldType(row.msg, { settledIds, myId, channelVisible: pageVisible })"
           :class="{ 'msg-no-anim': !isNewMessage(row.msg.id) }"
           @react="(msgId,emoji) => emit('react',msgId,emoji)"
@@ -419,9 +428,9 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
          buttons are out of the tab order: the keyboard uses each row's own. -->
     <div ref="bar" class="ml-bar" :class="{ shown: barShown }" @click.stop>
       <template v-if="barFor">
-        <button class="ap" tabindex="-1" @click.stop="emit('openEmoji', barFor.id)" v-tip="'React'">😀</button>
-        <button class="ap" tabindex="-1" @click.stop="emit('reply', barFor)" v-tip="'Reply'"><CornerUpLeft :size="16" :stroke-width="1.5"/></button>
-        <button v-if="isOwn(barFor)" class="ap" tabindex="-1" @click.stop="startEdit(barFor)" v-tip="'Edit'"><Pencil :size="16" :stroke-width="1.5"/></button>
+        <button v-if="canReact" class="ap" tabindex="-1" @click.stop="emit('openEmoji', barFor.id)" v-tip="'React'">😀</button>
+        <button v-if="canSend" class="ap" tabindex="-1" @click.stop="emit('reply', barFor)" v-tip="'Reply'"><CornerUpLeft :size="16" :stroke-width="1.5"/></button>
+        <button v-if="isOwn(barFor) && canSend" class="ap" tabindex="-1" @click.stop="startEdit(barFor)" v-tip="'Edit'"><Pencil :size="16" :stroke-width="1.5"/></button>
         <button class="ap" tabindex="-1" @click.stop="emit('openCtx', $event, barFor)" v-tip="'More'"><Ellipsis :size="16" :stroke-width="1.5"/></button>
       </template>
     </div>

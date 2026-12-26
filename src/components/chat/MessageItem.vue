@@ -20,7 +20,11 @@ import { PALETTE } from '@/motion/springs'
 
 const compact = computed(() => appearance.msgLayout === 'compact')
 
-const props = defineProps<{ msg: Message; idx: number; consecutive: boolean; isOwn: boolean; isEditing: boolean; editText: string; myId: string; typeIn?: boolean; serverId?: string | null }>()
+const props = withDefaults(
+  defineProps<{ msg: Message; idx: number; consecutive: boolean; isOwn: boolean; isEditing: boolean; editText: string; myId: string; typeIn?: boolean; serverId?: string | null; canSend?: boolean; canReact?: boolean }>(),
+  // Vue reads a missing boolean as false; anything that does not say may do both.
+  { canSend: true, canReact: true },
+)
 const emit  = defineEmits<{
   react:         [msgId: number, emoji: string]
   openEmoji:     [msgId: number]
@@ -272,16 +276,16 @@ const onReplyPillLeave = () => {
           @click.stop="onPillClick($event, r)">
           <span class="rp-e">{{ r.emoji }}</span> <span class="rp-n"><RollingNumber :value="r.count" /></span>
         </button>
-        <button v-if="msg.reactions?.length" key="+add" class="rp-add" v-tip="'Add Reaction'" @click.stop="emit('openEmoji', msg.id)">+</button>
+        <button v-if="msg.reactions?.length && canReact" key="+add" class="rp-add" v-tip="'Add Reaction'" @click.stop="emit('openEmoji', msg.id)">+</button>
       </TransitionGroup>
     </div>
 
     <!-- The keyboard's bar. A mouse gets the one bar that rides the list's
          hover surface (MessageList, owner-approved M-02). -->
     <div v-if="!isEditing" class="msg-actions" @click.stop>
-      <button class="ap" @click.stop="emit('openEmoji', msg.id)" v-tip="'React'">😀</button>
-      <button class="ap" @click.stop="emit('reply', msg)" v-tip="'Reply'"><CornerUpLeft :size="16" :stroke-width="1.5"/></button>
-      <button v-if="isOwn" class="ap" @click.stop="emit('edit', msg)" v-tip="'Edit'"><Pencil :size="16" :stroke-width="1.5"/></button>
+      <button v-if="canReact" class="ap" @click.stop="emit('openEmoji', msg.id)" v-tip="'React'">😀</button>
+      <button v-if="canSend" class="ap" @click.stop="emit('reply', msg)" v-tip="'Reply'"><CornerUpLeft :size="16" :stroke-width="1.5"/></button>
+      <button v-if="isOwn && canSend" class="ap" @click.stop="emit('edit', msg)" v-tip="'Edit'"><Pencil :size="16" :stroke-width="1.5"/></button>
       <button class="ap" @click.stop="emit('openCtx', $event, msg)" v-tip="'More'"><Ellipsis :size="16" :stroke-width="1.5"/></button>
     </div>
   </div>

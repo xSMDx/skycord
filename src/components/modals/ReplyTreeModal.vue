@@ -6,11 +6,17 @@ import ModalBase from './ModalBase.vue'
 import { stripMarkers } from '@/utils/richText'
 import { previewText } from '@/utils/attachments'
 
-const props = defineProps<{
-  graph:   ReplyGraph | null
-  loading: boolean
-  myId:    string
-}>()
+const props = withDefaults(
+  defineProps<{
+    graph:   ReplyGraph | null
+    loading: boolean
+    myId:    string
+    /** False where the person may not send: editing needs that too. */
+    canSend?: boolean
+  }>(),
+  // Vue reads a missing boolean as false; a tree that is not told may edit.
+  { canSend: true },
+)
 const emit = defineEmits<{ close: []; jumpTo: [dbId: string]; edit: [msg: Message] }>()
 
 const isOwn = (m: Message) => m.authorId === props.myId
@@ -202,7 +208,7 @@ const ctxEdit = () => { if (ctx.value) emit('edit', ctx.value.msg); closeCtx() }
         <div class="rt-ctx" :style="{ left: ctx.x + 'px', top: ctx.y + 'px' }" @click.stop>
           <button class="rt-ctx-item" @click="ctxJump">Jump to message</button>
           <button class="rt-ctx-item" @click="ctxCopy">Copy text</button>
-          <button v-if="isOwn(ctx.msg)" class="rt-ctx-item" @click="ctxEdit">Edit message</button>
+          <button v-if="isOwn(ctx.msg) && canSend" class="rt-ctx-item" @click="ctxEdit">Edit message</button>
         </div>
     </div>
   </ModalBase>
