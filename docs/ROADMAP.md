@@ -133,6 +133,15 @@ and a gap closed in the rank checks. A choice of network adapter and system prox
 (PR #64).
 Changelog: `docs/changelog/v0.26.0.md`.
 
+**v0.27.0 (drafted 2026-12-26):** one tag, `v0.27.0` (server and web client; the apps load the web
+client). Moving people between voice channels, by Move To or by dragging on a computer (PR #73);
+the app following channel permissions, with private channels made in one step and no slowmode for
+Manage messages (PR #74); access rules that hold for calls already running (PR #72); a warning when
+a call keeps dropping (PR #70); and chats that open at the newest message or where they were left
+(PR #71). app.skycord.xyz runs it since 2026-12-26. Still to try by hand with a real voice server: a
+call, moving a second account, taking Speak away during a call, and a private channel.
+Changelog: `docs/changelog/v0.27.0.md`.
+
 **Autoplay for music channels (built 2026-12-23, in v0.26.0):** when a channel's
 queue runs out, Skycord goes on with songs by singers who go together with what people were playing.
 Who goes together comes from ListenBrainz and MusicBrainz; the songs come from the instance's own
@@ -357,9 +366,10 @@ state, voice occupant menus).
 
 ### Still queued
 
-- **Move a member between voice channels.** `RoomServiceClient.moveParticipant` exists in the
-  SDK, so this is cheap — it was left out only to keep the slice honest. `MoveMembers`
-  currently means disconnect alone, and its description says so.
+- ✅ **Move a member between voice channels** (PR #73, 2026-12-24). Move To in the voice menu, and
+  drag and drop on a computer. The moved person’s app switches by itself; the SDK’s
+  `moveParticipant` was not used, since two channels can live on different media servers. Spec:
+  `docs/superpowers/specs/2026-11-22-voice-move-design.md`.
 - ✅ **Kick and ban** (PR #65, 2026-12-23). Bans, a Bans page, and messages from the server to the
   person. Spec: `docs/superpowers/specs/2026-11-22-kick-and-ban-design.md`.
 - **Notification settings, Hide Muted Channels, Privacy Settings, per-server profile** —
