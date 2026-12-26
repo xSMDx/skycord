@@ -1,0 +1,354 @@
+# Link previews in chat: design
+
+**Status:** draft for the owner. The look (section 3) waits for a pick. The server side (sections 5 to
+9) does not depend on that pick and is built on the branch `link-previews`.
+**Date:** 2026-12-27
+**Branch:** `link-previews`, from `334e55b` (v0.27.0)
+
+## 1. What this is
+
+When a message contains a link, Skycord shows a small card under the message: what the link is, so
+people can decide whether to open it. The owner's words: YouTube videos, Steam games, "embeds etc."
+
+Today a link is blue text and nothing more. The permission "Embed links" exists and is shown as
+"Soon"; "Link previews in chat" is on the public roadmap.
+
+**It has worked when:** someone pastes a YouTube or Steam link in a call's side chat, and the crew can
+see what it is without leaving Skycord, on a phone too.
+
+**It has failed, even if it works, when:**
+
+- sending a message gets slower, or the chat jumps while someone reads it;
+- a preview tells another site who is reading the chat;
+- a member can use a link to make the server touch the host's home network;
+- the chat turns into a wall of posters that pushes people's own words off the screen.
+
+### Not in this round
+
+- Building the cards. They wait for the owner's pick.
+- Cards for more sites with their own look (Spotify, X, Twitch). They get the ordinary page card.
+- A preview in the message box before sending.
+- Previews in end-to-end encrypted chats, if those ever come: the server cannot read those messages, so
+  it could not make previews for them.
+
+## 2. What each link gets
+
+| Link | Card | Where the facts come from |
+|---|---|---|
+| YouTube video: `youtube.com/watch`, `youtu.be`, `/shorts/`, `/live/`, `/embed/`, `m.` and `music.` hosts, `youtube-nocookie.com` | Thumbnail, title, channel, start time, player on click | YouTube's public oEmbed address, no key needed |
+| YouTube playlist | The same, marked "Playlist"; the player opens the list | The same |
+| Steam game page: `store.steampowered.com/app/ID` | Art, name, price or discount, short description, platforms, release state | Steam's public store address (`appdetails`), no key needed |
+| Steam community, workshop, guides, profiles, bundles, sales | The ordinary page card, with the site named "Steam Workshop" or "Steam Community" and the `Steam Workshop::` prefix cut from the title | The page itself |
+| Any other page | Site name, title, description, picture | The page's own Open Graph, Twitter or plain title tags |
+| A link straight to a picture | The picture, shown the way an attached photo is | The file |
+| A link straight to a video file | A video tile with its file name and site; plays on click | The first part of the file |
+| Skycord's own invite, join and theme links | No change. They already have cards | Not fetched |
+| A GIF from the built-in GIF picker | No change | Not fetched |
+
+A link gets **no** card when it is inside code, when the author wraps it in angle brackets
+(`<https://example.com>`, the habit people already have from Discord), or when the site says nothing
+useful about itself.
+
+At most **4** links in one message get a card, each address once, in the order they were written. (My
+pick: more than four cards is a wall.)
+
+### Why oEmbed and not a YouTube key
+
+A key would add video length, but every self-hoster would need a Google account to get one. The oEmbed
+address needs nothing. So the card shows no length. (Checked 2026-12-27: normal videos, Shorts and
+playlists all answer; an unknown id answers 400.)
+
+## 3. How it looks: three directions
+
+All three use Skycord's own tokens, sit under the message text at most **400 px** wide (the width of an
+attached photo), and take the full message width on a phone.
+
+**A. Shelf.** Every link gets the same low row: a small square picture on the right, site, title and
+one or two lines on the left. A video opens to full width when you press play.
+*Good:* the calmest chat, easy to scan, five links stay readable. *Cost:* a game or a video looks no
+more interesting than a news article.
+
+**B. Poster.** Every link gets a large picture on top with the text underneath.
+*Good:* the closest to Discord and the most lively. *Cost:* about 300 px of height per link, which
+pushes conversation off the screen, and sites with a poor picture look bad.
+
+**C. By kind. Recommended.** The card fits what the link is. A video is a 16:9 thumbnail with a play
+button. A Steam game is its store art with a price line. A page is the Shelf row. A picture is just the
+picture. **When one message has two or more previews, they all use the row,** so three links never
+become a tower.
+*Good:* videos and games get the room they deserve, articles stay quiet. *Cost:* three shapes to build
+and keep in step instead of one.
+
+I recommend C because the two kinds of link the owner named are the two where the picture *is* the
+information, and for everything else it mostly is not.
+
+The review page shows all three next to today's look, in dark and light, at desktop and phone width.
+
+### Shared rules for every direction
+
+- **Surface** as the existing invite and theme cards: `--bg-floor` ground, `1px solid var(--hover)`,
+  radius `--edge-lg`, 6 px above. No coloured side bar (DESIGN.md dropped those).
+- **Text:** site 12 px `--text-3`; title 15 px 600 `--text-strong`, at most 2 lines; description 13 px
+  `--text-2`, at most 2 lines. Longer text is cut with an ellipsis, and long unbroken words wrap. The
+  server cuts too (title 200 characters, description 350, site 60).
+- **Prices** use tabular figures. A discount is a filled chip with the number written out ("-75%"), the
+  old price struck through and the new price in `--text-strong`, so colour is never the only signal.
+- **The whole card is the link**, with one accessible name ("Title, on site"). Play, remove and "show
+  picture" are separate buttons, 40 px or larger to touch.
+- **Pictures** carry their size from the server, so the box is reserved before the picture loads. A
+  picture that fails to load leaves the card without one.
+
+### States
+
+| State | What happens |
+|---|---|
+| Waiting | The link is there as plain text at once. **No skeleton.** A skeleton that then vanishes (site unreachable, nothing to show) is exactly the jump we want to avoid. The card arrives once, whole. |
+| Arriving | If you are at the bottom, the chat stays at the bottom. If you have scrolled up, what you are reading stays where it is. |
+| Failed or nothing useful | Stays a plain link. No error, no "preview unavailable". |
+| Several links | One card per link in order, at most 4. In direction C they switch to rows. |
+| Long text | Two lines, then an ellipsis. |
+| Adult content | The card keeps its title, but the picture is replaced by a plain cover with "Adult content" and a "Show picture" button. The picture is not loaded until then. Not a blur: a blurred picture is still the picture. |
+| Age-restricted or embedding switched off (YouTube) | Card from the page itself when YouTube gives one. The play button then opens YouTube, because the player would refuse. |
+| Removed by the author or a moderator | The card leaves for everyone. The link stays. Editing something else in the message does not bring it back. |
+| Edited message | A link that is gone loses its card straight away. A new link gets one. Unchanged links keep theirs without a flicker. |
+| Hidden by you | Settings, Appearance: "Show link previews", next to "Always underline links". Only for you, on this device. |
+| Steam price is old | The price was true when the link was posted. It shows for 3 days and then leaves; the rest of the card stays. (My pick: a wrong price is worse than none.) |
+
+### Who can remove a preview
+
+The author, always. In a server channel, also anyone with "Manage messages". In a direct message or
+group, only the author. On desktop it is a small X on the card on hover and on keyboard focus. On a phone
+it is "Remove preview" in the message's long-press menu.
+
+### Playing a video
+
+- Nothing from YouTube loads until you press play. Pressing play loads YouTube's player inside the same
+  box, so nothing moves. The help text says so once, in Settings.
+- The player uses `youtube-nocookie.com`. **Pressing play shows your address to YouTube**, exactly as
+  opening the link would. Reading the chat does not.
+- The frame must carry `referrerpolicy="strict-origin-when-cross-origin"`. Skycord sends
+  `Referrer-Policy: no-referrer`, and without the attribute YouTube answers "Error 153". Tested on
+  2026-12-27 in headless Chrome against a local page with Skycord's header: without the attribute, error
+  153; with it, the video plays from the start time in the link.
+- A Short plays in the same 16:9 box.
+- Not tested: the player inside the desktop app and the Android app.
+
+### Motion
+
+| Element | Trigger | Motion (from → to) | Spring or tween | Blur | Reduced motion |
+|---|---|---|---|---|---|
+| Card | preview arrives | opacity 0 → 1, y 6 → 0 px | 300 ms `cubic-bezier(.215,.61,.355,1)` | 4 → 0 px | fade only |
+| Play button | press | scale 1 → .94, no transition down | release 550/30 | none | veil only |
+| Thumbnail → player | press play | thumbnail stays until the player has loaded, then fades | 200 ms ease-out | none | instant |
+| Adult cover | "Show picture" | cover opacity 1 → 0 | 150 ms | 0 → 4 px | fade only |
+| Card | removed | scale 1 → .92, opacity 1 → 0, then the gap closes | 160 ms, then 200/16 | 0 → 4 px | fade, gap closes at once |
+| X button | hover, focus | opacity 0 → 1 | 150 ms | none | same |
+
+Values are from the approved palette. The space for an arriving card is made at once, not animated,
+because the message list keeps your place by measuring it.
+
+**Taste vs project:** "the gap closes" animates height, which DESIGN.md allows only in named places. It
+is the same motion already approved for a deleted message. The owner decides whether removing a preview
+may use it too; otherwise the gap closes at once.
+
+## 4. Ways to build the server side
+
+**1. Every reader's app fetches the link itself.** No server work, but every site linked in chat learns
+the address of everyone who reads it, and browsers block most of these requests anyway. Rejected.
+
+**2. A separate preview service,** like the music service. The strongest wall between member-chosen
+addresses and the main server, but one more container for every self-hoster, for a feature that must
+also run on an old laptop. Rejected for now; the code is kept in one folder so it can move later.
+
+**3. Inside the API server, behind a strict fetcher. Picked.** Nothing new to install. The price is that
+the API process itself makes requests a member chose, so the fetcher (section 5) has to be right.
+
+## 5. Fetching safely
+
+Every link is treated as hostile. The rules, and what each one stops:
+
+1. **`http` and `https` only, ports 80 and 443 only, no user name or password in the address.** Stops
+   the server being used to knock on other services.
+2. **The address is judged after looking it up, never by its text.** Every answer the name gives must be
+   a public address. This covers loopback, home and office networks, link-local (cloud metadata),
+   carrier NAT, multicast, reserved and documentation ranges. For IPv6 only `2000::/3` is allowed, minus
+   the special blocks inside it (Teredo, ORCHID, documentation, 6to4), and an IPv4 address written as
+   IPv6 is judged as the IPv4 address it is.
+3. **The connection goes to the address that was judged,** not to the name, so a second look-up cannot
+   give a different answer. After connecting, the socket's real remote address is compared once more.
+4. **At most 3 redirects, and each one starts again from rule 1.** Never followed automatically.
+5. **Limits:** 5 s for one request, 10 s for one link in total. A page is read up to `</head>` or
+   512 KB. A Steam or YouTube answer is at most 512 KB. A card picture is at most 4 MB, a directly linked
+   picture 8 MB. Bytes are counted as they arrive; the size a site claims is not trusted.
+6. **Nothing about the reader or the server is sent:** no cookies, no referrer, no sign-in. The
+   user agent is `Skycord/<version> (+link preview)`.
+7. **Only the expected type is read.** A page must be HTML, a picture must *be* a PNG, JPEG, GIF or WebP
+   when its bytes are checked. SVG is refused, because it can carry script. Pictures above 8192 px a side
+   or 40 megapixels are refused.
+8. **Only a 2xx answer makes a card.** A "checking your browser" page answers 403 with a title of its
+   own, which must never become the preview.
+9. **No compression is asked for.** A small compressed answer that unpacks to gigabytes is not possible.
+   A site that compresses anyway gives no card.
+10. Text from a site is cut, cleaned of control and direction-changing characters, made storable
+    (`wellFormed`) and sent as plain text. The app shows it as text, never as HTML.
+
+The page reader is a small hand-written one that walks the `<head>` once. No new dependency, and no
+pattern that a crafted page can make slow.
+
+### What stays visible from outside
+
+- **The linked site sees the server's own address.** For most hosts that is nothing new, because calls
+  connect to the server directly. A host who hides the server behind a proxy should know that any member
+  could learn its address by posting a link to a site they own. For that there is `LINK_PREVIEWS=known`,
+  which only ever contacts YouTube and Steam.
+- **One-time links get opened once.** A link that does something when opened (a "confirm" link) would be
+  opened by the server. Angle brackets or the permission switch it off. Discord behaves the same.
+
+## 6. Pictures
+
+**A preview picture is copied to the Skycord server when the preview is made, and readers load it from
+there.** If the app loaded it from the original site, that site would see the address of everyone who
+opens the channel, just by posting a link to a picture it controls.
+
+Compared with passing the picture through on each view:
+
+- opening a picture never causes a request to another site, so nobody can use it to make the server
+  fetch things;
+- the picture still shows when the site is down or slow;
+- the cost is space, which is capped.
+
+How it works:
+
+- Stored in MongoDB (collection `linkpictures`), like attachments, so it is in the host's normal backup.
+- Address: `/messages/previews/<key>`. The key is 128 random bits, not made from the link, so nobody can
+  test which links were posted. As with attachments, the address needs no sign-in, because an `<img>`
+  cannot send one.
+- Sent with the same protective headers as attachments.
+- The same picture is stored once while a link is in the cache.
+- An hourly sweep deletes pictures no message uses any more, and, above the cap (512 MB by default), the
+  ones longest unused. A card whose picture is gone still shows its text.
+
+`/messages` is already passed to the API by the web server configuration, the dev server and
+`serveClient`, so **the live nginx configuration does not change.**
+
+## 7. From a message to a preview
+
+1. A message is saved and sent exactly as today. Nothing waits.
+2. Saving a message whose text is new or changed calls one hook in the `Message` model. One place
+   covers all of today's ways to send and edit, so none can be forgotten.
+3. The links are picked out of the text. In a channel the author must have "Embed links" there. In
+   direct messages and groups it is always allowed.
+4. Each link is answered from the cache, joined to a fetch already running for the same address, or
+   fetched. At most 4 fetches run at once on the server and 100 wait; beyond that a link stays plain.
+   A member can start at most 20 fetches a minute. Answers from the cache do not count.
+5. The result is written to the message in one conditional step: only if the message still exists and its
+   text is still the text the links came from, and never a preview someone has removed.
+6. Everyone in the conversation, the author included, gets the new event below.
+
+**The cache is in memory, not in the database.** A found preview is kept 6 hours (Steam 1 hour), "nothing
+there" 30 minutes, "could not reach it" 5 minutes, at most 500 links. A stored cache would be a list of
+links people posted that outlives the messages they deleted.
+
+### What is stored on the message
+
+```ts
+interface LinkPreview {
+  id: string                 // for "remove this one"
+  url: string                // the link as written; what a click opens
+  kind: 'youtube' | 'steam' | 'page' | 'image' | 'video'
+  site: string | null        // "YouTube", "Steam", "example.com"
+  title: string | null
+  description: string | null
+  author: string | null      // YouTube channel, Steam developer
+  picture: { key: string; width: number; height: number } | null
+  adult: boolean
+  youtube?: { type: 'video' | 'short' | 'playlist'; videoId: string | null; listId: string | null; start: number; playable: boolean }
+  steam?: {
+    appId: number; type: string; free: boolean; ageLimit: number
+    price: { now: string; before: string | null; discount: number; at: Date } | null
+    platforms: ('windows' | 'mac' | 'linux')[]
+    release: { soon: boolean; date: string | null }
+  }
+  media?: { mime: string; width: number | null; height: number | null; size: number | null }
+}
+```
+
+`Message.previews: LinkPreview[]` and `Message.previewsRemoved: string[]` (links whose preview was
+removed; never sent to the app). The preview is a copy on the message, so opening a channel stays one
+query and an old message looks the way it did.
+
+To the app, `picture` becomes `{ url, width, height }`. The address of the original picture is never sent.
+
+### API and events
+
+| | |
+|---|---|
+| `previews` | A new field on messages in history (direct, group, channel) and never missing: `[]` when there are none |
+| `message:previews` | Server → app. `{ messageId, previews }`, always the full list, so it can arrive twice or out of step with an edit without harm |
+| `GET /messages/previews/:key` | The picture |
+| `DELETE /messages/:messageId/previews/:previewId` | Remove one. `204`; `403` for someone who may not; `404` when the message is not theirs to see |
+
+**For the app side:** the event can arrive before the app knows the message (its own message still has a
+temporary id, or `channel:receive` is a moment behind). The server waits at least 300 ms after saving, and
+the app should keep an event for an unknown message for 10 seconds.
+
+### Search
+
+"has: embed" also finds messages with a preview. Until now it found only invite and theme cards.
+
+## 8. Settings for hosts
+
+```
+LINK_PREVIEWS=on            # on | known (YouTube and Steam only) | off
+LINK_PREVIEWS_STEAM_COUNTRY=us   # whose Steam prices to show, two letters
+LINK_PREVIEWS_STORAGE_MB=512     # space for preview pictures
+```
+
+`off` means the server fetches nothing. Previews already made stay. An unreadable value counts as `off`,
+so a typo never opens the server up more than the host meant.
+
+**If the server cannot reach a site** (some networks block YouTube or Steam), the link stays plain. The log
+says so once per site and hour, not once per message, and never logs the link itself.
+
+## 9. Tests
+
+- Address judging: every blocked range at its first and last address, IPv6 forms, names with mixed
+  answers, a name that changes its answer, redirects to private addresses, odd ports, credentials.
+- The fetcher against real local test servers: slow, endless, oversized, compressed, wrong type, redirect
+  loops, a socket that ends up somewhere else.
+- The page reader: tag order, quotes, entities, character sets, missing tags, 512 KB of junk within a
+  time limit.
+- YouTube and Steam: made-up answers in the real shape. No saved copies of real answers in the repo.
+- Messages: every way to send and edit; edits while a fetch runs; deletes while a fetch runs; removal
+  while a fetch runs; permission; who receives the event; the off switch.
+- No test touches the internet.
+
+## 10. My picks, for the owner to change
+
+1. Direction C.
+2. No skeleton while waiting.
+3. At most 4 previews per message, rows when there are two or more.
+4. Steam prices in US dollars unless the host sets a country; shown for 3 days.
+5. All sites by default, with `known` for hosts who want only YouTube and Steam.
+6. Pictures copied to the server, 512 MB.
+7. Adult pictures behind a cover for everyone, with no setting to turn that off yet.
+8. Moderators can remove previews in channels. In groups only the author can.
+9. Angle brackets around a link mean "no preview".
+
+## 11. What the app side will need later
+
+Not built. Listed here so the next session can start.
+
+- `src/types/index.ts`: `previews` on `Message`.
+- `src/composables/useSocket.ts` and `src/views/ChatApp.vue`: handle `message:previews`, including the
+  10-second wait for unknown messages, and carry `previews` through the message mapping. `ChatApp.vue`
+  belongs to the phone redesign session at the moment.
+- `src/components/chat/MessageItem.vue`: the cards, after attachments and before the invite cards.
+- `src/components/chat/MessageList.vue`: check that a card arriving above what you are reading keeps your
+  place.
+- `src/utils/richText.ts`: show `<https://…>` without the brackets.
+- `src/composables/permissionMeta.ts`: drop "Soon" from "Embed links".
+- Settings: "Show link previews".
+- An older leak worth closing in the same round: a message that is only a link ending in `.gif` is loaded
+  by every reader straight from that site today. With this server side it can become an ordinary picture
+  preview.
