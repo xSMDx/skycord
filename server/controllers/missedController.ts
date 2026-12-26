@@ -2,12 +2,8 @@ import type { Request, Response, NextFunction } from 'express'
 import { Types } from 'mongoose'
 import { Message } from '../models/Message'
 import { User } from '../models/User'
-import { Server } from '../models/Server'
-import { Channel } from '../models/Channel'
-import { Category } from '../models/Category'
 import { Conversation } from '../models/Conversation'
-import { loadAccess, categoryOverwriteMap, channelBits, has } from '../utils/access'
-import { parseOverwrites } from '../permissions'
+import { readableTextChannels } from '../utils/readableChannels'
 import { wireAttachments } from '../services/attachments'
 
 /**
@@ -47,45 +43,12 @@ const levelAt = (prefs: Prefs, chain: string[]): 'all' | 'mentions' | 'nothing' 
 
 interface ChannelInfo { serverId: string; categoryId: string | null; all: boolean }
 
-/**
- * The text channels this person may read, in servers they belong to, each with
- * where it sits and whether its effective level is All messages.
- *
- * loadAccess once per server, the channel's bits once per channel: View
- * Channels, so a channel hidden from someone (or shown only as a locked stub)
- * is never summarised for them, and Read Message History, because what was
- * said while they were away is history.
- */
-const readableChannels = async (userId: string, prefs: Prefs): Promise<Map<string, ChannelInfo>> => {
-  const servers = await Server.find({ members: new Types.ObjectId(userId) })
-    .select('_id owner memberRoles').lean()
-  const found = new Map<string, ChannelInfo>()
-  if (!servers.length) return found
-
-  const serverIds = servers.map(s => s._id)
-  const [channels, categories, accesses] = await Promise.all([
-    Channel.find({ server: { $in: serverIds }, type: 'text' }).select('_id server category overwrites').lean(),
-    Category.find({ server: { $in: serverIds } }).select('_id overwrites').lean(),
-    Promise.all(servers.map(s => loadAccess(s, userId))),
-  ])
-  const accessOf = new Map(servers.map((s, i) => [s._id.toString(), accesses[i]]))
-  const categoryOverwrites = await categoryOverwriteMap(categories)
-
-  for (const c of channels) {
-    const serverId = c.server.toString()
-    const categoryId = c.category ? c.category.toString() : null
-    const bits = channelBits(
-      accessOf.get(serverId)!,
-      categoryOverwrites.get(categoryId ?? '') ?? [],
-      parseOverwrites(c.overwrites),
-    )
-    // A summary of what was said while away is history: it takes both.
-    if (!has(bits, 'ViewChannels') || !has(bits, 'ReadMessageHistory')) continue
-    const chain = categoryId ? [c._id.toString(), categoryId, serverId] : [c._id.toString(), serverId]
-    found.set(c._id.toString(), { serverId, categoryId, all: levelAt(prefs, chain) === 'all' })
-  }
-  return found
-}
+/** The channels this person may read, each with where it sits and whether its effective level is All messages. */
+const readableChannels = async (userId: string, prefs: Prefs): Promise<Map<string, ChannelInfo>> =>
+  new Map((await readableTextChannels(userId)).map(({ id, serverId, categoryId }) => {
+    const chain = categoryId ? [id, categoryId, serverId] : [id, serverId]
+    return [id, { serverId, categoryId, all: levelAt(prefs, chain) === 'all' }]
+  }))
 
 /** Newest first; the id breaks a tie so two requests agree on the order. */
 const newestFirst = (x: { _id: unknown; createdAt: Date }, y: { _id: unknown; createdAt: Date }) =>
