@@ -139,7 +139,7 @@ the app following channel permissions, with private channels made in one step an
 Manage messages (PR #74); access rules that hold for calls already running (PR #72); a warning when
 a call keeps dropping (PR #70); and chats that open at the newest message or where they were left
 (PR #71). app.skycord.xyz runs it since 2026-12-26. Still to try by hand with a real voice server: a
-call, moving a second account, taking Speak away during a call, and a private channel.
+call, taking Speak away during a call, and a private channel.
 Changelog: `docs/changelog/v0.27.0.md`.
 
 **Autoplay for music channels (built 2026-12-23, in v0.26.0):** when a channel's
