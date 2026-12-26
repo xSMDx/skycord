@@ -22,7 +22,7 @@ import { userPref, joinedStreams, chosenStream, joinStream, leaveStream } from '
 import { media, type VideoTrackInfo } from '@/composables/useVoiceMedia'
 
 /** CallStage's tile. `ring` = someone being called who has not picked up. */
-type Tile = { id: string; name: string; avatar: string; speaking: boolean; muted: boolean; ring?: 'ringing' | 'no-answer' }
+type Tile = { id: string; name: string; avatar: string; speaking: boolean; muted: boolean; serverMuted?: boolean; ring?: 'ringing' | 'no-answer' }
 
 const props = defineProps<{
   name: string

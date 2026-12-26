@@ -190,13 +190,14 @@ describe('voice list is back, and each channel folds to faces (owner, 2026-12-07
     return c.slice(from, c.indexOf('<!-- A dragged category held below the last one', from))
   }
 
-  it('shows each person as a row again: face with the speaking ring, name, the stronger audio icon, LIVE', () => {
+  it('shows each person as a row again: face with the speaking ring, name, their audio icons, LIVE', () => {
     const l = list()
     expect(l).toMatch(/class="vc-occ"/)
     expect(l).toMatch(/:ring="o\.speaking \? 'var\(--green-text\)' : null"/)
     expect(l).toMatch(/<span class="vc-occ-name">\{\{ o\.name \}\}<\/span>/)
-    expect(l).toMatch(/<span v-if="o\.deafened"[^>]*><HeadphoneOff/)
-    expect(l).toMatch(/<span v-else-if="o\.muted"[^>]*><MicOff/)
+    // Which icons, and which are red, is voiceMarks' rule (avatarGroup.test.ts).
+    expect(l).toMatch(/v-for="m in voiceMarks\(o\)"[^>]*class="vc-occ-ic"/)
+    expect(l).toMatch(/:is="m\.kind === 'mic' \? MicOff : HeadphoneOff"/)
     expect(l).toMatch(/<span v-if="o\.sharing" class="vc-live"/)
   })
 

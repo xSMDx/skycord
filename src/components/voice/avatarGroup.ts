@@ -2,7 +2,37 @@
  * The words and the cap behind VoiceAvatarGroup, kept out of the component so
  * they can be tested without a DOM.
  */
-export type GroupFace = { id: string; name: string; muted: boolean; deafened: boolean; sharing?: boolean }
+export type GroupFace = VoiceSilence & { id: string; name: string; sharing?: boolean }
+
+/** Who has been silenced: by their own buttons (as their app reports them), and by the server. */
+export type VoiceSilence = { muted: boolean; deafened: boolean; serverMuted?: boolean; serverDeafened?: boolean }
+export type VoiceMark = { kind: 'mic' | 'headphones'; byServer: boolean; label: string }
+
+/**
+ * The mute and deafen icons a person wears: red when the server put it there,
+ * grey when they did. The two come from different places. The server's part is
+ * its own list of restrictions, never the app's report: a server-muted app
+ * reports itself muted like anyone else, and a server-deafened one does not
+ * report it at all.
+ *
+ * Deafening yourself mutes you, so your own headphones icon says both. A server
+ * deafen takes the microphone too (canPublishUnder), so under one their app
+ * reports "muted" whatever they chose, and no grey mic is claimed for it.
+ */
+export const voiceMarks = (o: VoiceSilence): VoiceMark[] => {
+  const marks: VoiceMark[] = []
+  if (o.serverMuted) marks.push({ kind: 'mic', byServer: true, label: 'Muted by the server' })
+  else if (o.muted && !o.deafened && !o.serverDeafened) marks.push({ kind: 'mic', byServer: false, label: 'Muted' })
+  if (o.serverDeafened) marks.push({ kind: 'headphones', byServer: true, label: 'Deafened by the server' })
+  else if (o.deafened) marks.push({ kind: 'headphones', byServer: false, label: 'Deafened' })
+  return marks
+}
+
+/** The one icon a face has room for: what the server imposed first, and headphones over the mic. */
+export const strongestMark = (o: VoiceSilence): VoiceMark | undefined => {
+  const marks = voiceMarks(o).reverse()
+  return marks.find(m => m.byServer) ?? marks[0]
+}
 
 /** Faces a voice channel row shows before the rest fold into "+N" (my pick). */
 export const AVATAR_GROUP_MAX = 5
@@ -10,11 +40,10 @@ export const AVATAR_GROUP_MAX = 5
 /**
  * What the tooltip and the screen reader say for one face. The rows this
  * replaced showed the audio state as an icon; the group has no room for a
- * name, so the state travels in the words too. Deafened implies muted, so
- * only the stronger of the two is said.
+ * name, so the state travels in the words too, as voiceMarks has it.
  */
 export const faceLabel = (o: GroupFace): string =>
-  [o.name, o.deafened ? 'Deafened' : o.muted ? 'Muted' : '', o.sharing ? 'Sharing their screen' : '']
+  [o.name, ...voiceMarks(o).map(m => m.label), o.sharing ? 'Sharing their screen' : '']
     .filter(Boolean).join(' · ')
 
 /** Everyone when they fit; otherwise max-1 faces and a count in the last slot. */

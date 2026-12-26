@@ -28,11 +28,13 @@ import type { AvatarCrop } from '@/types'
 import { PALETTE } from '@/motion/springs'
 import { createSpring, type SpringHandle } from '@/motion/spring'
 import { springAnimate, tweenAnimate } from '@/motion/dom'
-import { faceLabel, visibleFaces, tipPoint, AVATAR_GROUP_MAX } from './avatarGroup'
+import { faceLabel, strongestMark, visibleFaces, tipPoint, AVATAR_GROUP_MAX } from './avatarGroup'
 
 export type GroupOccupant = {
   id: string; name: string; avatar: string; avatarCrop?: AvatarCrop | null
   speaking: boolean; muted: boolean; deafened: boolean; sharing?: boolean
+  /** Imposed by the server, as opposed to the two above, which are their own. */
+  serverMuted?: boolean; serverDeafened?: boolean
 }
 
 const props = withDefaults(defineProps<{
@@ -68,6 +70,9 @@ watch(() => props.occupants.length <= props.max, small => { if (small) expanded.
 const faces = computed(() => (expanded.value ? { shown: props.occupants, more: 0 } : visibleFaces(props.occupants, props.max)))
 const hiddenFaces = computed(() => props.occupants.slice(faces.value.shown.length))
 const groupEl = ref<HTMLElement | null>(null)
+
+/** The face's one corner glyph, as a list of none or one for the template. */
+const badgeOf = (o: GroupOccupant) => { const m = strongestMark(o); return m ? [m] : [] }
 
 /* ── One tooltip that glides between faces ─────────────────────────────── */
 const tipEl = ref<HTMLElement | null>(null)
@@ -186,9 +191,8 @@ onBeforeUnmount(hideTip)
         @blur="onBlurFace"
       >
         <Avatar :src="o.avatar" :alt="o.name" :crop="o.avatarCrop" :ring="o.speaking ? 'var(--green-text)' : null" />
-        <span v-if="o.deafened || o.muted" class="vag-state" aria-hidden="true">
-          <HeadphoneOff v-if="o.deafened" :size="8" :stroke-width="3" />
-          <MicOff v-else :size="8" :stroke-width="3" />
+        <span v-for="m in badgeOf(o)" :key="m.kind" class="vag-state" :class="{ 'by-server': m.byServer }" aria-hidden="true">
+          <component :is="m.kind === 'headphones' ? HeadphoneOff : MicOff" :size="8" :stroke-width="3" />
         </span>
       </button>
     </TransitionGroup>
@@ -206,7 +210,8 @@ onBeforeUnmount(hideTip)
 
 <style scoped>
 .vag { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.vag-faces { display: inline-flex; align-items: center; }
+/* isolation: the badge's z-index counts inside the stack of faces only. */
+.vag-faces { display: inline-flex; align-items: center; isolation: isolate; }
 .vag-face {
   position: relative; display: flex; flex-shrink: 0;
   width: var(--vag-size, 22px); height: var(--vag-size, 22px); padding: 0; margin: 0 0 0 -8px; border: 0;
@@ -224,12 +229,14 @@ onBeforeUnmount(hideTip)
 /* Phones: the 22px face gets a finger-sized hit area without growing. */
 .vag-face::before { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
 .vag-state {
-  position: absolute; right: -3px; bottom: -3px;
+  /* Above the next face, which overlaps this corner and would paint over it. */
+  position: absolute; right: -3px; bottom: -3px; z-index: 2;
   width: 12px; height: 12px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   background: var(--bg-floor); color: var(--text-2);
   box-shadow: 0 0 0 1.5px var(--vag-ring, var(--bg-raised));
 }
+.vag-state.by-server { color: var(--danger); }
 .vag-more {
   font-size: 10px; font-weight: 700; color: var(--text-3);
   padding: 2px 4px; border: 0; border-radius: var(--edge-sm); background: none; cursor: pointer;

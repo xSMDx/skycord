@@ -1076,9 +1076,14 @@ const liveSpeakingById = computed<Record<string, boolean>>(() => {
   return out
 })
 
+/** The server a voice channel belongs to, across every fetched server. */
+const serverOfChannel = (channelId: string): string | undefined =>
+  Object.keys(channelsByServer.value).find(
+    s => (channelsByServer.value[s] ?? []).some(c => c.id === channelId))
+
 /** Sidebar helper: who is sitting in this voice channel right now. */
 const voiceOccupants = (channelId: string):
-    (VoiceOccupant & { speaking: boolean; muted: boolean; deafened: boolean; sharing: boolean })[] => {
+    (VoiceOccupant & { speaking: boolean; muted: boolean; deafened: boolean; sharing: boolean; serverMuted: boolean; serverDeafened: boolean })[] => {
   const room = voiceRoomName('channel', channelId, authUser.value?.id || '')
   const list = voiceRoomOccupants.value[room] ?? []
   // Server-published, so it is known for every voice channel in the sidebar —
@@ -1089,13 +1094,20 @@ const voiceOccupants = (channelId: string):
   // in (a stale call:join whose call:leave never arrived, listing you twice).
   // Only the channel LiveKit actually has you connected to may show rings.
   const scoped = isConnectedVoiceRoom(channelId)
-  return list.map(o => ({
-    ...o,
-    speaking: scoped && (liveSpeakingById.value[o.id] ?? false),
-    muted:    !!states[o.id]?.muted,
-    deafened: !!states[o.id]?.deafened,
-    sharing:  !!states[o.id]?.sharing,
-  }))
+  const sid = serverOfChannel(channelId)
+  return list.map(o => {
+    // What the server imposed comes from its own list, not from their app (voiceMarks).
+    const imposed = sid ? voiceRestrictionOf(sid, o.id) : null
+    return {
+      ...o,
+      speaking: scoped && (liveSpeakingById.value[o.id] ?? false),
+      muted:    !!states[o.id]?.muted,
+      deafened: !!states[o.id]?.deafened,
+      sharing:  !!states[o.id]?.sharing,
+      serverMuted:    !!imposed?.mute,
+      serverDeafened: !!imposed?.deafen,
+    }
+  })
 }
 
 /**
@@ -3870,11 +3882,6 @@ const openVoiceOccupantMenu = (e: MouseEvent, channelId: string, o: { id: string
  * detail has not been fetched — which reads as no powers, so an unfetched
  * server hides the rows rather than offering ones that would 403.
  */
-/** The server a voice channel belongs to, across every fetched server. */
-const serverOfChannel = (channelId: string): string | undefined =>
-  Object.keys(channelsByServer.value).find(
-    s => (channelsByServer.value[s] ?? []).some(c => c.id === channelId))
-
 /**
  * Impose or lift a voice restriction.
  *

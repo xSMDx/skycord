@@ -15,6 +15,7 @@ import { MicOff, HeadphoneOff } from 'lucide-vue-next'
 import { PALETTE } from '@/motion/springs'
 import { springAnimate, tweenAnimate } from '@/motion/dom'
 import type { GroupOccupant } from './VoiceAvatarGroup.vue'
+import { voiceMarks } from './avatarGroup'
 
 const props = withDefaults(defineProps<{
   occupants: GroupOccupant[]; tabbable?: boolean
@@ -76,11 +77,11 @@ const onLeave = (el: Element, done: () => void) => {
     >
       <span class="vc-occ-av"><Avatar :src="o.avatar" :alt="o.name" :crop="o.avatarCrop" :ring="o.speaking ? 'var(--green-text)' : null" /></span>
       <span class="vc-occ-name">{{ o.name }}</span>
-      <!-- Deafened implies muted, so only the stronger of the two is shown: a
-           row wearing both icons says the same thing twice and leaves less
-           room for the name. -->
-      <span v-if="o.deafened" class="vc-occ-ic" v-tip="'Deafened'"><HeadphoneOff :size="14" :stroke-width="2.25"/></span>
-      <span v-else-if="o.muted" class="vc-occ-ic" v-tip="'Muted'"><MicOff :size="14" :stroke-width="2.25"/></span>
+      <!-- Red is the server's doing, grey their own. A second icon only where
+           it says something the first does not (voiceMarks). -->
+      <span v-for="m in voiceMarks(o)" :key="m.kind" class="vc-occ-ic" :class="{ 'by-server': m.byServer }" v-tip="m.label" role="img" :aria-label="m.label">
+        <component :is="m.kind === 'mic' ? MicOff : HeadphoneOff" :size="14" :stroke-width="2.25"/>
+      </span>
       <span v-if="o.sharing" class="vc-live">LIVE</span>
     </button>
   </TransitionGroup>
@@ -102,8 +103,9 @@ const onLeave = (el: Element, done: () => void) => {
 .vc-occ-av { width: 20px; height: 20px; flex-shrink: 0; display: flex; }
 .vc-occ-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vc-occ-ic { display: flex; flex-shrink: 0; color: var(--text-3); }
-/* Not an icon: a word survives being the only red thing in a list of grey
-   ones. Same look as the room's LIVE on a folded channel row. */
+.vc-occ-ic.by-server { color: var(--danger); }
+/* A word in a filled chip, so it cannot be taken for a red server mute. Same
+   look as the room's LIVE on a folded channel row. */
 .vc-live {
   flex-shrink: 0; font-size: 9.5px; font-weight: 800; letter-spacing: .4px;
   color: var(--text-on-danger); background: var(--danger);

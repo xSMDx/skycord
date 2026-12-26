@@ -3,6 +3,7 @@ import SlashIcon from '@/components/ui/SlashIcon.vue'
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Mic, PhoneOff, Video, MonitorUp, Ellipsis, ChevronDown, Phone, X, Maximize2, Minimize2, Music2 } from 'lucide-vue-next'
 import { useVoice } from '@/composables/useVoice'
+import { useServers } from '@/composables/useServers'
 import CallStage from './CallStage.vue'
 import MicFlyout from './MicFlyout.vue'
 import MusicFlyout from './MusicFlyout.vue'
@@ -168,15 +169,28 @@ const avatarById = computed(() => avatarCache.value)
 // Tiles for the in-call stage. Joined → live LiveKit participants. Connecting →
 // an optimistic self tile (so you "land" in the call instantly) plus anyone
 // already present.
-type Tile = { id: string; name: string; avatar: string; speaking: boolean; muted: boolean; ring?: 'ringing' | 'no-answer' }
+type Tile = { id: string; name: string; avatar: string; speaking: boolean; muted: boolean; serverMuted?: boolean; ring?: 'ringing' | 'no-answer' }
+// A mute the server imposed is drawn red, so the tiles need it apart from
+// `muted`. A server deafen takes the microphone too (canPublishUnder). Only a
+// server's voice channel has either; a DM or group call never does.
+const { channelsByServer, voiceRestrictionOf } = useServers()
+const callServerId = computed(() => props.kind !== 'channel' ? undefined
+  : Object.keys(channelsByServer.value).find(
+      s => (channelsByServer.value[s] ?? []).some(c => c.id === props.convId)))
+const serverMutedHere = (userId: string): boolean => {
+  if (!callServerId.value) return false
+  const { mute, deafen } = voiceRestrictionOf(callServerId.value, userId)
+  return mute || deafen
+}
 const stageTiles = computed<Tile[]>(() => {
   if (joinedHere.value) {
-    const live = voice.participants.map(p => ({
+    const live: Tile[] = voice.participants.map(p => ({
       id: p.id,
       name: p.local ? (props.me?.name || p.name) : p.name,
       avatar: avatarById.value[p.id] || (p.local ? (props.me?.avatar || '') : ''),
       speaking: p.speaking && !p.muted,
       muted: p.muted,
+      serverMuted: serverMutedHere(p.id),
     }))
     // Nobody has answered yet — show who we're calling, ringing, beside you.
     // The tile stays after the ring times out (as "no answer") so the call
@@ -191,7 +205,7 @@ const stageTiles = computed<Tile[]>(() => {
     return live
   }
   const meTile: Tile = { id: 'me', name: props.me?.name || 'You', avatar: props.me?.avatar || '', speaking: false, muted: voice.localMuted }
-  return [meTile, ...others.value.map(o => ({ id: o.id, name: o.name, avatar: o.avatar, speaking: false, muted: false }))]
+  return [meTile, ...others.value.map(o => ({ id: o.id, name: o.name, avatar: o.avatar, speaking: false, muted: false, serverMuted: serverMutedHere(o.id) }))]
 })
 // Camera/screen buttons are disabled until joinedHere: publishing during the
 // connecting window would register under the real LiveKit identity while the
