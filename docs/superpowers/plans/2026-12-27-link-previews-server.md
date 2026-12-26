@@ -53,7 +53,7 @@ cd /h/projects/sykord-wt/link-previews && MONGO_URI=mongodb://127.0.0.1:27017/sy
 | `server/previews/broadcast.ts` | Sending `message:previews` to the right rooms |
 | `server/controllers/previewsController.ts`, `server/routes/previews.ts` | `GET` picture, `DELETE` preview |
 
-Shared types (Task 1 creates this file exactly):
+Shared types. `server/previews/types.ts` already exists, with these and the fetch types of Task 2 (`FetchFail`, `ReadRule`, `FetchRequest`, `FetchOutcome`, `Fetcher`). Import them; do not redeclare them:
 
 ```ts
 export type PreviewKind = 'youtube' | 'steam' | 'page' | 'image' | 'video'
@@ -91,7 +91,7 @@ export const wirePreviews = (list: readonly LinkPreview[] | null | undefined): W
 
 ### Task 1: Address guard
 
-**Files:** Create `server/previews/types.ts`, `server/previews/urlGuard.ts`. Test `server/__tests__/previewsUrlGuard.test.ts`. Read first: `music/src/urlGuard.ts` (same idea; do not import from it).
+**Files:** Create `server/previews/urlGuard.ts`. Test `server/__tests__/previewsUrlGuard.test.ts`. Read first: `music/src/urlGuard.ts` (same idea; do not import from it).
 
 **Interfaces, produces:**
 
