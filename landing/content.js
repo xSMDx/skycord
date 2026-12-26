@@ -11,7 +11,7 @@
       'Server settings, with a page for the server, its roles, and each channel — live now',
       'Server Mute, Server Deafen and Disconnect for someone in a voice channel — live now',
       'Dragging channels and categories into whatever order you want — live now',
-      'Moving somebody into a different voice channel, rather than only disconnecting them',
+      'Moving somebody into a different voice channel, rather than only disconnecting them — live now',
       'Kicking and banning, with a list of who is banned and a message to the person — live now',
       'Per-server notification settings, and hiding muted channels — live now',
       'A per-server profile'
@@ -121,6 +121,19 @@
 ];
 
   var RELEASES = [{
+    v: 'v0.27.0', date: 'Dec 26, 2026', time: '23:30 UTC+1', title: 'Move people in voice, and private channels in one step',
+    items: [
+      ['add', 'Move people between voice channels. Right-click someone in a voice channel (long-press on a phone) and pick Move To, or on a computer drag them onto another voice channel. Their call switches by itself and tells them where they went. You need the Move members permission, you can only move people below you, and you must be able to join the channel you move them to. They only need to be able to see it, and they can stay as long as they are in it. Move members also gets you into a voice channel that is full.'],
+      ['add', 'Private channels in one step. When you make a channel there is now a Private channel switch, if you have the Manage roles permission. The channel is hidden from everyone else from the start, you choose who gets in under Edit Channel, Permissions, and it carries a small lock in the list.'],
+      ['add', 'A warning when a call keeps dropping. After three drops in three minutes, the call panel and the phone’s call screen say: “This call keeps dropping. Try another network.” Skycord still rejoins by itself.'],
+      ['imp', 'The app offers only what your role allows. Without permission to send messages, a short note stands where the message box was. Pin, delete for other people’s messages and new reactions show only when your role has them. A channel you can see but not open is greyed out and says so when you click it.'],
+      ['imp', 'A channel can stop a role from moving people. In a voice channel’s or a category’s Permissions, under Advanced permissions, deny Move members to the role. A channel rule can take this away, but not give it.'],
+      ['imp', 'People with the Manage messages permission skip slowmode, as the server owner already did.'],
+      ['fix', 'Permission changes now reach calls that are already running. Take Connect away and the people already in the channel are removed, unless a moderator moved them there and they can still see it. Take Speak or Video away and it stops at once. Other permission checks are tighter too. If you run your own server, please update soon.'],
+      ['fix', 'A chat opens in the right place. Switching to a chat shows its newest message, or the spot you had scrolled up to in it. Before, a short chat could open below its messages after a long one.'],
+      ['fix', 'Reading back is steadier. Loading older messages keeps you on the one you were reading, jumping to a search result, a reply or a pin scrolls to it even when it was not loaded yet, and Jump to present no longer leaves messages out of order.'],
+    ]
+  }, {
     v: 'v0.26.0', date: 'Dec 23, 2026', time: '18:00 UTC+1', title: 'Music that carries on, kick and ban, and your choice of network',
     items: [
       ['add', 'The music carries on by itself. Autoplay is on from the start: when a music channel runs out of songs and somebody is still listening, Skycord goes on with songs that fit the last ones people added, by other singers too. A song somebody adds always comes first, and whoever controls the channel can skip an Autoplay song without a vote. After 3 hours in which nobody touched the music, it stops.'],
