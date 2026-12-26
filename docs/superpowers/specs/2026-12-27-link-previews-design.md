@@ -63,23 +63,23 @@ playlists all answer; an unknown id answers 400.)
 All three use Skycord's own tokens, sit under the message text at most **400 px** wide (the width of an
 attached photo), and take the full message width on a phone.
 
-**A. Shelf.** Every link gets the same low row: a small square picture on the right, site, title and
-one or two lines on the left. A video opens to full width when you press play.
-*Good:* the calmest chat, easy to scan, five links stay readable. *Cost:* a game or a video looks no
-more interesting than a news article.
-
-**B. Poster.** Every link gets a large picture on top with the text underneath.
-*Good:* the closest to Discord and the most lively. *Cost:* about 300 px of height per link, which
-pushes conversation off the screen, and sites with a poor picture look bad.
-
-**C. By kind. Recommended.** The card fits what the link is. A video is a 16:9 thumbnail with a play
-button. A Steam game is its store art with a price line. A page is the Shelf row. A picture is just the
+**A. By kind. Recommended.** The card fits what the link is. A video is a 16:9 thumbnail with a play
+button. A Steam game is its store art with a price line. A page is a low row with a small square picture. A picture is just the
 picture. **When one message has two or more previews, they all use the row,** so three links never
 become a tower.
 *Good:* videos and games get the room they deserve, articles stay quiet. *Cost:* three shapes to build
 and keep in step instead of one.
 
-I recommend C because the two kinds of link the owner named are the two where the picture *is* the
+**B. Shelf.** Every link gets the same low row: a small square picture on the right, site, title and
+one or two lines on the left. A video opens to full width when you press play.
+*Good:* the calmest chat, easy to scan, five links stay readable. *Cost:* a game or a video looks no
+more interesting than a news article.
+
+**C. Poster.** Every link gets a large picture on top with the text underneath.
+*Good:* the closest to Discord and the most lively. *Cost:* about 300 px of height per link, which
+pushes conversation off the screen, and sites with a poor picture look bad.
+
+I recommend A because the two kinds of link the owner named are the two where the picture *is* the
 information, and for everything else it mostly is not.
 
 The review page shows all three next to today's look, in dark and light, at desktop and phone width.
@@ -105,7 +105,7 @@ The review page shows all three next to today's look, in dark and light, at desk
 | Waiting | The link is there as plain text at once. **No skeleton.** A skeleton that then vanishes (site unreachable, nothing to show) is exactly the jump we want to avoid. The card arrives once, whole. |
 | Arriving | If you are at the bottom, the chat stays at the bottom. If you have scrolled up, what you are reading stays where it is. |
 | Failed or nothing useful | Stays a plain link. No error, no "preview unavailable". |
-| Several links | One card per link in order, at most 4. In direction C they switch to rows. |
+| Several links | One card per link in order, at most 4. In direction A they switch to rows. |
 | Long text | Two lines, then an ellipsis. |
 | Adult content | The card keeps its title, but the picture is replaced by a plain cover with "Adult content" and a "Show picture" button. The picture is not loaded until then. Not a blur: a blurred picture is still the picture. |
 | Age-restricted or embedding switched off (YouTube) | Card from the page itself when YouTube gives one. The play button then opens YouTube, because the player would refuse. |
@@ -286,7 +286,7 @@ To the app, `picture` becomes `{ url, width, height }`. The address of the origi
 | `previews` | A new field on messages in history (direct, group, channel) and never missing: `[]` when there are none |
 | `message:previews` | Server → app. `{ messageId, previews }`, always the full list, so it can arrive twice or out of step with an edit without harm |
 | `GET /messages/previews/:key` | The picture |
-| `DELETE /messages/:messageId/previews/:previewId` | Remove one. `204`; `403` for someone who may not; `404` when the message is not theirs to see |
+| `DELETE /messages/:messageId/previews/:previewId` | Remove one. `{ ok: true }`; `403` for someone who may not; `404` when the message is not theirs to see |
 
 **For the app side:** the event can arrive before the app knows the message (its own message still has a
 temporary id, or `channel:receive` is a moment behind). The server waits at least 300 ms after saving, and
@@ -307,8 +307,9 @@ LINK_PREVIEWS_STORAGE_MB=512     # space for preview pictures
 `off` means the server fetches nothing. Previews already made stay. An unreadable value counts as `off`,
 so a typo never opens the server up more than the host meant.
 
-**If the server cannot reach a site** (some networks block YouTube or Steam), the link stays plain. The log
-says so once per site and hour, not once per message, and never logs the link itself.
+**If the server cannot reach a site** (some networks block YouTube or Steam), the link stays plain. For YouTube
+and Steam the log says so, at most once an hour each. For any other site it says nothing: a log of sites
+would be a log of what members share.
 
 ## 9. Tests
 
@@ -325,7 +326,7 @@ says so once per site and hour, not once per message, and never logs the link it
 
 ## 10. My picks, for the owner to change
 
-1. Direction C.
+1. Direction A, "By kind".
 2. No skeleton while waiting.
 3. At most 4 previews per message, rows when there are two or more.
 4. Steam prices in US dollars unless the host sets a country; shown for 3 days.
