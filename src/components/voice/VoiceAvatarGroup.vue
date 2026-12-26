@@ -210,7 +210,8 @@ onBeforeUnmount(hideTip)
 
 <style scoped>
 .vag { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.vag-faces { display: inline-flex; align-items: center; }
+/* isolation: the badge's z-index counts inside the stack of faces only. */
+.vag-faces { display: inline-flex; align-items: center; isolation: isolate; }
 .vag-face {
   position: relative; display: flex; flex-shrink: 0;
   width: var(--vag-size, 22px); height: var(--vag-size, 22px); padding: 0; margin: 0 0 0 -8px; border: 0;
@@ -228,7 +229,8 @@ onBeforeUnmount(hideTip)
 /* Phones: the 22px face gets a finger-sized hit area without growing. */
 .vag-face::before { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
 .vag-state {
-  position: absolute; right: -3px; bottom: -3px;
+  /* Above the next face, which overlaps this corner and would paint over it. */
+  position: absolute; right: -3px; bottom: -3px; z-index: 2;
   width: 12px; height: 12px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   background: var(--bg-floor); color: var(--text-2);

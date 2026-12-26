@@ -121,6 +121,12 @@ const expectMarks = async (name, page, selector, who, want) => {
   check(name, got === want, `wanted ${want}, saw ${got}`)
 }
 
+/** Each folded face's badge: drawn on top, or under the face that overlaps it. */
+const badgeLayers = page => page.evaluate(() => [...document.querySelectorAll('.vc-faces .vag-state')].map(badge => {
+  const r = badge.getBoundingClientRect()
+  return badge.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) ? 'on top' : 'covered'
+}))
+
 const main = async () => {
   const instanceDir = path.join(tmpdir(), `skycord-e2e-voicesilence-${process.pid}`)
   mkdirSync(instanceDir, { recursive: true })
@@ -242,13 +248,42 @@ const main = async () => {
     await impose({ deafen: false })
     await sleep(800)
     await expectMarks('server muted: the folded face', a, FACE, B.name, 'mic:red')
+    // Both muted, so one badge or the other sits where the next face overlaps.
+    await press(a, 'toggleMute')
+    await a.mouse.move(900, 500)
+    await sleep(800)
+    const layers = await badgeLayers(a)
+    check('no face badge is hidden under the next face', layers.join() === 'on top,on top', layers.join() || 'no badges')
     await shot(a, 'folded')
+    await press(a, 'toggleMute')
     await impose(free)
     await sleep(800)
     await openMic(b)
     await press(b, 'toggleDeafen')
     await sleep(800)
     await expectMarks('B deafened themselves: the folded face', a, FACE, B.name, 'headphones:grey')
+
+    // ── A plain member sees it too, as it happens and on a fresh load ─────────
+    const openServer = page => page.getByRole('button', { name: 'Quiet Hall' }).first().click()
+    await impose(free)
+    await openMic(b)
+    await openServer(b)
+    await b.locator('.vc-occ').filter({ hasText: B.name }).waitFor()
+    await impose({ mute: true })
+    await expectMarks('a plain member, server muted: their sidebar row', b, ROW, B.name, 'mic:red')
+    await b.reload()
+    await openServer(b)
+    await connectTo(b)
+    if (!await inCall(b)) throw new Error('B did not get back into the call')
+    await expectMarks('a plain member, after a reload: their sidebar row', b, ROW, B.name, 'mic:red')
+
+    // ── Light theme ──
+    await a.evaluate(() => { document.documentElement.dataset.theme = 'light' })
+    await impose({ deafen: true })
+    await a.locator('.vc-fold-btn').first().click({ force: true })
+    await expectMarks('light theme: the sidebar row', a, ROW, B.name, 'mic:red + headphones:red')
+    await shot(a, 'light')
+    await impose(free)
 
     // ── A phone ──────────────────────────────────────────────────────────────
     await a.evaluate(async () => (await import('/src/composables/useVoice.ts')).useVoice().leave())

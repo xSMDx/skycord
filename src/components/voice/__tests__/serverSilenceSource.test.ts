@@ -29,6 +29,11 @@ describe('server mute and deafen are red', () => {
     expect(rule(src, selector)).toContain('var(--danger)')
   })
 
+  it('draws the face badge above the next face, which overlaps it', () => {
+    expect(rule(faces, '.vag-state')).toContain('z-index')
+    expect(rule(faces, '.vag-faces')).toContain('isolation: isolate')
+  })
+
   it('leaves a mute of your own out of the red on the phone sheet', () => {
     expect(rule(phoneSheet, '.pcsh-state.muted')).not.toContain('--danger')
   })
