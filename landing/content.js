@@ -121,7 +121,7 @@
 ];
 
   var RELEASES = [{
-    v: 'v0.27.0', date: 'Dec 26, 2026', time: '23:30 UTC+1', title: 'Move people in voice, and private channels in one step',
+    v: 'v0.27.0', date: 'Dec 27, 2026', time: '01:00 UTC+1', title: 'Move people in voice, and private channels in one step',
     items: [
       ['add', 'Move people between voice channels. Right-click someone in a voice channel (long-press on a phone) and pick Move To, or on a computer drag them onto another voice channel. Their call switches by itself and tells them where they went. You need the Move members permission, you can only move people below you, and you must be able to join the channel you move them to. They only need to be able to see it, and they can stay as long as they are in it. Move members also gets you into a voice channel that is full.'],
       ['add', 'Private channels in one step. When you make a channel there is now a Private channel switch, if you have the Manage roles permission. The channel is hidden from everyone else from the start, you choose who gets in under Edit Channel, Permissions, and it carries a small lock in the list.'],

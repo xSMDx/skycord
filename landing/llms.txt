@@ -34,7 +34,7 @@ central service that self-hosters depend on.
 - Licence: AGPL-3.0
 - Source: https://github.com/xSMDx/skycord
 - Self-host: `curl -fsSL https://skycord.xyz/install.sh | sudo bash`
-- Latest release: v0.27.0 (26 December 2026) — moving people between voice
+- Latest release: v0.27.0 (27 December 2026) — moving people between voice
   channels (Move To, or drag on a computer), private channels made in one step and
   marked with a lock, an app that offers only what your role allows, a channel
   that can stop a role from moving people, permission changes that reach calls
