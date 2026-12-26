@@ -23,7 +23,7 @@ const props = defineProps<{
   // is dimmed so it reads as "waiting on them" rather than as a participant who
   // is simply silent. 'ringing' adds the pulsing rings; 'no-answer' is the same
   // tile after the ring gives up — the call stays open, so they can still join.
-  tiles:  { id: string; name: string; avatar: string; speaking: boolean; muted: boolean; ring?: RingState }[]
+  tiles:  { id: string; name: string; avatar: string; speaking: boolean; muted: boolean; serverMuted?: boolean; ring?: RingState }[]
   videos: VideoTrackInfo[]
   // Show the filmstrip of non-focused tiles in spotlight. False in compact
   // spotlight (chat visible) → focused tile only; true in expand/fullscreen.
@@ -107,7 +107,7 @@ const cellAvatar = (c: Cell) => c.kind !== 'video' ? c.avatar
 type Cell =
   | { kind: 'video'; key: string; name: string; speaking: boolean; source: 'camera' | 'screen'; video: VideoTrackInfo }
   | { kind: 'stream'; key: string; owner: string; name: string; speaking: boolean; avatar: string; joined: boolean }
-  | { kind: 'avatar'; key: string; name: string; speaking: boolean; muted: boolean; avatar: string; ring?: RingState }
+  | { kind: 'avatar'; key: string; name: string; speaking: boolean; muted: boolean; serverMuted?: boolean; avatar: string; ring?: RingState }
 
 /** Your own video you've asked not to see: the camera by setting, the screen
  *  by "Hide stream preview". Others still receive both. */
@@ -138,7 +138,7 @@ const cells = computed<Cell[]>(() => {
                    speaking: t.speaking, avatar: t.avatar, joined: joinedStreams.has(t.id) })
       }
     } else if (voiceSettings.showNonVideo) {
-      out.push({ kind: 'avatar', key: t.id, name: t.name, speaking: t.speaking, muted: t.muted, avatar: t.avatar, ring: t.ring })
+      out.push({ kind: 'avatar', key: t.id, name: t.name, speaking: t.speaking, muted: t.muted, serverMuted: t.serverMuted, avatar: t.avatar, ring: t.ring })
     }
   }
   // A share whose sharer hasn't landed in `tiles` yet (presence lag) gets its
@@ -289,7 +289,7 @@ onBeforeUnmount(() => {
       <div class="s-av" :class="{ speaking: t.speaking, ringing: !!t.ring }">
         <Avatar v-if="t.avatar" :src="t.avatar" :alt="t.name" :crop="(t as any).avatarCrop" />
         <template v-else>{{ initial(t.name) }}</template>
-        <span v-if="t.muted" class="s-mute"><MicOff :size="14" :stroke-width="2.25" /></span>
+        <span v-if="t.muted || t.serverMuted" class="s-mute" :class="{ 'by-server': t.serverMuted }" role="img" :aria-label="t.serverMuted ? 'Muted by the server' : 'Muted'"><MicOff :size="14" :stroke-width="2.25" /></span>
         <!-- Dialling happens BEFORE any video exists, so this layout — not the
              grid — is where a ringing tile actually appears. -->
         <template v-if="t.ring === 'ringing'">
@@ -377,7 +377,7 @@ onBeforeUnmount(() => {
             <template v-else>{{ initial(c.name) }}</template>
           </div>
         </div>
-        <span v-if="c.muted" class="g-mute"><MicOff :size="14" :stroke-width="2.25" /></span>
+        <span v-if="c.muted || c.serverMuted" class="g-mute" :class="{ 'by-server': c.serverMuted }" role="img" :aria-label="c.serverMuted ? 'Muted by the server' : 'Muted'"><MicOff :size="14" :stroke-width="2.25" /></span>
       </template>
       <span class="g-name">
         <Monitor v-if="(c.kind === 'video' && c.source === 'screen') || c.kind === 'stream'" :size="14" :stroke-width="2.25" />
@@ -451,6 +451,7 @@ button { border: none; }
   position: absolute; right: -2px; bottom: -2px; width: 22px; height: 22px; border-radius: 50%;
   background: var(--bg-chatbar); color: var(--text-2); display: flex; align-items: center; justify-content: center; border: 3px solid var(--bg-floor);
 }
+.s-mute.by-server { color: var(--danger); }
 /* Capped, because the name is what sizes the tile. An avatar is 72px, but
    the tile is as wide as its longest child — so one long display name made
    a 186px tile beside 72px neighbours, and on a phone that one tile ate a
@@ -595,6 +596,7 @@ button { border: none; }
   position: absolute; right: 8px; bottom: 8px; width: 22px; height: 22px; border-radius: 50%;
   background: var(--media-veil-strong); color: var(--on-media); display: flex; align-items: center; justify-content: center;
 }
+.g-mute.by-server { color: var(--danger); }
 
 /* ── Join stream / Leave stream ───────────────────────────────────────────
    A share you have not joined is the sharer's tile — their avatar on their

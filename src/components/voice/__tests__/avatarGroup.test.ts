@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { faceLabel, visibleFaces, tipPoint, AVATAR_GROUP_MAX, TIP_GAP } from '../avatarGroup'
+import { faceLabel, voiceMarks, strongestMark, visibleFaces, tipPoint, AVATAR_GROUP_MAX, TIP_GAP } from '../avatarGroup'
 import src from '../VoiceAvatarGroup.vue?raw'
 
-const o = (name: string, s: Partial<{ muted: boolean; deafened: boolean; sharing: boolean }> = {}) =>
+const o = (name: string, s: Partial<{ muted: boolean; deafened: boolean; sharing: boolean; serverMuted: boolean; serverDeafened: boolean }> = {}) =>
   ({ id: name, name, muted: false, deafened: false, sharing: false, ...s })
 
 describe('faceLabel', () => {
@@ -13,8 +13,61 @@ describe('faceLabel', () => {
     expect(faceLabel(o('tobi', { muted: true, deafened: true }))).toBe('tobi · Deafened')
     expect(faceLabel(o('tobi', { muted: true }))).toBe('tobi · Muted')
   })
+  it('says when the server did it', () => {
+    expect(faceLabel(o('tobi', { muted: true, serverMuted: true }))).toBe('tobi · Muted by the server')
+    expect(faceLabel(o('tobi', { serverDeafened: true }))).toBe('tobi · Deafened by the server')
+    expect(faceLabel(o('tobi', { muted: true, deafened: true, serverMuted: true }))).toBe('tobi · Muted by the server · Deafened')
+  })
   it('adds screen sharing after the audio state', () => {
     expect(faceLabel(o('ash', { muted: true, sharing: true }))).toBe('ash · Muted · Sharing their screen')
+  })
+})
+
+describe('voiceMarks: which mute and deafen icons a person wears, and who put them there', () => {
+  const marks = (s: Parameters<typeof o>[1]) => voiceMarks(o('mira', s)).map(m => `${m.kind}:${m.byServer ? 'server' : 'self'}`)
+
+  it('wears nothing when nothing silences them', () => {
+    expect(marks({})).toEqual([])
+  })
+  it('keeps their own choice as their own, with one icon for a self deafen', () => {
+    expect(marks({ muted: true })).toEqual(['mic:self'])
+    expect(marks({ muted: true, deafened: true })).toEqual(['headphones:self'])
+  })
+  it('marks a server mute, although the muted app reports itself muted', () => {
+    expect(marks({ muted: true, serverMuted: true })).toEqual(['mic:server'])
+  })
+  it('marks a server deafen, which the app never reports', () => {
+    expect(marks({ serverDeafened: true })).toEqual(['headphones:server'])
+  })
+  it('never calls a mute their own under a server deafen, which takes the microphone too', () => {
+    // canPublishUnder (server/utils/voiceModeration.ts): the app of a
+    // server-deafened person reports itself muted, whatever they chose.
+    expect(marks({ muted: true, serverDeafened: true })).toEqual(['headphones:server'])
+  })
+  it('shows both when each says something the other does not', () => {
+    expect(marks({ muted: true, deafened: true, serverMuted: true })).toEqual(['mic:server', 'headphones:self'])
+    expect(marks({ serverMuted: true, serverDeafened: true })).toEqual(['mic:server', 'headphones:server'])
+  })
+  it('does not repeat the headphones for someone deafened by both', () => {
+    expect(marks({ muted: true, deafened: true, serverDeafened: true })).toEqual(['headphones:server'])
+  })
+})
+
+describe('strongestMark: the one icon a face has room for', () => {
+  const one = (s: Parameters<typeof o>[1]) => {
+    const m = strongestMark(o('mira', s))
+    return m ? `${m.kind}:${m.byServer ? 'server' : 'self'}` : null
+  }
+  it('puts what the server imposed first', () => {
+    expect(one({ muted: true, deafened: true, serverMuted: true })).toBe('mic:server')
+    expect(one({ deafened: true, serverDeafened: true })).toBe('headphones:server')
+  })
+  it('then the stronger of two from the server', () => {
+    expect(one({ serverMuted: true, serverDeafened: true })).toBe('headphones:server')
+  })
+  it('is their own icon otherwise, or none', () => {
+    expect(one({ muted: true, deafened: true })).toBe('headphones:self')
+    expect(one({})).toBeNull()
   })
 })
 

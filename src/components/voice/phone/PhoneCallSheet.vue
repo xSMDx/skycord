@@ -36,7 +36,7 @@ import { musicCardLabel } from '@/composables/phoneCallRules'
 import { music, musicAvailable } from '@/composables/useMusic'
 import { sheetOffset, velocityOf, settlesOpen } from '@/composables/sheetDrag'
 
-type Person = { id: string; name: string; avatar: string; speaking: boolean; muted: boolean }
+type Person = { id: string; name: string; avatar: string; speaking: boolean; muted: boolean; serverMuted?: boolean }
 
 const props = defineProps<{
   participants: Person[]
@@ -356,7 +356,7 @@ onBeforeUnmount(() => {
               >
                 <span class="pcsh-av" :class="{ speaking: p.speaking }"><Avatar :src="p.avatar || defaultAvatar(p.name)" alt="" still /></span>
                 <span class="pcsh-name">{{ p.name }}</span>
-                <span v-if="p.muted" class="pcsh-state muted" role="img" aria-label="Muted"><MicOff :size="16" :stroke-width="2.25" /></span>
+                <span v-if="p.muted || p.serverMuted" class="pcsh-state muted" :class="{ 'by-server': p.serverMuted }" role="img" :aria-label="p.serverMuted ? 'Muted by the server' : 'Muted'"><MicOff :size="16" :stroke-width="2.25" /></span>
                 <span v-else-if="p.speaking" class="pcsh-state talking" role="img" aria-label="Talking"><Mic :size="16" :stroke-width="2.25" /></span>
                 <ChevronRight v-if="p.id !== selfId" class="pcsh-chev" :size="16" :stroke-width="2.25" aria-hidden="true" />
               </component>
@@ -541,7 +541,9 @@ onBeforeUnmount(() => {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .pcsh-state { flex: none; display: flex; }
-.pcsh-state.muted { color: var(--danger-text); }
+/* Red is the server's doing; muting yourself is not. */
+.pcsh-state.muted { color: var(--text-3); }
+.pcsh-state.muted.by-server { color: var(--danger); }
 .pcsh-state.talking { color: var(--green-text); }
 
 /* Rounded groups on the sheet, clipping their rows' press response to the corners. */

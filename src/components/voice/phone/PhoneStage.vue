@@ -28,7 +28,7 @@ import { currentCallRoom } from '@/composables/useVoice'
 import { watchersFor, facesOf } from '@/composables/streamWatchers'
 
 /** CallStage's tile. `ring` = someone being called who has not picked up. */
-type Tile = { id: string; name: string; avatar: string; speaking: boolean; muted: boolean; ring?: 'ringing' | 'no-answer' }
+type Tile = { id: string; name: string; avatar: string; speaking: boolean; muted: boolean; serverMuted?: boolean; ring?: 'ringing' | 'no-answer' }
 
 const props = defineProps<{
   tiles: Tile[]
@@ -148,7 +148,8 @@ const row = computed(() => props.tiles
 // as people leaving.
 const notShown = computed(() => props.tiles.filter(t => !kept.value.has(t.id) && !offRow(t.id)).length)
 
-const label = (t: Tile): string => (t.muted ? `${t.name}, muted` : t.name)
+const label = (t: Tile): string =>
+  t.serverMuted ? `${t.name}, muted by the server` : t.muted ? `${t.name}, muted` : t.name
 
 // ── Clear of the pulled-up sheet ────────────────────────────────────────────
 const main = ref<HTMLElement | null>(null)
@@ -217,7 +218,7 @@ const onHold = (e: MouseEvent) => {
         <div class="ps-av" :class="{ speaking: bigPerson.speaking, unanswered: bigPerson.ring === 'no-answer' }">
           <span v-if="bigPerson.ring === 'ringing'" class="ps-wave"></span>
           <Avatar :src="avatarOf(bigPerson)" :alt="bigPerson.name" still />
-          <span v-if="bigPerson.muted" class="ps-av-mute"><MicOff :size="14" :stroke-width="2.25" /></span>
+          <span v-if="bigPerson.muted || bigPerson.serverMuted" class="ps-av-mute" :class="{ 'by-server': bigPerson.serverMuted }" role="img" :aria-label="bigPerson.serverMuted ? 'Muted by the server' : 'Muted'"><MicOff :size="14" :stroke-width="2.25" /></span>
         </div>
 
         <!-- A share not loaded here: who, what, and the way in. No video
@@ -250,7 +251,7 @@ const onHold = (e: MouseEvent) => {
           <div v-for="r in row" :key="r.tile.id" class="ps-tile" :class="{ speaking: r.tile.speaking }" role="img" :aria-label="label(r.tile)">
             <VideoTile v-if="r.camera" :track="r.camera.track" fit="cover" />
             <span v-else class="ps-tile-av"><Avatar :src="avatarOf(r.tile)" alt="" still /></span>
-            <span v-if="r.tile.muted" class="ps-tile-mute"><MicOff :size="10" :stroke-width="2.5" /></span>
+            <span v-if="r.tile.muted || r.tile.serverMuted" class="ps-tile-mute" :class="{ 'by-server': r.tile.serverMuted }"><MicOff :size="10" :stroke-width="2.5" /></span>
           </div>
           <div v-if="notShown" class="ps-tile ps-more" role="img" :aria-label="`${notShown} more in the call`">+{{ notShown }}</div>
         </div>
@@ -335,6 +336,7 @@ const onHold = (e: MouseEvent) => {
   display: flex; align-items: center; justify-content: center;
   background: var(--bg-panel); color: var(--text-1); border: 3px solid var(--bg-floor);
 }
+.ps-av-mute.by-server { color: var(--danger); }
 /* One slow ring outward while the call goes out: calm, not an alarm. */
 .ps-wave {
   position: absolute; inset: 0; border-radius: 50%;
@@ -422,6 +424,7 @@ const onHold = (e: MouseEvent) => {
   display: flex; align-items: center; justify-content: center;
   background: var(--media-veil-strong); color: var(--on-media);
 }
+.ps-tile-mute.by-server { color: var(--danger); }
 .ps-more { font-size: 13px; font-weight: 600; color: var(--text-2); }
 
 /* Who is watching: top left, under the call screen's top text. On the media
