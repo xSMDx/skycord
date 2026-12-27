@@ -274,8 +274,8 @@ Slice 5 waits for the link previews branch because both change `MessageItem.vue`
 
 Slice 0 is done. Plans, in `docs/superpowers/plans/`: slice 1 in `2026-12-27-channel-unread-client.md`, slice 2 in
 `2026-12-27-phone-chat-rows.md`, slice 3 in `2026-12-27-phone-four-tabs.md`, slice 4 in
-`2026-12-27-phone-voice-and-call-bar.md`, slice 6 in `2026-12-27-phone-servers.md`, slice 8 in
-`2026-12-27-phone-status-and-camera.md`.
+`2026-12-27-phone-voice-and-call-bar.md`, slice 6 in `2026-12-27-phone-servers.md`, slice 7 in
+`2026-12-27-phone-you-and-first-run.md`, slice 8 in `2026-12-27-phone-status-and-camera.md`. Slice 5 has none yet.
 
 Each slice is checked at 360, 390 and 430 wide in both themes, with reduced motion, with the keyboard open,
 and on a real Android phone before release. No slice changes the desktop layout except 0 and 1, which fix
