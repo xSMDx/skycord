@@ -26,7 +26,7 @@
 - Commit locally in small steps. Do not push, open a pull request, merge, tag or deploy.
 - The repo is public: nothing about where the live server is hosted, and no name of the private music provider.
 - The computer does not change by one class, attribute or text: everything here is behind `isMobile` (768px and below). `chat-scroll.e2e.mjs` and the previews' own tests pass as they did before the slice.
-- `toClientMessage` in `ChatApp.vue` stays as it is. Nothing changes on the server.
+- `toClientMessage` in `ChatApp.vue` stays as it is. On the server only the last message's id is added to the two lists (Task 3); a client on an older server keeps the line it has.
 - The outer 24px on both sides belong to the back swipe and to Android. No swipe starts there.
 - Everything a swipe does is also in the message's sheet.
 - Invoke the `applying-motion-taste` skill before writing any of this, and run its pre-flight before handing over.
@@ -106,7 +106,10 @@
 
 ### Task 3: Holding a message, and editing it
 
+Also here, from slice 2's review: a last message that was edited or deleted stays on its chat's row until the list is asked for again. The row follows it, on the computer too: both lists carry the last message's id, and an edit or a deletion of that one changes the line (a deletion asks for that chat's last message).
+
 **Files:**
+- Modify: `server/controllers/conversationsController.ts` (the id beside the last message), `src/composables/lastLine.ts`
 - Modify: `src/composables/contextMenus/messageMenu.ts`, `src/views/ChatApp.vue` (`openCtx`, `handleCtxEdit`, the draft), `src/components/chat/MessageInput.vue` (the strip)
 - Create: `src/composables/editInBox.ts`
 - Test: `src/composables/contextMenus/__tests__/messageMenu.test.ts`, `src/composables/__tests__/editInBox.test.ts`
@@ -124,7 +127,7 @@
   export const endEdit: (edit: BoxEdit) => string
   ```
 
-- [ ] **Step 1: Write the failing tests.** The menu: a row the server would refuse is left out, as on the computer; Add Reaction is not listed, because the strip of reactions sits above the list; More holds View Reply Chain, Remove previews and Copy Message ID, and is left out when it would be empty; every action of the computer's menu is somewhere in the phone's (compared with `buildMessageMenu`, so a new one cannot be forgotten). Editing: sending goes through today's edit call; an empty text does not delete the message; another chat has its own draft.
+- [ ] **Step 1: Write the failing tests.** The menu: a row the server would refuse is left out, as on the computer; Add Reaction is not listed, because the strip of reactions sits above the list; More holds View Reply Chain, Remove previews and Copy Message ID, and is left out when it would be empty; every action of the computer's menu is somewhere in the phone's (compared with `buildMessageMenu`, so a new one cannot be forgotten). Editing: sending goes through today's edit call; an empty text does not delete the message; another chat has its own draft. The row: an edit of the last message changes its text and keeps who wrote it; an edit of an older one changes nothing; deleting the last one shows the one before it; without an id from the server nothing changes.
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** The strip says "Editing" where the reply strip says "Replying to", with a 44px cross; Android's back leaves editing before it leaves the chat.
 - [ ] **Step 4: Run** → PASS. **Step 5: Commit** `Put a phone's message menu in the order it is used`.
 
