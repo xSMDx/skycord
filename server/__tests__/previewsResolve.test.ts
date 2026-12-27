@@ -311,6 +311,11 @@ describe('resolveLink: known sites only', () => {
     for (const h of ['evil.example', 'notyoutube.com', 'youtube.com.evil.example']) expect(allow(h)).toBe(false)
   })
 
+  it('still describes a youtube-nocookie link', async () => {
+    const r = await run(`https://www.youtube-nocookie.com/embed/${ID}`, { [OEMBED]: youtubeAnswer }, { knownOnly: true })
+    expect(r.preview?.kind).toBe('youtube')
+  })
+
   it('puts no limit on hosts otherwise', async () => {
     const r = await run('https://blog.example/', {})
     expect(r.calls[0].req.allowHost).toBeUndefined()

@@ -39,7 +39,7 @@ const CARD_PICTURE: ReadRule = { maxBytes: 4 * MB, over: 'fail' }
 const VIDEO_PROBE: ReadRule = { maxBytes: 64 * 1024, over: 'cut' }
 
 const KNOWN = [
-  'youtube.com', 'youtu.be', 'youtube-nocookie.com', 'ytimg.com', 'steampowered.com', 's.team',
+  'youtube.com', 'youtu.be', 'ytimg.com', 'steampowered.com', 's.team',
   'steamcommunity.com', 'steamstatic.com', 'steamusercontent.com',
 ]
 const knownHost = (host: string): boolean => KNOWN.some(d => host === d || host.endsWith(`.${d}`))
@@ -189,7 +189,8 @@ const resolver = (deps: ResolveDeps) => {
   return async (link: string): Promise<ResolveResult> => {
     let url: URL
     try { url = new URL(link) } catch { return { state: 'nothing' } }
-    if (allowHost && !allowHost(url.hostname)) return { state: 'nothing' }
+    // A youtube-nocookie link passes: all that is asked for it is on youtube.com.
+    if (allowHost && !allowHost(url.hostname) && !parseYouTube(url)) return { state: 'nothing' }
 
     const step = await (known(url) ?? other(url))
     if (typeof step === 'string') return { state: step }

@@ -55,6 +55,8 @@ const walk = (html: string, visit: Visitor): void => {
       pos = end + 3
       continue
     }
+    // Only the head is wanted; what follows may be anyone's words.
+    if (html.slice(pos, pos + 6).toLowerCase() === '</head') return
     const first = html[pos + 1] ?? ''
     if (first === '!' || first === '?' || first === '/') {
       const end = html.indexOf('>', pos + 2)
@@ -67,6 +69,7 @@ const walk = (html: string, visit: Visitor): void => {
     let i = pos + 1
     while (i < n && !isSpace(html[i]) && html[i] !== '/' && html[i] !== '>') i++
     const tag = i - pos - 1 <= 8 ? html.slice(pos + 1, i).toLowerCase() : ''
+    if (tag === 'body') return
     const attrs = new Map<string, Value>()
 
     for (;;) {

@@ -61,6 +61,13 @@ describe('readMeta', () => {
     expect(read('<div data-x="<title>No</title>"></div><title>Yes</title>').title).toBe('Yes')
   })
 
+  it('stops at the end of the head', () => {
+    for (const end of ['</head>', '</HEAD >', '<body class=x>']) {
+      const meta = readMeta('<head>' + og('title', 'T') + end + og('description', 'from the body'), BASE)
+      expect(meta).toMatchObject({ title: 'T', description: null })
+    }
+  })
+
   it('copes with a page cut in the middle', () => {
     for (const tail of ['<meta property="og:desc', '<meta property="og:description" content="half', '<title>half', '<']) {
       const meta = readMeta('<head>' + og('title', 'T') + tail, BASE)

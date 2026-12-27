@@ -58,7 +58,7 @@ export const cacheKey = (url: string): string => {
 
 /** The links as written, in order, each page once. */
 export const previewLinks = (content: string, opts: { ownHosts?: readonly string[] } = {}): string[] => {
-  const ownHosts = new Set((opts.ownHosts ?? []).map(bare))
+  const ownHosts = new Set((opts.ownHosts ?? []).map(h => bare(h.replace(/:\d{1,5}$/, ''))))
   const text = content.replace(FENCE, ' ').replace(INLINE_CODE, ' ').replace(ANGLED, ' ')
   const found = new Map<string, string>()
   for (const m of text.matchAll(LINK)) {

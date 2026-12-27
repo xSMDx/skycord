@@ -45,6 +45,7 @@ describe('previewLinks', () => {
 
   it('leaves out its own hosts, on any port', () => {
     const ownHosts = ['chat.example']
+    expect(previewLinks('https://chat.example/x', { ownHosts: ['chat.example:8443'] })).toEqual([])
     expect(previewLinks('https://chat.example/x https://CHAT.example:8443/y', { ownHosts })).toEqual([])
     expect(previewLinks('https://sub.chat.example/x', { ownHosts })).toEqual(['https://sub.chat.example/x'])
     expect(previewLinks('https://notklipy.com/x')).toEqual(['https://notklipy.com/x'])
