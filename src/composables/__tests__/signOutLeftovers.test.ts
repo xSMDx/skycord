@@ -86,6 +86,6 @@ describe('what one account leaves behind for the next', () => {
     const at = chatApp.indexOf('  resetServers()\n')
     expect(at).toBeGreaterThan(-1)
     const teardown = chatApp.slice(chatApp.lastIndexOf('onBeforeUnmount(', at), chatApp.indexOf('\n})', at))
-    for (const call of ['resetAlerts()', 'resetTyping()', 'resetMessages()', 'setAllConvPrefs({})']) expect(teardown).toContain(`\n  ${call}\n`)
+    for (const call of ['resetAlerts()', 'resetTyping()', 'resetMessages()', 'setAllConvPrefs({})', 'resetPreviewAsks()']) expect(teardown).toContain(`\n  ${call}\n`)
   })
 })

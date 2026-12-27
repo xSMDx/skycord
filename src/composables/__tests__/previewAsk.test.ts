@@ -10,16 +10,17 @@ vi.mock('../materialScheme', () => ({
   SCHEME_TOKEN_KEYS: [],
   buildSchemeTokens: () => ({}),
 }))
-const { lookUp, here } = vi.hoisted(() => ({ lookUp: vi.fn(), here: vi.fn() }))
+const { lookUp, here, forget } = vi.hoisted(() => ({ lookUp: vi.fn(), here: vi.fn(), forget: vi.fn() }))
 vi.mock('../../utils/youtubeLookup', () => ({ lookUpYouTube: lookUp }))
-vi.mock('../sentHere', () => ({ wasSentHere: here }))
+vi.mock('../sentHere', () => ({ wasSentHere: here, resetSentHere: forget }))
 
 let answerPreviewAsk: typeof import('../previewAsk').answerPreviewAsk
+let resetPreviewAsks: typeof import('../previewAsk').resetPreviewAsks
 let appearance: typeof import('../useAppearance').appearance
 
 beforeAll(async () => {
   globalThis.localStorage = { getItem: () => null, setItem: () => {} } as unknown as Storage
-  ;({ answerPreviewAsk } = await import('../previewAsk'))
+  ;({ answerPreviewAsk, resetPreviewAsks } = await import('../previewAsk'))
   ;({ appearance } = await import('../useAppearance'))
 })
 
@@ -97,6 +98,30 @@ describe('answerPreviewAsk', () => {
     expect(lookUp).not.toHaveBeenCalled()
   })
 
+  describe('signing out', () => {
+    it('drops a lookup under way: no card in the answer, whatever it had found', async () => {
+      lookUp.mockImplementation((_l, _share, _get, dropped: AbortSignal) =>
+        new Promise(done => dropped.addEventListener('abort', () => done(facts('too late')))))
+      const given = answer(question('a'))
+      await vi.waitFor(() => expect(lookUp).toHaveBeenCalledTimes(1))
+      resetPreviewAsks()
+      expect(await given).toEqual([null])
+      expect(forget).toHaveBeenCalled()
+    })
+
+    it('looks nothing up for a question that was still waiting for its send', async () => {
+      here.mockImplementation(async () => { resetPreviewAsks(); return true })
+      expect(await answer(question('a'))).toEqual([null])
+      expect(lookUp).not.toHaveBeenCalled()
+    })
+
+    it('answers the next account as always', async () => {
+      resetPreviewAsks()
+      lookUp.mockImplementation(async (l, _share, _get, dropped: AbortSignal) => (dropped.aborted ? null : facts(l.videoId)))
+      expect(await answer(question('a'))).toEqual([{ links: [facts('a')] }])
+    })
+  })
+
   it('does nothing without a reply', async () => {
     await expect(answerPreviewAsk({ ask: question('a'), reply: undefined })).resolves.toBeUndefined()
     expect(lookUp).not.toHaveBeenCalled()
@@ -129,7 +154,7 @@ describe('the wiring', () => {
 
   it('is answered by the chat view', () => {
     const chat = read('../../views/ChatApp.vue')
-    expect(chat).toMatch(/import \{ answerPreviewAsk \} from '@\/composables\/previewAsk'/)
+    expect(chat).toMatch(/import \{ answerPreviewAsk, resetPreviewAsks \} from '@\/composables\/previewAsk'/)
     expect(chat).toMatch(/socketOn\('onPreviewAsk', answerPreviewAsk\)/)
   })
 

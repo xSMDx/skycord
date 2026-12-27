@@ -6,11 +6,12 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 let sentFromHere: typeof import('../sentHere').sentFromHere
 let wasSentHere: typeof import('../sentHere').wasSentHere
+let resetSentHere: typeof import('../sentHere').resetSentHere
 
 beforeEach(async () => {
   vi.resetModules()
   vi.useFakeTimers()
-  ;({ sentFromHere, wasSentHere } = await import('../sentHere'))
+  ;({ sentFromHere, wasSentHere, resetSentHere } = await import('../sentHere'))
 })
 afterEach(() => vi.useRealTimers())
 
@@ -123,6 +124,46 @@ describe('sentHere', () => {
     sentFromHere(new Promise(() => {}), 'm1')
     await vi.advanceTimersByTimeAsync(0)
     expect(seen).toEqual([true])
+  })
+
+  describe('signing out', () => {
+    it('forgets what was sent', async () => {
+      await sentFromHere(sent('m1'))
+      resetSentHere()
+      expect(await wasSentHere('m1')).toBe(false)
+    })
+
+    it('says no at once to a question that was waiting', async () => {
+      void sentFromHere(never())
+      const seen = watch(wasSentHere('m1'))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(seen).toEqual([])
+      resetSentHere()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen).toEqual([false])
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('leaves a send that never returned behind: the next account does not wait for it', async () => {
+      void sentFromHere(never())
+      resetSentHere()
+      const seen = watch(wasSentHere('m2'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen).toEqual([false])
+    })
+
+    it('learns nothing from an old send that returns later, nor counts it as one of the new', async () => {
+      const old = sentFromHere(later('m1', 100))
+      resetSentHere()
+      void sentFromHere(later('m2', 200))
+      const seen = watch(wasSentHere('m2'))
+      await vi.advanceTimersByTimeAsync(150)
+      await old
+      expect(seen).toEqual([])
+      await vi.advanceTimersByTimeAsync(100)
+      expect(seen).toEqual([true])
+      expect(await wasSentHere('m1')).toBe(false)
+    })
   })
 
   it('keeps only the newest 100', async () => {

@@ -13,6 +13,8 @@ const KEEP = 100
 /** Oldest first. */
 const ids = new Set<string>()
 let pending = 0
+/** Goes up at sign-out, so that a send from before it counts for nobody after it. */
+let account = 0
 const waiting = new Set<() => void>()
 
 const learn = (id: unknown): void => {
@@ -31,13 +33,23 @@ export const sentFromHere = <T>(sending: Promise<T>, id?: string): Promise<T> =>
     return sending
   }
   pending++
+  const mine = account
   const settled = (result?: unknown) => {
+    if (mine !== account) return
     pending--
     learn((result as { message?: { _id?: unknown } } | null | undefined)?.message?._id)
     wake()
   }
   sending.then(settled, () => settled())
   return sending
+}
+
+/** Signing out: questions still waiting get their no, and the next account starts empty. */
+export const resetSentHere = (): void => {
+  account++
+  ids.clear()
+  pending = 0
+  wake()
 }
 
 export const wasSentHere = async (messageId: string, waitMs = 5000): Promise<boolean> => {

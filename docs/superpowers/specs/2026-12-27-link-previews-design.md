@@ -437,6 +437,7 @@ video up. **Only then, and only the poster's app.** Everyone else still contacts
    `{ links: [{ title, author, picture } | null] }`, or `null`. The first usable answer counts, for 20 seconds.
 6. The app answers only if **the message was sent or edited on this device** and "Show link previews" is on there.
    So a phone in a pocket does not contact YouTube for a link posted at the desk.
+   Signing out drops a question that is still being answered, and what the device remembered.
 7. The app asks YouTube's oEmbed address and picture host, with no cookies and no referrer. All pictures of
    one answer together are at most 600 KB, because the connection drops anything over 1 MB; when one is too large, a
    smaller size is taken.

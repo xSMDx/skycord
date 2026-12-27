@@ -26,6 +26,8 @@ const listPicture = (raw: unknown): string[] => {
 
 export const lookUpYouTube = async (
   link: { videoId: string | null; listId: string | null }, maxPicture: number, get: typeof fetch = fetch,
+  /** Ends the lookup at once, with nothing. */
+  dropped?: AbortSignal,
 ): Promise<VideoFacts | null> => {
   const { videoId, listId } = link
   const isVideo = typeof videoId === 'string' && VIDEO_ID.test(videoId)
@@ -35,11 +37,13 @@ export const lookUpYouTube = async (
   /** Null for a miss: not ok, threw, too slow, or no time left. */
   const request = async <T>(url: string, read: (res: Response) => Promise<T>): Promise<T | null> => {
     const ms = Math.min(REQUEST_MS, end - Date.now())
-    if (ms <= 0) return null
+    if (ms <= 0 || dropped?.aborted) return null
     // Not AbortSignal.timeout: older web views do not have it.
     const stop = new AbortController()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<null>(done => { timer = setTimeout(() => { stop.abort(); done(null) }, ms) })
+    let giveUp = () => {}
+    const late = new Promise<null>(done => { giveUp = () => { stop.abort(); done(null) } })
+    const timer = setTimeout(giveUp, ms)
+    dropped?.addEventListener('abort', giveUp)
     try {
       const answer = get(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: stop.signal })
         .then(res => (res.ok ? read(res) : null))
@@ -48,6 +52,7 @@ export const lookUpYouTube = async (
       return null
     } finally {
       clearTimeout(timer)
+      dropped?.removeEventListener('abort', giveUp)
     }
   }
 
@@ -67,5 +72,6 @@ export const lookUpYouTube = async (
       break
     }
   }
+  if (dropped?.aborted) return null
   return { title, author: typeof author_name === 'string' ? author_name : null, picture }
 }

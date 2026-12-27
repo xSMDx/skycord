@@ -53,6 +53,24 @@ describe('lookUpYouTube', () => {
     expect(get).not.toHaveBeenCalled()
   })
 
+  it('stops at once when it is dropped, and asks for nothing more', async () => {
+    vi.useFakeTimers()
+    const drop = new AbortController()
+    const get = fake({ [ASK]: () => json(facts), [pic('hq720')]: hang })
+    const done = vi.fn()
+    void lookUpYouTube(video, 100, get, drop.signal).then(done)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(asked(get)).toEqual([ASK, pic('hq720')])
+    drop.abort()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(done).toHaveBeenCalledExactlyOnceWith(null)
+    expect(get.mock.calls[1][1]!.signal!.aborted).toBe(true)
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(await lookUpYouTube(video, 100, get, drop.signal)).toBeNull()
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
   it.each([401, 403, 404])('gives nothing for a %i and asks for no picture', async status => {
     const get = fake({ [ASK]: () => json(facts, status) })
     expect(await lookUpYouTube(video, 100, get)).toBeNull()
