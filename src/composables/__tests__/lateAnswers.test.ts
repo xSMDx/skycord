@@ -74,6 +74,18 @@ describe('a server store answered after sign-out', () => {
     expect(s.activeChannelId.value).toBeNull()
   })
 
+  it('leaves the next account on no channel when it loaded that server itself', async () => {
+    const s = useServers()
+    const opening = s.openServer('s1')
+    resetServers()
+    const loaded = s.loadServerDetail('s1')
+    waiting[1].resolve(detail)
+    await loaded
+    waiting[0].resolve(detail)
+    await opening
+    expect(s.activeChannelId.value).toBeNull()
+  })
+
   it('leaves the unread counts of the next account alone after an access change', async () => {
     const s = useServers()
     const first = s.loadServerDetail('s1')
