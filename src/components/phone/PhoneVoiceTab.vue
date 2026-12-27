@@ -1,0 +1,185 @@
+<script setup lang="ts">
+/**
+ * The Voice tab: every voice room of your servers. A room with people is a card
+ * with their faces; the empty ones are a row each under "Quiet rooms". The name
+ * opens the sheet with who is inside (the parent's, PhoneRoomSheet), and only
+ * Join joins.
+ *
+ * Rooms do not move under a finger: while the tab is up each keeps its place
+ * (keepPlaces). Mount it anew each time it is opened to have them sorted anew.
+ */
+import { computed, shallowRef, watch } from 'vue'
+import { Lock, Volume2 } from 'lucide-vue-next'
+import PhoneTabHead from '@/components/phone/PhoneTabHead.vue'
+import Avatar from '@/components/ui/Avatar.vue'
+import Skeleton from '@/components/ui/Skeleton.vue'
+import { defaultAvatar } from '@/composables/useAvatar'
+import { isAnimated } from '@/composables/useCrop'
+import { firstName, keepPlaces, peopleCount, roomFaces, type VoiceRoomPerson, type VoiceRoomRow } from '@/composables/phoneTabs'
+
+const props = defineProps<{ rooms: VoiceRoomRow[]; loading: boolean; liveId: string | null; selfId: string }>()
+const emit = defineEmits<{ join: [id: string]; people: [id: string]; return: []; invite: [] }>()
+
+/** The busy rooms as last drawn. */
+let order: string[] = []
+const shown = shallowRef<VoiceRoomRow[]>([])
+watch(() => props.rooms, rooms => {
+  shown.value = keepPlaces(order, rooms)
+  order = shown.value.filter(r => r.people.length).map(r => r.id)
+}, { immediate: true })
+
+const cards = computed(() => shown.value.filter(r => r.people.length).map(r => ({ room: r, ...roomFaces(r.people) })))
+const quiet = computed(() => shown.value.filter(r => !r.people.length))
+
+const faceName = (p: VoiceRoomPerson) => p.id === props.selfId ? 'You' : firstName(p.name)
+/** A picture that moves or has a framing needs Avatar; the rest are plain images. */
+const framed = (p: VoiceRoomPerson) => !!p.crop || isAnimated(p.avatar)
+/** A dead link gets the drawn face, once. */
+const onFaceError = (e: Event, name: string) => {
+  const img = e.target as HTMLImageElement
+  const fallback = defaultAvatar(name)
+  if (img.getAttribute('src') !== fallback) img.src = fallback
+}
+</script>
+
+<template>
+  <section class="pvt">
+    <PhoneTabHead title="Voice" />
+    <div class="pvt-body" :aria-busy="props.loading">
+      <div v-if="!shown.length && !props.loading" class="pvt-none">
+        <h3 class="pvt-none-title">No rooms yet</h3>
+        <p class="pvt-none-text">Voice rooms from your servers show up here, with the people who are in them.</p>
+        <button v-press type="button" class="pvt-invite" @click="emit('invite')">Join with an invite</button>
+      </div>
+
+      <article v-for="{ room: r, shown: faces, more } in cards" :key="r.id" class="pvt-room">
+        <div class="pvt-top">
+          <button type="button" class="pvt-name" @click="emit('people', r.id)">
+            <span class="pvt-title">{{ r.name }}</span>
+            <span class="pvt-sub pvt-inside"><span class="pvt-server">{{ r.serverName }}</span><span class="pvt-count">, {{ peopleCount(r.people.length) }}</span></span>
+          </button>
+          <button
+            v-press type="button" class="pvt-join" :class="{ live: r.id === props.liveId }"
+            :aria-label="r.id === props.liveId ? `Return to ${r.name}, ${r.serverName}` : `Join ${r.name}, ${r.serverName}`"
+            @click="r.id === props.liveId ? emit('return') : emit('join', r.id)"
+          ><span class="pvt-pill">{{ r.id === props.liveId ? 'Return' : 'Join' }}</span></button>
+        </div>
+        <ul class="pvt-faces">
+          <li v-for="p in faces" :key="p.id" class="pvt-face">
+            <span class="pvt-pic">
+              <Avatar v-if="framed(p)" still :src="p.avatar" alt="" :crop="p.crop" />
+              <img v-else :src="p.avatar || defaultAvatar(p.name)" alt="" loading="lazy" draggable="false" @error="onFaceError($event, p.name)">
+            </span>
+            <span class="pvt-first">{{ faceName(p) }}</span>
+          </li>
+          <li v-if="more" class="pvt-face pvt-more">+{{ more }}</li>
+        </ul>
+      </article>
+
+      <h3 v-if="quiet.length" class="pvt-label">Quiet rooms</h3>
+      <div v-for="r in quiet" :key="r.id" class="pvt-quiet">
+        <div v-if="r.locked" class="pvt-quiet-name pvt-locked">
+          <Lock class="pvt-ic" :size="20" aria-hidden="true" />
+          <span class="pvt-two">
+            <span class="pvt-quiet-title">{{ r.name }}</span>
+            <span class="pvt-sub">{{ r.serverName }}</span>
+          </span>
+          <span class="sr-only">(no access)</span>
+        </div>
+        <button v-else type="button" class="pvt-quiet-name" @click="emit('people', r.id)">
+          <Volume2 class="pvt-ic" :size="20" aria-hidden="true" />
+          <span class="pvt-two">
+            <span class="pvt-quiet-title">{{ r.name }}</span>
+            <span class="pvt-sub">{{ r.serverName }}</span>
+          </span>
+        </button>
+        <button
+          v-if="!r.locked" v-press type="button" class="pvt-join q" :class="{ live: r.id === props.liveId }"
+          :aria-label="r.id === props.liveId ? `Return to ${r.name}, ${r.serverName}` : `Join ${r.name}, ${r.serverName}`"
+          @click="r.id === props.liveId ? emit('return') : emit('join', r.id)"
+        ><span class="pvt-pill">{{ r.id === props.liveId ? 'Return' : 'Join' }}</span></button>
+      </div>
+
+      <template v-if="props.loading">
+        <span class="sr-only" role="status">Loading rooms</span>
+        <div v-for="i in 4" :key="i" class="pvt-quiet pvt-wait" aria-hidden="true">
+          <div class="pvt-quiet-name">
+            <Skeleton circle :h="20" />
+            <span class="pvt-two pvt-bars">
+              <Skeleton :w="`${38 + (i * 17) % 30}%`" :h="14" />
+              <Skeleton :w="`${24 + (i * 23) % 26}%`" :h="11" />
+            </span>
+          </div>
+          <span class="pvt-join"><Skeleton class="pvt-wait-pill" :w="56" :h="32" /></span>
+        </div>
+      </template>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.pvt { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; background: var(--bg-raised); }
+.pvt-body { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px; }
+
+.pvt-room { margin: 0 12px 10px; padding: 10px 6px 10px 14px; border-radius: var(--edge-xl); background: var(--bg-panel); }
+.pvt-top { display: flex; align-items: center; }
+.pvt-name, .pvt-quiet-name {
+  flex: 1; min-width: 0; padding: 0; border: 0;
+  background: none; color: inherit; font: inherit; text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+.pvt-name { display: flex; flex-direction: column; justify-content: center; min-height: 46px; border-radius: var(--edge-lg); }
+.pvt-title, .pvt-quiet-title, .pvt-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pvt-title { font-size: 16px; font-weight: 600; color: var(--text-strong); }
+.pvt-sub { font-size: 13px; color: var(--text-3); }
+/* A long server name is cut, never the number of people after it. */
+.pvt-inside { display: flex; }
+.pvt-server { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pvt-count { flex: none; }
+
+/* 44px to hit, a 32px pill to see. The app's press veil fills the whole box,
+   which would flash a rectangle around the pill: it goes on the pill instead. */
+.pvt-join {
+  flex: none; display: flex; align-items: center; justify-content: center;
+  min-width: 44px; min-height: 44px; margin: 0; padding: 0 8px; border: 0;
+  background: none; color: inherit; font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+.pvt-join:active { box-shadow: none; }
+.pvt-join:active .pvt-pill { box-shadow: inset 0 0 0 100vmax var(--press-veil); }
+.pvt-pill {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 32px; padding: 0 14px; border-radius: var(--edge-pill);
+  background: var(--accent); color: var(--text-on-accent); font-size: 14px; font-weight: 600;
+}
+.pvt-join.q .pvt-pill { background: var(--active-bg); color: var(--text-1); }
+.pvt-join.live .pvt-pill { background: var(--active-bg); color: var(--green-text); }
+
+.pvt-faces { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 0; padding: 8px 8px 4px 0; list-style: none; }
+.pvt-face { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; color: var(--text-1); }
+.pvt-pic { flex: none; width: 30px; height: 30px; border-radius: 50%; overflow: hidden; background: var(--bg-deep); }
+.pvt-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pvt-first { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pvt-more { min-height: 30px; font-weight: 600; color: var(--text-2); }
+
+.pvt-label { margin: 0; padding: 14px 16px 6px; font-family: inherit; font-size: 13px; font-weight: 600; color: var(--text-3); }
+.pvt-quiet { display: flex; align-items: center; min-height: 52px; padding: 0 6px 0 16px; }
+.pvt-quiet-name { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.pvt-quiet-name:focus-visible { outline-offset: -2px !important; }
+.pvt-ic { flex: none; color: var(--text-3); }
+.pvt-two { display: flex; flex-direction: column; min-width: 0; }
+.pvt-quiet-title { font-size: 16px; font-weight: 500; color: var(--text-1); }
+.pvt-bars { flex: 1; gap: 8px; }
+.pvt-wait .pvt-wait-pill { border-radius: var(--edge-pill); }
+
+.pvt-none { padding: 32px 24px; }
+.pvt-none-title { margin: 0 0 6px; font-size: 18px; font-weight: 700; color: var(--text-strong); }
+.pvt-none-text { margin: 0 0 18px; line-height: 1.45; color: var(--text-2); }
+.pvt-invite {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; min-height: 46px; padding: 8px 18px; border: 0; border-radius: var(--edge-lg);
+  background: var(--accent); color: var(--text-on-accent);
+  font: inherit; font-size: 15px; font-weight: 600;
+  -webkit-tap-highlight-color: transparent;
+}
+</style>
