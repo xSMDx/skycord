@@ -464,6 +464,24 @@ describe('a cached card whose picture may be gone', () => {
     expect([await keyOf(a._id), await keyOf(b._id)]).toEqual(['k2', 'k2'])
   })
 
+  it('joins the fetch already running for a gone picture', async () => {
+    const hand = byHand()
+    const held: (() => void)[] = []
+    const keepPicture = vi.fn(() => new Promise<boolean>(done => { held.push(() => done(false)) }))
+    const { service } = start({ resolve: hand.resolve, keepPicture })
+    await post(link(1))
+    await hand.answer(link(1), pictured('k1'))
+    await service.idle()
+    const a = await post(link(1))
+    const b = await post(link(1))
+    await vi.waitFor(() => expect(held).toHaveLength(2))
+    held.forEach(release => release())
+    await hand.answer(link(1), pictured('k2'))
+    await service.idle()
+    expect(hand.resolve).toHaveBeenCalledTimes(2)
+    expect([await keyOf(a._id), await keyOf(b._id)]).toEqual(['k2', 'k2'])
+  })
+
   it('stays plain when the picture cannot be asked about', async () => {
     const resolve = numbered()
     const { service } = start({ resolve, keepPicture: async () => { throw new Error('down') } })
