@@ -12,7 +12,7 @@
  * the other site would see who is reading.
  */
 
-export type PreviewKind = 'youtube' | 'steam' | 'page' | 'image' | 'video'
+export type PreviewKind = 'youtube' | 'steam' | 'page' | 'image' | 'gif' | 'video' | 'audio' | 'file'
 
 export interface PreviewPicture { key: string; width: number; height: number }
 
@@ -65,7 +65,11 @@ export interface ResolvedPreview {
 }
 
 /** The same before its picture is fetched: addresses to try, best first. */
-export interface Draft extends Omit<ResolvedPreview, 'picture'> { pictures: string[] }
+export interface Draft extends Omit<ResolvedPreview, 'picture'> {
+  pictures: string[]
+  /** A page on a GIF site: what the card says if its picture turns out to move. */
+  gif?: { site: string; title: string }
+}
 
 /** As stored on a message. */
 export interface LinkPreview extends ResolvedPreview {

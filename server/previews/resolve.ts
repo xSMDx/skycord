@@ -6,6 +6,7 @@
  */
 
 import { sniff } from '../utils/attachmentSniff'
+import { gifTitle, isAnimated, isGifPage } from './gifs'
 import { decodeHtml, readMeta } from './pageMeta'
 import { parseSteam, steamAnswerUrl, steamDraft } from './steam'
 import { cleanText } from './text'
@@ -20,7 +21,7 @@ export interface ResolveDeps {
   fetch: Fetcher
   savePicture: SavePicture
   steamCountry: string
-  /** Only YouTube and Steam are contacted. */
+  /** Only YouTube, Steam, Tenor and Giphy are contacted. */
   knownOnly: boolean
   now?: () => number
 }
@@ -40,7 +41,7 @@ const VIDEO_PROBE: ReadRule = { maxBytes: 64 * 1024, over: 'cut' }
 
 const KNOWN = [
   'youtube.com', 'youtu.be', 'ytimg.com', 'steampowered.com', 's.team',
-  'steamcommunity.com', 'steamstatic.com', 'steamusercontent.com',
+  'steamcommunity.com', 'steamstatic.com', 'steamusercontent.com', 'tenor.com', 'giphy.com',
 ]
 const knownHost = (host: string): boolean => KNOWN.some(d => host === d || host.endsWith(`.${d}`))
 
@@ -51,6 +52,11 @@ type Failure = Extract<FetchOutcome, { ok: false }>
 type Miss = 'nothing' | 'failed'
 /** A draft still needs its picture; a linked picture or video is already whole. */
 type Step = Draft | ResolvedPreview | Miss
+type Stored = { picture: PreviewPicture; body: Buffer }
+
+/** Of a picture as stored: the type and length of its bytes, not what the other server said. */
+const pictureMedia = ({ picture, body }: Stored) =>
+  ({ mime: sniff(body).mime, width: picture.width, height: picture.height, size: body.length })
 
 const miss = ({ reason, status }: Failure): Miss => {
   if (reason === 'status') return status !== undefined && (status >= 500 || status === 429) ? 'failed' : 'nothing'
@@ -76,9 +82,13 @@ const pageDraft = (page: Read): Draft | Miss => {
     site = `Steam ${steam[1]}`
     title = title.slice(steam[0].length) || site
   }
+  const at = new URL(page.url)
+  const gif = isGifPage(at)
+    ? { site: at.hostname.endsWith('giphy.com') ? 'GIPHY' : 'Tenor', title: gifTitle(title) }
+    : undefined
   return {
     kind: 'page', site, title, description: meta.description, author: null, adult: meta.adult,
-    pictures: meta.image ? [meta.image] : [],
+    pictures: meta.image ? [meta.image] : [], ...(gif ? { gif } : {}),
   }
 }
 
@@ -165,7 +175,9 @@ const resolver = (deps: ResolveDeps) => {
     }
     if (out.type.startsWith('image/')) {
       const picture = await deps.savePicture(out.body)
-      return picture ? { ...card, kind: 'image', picture } : 'nothing'
+      if (!picture) return 'nothing'
+      const kind = isAnimated(out.body) ? 'gif' : 'image'
+      return { ...card, kind, picture, media: pictureMedia({ picture, body: out.body }) }
     }
     const found = sniff(out.body)
     if (found.kind !== 'video') return 'nothing'
@@ -174,13 +186,14 @@ const resolver = (deps: ResolveDeps) => {
   }
 
   /** The first candidate that can be kept. A card never fails for its picture. */
-  const cardPicture = async (candidates: string[]): Promise<PreviewPicture | null> => {
+  const cardPicture = async (candidates: string[], rule: ReadRule): Promise<Stored | null> => {
     for (const url of candidates.slice(0, 4)) {
       if (now() >= deadline) break
       try {
-        const out = await get(url, 'image/*', type => (type.startsWith('image/') ? CARD_PICTURE : null))
-        const picture = out.ok ? await deps.savePicture(out.body) : null
-        if (picture) return picture
+        const out = await get(url, 'image/*', type => (type.startsWith('image/') ? rule : null))
+        if (!out.ok) continue
+        const picture = await deps.savePicture(out.body)
+        if (picture) return { picture, body: out.body }
       } catch { /* the next one */ }
     }
     return null
@@ -196,8 +209,14 @@ const resolver = (deps: ResolveDeps) => {
     if (typeof step === 'string') return { state: step }
     if (!('pictures' in step)) return { state: 'found', preview: step }
     // The picture addresses stop here: the app must never learn them.
-    const { pictures, ...rest } = step
-    return { state: 'found', preview: { ...rest, picture: await cardPicture(pictures) } }
+    const { pictures, gif, ...rest } = step
+    const stored = await cardPicture(pictures, gif ? LINKED_PICTURE : CARD_PICTURE)
+    // A GIF page without its GIF would be an advert for the GIF site.
+    if (gif && !stored) return { state: 'nothing' }
+    const card = { ...rest, picture: stored?.picture ?? null }
+    if (!gif || !stored || !isAnimated(stored.body)) return { state: 'found', preview: card }
+    const media = pictureMedia(stored)
+    return { state: 'found', preview: { ...card, ...gif, kind: 'gif', description: null, media } }
   }
 }
 

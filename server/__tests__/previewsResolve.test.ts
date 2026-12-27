@@ -237,6 +237,7 @@ describe('resolveLink: pages and files', () => {
     expect(r.preview).toEqual({
       kind: 'image', site: 'img.example', title: 'Old road.png', description: null, author: null, adult: false,
       picture: { key: 'k1', width: 1, height: 1 },
+      media: { mime: 'image/png', width: 1, height: 1, size: PNG.length },
     })
     expect(r.calls).toHaveLength(1)
   })
