@@ -224,7 +224,7 @@ const edgeSwipe = useEdgeSwipe({
   width: () => shellRef.value?.offsetWidth || window.innerWidth,
   onDragStart: () => mobileNav.setDragging(true),
   onProgress: p => mobileNav.setProgress(p),
-  onSettle: toList => { mobileNav.setDragging(false); mobileNav.settle(!toList) },
+  onSettle: toConversation => { mobileNav.setDragging(false); mobileNav.settle(toConversation) },
 })
 
 watch(shellRef, (el, prev) => {
@@ -8522,6 +8522,10 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   /* A shadow along the leading edge separates the pushed screen from the list
      underneath, which is what makes the parallax legible. */
   box-shadow:var(--shadow-drawer);
+  /* A sideways drag is the back swipe's: left to itself the browser takes it
+     for a pan and cancels the pointer. Pinching stays. */
+  touch-action:pan-y pinch-zoom;
+  overscroll-behavior-x:none;
 }
 /* Waiting just off the screen it casts none: it would fall on the list and the
    bar as a grey strip. Taken away only once the pop has ended. */

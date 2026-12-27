@@ -49,6 +49,14 @@ export const useEdgeSwipe = (opts: EdgeSwipeOptions) => {
 
   const reset = () => { tracking = false; decided = false; samples = [] }
 
+  /* The browser took the drag for itself. Where the pane had got to is not
+     where anything rests, so it goes back to the conversation. */
+  const onPointerCancel = () => {
+    const was = tracking && decided
+    reset()
+    if (was) opts.onSettle(true)
+  }
+
   const onPointerDown = (e: PointerEvent) => {
     if (!opts.enabled() || e.pointerType === 'mouse') return
     if (e.clientX > EDGE_ZONE) return
@@ -105,14 +113,14 @@ export const useEdgeSwipe = (opts: EdgeSwipeOptions) => {
     el.addEventListener('pointerdown', onPointerDown, { passive: true })
     el.addEventListener('pointermove', onPointerMove, { passive: false })
     el.addEventListener('pointerup', onPointerUp, { passive: true })
-    el.addEventListener('pointercancel', reset, { passive: true })
+    el.addEventListener('pointercancel', onPointerCancel, { passive: true })
   }
 
   const unbind = (el: HTMLElement) => {
     el.removeEventListener('pointerdown', onPointerDown)
     el.removeEventListener('pointermove', onPointerMove)
     el.removeEventListener('pointerup', onPointerUp)
-    el.removeEventListener('pointercancel', reset)
+    el.removeEventListener('pointercancel', onPointerCancel)
   }
 
   onBeforeUnmount(reset)
