@@ -102,3 +102,32 @@ export const roomFaces = <T>(all: readonly T[]): { shown: T[]; more: number } =>
 }
 
 export const firstName = (name: string): string => name.trim().split(/\s+/)[0]
+
+/** What ChatApp's main column can be showing. */
+export type ViewName = 'friends' | 'dm' | 'server' | 'group' | 'discover' | 'notices'
+/** The list beside the main column, or under it on a phone: chats and Friends, a server's channels, or neither. */
+export type ListShown = 'home' | 'server' | 'none'
+
+/**
+ * A computer goes by the view. A phone goes by the tab alone, so that the list
+ * is right from the first pixel of a swipe back, whatever is still on top.
+ */
+export const listShown = (phone: boolean, tab: MobileTab, view: ViewName): ListShown => {
+  if (phone) return tab === 'chats' ? 'home' : tab === 'servers' ? 'server' : 'none'
+  if (view === 'server') return 'server'
+  return view === 'discover' ? 'none' : 'home'
+}
+
+/**
+ * What the view has to become once the phone shows a tab's list, so that
+ * whatever asks for it stays true; null when it can stay. `serverUp`: a server
+ * is selected that still exists.
+ */
+export const viewFollows = (tab: MobileTab, view: ViewName, serverUp: boolean): 'friends' | 'server' | null => {
+  if (tab === 'chats') return view === 'server' || view === 'discover' ? 'friends' : null
+  if (tab === 'servers') return view !== 'server' || !serverUp ? 'server' : null
+  return null
+}
+
+/** The tab a view belongs under. */
+export const tabForView = (view: ViewName): MobileTab => (view === 'server' || view === 'discover' ? 'servers' : 'chats')

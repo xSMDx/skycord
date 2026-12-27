@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { tabBadges, tabName, voiceRooms, friendsName, peopleCount, roomFaces, firstName, type VoiceRoomRow } from '../phoneTabs'
+import { tabBadges, tabName, voiceRooms, friendsName, peopleCount, roomFaces, firstName, listShown, viewFollows, tabForView, type VoiceRoomRow } from '../phoneTabs'
 
 // phoneTabs → phoneRows → richText → useAppearance, which needs a browser.
 vi.mock('@/composables/useAppearance', () => ({ appearance: { emojiPack: 'native' } }))
@@ -132,5 +132,46 @@ describe('the words on the new screens', () => {
     expect(firstName('Robin Vale')).toBe('Robin')
     expect(firstName('  Mika  ')).toBe('Mika')
     expect(firstName('otto')).toBe('otto')
+  })
+})
+
+describe('which list is drawn', () => {
+  const views = ['friends', 'dm', 'server', 'group', 'discover', 'notices'] as const
+
+  it('goes by the view on a computer, whatever the tab', () => {
+    expect(views.map(v => listShown(false, 'voice', v))).toEqual(['home', 'home', 'server', 'home', 'none', 'home'])
+  })
+
+  it('goes by the tab alone on a phone', () => {
+    for (const v of views) {
+      expect([listShown(true, 'chats', v), listShown(true, 'servers', v), listShown(true, 'voice', v), listShown(true, 'you', v)])
+        .toEqual(['home', 'server', 'none', 'none'])
+    }
+  })
+})
+
+describe('what the view becomes once a list is up', () => {
+  it('leaves a server or Explore for Friends on Chats, and nothing else', () => {
+    expect(viewFollows('chats', 'server', true)).toBe('friends')
+    expect(viewFollows('chats', 'discover', true)).toBe('friends')
+    for (const v of ['friends', 'dm', 'group', 'notices'] as const) expect(viewFollows('chats', v, true)).toBeNull()
+  })
+
+  it('goes to a server on Servers, unless one is already up', () => {
+    for (const v of ['friends', 'dm', 'group', 'notices', 'discover'] as const) expect(viewFollows('servers', v, true)).toBe('server')
+    expect(viewFollows('servers', 'server', true)).toBeNull()
+  })
+
+  it('goes to another server when the one that was up has gone', () => {
+    expect(viewFollows('servers', 'server', false)).toBe('server')
+  })
+
+  it('is left alone under Voice and You', () => {
+    for (const t of ['voice', 'you'] as const) expect(viewFollows(t, 'server', false)).toBeNull()
+  })
+
+  it('names the tab a view belongs under, for a window made narrow', () => {
+    expect([tabForView('server'), tabForView('discover')]).toEqual(['servers', 'servers'])
+    expect((['friends', 'dm', 'group', 'notices'] as const).map(tabForView)).toEqual(['chats', 'chats', 'chats', 'chats'])
   })
 })
