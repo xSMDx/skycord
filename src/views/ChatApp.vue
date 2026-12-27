@@ -15,6 +15,7 @@ import { useEdgeSwipe }                     from '@/composables/useEdgeSwipe'
 import { useMessages, type ConvKind }       from '@/composables/useMessages'
 import { createScrollMemory }               from '@/composables/scrollMemory'
 import { createHistoryLoad }                from '@/composables/historyLoad'
+import { typingIn }                         from '@/composables/dmTyping'
 import { useApi, type ApiUser, type PendingRequest, type WireChannel, type WireServer , type WireCategory, type HistoryCursor, type HistoryPage, type SearchScope } from '@/composables/useApi'
 import { avatarFor, colorForUsername } from '@/composables/useAvatar'
 import { useUpdates } from '@/composables/useUpdates'
@@ -2811,12 +2812,11 @@ const composerRoles = computed(() => {
   ).map(r => ({ name: r.name, color: r.color }))
 })
 
-// Who's typing in the current DM (not self)
+// Who's typing in the current DM: the person it is with, or nobody
 const currentTypers = computed(() => {
   if (view.value !== 'dm' || !activeDM.value) return []
-  return Object.entries(typingUsers.value)
-    .filter(([uid]) => uid !== authUser.value?.id)
-    .map(([, v]) => v.username)
+  const name = typingIn(typingUsers.value, activeDM.value.id)
+  return name === null ? [] : [name]
 })
 
 // ── API loaders ────────────────────────────────────────────────────────────
