@@ -213,7 +213,7 @@ button { background: none; border: none; padding: 0; font: inherit; color: inher
 .ti::after { content: ''; position: absolute; inset: 0; }
 a.ti:hover, .pv:hover a.ti { text-decoration: underline; text-underline-offset: 2px; }
 .de { font-size: 13px; color: var(--text-2); }
-.pr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 2px; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.pr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 2px; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .pr .off { padding: 2px 6px; border-radius: var(--edge-sm); background: var(--green-deep); color: var(--text-on-green-deep); font-weight: 700; }
 .pr b { font-size: 15px; color: var(--text-strong); }
 .watch {
@@ -282,6 +282,8 @@ a.ti:hover, .pv:hover a.ti { text-decoration: underline; text-underline-offset: 
   display: grid; place-items: center; background: var(--media-veil-strong); color: var(--on-media);
   opacity: 0; transition: opacity var(--dur-1) var(--ease-out);
 }
+/* A player has its own controls in that corner; the words below it have room. */
+.playing .x { top: auto; bottom: 6px; }
 .x::before { content: ''; position: absolute; inset: -6px; }
 .x:disabled { cursor: progress; }
 .pv:hover .x, .pic:hover .x, .lp-file:hover .x, .x:focus-visible,
@@ -290,7 +292,8 @@ a.ti:hover, .pv:hover a.ti { text-decoration: underline; text-underline-offset: 
 .x-row { position: relative; top: 0; right: 0; flex-shrink: 0; margin-right: 6px; background: none; color: var(--icon); }
 .x-row:hover { background: var(--hover-strong); color: var(--text-1); }
 
-.lp-file.file { width: 100%; max-width: 400px; margin-top: 6px; }
+/* The other cards' surface: an uploaded file's is lighter. */
+.lp-file.file { width: 100%; max-width: 400px; margin-top: 6px; background: var(--bg-floor); border-color: var(--hover); }
 
 /* A stray tap would remove a card for everyone, so a touch screen has it in
    the message's long-press menu instead. */

@@ -176,4 +176,16 @@ describe('a message with previews', () => {
     expect(scriptOf(list)).toMatch(/!!props\.serverId && canInChannel\(props\.serverId, [\s\S]{0,80}?\^channel:[\s\S]{0,60}?'ManageMessages'\)/)
     expect(tags(templateOf(list), 'MessageItem')[0]).toMatch(/:can-moderate="canModerate"/)
   })
+
+  // Checked for real in a browser; this keeps it from being taken out again. The
+  // phone layout does not hold the place by itself.
+  it('keeps what you read in place when a card above it comes or goes', () => {
+    const l = scriptOf(list)
+    expect(l).toMatch(/if \(scrolled\) \{ held = reading\(\)/)
+    expect(l).toMatch(/else if \(held && n\.scrollTop === seenTop\)/)
+  })
+
+  it('leaves a player its own corner', () => {
+    expect(css).toMatch(/\.playing \.x \{ top: auto; bottom: 6px; \}/)
+  })
 })
