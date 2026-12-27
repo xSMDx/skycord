@@ -177,16 +177,32 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   overscroll-behavior: contain;     /* and doesn't bleed to the page behind */
 }
 
-/* Enter/exit along the same path — it came from the bottom, it leaves there. */
+/* Enter/exit along the same path — it came from the bottom, it leaves there.
+   Vue times a leave by the root, so the root needs a time of its own or the
+   sheet is taken away at once. And a leaving element is not patched again: what
+   the drag wrote inline (the offset, `transition: none`, the scrim's opacity)
+   stays on it, so the way out has to outrank that. */
+.sheet-leave-active { transition: visibility var(--dur-exit) }
+.sheet-leave-to { visibility: hidden }
 .sheet-enter-active .bs { transition: transform var(--dur-4) var(--ease-out) }
-.sheet-leave-active .bs { transition: transform var(--dur-exit) var(--ease-in) }
+.sheet-leave-active .bs { transition: transform var(--dur-exit) var(--ease-in) !important }
 .sheet-enter-active .bs-scrim { transition: opacity var(--dur-3) var(--ease-out) }
-.sheet-leave-active .bs-scrim { transition: opacity var(--dur-exit) var(--ease-in) }
-.sheet-enter-from .bs, .sheet-leave-to .bs { transform: translate3d(0, 100%, 0) }
-.sheet-enter-from .bs-scrim, .sheet-leave-to .bs-scrim { opacity: 0 }
+.sheet-leave-active .bs-scrim { transition: opacity var(--dur-exit) var(--ease-in) !important }
+.sheet-enter-from .bs { transform: translate3d(0, 100%, 0) }
+.sheet-enter-from .bs-scrim { opacity: 0 }
+.sheet-leave-to .bs-scrim { opacity: 0 !important }
 
+/* From where a drag left it, on down. */
+@media (prefers-reduced-motion: no-preference) {
+  .sheet-leave-to .bs { transform: translate3d(0, 100%, 0) !important }
+}
+
+/* Reduced: it fades where it is, and the root waits for the longer fade. */
 @media (prefers-reduced-motion: reduce) {
-  .sheet-enter-active .bs, .sheet-leave-active .bs { transition: opacity var(--dur-3) var(--ease-out)}
-  .sheet-enter-from .bs, .sheet-leave-to .bs { transform: none; opacity: 0 }
+  .sheet-leave-active { transition: visibility var(--dur-3) }
+  .sheet-enter-active .bs { transition: opacity var(--dur-3) var(--ease-out) }
+  .sheet-leave-active .bs { transition: opacity var(--dur-3) var(--ease-out) !important }
+  .sheet-enter-from .bs { transform: none; opacity: 0 }
+  .sheet-leave-to .bs { opacity: 0 }
 }
 </style>
