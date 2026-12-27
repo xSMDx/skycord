@@ -8,6 +8,7 @@
  * Rooms do not move under a finger: while the tab is up each keeps its place
  * (roomHolder). Mount it anew each time it is opened to have them sorted anew.
  */
+import ConnectionBanner from '@/components/ui/ConnectionBanner.vue'
 import { computed, shallowRef, watch } from 'vue'
 import { Lock, Volume2 } from 'lucide-vue-next'
 import PhoneTabHead from '@/components/phone/PhoneTabHead.vue'
@@ -41,6 +42,7 @@ const onFaceError = (e: Event, name: string) => {
 <template>
   <section class="pvt">
     <PhoneTabHead title="Voice" />
+    <ConnectionBanner row />
     <div class="pvt-body" :aria-busy="props.loading">
       <div v-if="!shown.length && !props.loading" class="pvt-none">
         <h3 class="pvt-none-title">No rooms yet</h3>

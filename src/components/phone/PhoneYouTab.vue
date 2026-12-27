@@ -3,6 +3,7 @@
  * The You tab: your face, name and status, the two sound switches, Settings and
  * Your music. It only draws what it is given and says what was tapped.
  */
+import ConnectionBanner from '@/components/ui/ConnectionBanner.vue'
 import { ChevronRight, Headphones, HeadphoneOff, Mic, MicOff, Music2, Settings, Smile } from 'lucide-vue-next'
 import PhoneTabHead from '@/components/phone/PhoneTabHead.vue'
 import Avatar from '@/components/ui/Avatar.vue'
@@ -22,6 +23,7 @@ const emit = defineEmits<{ profile: [e: MouseEvent]; mic: []; sound: []; setting
 <template>
   <section class="pyt">
     <PhoneTabHead title="You" />
+    <ConnectionBanner row />
     <div class="pyt-body">
       <button type="button" class="pyt-me" @click="emit('profile', $event)">
         <span class="pyt-face">

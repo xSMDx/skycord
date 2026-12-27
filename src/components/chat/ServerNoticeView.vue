@@ -7,6 +7,7 @@
  * It is drawn here rather than through MessageList because these are not
  * Messages: no author to open, nothing to reply to, edit, pin or react to.
  */
+import ConnectionBanner from '@/components/ui/ConnectionBanner.vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, Lock } from 'lucide-vue-next'
 import Avatar from '@/components/ui/Avatar.vue'
@@ -57,6 +58,8 @@ const onEnter = (el: Element, done: () => void) => {
       <h2 class="sn-title">{{ thread.name }}</h2>
       <span class="sn-tag">Server</span>
     </header>
+
+    <ConnectionBanner row />
 
     <div ref="scroller" class="sn-scroll">
       <div class="sn-intro">

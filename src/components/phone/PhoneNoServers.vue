@@ -3,6 +3,7 @@
  * The Servers tab of someone in no server: an empty rail would be a dead end,
  * so it says what a server is and offers the three ways into one.
  */
+import ConnectionBanner from '@/components/ui/ConnectionBanner.vue'
 import PhoneTabHead from '@/components/phone/PhoneTabHead.vue'
 
 const emit = defineEmits<{ create: []; join: []; explore: [] }>()
@@ -11,6 +12,7 @@ const emit = defineEmits<{ create: []; join: []; explore: [] }>()
 <template>
   <section class="pns">
     <PhoneTabHead title="Servers" />
+    <ConnectionBanner row />
     <div class="pns-body">
       <h3 class="pns-title">No servers yet</h3>
       <p class="pns-text">A server is a home for one group: text channels, voice rooms and the people in them.</p>

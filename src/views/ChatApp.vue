@@ -101,6 +101,7 @@ import ProfilePopout       from '@/components/profile/ProfilePopout.vue'
 import MicFlyout            from '@/components/voice/MicFlyout.vue'
 import VoiceConnectedPanel   from '@/components/voice/VoiceConnectedPanel.vue'
 import ReturnToCallBar       from '@/components/voice/phone/ReturnToCallBar.vue'
+import { connInRows } from '@/composables/useConnectionStrip'
 import { phoneCall, openPhoneCall, minimizePhoneCall, useCallKeepAwake, initSpeaker, callAudioActive } from '@/composables/phoneCall'
 import { joinProgress, failedCallId, callConversation } from '@/composables/callStatus'
 import { noPushToTalkKey }   from '@/composables/useVoiceSettings'
@@ -6217,6 +6218,15 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
   else void notify(n, c.avatar)
 })
 
+
+// ── The connection strip on a phone ─────────────────────────────────────────
+// It is a row under each head. These surfaces cover every head and step down
+// by --conn-h, so over one of them it is the strip at the top again.
+const fullScreenUp = computed(() =>
+  showSettings.value || !!serverSettingsFor.value
+  || (showSearchScreen.value && !!searchScope.value) || (phoneCall.open && callSurfaceUp.value))
+watchEffect(() => { connInRows.value = isMobile.value && !fullScreenUp.value })
+onBeforeUnmount(() => { connInRows.value = false })
 </script>
 
 <template>
@@ -6740,6 +6750,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <span>Find or start a conversation</span>
           </button>
         </div>
+        <ConnectionBanner row />
         <div class="sb-body" @scroll.passive="openRow = null"
           @dragover="onChannelDragOver($event, null)"
           @drop="onChannelDrop($event, null)">
@@ -6921,6 +6932,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           </span>
           <ChevronDown :size="14" :stroke-width="1.5"/>
         </div>
+        <ConnectionBanner row />
         <!-- Right-click anywhere the channel rows are not. Rows and category
              headers stop propagation on their own contextmenu, so this only
              ever fires on empty space. -->
@@ -7251,6 +7263,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <UserPlus :size="16" :stroke-width="1.5"/><span class="afb-label">Add Friend</span>
           </button>
         </div>
+        <ConnectionBanner row />
 
         <div class="friends-body">
           <div class="friends-list">
@@ -7397,6 +7410,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             >Themes</button>
           </nav>
         </div>
+        <ConnectionBanner row />
 
         <div v-if="discoverTab === 'servers'" class="dsc-body">
           <div class="dsc-hero">
@@ -7638,6 +7652,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               </button>
             </div>
           </div>
+          <ConnectionBanner row />
 
           <!-- Active voice call bar (participants + controls; persists while a
                call is happening here, joined or not) -->
@@ -8569,7 +8584,8 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .shell.mobile .vc-fold-btn{opacity:1}
 .shell.mobile .vc-fold-btn::before{content:'';position:absolute;inset:-11px -8px -11px -14px;border-radius: var(--edge-md)}
 
-.shell.mobile .sb-header{padding-top: var(--head-inset)}
+/* The head grows by the status bar instead of being squeezed by it. */
+.shell.mobile .sb-header{height:calc(48px + var(--head-inset));padding-top: var(--head-inset)}
 /* ── Mobile chat header ────────────────────────────────────────────────────
    The old rule added padding-top for the notch on top of a FIXED 48px height.
    With border-box that comes out of the content box, so on a phone with a

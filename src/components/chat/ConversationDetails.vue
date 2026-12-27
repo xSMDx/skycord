@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConnectionBanner from '@/components/ui/ConnectionBanner.vue'
 import AnimatedTabs from '@/components/ui/AnimatedTabs.vue'
 /**
  * Conversation details — the screen behind the header's chevron on a phone.
@@ -159,6 +160,8 @@ if (props.startSearching) nextTick(() => inputEl.value?.focus())
         </button>
       </div>
     </header>
+
+    <ConnectionBanner row />
 
     <!-- Identity -->
     <div class="cd-id">
