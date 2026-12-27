@@ -173,7 +173,9 @@ Every link is treated as hostile. The rules, and what each one stops:
    a public address. This covers loopback, home and office networks, link-local (cloud metadata),
    carrier NAT, multicast, reserved and documentation ranges. For IPv6 only `2000::/3` is allowed, minus
    the special blocks inside it (Teredo, ORCHID, documentation, 6to4), and an IPv4 address written as
-   IPv6 is judged as the IPv4 address it is.
+   IPv6 is judged as the IPv4 address it is. The server's own addresses are refused, and so is everything
+   in its own IPv6 network (the first 64 bits): at home, the router page and other devices have public IPv6
+   addresses too, and an ordinary range check would let them through.
 3. **The connection goes to the address that was judged,** not to the name, so a second look-up cannot
    give a different answer. After connecting, the socket's real remote address is compared once more.
 4. **At most 3 redirects, and each one starts again from rule 1.** Never followed automatically.
@@ -201,6 +203,10 @@ pattern that a crafted page can make slow.
   connect to the server directly. A host who hides the server behind a proxy should know that any member
   could learn its address by posting a link to a site they own. For that there is `LINK_PREVIEWS=known`,
   which only ever contacts YouTube and Steam.
+- **What the address check cannot know.** A home whose router hands out several IPv6 networks: only the
+  server's own one is refused. A server inside Docker: it sees the container's addresses, not the public
+  ones of the machine around it. Both only matter for something that answers on port 80 or 443 there, and
+  all that could come back is the title, text and picture it puts in its page header.
 - **One-time links get opened once.** A link that does something when opened (a "confirm" link) would be
   opened by the server. Angle brackets or the permission switch it off. Discord behaves the same.
 
@@ -226,7 +232,11 @@ How it works:
 - Sent with the same protective headers as attachments.
 - The same picture is stored once while a link is in the cache.
 - An hourly sweep deletes pictures no message uses any more, and, above the cap (512 MB by default), the
-  ones longest unused. A card whose picture is gone still shows its text.
+  ones longest unused. A card whose picture is gone still shows its text, and the next message with that
+  link gets a fresh copy.
+- **One member cannot fill the space.** Links from one member can store at most a tenth of the cap (8 MB at
+  the least) in 24 hours. After that their new cards come without a picture, and nobody else's pictures are
+  pushed out for them.
 
 `/messages` is already passed to the API by the web server configuration, the dev server and
 `serveClient`, so **the live nginx configuration does not change.**
@@ -304,7 +314,8 @@ LINK_PREVIEWS_STEAM_COUNTRY=us   # whose Steam prices to show, two letters
 LINK_PREVIEWS_STORAGE_MB=512     # space for preview pictures
 ```
 
-`off` means the server fetches nothing. Previews already made stay. An unreadable value counts as `off`,
+`off` means the server fetches nothing. Previews already made stay until the link is edited out of the
+message or someone removes the card. An unreadable value counts as `off`,
 so a typo never opens the server up more than the host meant.
 
 **If the server cannot reach a site** (some networks block YouTube or Steam), the link stays plain. For YouTube
@@ -335,6 +346,8 @@ would be a log of what members share.
 7. Adult pictures behind a cover for everyone, with no setting to turn that off yet.
 8. Moderators can remove previews in channels. In groups only the author can.
 9. Angle brackets around a link mean "no preview".
+10. The server's own IPv6 network is refused, not only its own address.
+11. One member can store at most a tenth of the picture space in 24 hours.
 
 ## 11. What the app side will need later
 
