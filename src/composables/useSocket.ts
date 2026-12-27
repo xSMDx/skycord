@@ -439,6 +439,12 @@ export const useSocket = () => {
     _socket.on('message:deleted', (p: any) => _h.onDeleted(p))
     _socket.on('message:pinned',  (p: any) => _h.onPinned(p))
     _socket.on('message:reacted', (p: any) => _h.onReacted(p))
+    // Straight into the message stores: no view has to register for it. Imported
+    // on arrival, so this module does not load the stores and everything they use.
+    _socket.on('message:previews', (p: unknown) => {
+      // A chunk that will not load loses nothing: history brings previews too.
+      import('./linkPreviewSync').then(m => m.receivePreviews(p)).catch(() => {})
+    })
 
     // Group events
     _socket.on('group:created', (p: any) => _h.onGroupCreated(p))
