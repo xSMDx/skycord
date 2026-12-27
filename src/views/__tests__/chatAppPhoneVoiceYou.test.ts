@@ -1,0 +1,131 @@
+import { describe, it, expect } from 'vitest'
+import source from '../ChatApp.vue?raw'
+
+/**
+ * The phone's Voice and You tabs, the sheet of a room and "Join with an invite"
+ * in the running app. What they list and how servers are loaded for them is
+ * tested with them (phoneTabs, roomNames, inviteCode); read from the source
+ * here, like the other ChatApp tests, is the wiring.
+ */
+const app = source.replace(/\r\n/g, '\n')
+const between = (start: string, end: string): string => {
+  const from = app.indexOf(start)
+  const to = app.indexOf(end, from + start.length)
+  if (from === -1 || to === -1) throw new Error(`not in ChatApp.vue: ${start} … ${end}`)
+  return app.slice(from, to)
+}
+const count = (text: string, part: string): number => text.split(part).length - 1
+const template = app.slice(app.indexOf('\n<template>'), app.indexOf('\n<style'))
+const tag = (name: string): string => {
+  const found = template.match(new RegExp(`<${name}\\b[\\s\\S]*?/>`, 'g'))
+  expect(found, name).toHaveLength(1)
+  return found![0]
+}
+
+describe('the screens behind Voice and You', () => {
+  it('are mounted under their tab, so Voice sorts anew each time it is opened', () => {
+    expect(tag('PhoneVoiceTab')).toContain('v-if="mobileNav.tab.value === \'voice\'"')
+    expect(tag('PhoneYouTab')).toContain('v-else')
+    expect(template).not.toContain('<PhoneTabHead')
+  })
+
+  it('gives Voice the rooms, the wait, the room you are in and your id', () => {
+    const t = tag('PhoneVoiceTab')
+    for (const p of [':rooms="voiceRows"', ':loading="voiceLoading"', ':live-id="liveRoomId"', ':self-id="authUser?.id || \'\'"',
+      '@join="joinFromVoice"', '@people="sheetId = $event"', '@return="returnFromVoice"', '@invite="showJoinInvite = true"']) expect(t).toContain(p)
+  })
+
+  it('takes the people of a room from the resolved occupants, never the speaking ones', () => {
+    const rows = between('const voiceRows = computed', '\n)')
+    expect(rows).toContain('voiceRooms(')
+    expect(rows).toContain("voiceRoomOccupants.value[voiceRoomName('channel', id, authUser.value?.id || '')]")
+    expect(rows).not.toContain('voiceOccupants(')
+  })
+
+  it('wires You to the same switches as the call’s buttons', () => {
+    const t = tag('PhoneYouTab')
+    for (const p of [':mic-on="!micOff"', ':sound-on="!deafOff"', ':status="chosenStatus"', ':music="musicAvailable"',
+      '@profile="toggleSelfPopout($event)"', '@mic="onToggleMute"', '@sound="onToggleDeafen"',
+      '@settings="openSettings(\'account\')"', '@music="musicModal = true"']) expect(t).toContain(p)
+  })
+
+  it('has no user panel on a phone', () => {
+    expect(count(template, '<div class="user-panel" v-if="!isMobile">')).toBe(2)
+    expect(count(template, 'class="user-panel"')).toBe(2)
+  })
+})
+
+describe('the servers loaded for their names', () => {
+  it('waits for the list of servers, and stops at sign-out', () => {
+    expect(app).toContain('const voiceLoading = computed(() => names.waiting(serversLoaded.value ? servers.value.map(s => s.id) : null))')
+    expect(app).toContain('\nonBeforeUnmount(() => names.stop())\n')
+  })
+
+  it('loads members too where somebody is in a room and the tab is up, so faces have names', () => {
+    const made = between('const names = createRoomNames(', '\n})')
+    expect(made).toContain('loadServerDetail(sid)')
+    expect(made).toContain('loadServerMembers(sid)')
+  })
+
+  it('loads for the badge only servers that hold a room without a name', () => {
+    expect(app).toContain('r.channelName === null')
+  })
+})
+
+describe('joining from Voice', () => {
+  it('goes the way the music library goes, by one function', () => {
+    const room = between('const joinRoom = async ', '\n}')
+    expect(room).toContain('await whileStageComes(async () => { await openServer(srv); if (!unmounted) joinVoiceChannel(ch) })')
+    expect(between('const joinFromMusic = ', '\n}')).toContain('await joinRoom(serverId, channelId)')
+    expect(between('const joinFromVoice = ', '\n}')).toContain('void joinRoom(room.serverId, channelId)')
+  })
+
+  it('returns to the call as the return bar does, pushing where there is no call screen', () => {
+    const back = between('const returnFromVoice = ', '\n}')
+    expect(back).toContain('if (noPushToTalkKey.value) { showPhoneCall(); return }')
+    expect(back).toContain('returnToCall()\n  mobileNav.openConversation()')
+  })
+
+  it('lands on Voice when the call’s screen goes, not on the text channel under it', () => {
+    expect(between('const backToVoice = ', '\n}')).toContain("if (isMobile.value && mobileNav.tab.value === 'voice' && view.value === 'server') mobileNav.backToList()")
+    expect(between('const onCallMinimize = ', '\n}')).toContain('backToVoice()\n  viewedVoiceId.value = null')
+    // Not while another room is on its way: the old call is left first.
+    expect(between('watch(callSurfaceUp, (up, was) =>', '\n})')).toContain('if (!up && !stageComing.value) backToVoice()')
+  })
+})
+
+describe('the sheet of a room', () => {
+  it('is mounted once, for the whole app', () => {
+    const t = tag('PhoneRoomSheet')
+    expect(t).not.toContain('v-if')
+    for (const p of [':room="sheetRoom"', ':live="sheetId === liveRoomId"', '@close="sheetId = null"',
+      '@join="joinFromVoice"', '@return="sheetId = null; returnFromVoice()"', '@person="openRoomPerson"']) expect(t).toContain(p)
+  })
+
+  it('forgets a room that is gone, and closes when something else comes up', () => {
+    expect(app).toContain('watch(sheetRoom, room => { if (!room) sheetId.value = null })')
+    expect(app).toContain('watch([() => mobileNav.tab.value, () => mobileNav.onConversation.value, isMobile], () => { sheetId.value = null })')
+  })
+
+  it('opens a person’s profile from something that stays on the screen', () => {
+    const open = between('const openRoomPerson = ', '\n}')
+    expect(open).toContain("querySelector<HTMLElement>('.tabs-dock')")
+    expect(open).toContain("placement: 'above'")
+    expect(open).toContain('serverId: room.serverId')
+  })
+})
+
+describe('Join with an invite', () => {
+  it('is offered with no servers and on an empty Voice, and hands the code to the invite card', () => {
+    expect(template).toContain('<PhoneNoServers @create="showCreateServer = true" @explore="openDiscover" @join="showJoinInvite = true"')
+    expect(tag('JoinInviteModal')).toContain('v-if="showJoinInvite"')
+    expect(tag('JoinInviteModal')).toContain('@code="openInviteCode"')
+    expect(between('const openInviteCode = ', '\n}')).toContain('showJoinInvite.value = false\n  joinPromptCode.value = code')
+  })
+})
+
+describe('the channel rows of a phone', () => {
+  it('are filled only while the channel is up', () => {
+    expect(template).toContain('active: activeChannelId===ch.id && !voiceStageOpen && (!isMobile || mobileNav.onConversation.value),')
+  })
+})

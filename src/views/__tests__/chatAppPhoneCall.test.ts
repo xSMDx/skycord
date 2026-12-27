@@ -78,7 +78,8 @@ describe('minimising it', () => {
   it('clears viewedVoiceId when CallBar minimises a voice channel\u2019s screen', () => {
     const callBar = openingTags('CallBar')
     expect(callBar).toHaveLength(1)
-    expect(callBar[0]).toContain('@minimize="viewedVoiceId = null"')
+    expect(callBar[0]).toContain('@minimize="onCallMinimize"')
+    expect(between('const onCallMinimize = () => {', '\n}')).toContain('viewedVoiceId.value = null')
   })
 })
 

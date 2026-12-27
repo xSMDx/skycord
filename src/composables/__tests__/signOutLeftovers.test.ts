@@ -89,6 +89,9 @@ describe('what one account leaves behind for the next', () => {
     const teardown = chatApp.slice(chatApp.lastIndexOf('onBeforeUnmount(', at), chatApp.indexOf('\n})', at))
     for (const call of ['resetAlerts()', 'resetTyping()', 'resetMessages()', 'setAllConvPrefs({})', 'resetPreviewAsks()', 'mobileNav.selectTab(\'chats\')']) expect(teardown).toContain(`\n  ${call}\n`)
   })
+  it('and no server is loaded for the Voice tab after it', () => {
+    expect(chatApp).toContain('\nonBeforeUnmount(() => names.stop())\n')
+  })
   it('and every guard of ChatApp armed by the same teardown', () => {
     expect(chatApp).toContain('\nonBeforeUnmount(() => { unmounted = true })\n')
   })

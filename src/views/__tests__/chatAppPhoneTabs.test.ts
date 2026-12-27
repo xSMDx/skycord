@@ -102,7 +102,8 @@ describe('the bar', () => {
     expect(style).toContain('.shell.mobile.has-tabs{--tabs-h:calc(60px + env(safe-area-inset-bottom, 0px))}')
     expect(style).toContain('.shell.mobile .rail,\n.shell.mobile .sidebar{bottom:var(--tabs-h)}')
     expect(style).toContain('.shell.mobile.has-tabs .rail{padding-bottom:10px}')
-    expect(style).toContain('.shell.mobile.has-tabs .user-panel{padding-bottom:0}')
+    // A phone has no user panel.
+    expect(style).not.toContain('.shell.mobile .user-panel')
   })
 
   it('moves with the list, and is out of reach under a conversation', () => {

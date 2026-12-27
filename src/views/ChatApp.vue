@@ -164,10 +164,14 @@ import EditCategoryModal from '@/components/modals/EditCategoryModal.vue'
 import StatusDot from '@/components/ui/StatusDot.vue'
 import PhoneChatRow from '@/components/phone/PhoneChatRow.vue'
 import PhoneTabBar from '@/components/phone/PhoneTabBar.vue'
-import PhoneTabHead from '@/components/phone/PhoneTabHead.vue'
+import PhoneVoiceTab from '@/components/phone/PhoneVoiceTab.vue'
+import PhoneYouTab from '@/components/phone/PhoneYouTab.vue'
+import PhoneRoomSheet from '@/components/phone/PhoneRoomSheet.vue'
+import JoinInviteModal from '@/components/modals/JoinInviteModal.vue'
+import { createRoomNames } from '@/composables/roomNames'
 import PhoneChatsHeader from '@/components/phone/PhoneChatsHeader.vue'
 import PhoneNoServers from '@/components/phone/PhoneNoServers.vue'
-import { tabBadges, listShown, viewFollows, tabForView } from '@/composables/phoneTabs'
+import { tabBadges, listShown, viewFollows, tabForView, voiceRooms, type VoiceRoomRow } from '@/composables/phoneTabs'
 import {
   phoneRow, roomsByPerson, nextOpen, tapWhileOpen, rowStand, movedOn, minuteClock, type RowContext,
 } from '@/composables/phoneRows'
@@ -952,11 +956,22 @@ const showPhoneCall = (comingUp?: boolean) => {
  */
 const callSurfaceUp = computed(() => voice.connected || voice.connecting || callFailedId.value !== null)
 
+/**
+ * From Voice, a call's screen goes away onto Voice, not onto the server's text
+ * channel under it, which would then be read.
+ */
+const backToVoice = () => { if (isMobile.value && mobileNav.tab.value === 'voice' && view.value === 'server') mobileNav.backToList() }
+const onCallMinimize = () => {
+  backToVoice()
+  viewedVoiceId.value = null
+}
 // Joining or connecting opens it; the call ending (left, or a failed join's
 // hold over) puts it away.
 watch(callSurfaceUp, (up, was) => {
   if (up && !was && noPushToTalkKey.value) showPhoneCall(true)
   if (!up) { phoneCallWanted = false; minimizePhoneCall() }
+  // Not while another room is on its way: the call before it is left first.
+  if (!up && !stageComing.value) backToVoice()
 })
 // Opening the voice channel you are in: its stage is the screen on a phone.
 watch(voiceStageOpen, open => { if (open && noPushToTalkKey.value) showPhoneCall() })
@@ -1935,7 +1950,7 @@ const musicRoomChoices = computed(() => {
 })
 
 /**
- * Join a room from the music modal.
+ * Join a room of a server, from the music modal or the phone's Voice tab.
  *
  * Fetches the server first when its channels are not loaded. Presence
  * arrives for every server you belong to at connect, but channel lists are
@@ -1943,9 +1958,7 @@ const musicRoomChoices = computed(() => {
  * not visited this session is visible and, without this, unclickable. It
  * silently did nothing, which is the worst version of that bug.
  */
-const joinFromMusic = async (channelId: string): Promise<void> => {
-  const serverId = voiceRoomServers.value[`voice:${channelId}`]
-  if (!serverId) return
+const joinRoom = async (serverId: string, channelId: string): Promise<void> => {
   const find = () => (channelsByServer.value[serverId] ?? []).find(c => c.id === channelId)
   let ch = find()
   if (!ch) {
@@ -1964,6 +1977,10 @@ const joinFromMusic = async (channelId: string): Promise<void> => {
   // The join is inside the hold: between the two the landing channel would be read.
   if (srv && activeServerId.value !== serverId) await whileStageComes(async () => { await openServer(srv); if (!unmounted) joinVoiceChannel(ch) })
   else joinVoiceChannel(ch)
+}
+const joinFromMusic = async (channelId: string): Promise<void> => {
+  const serverId = voiceRoomServers.value[`voice:${channelId}`]
+  if (serverId) await joinRoom(serverId, channelId)
 }
 
 /**
@@ -4864,6 +4881,78 @@ watch(isMobile, phone => {
 const serversLoaded = ref(false)
 const noServers = computed(() => serversLoaded.value && servers.value.length === 0)
 
+// ── The phone's Voice tab and the sheet of a room ──────────────────────────
+const voiceUp = computed(() => isMobile.value && mobileNav.tab.value === 'voice')
+/** Somebody is in a room there and no member list has come: their names and faces would be guesses. */
+const facesMissing = (sid: string): boolean => voiceUp.value && !!voiceActivityByServer.value[sid] && !membersByServer.value[sid]
+const names = createRoomNames({
+  needs: sid => !channelsByServer.value[sid] || facesMissing(sid),
+  load: sid => Promise.all([
+    channelsByServer.value[sid] ? null : loadServerDetail(sid),
+    facesMissing(sid) ? loadServerMembers(sid) : null,
+  ]),
+})
+onBeforeUnmount(() => names.stop())
+// The badge counts only rooms with a name, and a room has none until its server is loaded.
+watch(() => !isMobile.value ? '' : servers.value
+  .filter(s => voiceActivityByServer.value[s.id]?.some(r => r.channelName === null)).map(s => s.id).join(),
+ids => names.want(ids ? ids.split(',') : []))
+// The tab loads the rest, and members wherever somebody is in a room.
+watch([voiceUp, () => servers.value.map(s => (voiceActivityByServer.value[s.id] ? `${s.id}+` : s.id)).join()], ([up], [was]) => {
+  if (!up) return
+  if (!was) names.open()
+  names.want(servers.value.map(s => s.id))
+}, { immediate: true })
+const voiceLoading = computed(() => names.waiting(serversLoaded.value ? servers.value.map(s => s.id) : null))
+watch([voiceUp, voiceLoading], ([up, loading]) => { if (up && !loading) names.settle() })
+
+/** The room whose sheet is up. */
+const sheetId = ref<string | null>(null)
+const voiceRows = computed<VoiceRoomRow[]>(() => !isMobile.value || !(voiceUp.value || sheetId.value) ? [] : voiceRooms({
+  servers: servers.value,
+  channelsByServer: channelsByServer.value,
+  locked: c => !!c.locked,
+  peopleIn: id => (voiceRoomOccupants.value[voiceRoomName('channel', id, authUser.value?.id || '')] ?? [])
+    .map(o => ({ id: o.id, name: o.name, avatar: o.avatar, crop: o.avatarCrop })),
+}))
+const liveRoomId = computed(() => liveVoiceChannel.value?.id ?? null)
+const sheetRoom = computed(() => voiceRows.value.find(r => r.id === sheetId.value) ?? null)
+// A room that is gone must not bring its sheet back when it returns.
+watch(sheetRoom, room => { if (!room) sheetId.value = null })
+watch([() => mobileNav.tab.value, () => mobileNav.onConversation.value, isMobile], () => { sheetId.value = null })
+
+const joinFromVoice = (channelId: string) => {
+  // Found before the sheet closes: without the tab up, the rows go with it.
+  const room = voiceRows.value.find(r => r.id === channelId)
+  sheetId.value = null
+  if (room) void joinRoom(room.serverId, channelId)
+}
+const returnFromVoice = () => {
+  if (noPushToTalkKey.value) { showPhoneCall(); return }
+  // A narrow window with a mouse has no call screen: the stage is the pushed one.
+  returnToCall()
+  mobileNav.openConversation()
+}
+const openRoomPerson = (userId: string) => {
+  const room = sheetRoom.value
+  const person = room?.people.find(p => p.id === userId)
+  sheetId.value = null
+  // The row that was tapped leaves with the sheet: the card stands on the tab bar.
+  const anchor = shellRef.value?.querySelector<HTMLElement>('.tabs-dock')
+  if (!room || !person || !anchor) return
+  profilePopout.value = {
+    id: userId, anchor, placement: 'above', serverId: room.serverId,
+    seed: { id: userId, username: person.name, displayName: person.name, avatar: person.avatar },
+  }
+}
+
+const showJoinInvite = ref(false)
+/** Closed first: the invite card it hands over to stands lower. */
+const openInviteCode = (code: string) => {
+  showJoinInvite.value = false
+  joinPromptCode.value = code
+}
+
 /* ── Discover ──────────────────────────────────────────────────────────────
    A directory of servers whose owners published them. Nothing appears here
    that an owner did not deliberately list — see `isPublic` in the Server
@@ -6761,7 +6850,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           @open-debug="showRtcDebug = true"
           @toast="showToast"
         />
-        <div class="user-panel">
+        <div class="user-panel" v-if="!isMobile">
           <div class="up-left" @click.stop="toggleSelfPopout($event)">
             <div class="up-av"><div class="up-av-img"><Avatar :src="myAvatar" alt="me" :crop="(authUser as any)?.avatarCrop" /></div><StatusDot class="up-status-dot" :status="chosenStatus" v-tip="statusLabel(chosenStatus)" /></div>
             <div class="up-info">
@@ -6794,7 +6883,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       <!-- Channel sidebar (server view) -->
       <!-- A phone's Servers tab with no server to show. -->
       <aside v-else-if="isMobile && shownList==='server' && noServers" class="sidebar phone-wide">
-        <PhoneNoServers @create="showCreateServer = true" @explore="openDiscover" />
+        <PhoneNoServers @create="showCreateServer = true" @explore="openDiscover" @join="showJoinInvite = true" />
       </aside>
 
       <!-- v-else-if, not a bare v-else: Discover has no sidebar of its own on a
@@ -6912,7 +7001,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                  changes their height and nudges the list under the pointer. -->
             <div v-if="dragChannelId && dropBeforeId === ch.id" class="ch-drop-line" aria-hidden="true" />
             <div
-              class="ch-item" :class="{ active: activeChannelId===ch.id && !voiceStageOpen, unread: !!shownUnread(ch), muted: channelMuted(ch), dragging: dragChannelId===ch.id, 'no-access': ch.locked }"
+              class="ch-item" :class="{ active: activeChannelId===ch.id && !voiceStageOpen && (!isMobile || mobileNav.onConversation.value), unread: !!shownUnread(ch), muted: channelMuted(ch), dragging: dragChannelId===ch.id, 'no-access': ch.locked }"
               :draggable="canManageChannels"
               @dragstart="onChannelDragStart($event, ch)"
               @dragend="endChannelDrag"
@@ -7096,7 +7185,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           @open-debug="showRtcDebug = true"
           @toast="showToast"
         />
-        <div class="user-panel">
+        <div class="user-panel" v-if="!isMobile">
           <div class="up-left" @click.stop="toggleSelfPopout($event)">
             <div class="up-av"><div class="up-av-img"><Avatar :src="myAvatar" alt="me" :crop="(authUser as any)?.avatarCrop" /></div><StatusDot class="up-status-dot" :status="chosenStatus" v-tip="statusLabel(chosenStatus)" /></div>
             <div class="up-info">
@@ -7128,7 +7217,15 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
 
       <!-- A phone's Voice and You tabs. -->
       <aside v-else-if="isMobile" class="sidebar phone-wide">
-        <PhoneTabHead :title="mobileNav.tab.value === 'voice' ? 'Voice' : 'You'" />
+        <PhoneVoiceTab v-if="mobileNav.tab.value === 'voice'"
+          :rooms="voiceRows" :loading="voiceLoading" :live-id="liveRoomId" :self-id="authUser?.id || ''"
+          @join="joinFromVoice" @people="sheetId = $event" @return="returnFromVoice" @invite="showJoinInvite = true" />
+        <PhoneYouTab v-else
+          :name="authUser?.displayName || authUser?.username || 'You'" :tag="'#' + (authUser?.discriminator || '0000')"
+          :avatar="myAvatar" :crop="(authUser as any)?.avatarCrop" :status="chosenStatus"
+          :mic-on="!micOff" :sound-on="!deafOff" :music="musicAvailable"
+          @profile="toggleSelfPopout($event)" @mic="onToggleMute" @sound="onToggleDeafen"
+          @settings="openSettings('account')" @music="musicModal = true" />
       </aside>
 
       <!-- ══ MAIN ═════════════════════════════════════════════════════════ -->
@@ -7570,7 +7667,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             @toast="showToast"
             @open-settings="openSettings($event ?? 'account')"
             @expand="callExpanded = $event"
-            @minimize="viewedVoiceId = null"
+            @minimize="onCallMinimize"
             @profile="showUserProfile = $event.id"
             @preview-camera="openCameraPreview('camera')"
             @open-music-library="musicModal = true"
@@ -7738,6 +7835,12 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         <PhoneTabBar :tab="mobileNav.tab.value" :badges="phoneTabBadges" @select="showTab" />
       </div>
     </div>
+    <!-- Once, for the whole app: its Escape listener, which Android's Back uses, is added as it opens. -->
+    <PhoneRoomSheet
+      :room="sheetRoom" :live="sheetId === liveRoomId"
+      @close="sheetId = null" @join="joinFromVoice" @return="sheetId = null; returnFromVoice()" @person="openRoomPerson"
+    />
+    <JoinInviteModal v-if="showJoinInvite" @close="showJoinInvite = false" @code="openInviteCode" />
     <MusicModal
       v-if="musicModal" :rooms="musicRoomChoices"
       @close="musicModal = false" @join="joinFromMusic"
@@ -8391,7 +8494,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .shell.mobile .rail,
 .shell.mobile .sidebar{bottom:var(--tabs-h)}
 .shell.mobile.has-tabs .rail{padding-bottom:10px}
-.shell.mobile.has-tabs .user-panel{padding-bottom:0}
 .tabs-dock{
   position:absolute;right:0;bottom:0;left:0;z-index:1;
   transform:translate3d(calc(var(--m, 0) * -28vw), 0, 0);
@@ -8463,7 +8565,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .shell.mobile .vc-fold-btn::before{content:'';position:absolute;inset:-11px -8px -11px -14px;border-radius: var(--edge-md)}
 
 .shell.mobile .sb-header{padding-top: var(--head-inset)}
-.shell.mobile .user-panel{padding-bottom: env(safe-area-inset-bottom)}
 /* ── Mobile chat header ────────────────────────────────────────────────────
    The old rule added padding-top for the notch on top of a FIXED 48px height.
    With border-box that comes out of the content box, so on a phone with a
