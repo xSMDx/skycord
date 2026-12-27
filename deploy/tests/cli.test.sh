@@ -170,6 +170,13 @@ for var in INSTANCE_NAME INSTANCE_DESCRIPTION INSTANCE_OPERATOR INSTANCE_CONTACT
   has "compose forwards $var" "$ROOT/deploy/compose.yaml" "$var: \${$var:-}"
   has ".env.example documents $var" "$ROOT/.env.example" "^$var="
 done
+
+# Without these the off switch would never reach a server run with Docker.
+for var in LINK_PREVIEWS LINK_PREVIEWS_STEAM_COUNTRY LINK_PREVIEWS_STORAGE_MB; do
+  has "compose forwards $var" "$ROOT/deploy/compose.yaml" "$var: \${$var:-}"
+  has ".env.example documents $var" "$ROOT/.env.example" "^$var="
+done
+
 has "compose points the app at the folder" "$ROOT/deploy/compose.yaml" 'INSTANCE_DIR: /app/instance'
 has "compose mounts it read-only"          "$ROOT/deploy/compose.yaml" './instance:/app/instance:ro'
 has "the installer creates it"             "$ROOT/deploy/install.sh"   'SKYCORD_DIR/instance'

@@ -62,3 +62,6 @@ export const attachmentUploadLimit = make(60_000, 30, 'Too many uploads — wait
 /** Reading attachments: one request per photo or video on screen, so far
  *  more generous than apiLimit, which these deliberately sit outside. */
 export const attachmentReadLimit = make(60_000, 600, 'Slow down a moment')
+
+/** Preview pictures, one request per card on screen. Outside apiLimit, like attachments. */
+export const previewReadLimit = make(60_000, 600, 'Slow down a moment')

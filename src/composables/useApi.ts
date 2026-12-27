@@ -154,6 +154,10 @@ export const useApi = () => {
   const discardAttachment = (key: string) =>
     del<{ ok: true }>(`/messages/attachments/${encodeURIComponent(key)}`)
 
+  /** Takes one link preview off a message, for everyone. */
+  const removePreview = (messageId: string, previewId: string) =>
+    del<{ ok: true }>(`/messages/${encodeURIComponent(messageId)}/previews/${encodeURIComponent(previewId)}`)
+
   // ── Groups ───────────────────────────────────────────────────────────────
   const createGroup = (memberIds: string[], name?: string) =>
     post<{ group: any }>('/conversations/groups', { memberIds, name })
@@ -677,7 +681,7 @@ export const useApi = () => {
     searchUsers, getFriends, getPending,
     sendFriendRequest, acceptFriendRequest, declineFriendRequest, removeFriend, getUserProfile,
     getConvPrefs, setConvPref,
-    getDMMessages, sendDMRest, discardAttachment,
+    getDMMessages, sendDMRest, discardAttachment, removePreview,
     createGroup, getMyGroups, getGroupMessages, sendGroupRest,
     createGroupInvite, getInvite, joinViaInvite, leaveGroup,
     updateGroup, addGroupMembers,

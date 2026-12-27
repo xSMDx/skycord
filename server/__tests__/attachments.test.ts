@@ -55,6 +55,31 @@ describe('upload', () => {
     expect(doc?.messageId).toBeNull()
   })
 
+  it('answers with the first lines of a text file, and none for other files', async () => {
+    const notes = await upload(u, Buffer.from('one\r\ntwo\n\n'), 'notes.txt')
+    expect(notes.body.attachment).toMatchObject({ kind: 'file', mime: 'application/octet-stream', snippet: 'one\ntwo' })
+    expect((await Attachment.findOne({ key: notes.body.attachment.key }).lean())?.snippet).toBe('one\ntwo')
+    expect((await upload(u, png(1, 1), 'photo.png')).body.attachment.snippet).toBeNull()
+    // A picture stays a picture whatever it is called.
+    expect((await upload(u, png(1, 1), 'photo.txt')).body.attachment.snippet).toBeNull()
+    expect((await upload(u, Buffer.from('hello'), 'data.bin')).body.attachment.snippet).toBeNull()
+  })
+
+  it('serves an audio file with its type, still as a download', async () => {
+    const r = await upload(u, Buffer.from('OggS\x00\x02\x00\x00', 'latin1'), 'a.ogg')
+    const served = await app().get(r.body.attachment.url)
+    expect(served.headers['content-type']).toBe('audio/ogg')
+    expect(served.headers['content-disposition']).toMatch(/^attachment; /)
+    expect(served.headers['x-content-type-options']).toBe('nosniff')
+    expect(served.headers['content-security-policy']).toBe("default-src 'none'; sandbox")
+  })
+
+  it.each(['<!doctype html><p>hi', '<svg xmlns="http://www.w3.org/2000/svg"/>', 'plain words'])(
+    'names no type for %s', async body => {
+      const r = await upload(u, Buffer.from(body), 'a.html', 'text/html')
+      expect(r.body.attachment.mime).toBe('application/octet-stream')
+    })
+
   it('cleans the name it was given', async () => {
     const r = await upload(u, Buffer.from('hello'), '../../secret\r\n.txt')
     expect(r.body.attachment.name).toBe('secret.txt')

@@ -57,6 +57,6 @@ export const attachmentUrl = (key: string, name: string): string =>
 
 export const toWire = (a: EmbeddedAttachment): WireAttachment => ({
   key: a.key, name: a.name, size: a.size, mime: a.mime, kind: a.kind,
-  width: a.width ?? null, height: a.height ?? null,
+  width: a.width ?? null, height: a.height ?? null, snippet: a.snippet ?? null,
   url: attachmentUrl(a.key, a.name),
 })

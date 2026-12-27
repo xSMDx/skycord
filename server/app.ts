@@ -9,6 +9,7 @@ import authRoutes     from './routes/auth'
 import usersRoutes    from './routes/users'
 import messagesRoutes from './routes/messages'
 import attachmentsRoutes from './routes/attachments'
+import previewsRoutes from './routes/previews'
 import stickersRoutes from './routes/stickers'
 import conversationsRoutes from './routes/conversations'
 import themesRoutes   from './routes/themes'
@@ -125,6 +126,7 @@ export const createApp = () => {
   // routes/attachments.ts. Ahead of /messages, whose router would otherwise
   // take DELETE /messages/attachments/:key for a message id.
   app.use('/messages/attachments', attachmentsRoutes)
+  app.use('/messages/previews', previewsRoutes)
 
   // Backstop for everything authenticated. Per-route limiters below are tighter
   // where the work is expensive; this catches the rest, including any route

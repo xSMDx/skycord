@@ -31,6 +31,8 @@ export interface Attachment {
   width:  number | null
   height: number | null
   url:    string
+  /** The first lines of a text file, read by the server at upload. */
+  snippet?: string | null
 }
 
 /** Enough to describe a message's files in one line where they aren't shown. */
@@ -39,6 +41,53 @@ export interface AttachmentSummary {
   kind:  'image' | 'video' | 'file'
   name:  string
   mime:  string
+}
+
+// Link previews, as the server sends them (WirePreview in server/previews/types.ts),
+// written out again here because the app does not import server code.
+
+export type PreviewKind = 'youtube' | 'steam' | 'page' | 'image' | 'gif' | 'video' | 'audio' | 'file'
+
+export interface YouTubeInfo {
+  type:     'video' | 'short' | 'playlist'
+  videoId:  string | null
+  listId:   string | null
+  /** Seconds. */
+  start:    number
+  /** False when YouTube only lets it play on its own site. */
+  playable: boolean
+}
+
+export interface SteamInfo {
+  appId:     number
+  type:      string
+  free:      boolean
+  ageLimit:  number
+  /** `at` is when the price was true; an old one is not shown. */
+  price:     { now: string; before: string | null; discount: number; at: string } | null
+  platforms: ('windows' | 'mac' | 'linux')[]
+  release:   { soon: boolean; date: string | null }
+}
+
+export interface MediaInfo { mime: string; width: number | null; height: number | null; size: number | null }
+
+export interface LinkPreview {
+  /** What it is removed by. */
+  id:          string
+  /** The link as it stands in the message; what a click opens. */
+  url:         string
+  kind:        PreviewKind
+  site:        string | null
+  title:       string | null
+  description: string | null
+  /** YouTube channel, Steam developer. */
+  author:      string | null
+  /** A copy on this server, never an address on the linked site. */
+  picture:     { url: string; width: number; height: number } | null
+  adult:       boolean
+  youtube?:    YouTubeInfo
+  steam?:      SteamInfo
+  media?:      MediaInfo
 }
 
 export interface Message {
@@ -63,6 +112,10 @@ export interface Message {
   replyTo?:    { id: string; author: string; content: string; attachments?: AttachmentSummary }[]
   /** Files sent with the message. Absent when there are none. */
   attachments?: Attachment[]
+  /** Cards for the links in the message. Absent when there are none. */
+  previews?:   LinkPreview[]
+  /** Saved before link previews existed: its GIF may load from its own site. */
+  beforePreviews?: true
   dbId?:       string
   /** Whether this message pings everyone. The server's verdict, stored at send
    *  time; the client never works it out from the text. */

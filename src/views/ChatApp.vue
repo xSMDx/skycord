@@ -115,6 +115,8 @@ import { endsMyCall } from '@/composables/voiceEviction'
 import { saveEdit } from '@/composables/editSave'
 import { channelAbilities } from '@/composables/channelAbilities'
 import { buildMessageMenu } from '@/composables/contextMenus/messageMenu'
+import { removePreviewsOf } from '@/composables/removePreviews'
+import { receivePreviews } from '@/composables/linkPreviewSync'
 import { followMove } from '@/composables/voiceMoveFollow'
 import { MEMBER_DRAG_TYPE, canMoveInto, memberDropTarget, memberDragIsStale } from '@/composables/memberDrop'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
@@ -3752,6 +3754,7 @@ const setupSocket = () => {
     if (m) m.pinned = p.pinned
   })
 
+  socketOn('onPreviews', receivePreviews)
   socketOn('onReacted', (p: any) => {
     const m = getMsgList().find(m => m.dbId === p.messageId)
     if (!m) return
@@ -5319,7 +5322,7 @@ const openCtx = (e: MouseEvent, msg: Message) => {
   const isOwn = msg.authorId === (authUser.value?.id || "me")
   ctxMsg.value = msg
   openMenu(e, buildMessageMenu(
-    { isOwn, hasReplyChain: !!msg.replyTo, pinned: !!msg.pinned, can: abilities.value },
+    { isOwn, hasReplyChain: !!msg.replyTo, pinned: !!msg.pinned, previews: msg.previews?.length ?? 0, can: abilities.value },
     {
       addReaction: () => openReactionPicker(msg),
       reply:       () => handleReply(msg),
@@ -5329,6 +5332,7 @@ const openCtx = (e: MouseEvent, msg: Message) => {
       pin:         () => handlePin(msg),
       copyId:      () => handleCopyId(msg),
       remove:      () => handleDelete(msg),
+      removePreviews: () => removePreviewsOf(msg),
     },
   ))
 }
