@@ -200,6 +200,14 @@ A drag hands its speed to the spring, and a flick is judged by where it would la
 | Pinned, muted | already there (`/users/me/conversations`) | unchanged |
 | Who is in which room | already there (`call:state`) | unchanged |
 
+**Cost.** One indexed read per channel for its newest message, and a count only where something is new. On
+this PC, with 15 channels to a server and 150 messages in each: 25 servers took 0.11 s with everything read
+and 0.25 s with everything unread; 100 servers took 0.44 s and 1.04 s. An old machine will be slower. The list
+is meant to be asked for once at sign-in and after a reconnect, with live messages keeping it current.
+
+`lastMessage` carries mentions as they were sent (`<@name>`), as the direct message list already does, so a
+row has to draw them as names.
+
 Only channels someone may see **and** whose history they may read are in the list, by the same rule as the
 missed-messages summary. Joining or coming back to a server starts it as read. Nothing the released apps
 use has changed.
