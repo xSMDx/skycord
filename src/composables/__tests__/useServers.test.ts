@@ -1434,9 +1434,10 @@ describe('channel counts from the server', () => {
     const first = held(), second = held()
     const a = s.loadChannelCounts(), b = s.loadChannelCounts()
     second(row('a', { unread: 2 }))
-    await b
+    // Says whether an answer was taken in.
+    await expect(b).resolves.toBe(true)
     first(row('a', { unread: 9 }))
-    await a
+    await expect(a).resolves.toBe(false)
     expect(s.unreadChannels.value).toEqual({ a: 2 })
   })
 
@@ -1456,7 +1457,7 @@ describe('channel counts from the server', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     s.markUnread('a', true)
     api.getChannelList.mockRejectedValueOnce(new Error('offline'))
-    await expect(s.loadChannelCounts()).resolves.toBeUndefined()
+    await expect(s.loadChannelCounts()).resolves.toBe(false)
     expect(s.unreadChannels.value).toEqual({ a: 1 })
     expect(s.mentionChannels.value).toEqual({ a: 1 })
     expect(warn).toHaveBeenCalledTimes(1)

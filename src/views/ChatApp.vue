@@ -34,6 +34,7 @@ import { ownEcho } from '@/composables/ownEcho'
 import { statusLabel, setChosenStatus, chosenStatus, startIdleWatch, stopIdleWatch, applyPresence, livePresence, resetPresenceMap, type ChosenStatus } from '@/composables/usePresence'
 import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundSocket'
 import { catchUp, catchUpAnchors } from '@/composables/catchUp'
+import { createCountAsker, readElsewhere } from '@/composables/countAsker'
 import { createConnectCatchUp, createLatestAnswer } from '@/composables/connectCatchUp'
 import { mergeGroups } from '@/composables/groupMerge'
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
@@ -3188,7 +3189,6 @@ const handleServerJoined = async (
   server: any, channel?: { id: string; name: string } | null,
 ) => {
   joinPromptCode.value = null   // close the direct-link modal, if that's how we got here
-  void refreshChannelCounts()
   const enter = async () => {
     await onServerCreated(server.id)
     // An invite to a voice channel does not merely deliver you to the server —
@@ -3471,9 +3471,7 @@ const setupSocket = () => {
     // A server's icon finds a channel through its list or its row: a count for
     // one with neither would show nowhere. Asked before it is counted below,
     // so the answer is weighed against that count.
-    if (!home && !channelRows.value[channelId] && connectCatchUp.firstAskAbout(channelId)) {
-      void refreshChannelCounts()
-    }
+    if (!home && !channelRows.value[channelId]) countAsker.unknown(channelId)
     // Read as it lands, or counted: muted or not, with mentions kept apart too.
     if (looking) {
       clearUnread(channelId)
@@ -3812,15 +3810,27 @@ watch(socketConnected, on => { if (on) void syncNotices().catch(e => console.war
 
 // ── Catching up ─────────────────────────────────────────────────────────────
 /**
- * The only way the list of channel counts is asked for. The answer can be late
- * enough to bring a count to the channel on screen, so that one is read again.
+ * The answer can be late enough to bring a count to the channel on screen, so
+ * that one is read again. A channel it has with nothing unread was read on
+ * another device: its alert goes too.
  */
-const refreshChannelCounts = async (): Promise<void> => {
-  await loadChannelCounts()
-  if (unmounted) return
+const loadAndReadCounts = async (): Promise<boolean> => {
+  const answered = await loadChannelCounts()
+  if (unmounted) return false
+  if (answered) {
+    readElsewhere(alertedChannels, channelRows.value, unreadChannels.value).forEach(clearAlert)
+  }
   const c = appFocused.value ? onScreen() : null
   if (c?.kind === 'channel') readChannel(c.id)
+  return answered
 }
+/** The only way the list of channel counts is asked for. */
+const countAsker = createCountAsker({
+  load: loadAndReadCounts,
+  listed: id => !!channelHome(id) || !!channelRows.value[id],
+  first: id => connectCatchUp.firstAskAbout(id),
+})
+const refreshChannelCounts = countAsker.ask
 const connectCatchUp = createConnectCatchUp({
   catchUp: first => {
     void refreshChannelCounts()
@@ -4778,6 +4788,9 @@ const onServerCreated = async (serverId: string) => {
   view.value = 'server'
   showInvite.value = false
   showCreateChannel.value = false
+  // A server's starting point is made when the list is first asked for: without
+  // this, what is written before the next start would count as read.
+  void refreshChannelCounts()
   await enterServer(serverId)
   const membersLoad = membersByServer.value[serverId]
     ? undefined

@@ -667,9 +667,9 @@ export const useServers = () => {
    * Fill the counts from the server. Messages keep arriving while it answers,
    * so what was counted, read or removed here in the meantime is weighed against
    * the answer (see mergeCounts). A failure changes nothing: counting carries
-   * on from what is in memory.
+   * on from what is in memory. True once an answer has been taken in.
    */
-  const loadChannelCounts = async () => {
+  const loadChannelCounts = async (): Promise<boolean> => {
     const seq = ++countsSeq
     // An older request still out has heard things this answer may be too early
     // for, so its notes carry over. Not what was removed: this request is sent
@@ -678,15 +678,17 @@ export const useServers = () => {
     try {
       const { channels } = await api.getChannelList()
       // A newer request, or a sign-out, has made this answer worthless.
-      if (seq !== countsSeq) return
+      if (seq !== countsSeq) return false
       const next = mergeCounts(
         { unread: unreadChannels.value, mentions: mentionChannels.value }, channels, since,
       )
       unreadChannels.value  = next.unread
       mentionChannels.value = next.mentions
       channelRows.value     = Object.fromEntries(standingRows(channels, since).map(r => [r.id, r]))
+      return true
     } catch (err) {
       if (seq === countsSeq) console.warn('Could not load the channel counts', err)
+      return false
     } finally {
       if (seq === countsSeq) changed = null
     }

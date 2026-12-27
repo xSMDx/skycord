@@ -102,12 +102,19 @@ describe('the count of a channel', () => {
 describe('when the list of counts is asked for', () => {
   it('has one caller, which reads the channel on screen again after the answer', () => {
     expect(count(code, 'loadChannelCounts(')).toBe(1)
-    // A connect, changed access, the two joins and an unknown channel: none at boot.
-    expect(count(code, 'refreshChannelCounts(')).toBe(5)
-    const body = block('const refreshChannelCounts = ')
+    // A connect, changed access and the two ways into a server: none at boot.
+    expect(count(code, 'refreshChannelCounts(')).toBe(4)
+    const body = block('const loadAndReadCounts = ')
     // Signed out meanwhile: what is on screen is the next person's, not this page's.
-    expect(body).toContain('\n  await loadChannelCounts()\n  if (unmounted) return\n'
-      + "  const c = appFocused.value ? onScreen() : null\n  if (c?.kind === 'channel') readChannel(c.id)\n")
+    expect(body).toContain('\n  const answered = await loadChannelCounts()\n  if (unmounted) return false\n')
+    expect(body).toContain("\n  const c = appFocused.value ? onScreen() : null\n  if (c?.kind === 'channel') readChannel(c.id)\n"
+      + '  return answered\n')
+    // Every request goes through the asker, so it knows when one is out.
+    expect(app).toContain('\nconst countAsker = createCountAsker({\n  load: loadAndReadCounts,\n'
+      + '  listed: id => !!channelHome(id) || !!channelRows.value[id],\n'
+      + '  first: id => connectCatchUp.firstAskAbout(id),\n})\n'
+      + 'const refreshChannelCounts = countAsker.ask\n')
+    expect(count(code, 'loadAndReadCounts')).toBe(2)
     expect(app).toContain('let unmounted = false\nonBeforeUnmount(() => { unmounted = true })\n')
   })
 
@@ -133,19 +140,22 @@ describe('when the list of counts is asked for', () => {
       + '      void refreshChannelCounts()\n')
   })
 
-  it('is asked after a join, from Discover or from an invite, and not for a server you made', () => {
+  // A server's starting point is made when the list is first asked for.
+  it('is asked after every way into a server: Discover, an invite, or making one', () => {
     expect(block('const joinFromDiscover = ')).toContain(
       '\n    await api.joinPublicServer(srv.id)\n    void refreshChannelCounts()\n')
-    expect(block('const handleServerJoined = ')).toContain('\n  void refreshChannelCounts()\n')
-    expect(block('const onServerCreated = ')).not.toContain('refreshChannelCounts')
+    expect(block('const onServerCreated = ')).toContain('\n  void refreshChannelCounts()\n')
+    // An invite goes through onServerCreated: asking here too would void that request.
+    expect(block('const handleServerJoined = ')).not.toContain('refreshChannelCounts')
+    expect(block('const handleServerJoined = ')).toContain('await onServerCreated(server.id)')
+    expect(app).toContain('@created="onServerCreated"')
   })
 
   it('is asked again for a channel that no server icon could count', () => {
     // Before markUnread, so the count made here is weighed against the answer.
     const handler = source.slice(source.indexOf("socketOn('onChannelMessage'"), source.indexOf("socketOn('onChannelCreated'"))
       .replace(/\r\n/g, '\n')
-    const asks = '\n    if (!home && !channelRows.value[channelId] && connectCatchUp.firstAskAbout(channelId)) {\n'
-      + '      void refreshChannelCounts()\n    }\n'
+    const asks = '\n    if (!home && !channelRows.value[channelId]) countAsker.unknown(channelId)\n'
     expect(handler).toContain(asks)
     expect(handler.indexOf(asks)).toBeLessThan(handler.indexOf('markUnread('))
   })
@@ -257,6 +267,13 @@ describe('the servers’ unread totals', () => {
     expect(template).not.toContain('unreadByServer(')
     // Read before the line that declares it, it would throw only at mount.
     expect(app.indexOf('const serverUnreads = ')).toBeLessThan(app.indexOf('countLabel(serverUnreads.value'))
+  })
+})
+
+describe('an alert for a channel read on another device', () => {
+  it('is cleared once a list is in, so the tray count goes too', () => {
+    expect(block('const loadAndReadCounts = ')).toContain(
+      '\n  if (answered) {\n    readElsewhere(alertedChannels, channelRows.value, unreadChannels.value).forEach(clearAlert)\n  }\n')
   })
 })
 
