@@ -7,6 +7,7 @@ import { savePicture } from '../previews/pictures'
 import { posterPreview, readPosterAnswer, type PosterAnswer } from '../previews/poster'
 import { askPoster } from '../previews/posterAsk'
 import { CARD_PICTURE_BYTES, type SavePicture } from '../previews/resolve'
+import { getIO } from '../sockets/chatSocket'
 import type { YouTubeLink } from '../previews/youtube'
 
 const ID = 'aaaBBB11_-x'
@@ -177,6 +178,18 @@ describe('askPoster', () => {
     const before = Date.now()
     expect(await askPoster(message(a.id), [VIDEO])).toBeNull()
     expect(Date.now() - before).toBeLessThan(1000)
+  })
+
+  it('counts only the first of two answers from one device', async () => {
+    const a = await register()
+    await device(a, reply => { says('first')(reply); says('second')(reply) })
+    expect(await askPoster(message(a.id), [VIDEO], 2000)).toMatchObject([{ title: 'first' }])
+  })
+
+  it('never rejects', async () => {
+    const a = await register()
+    vi.spyOn(getIO()!, 'in').mockImplementationOnce(() => { throw new Error('down') })
+    await expect(askPoster(message(a.id), [VIDEO])).resolves.toBeNull()
   })
 
   it('receives an ArrayBuffer as a Buffer', async () => {
