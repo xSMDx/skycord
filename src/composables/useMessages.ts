@@ -37,6 +37,16 @@ let touchClock = 0
 const makeId  = () => Date.now() + Math.floor(Math.random() * 1000)
 const fmtTime = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
+/** Signing out: one account's messages are not kept for the next, which may
+ *  have a chat with the same person or be in the same group. */
+export const resetMessages = (): void => {
+  dmMessages.value = {}
+  serverMessages.value = {}
+  groupMessages.value = {}
+  windowMeta.value = {}
+  for (const key of Object.keys(touched)) delete touched[key]
+}
+
 export const useMessages = () => {
   // Always overwrite when seeding from DB
   const initDM = (id: string, seed: Message[] = []) => {
