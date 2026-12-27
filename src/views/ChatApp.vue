@@ -12,7 +12,7 @@ import { useAuth }                          from '@/composables/useAuth'
 import { useViewport }                      from '@/composables/useViewport'
 import { useMobileNav }                     from '@/composables/useMobileNav'
 import { useEdgeSwipe }                     from '@/composables/useEdgeSwipe'
-import { useMessages, type ConvKind }       from '@/composables/useMessages'
+import { useMessages, resetMessages, type ConvKind } from '@/composables/useMessages'
 import { createScrollMemory }               from '@/composables/scrollMemory'
 import { createHistoryLoad }                from '@/composables/historyLoad'
 import { typingIn }                         from '@/composables/dmTyping'
@@ -39,7 +39,7 @@ import { createCountAsker, readElsewhere } from '@/composables/countAsker'
 import { createConnectCatchUp, createLatestAnswer } from '@/composables/connectCatchUp'
 import { mergeGroups } from '@/composables/groupMerge'
 import { copyLine, noteLast } from '@/composables/lastLine'
-import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
+import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, resetTyping, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { installWatcherCue } from '@/composables/watcherCue'
 import { useServers, resetServers, fallBackToInitials, serverIconFor } from '@/composables/useServers'
@@ -146,7 +146,7 @@ import { decide, chime, classify, unreadCount, serverOfNotice, everyoneMuteKey, 
 import { placeMuted, type LevelChoice } from '@/composables/notifyLevels'
 import {
   notify, ringFor, setUnread, setCallTray, onNoticeActivated, onCallAction, onTrayCommand,
-  alertedChannels, noteAlert, clearAlert, desktopDelivers, windowInFront,
+  alertedChannels, noteAlert, clearAlert, resetAlerts, desktopDelivers, windowInFront,
 } from '@/composables/useNotifications'
 import { soundMessage, soundNotification, soundRemoved, soundBanLifted } from '@/composables/useSounds'
 import { homeUnread, countLabel, createChatReads, BADGE_CAP } from '@/composables/homeUnread'
@@ -5450,6 +5450,11 @@ onBeforeUnmount(() => {
   // Same reason: a second account on this device must not inherit the first
   // one's status dots while its own presence events are still arriving.
   resetPresenceMap()
+  // And what this one's chats left: the channels that alerted, who was typing,
+  // and the messages themselves.
+  resetAlerts()
+  resetTyping()
+  resetMessages()
   if (_typingTimer) clearTimeout(_typingTimer)
   // A hover in flight when the component goes away — logging out with the
   // pointer resting on a rail server — would otherwise fire its timer into a
