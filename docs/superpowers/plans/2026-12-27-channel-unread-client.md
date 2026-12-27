@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-27-phone-redesign-design.md` (section "What the server sends", slice 1)
 
-## For the owner to know before this is built
+## For the owner to know
 
 - **It changes the computer too.** Channels and server icons will show counts after a reload, where today they start empty. Counts for servers not opened since the reload show up as well. No new look, only numbers that were missing.
 - **It fixes a bug that is live on phones today.** Open a chat, go back to the list, and a new message in that chat gets no badge, and the server marks it as read, so it never gets one. The sounds go by the same rule, so it does not count as a message elsewhere there either. Seen on the running client at 390 wide on 2026-12-27 for a direct message; the code for groups and channels has the same gap.
@@ -99,11 +99,12 @@ A category can be muted. For a server that is not loaded, the client only has th
   - `a server that was never opened still has a count` — `channelRows` holds two rows of server `s`, `channelsByServer` is empty → `serverUnread('s')` is their sum
   - `a loaded server counts each channel once` — both sources present → not doubled
   - `the muted rule sees the category of a channel that is not loaded`
-  - `choosing where to land does not mark it read` — `selectLanding` on a channel with a count → the count is still there
-  - `opening a channel does not mark it read by itself` — same for `openChannel` (Task 3 does it, once the channel is on screen)
-  - `removing a server or a channel drops its row too`
+  - `removing a server or a channel drops its row too`, and so does losing access to a channel (the clean-up near line 884)
+  - `an answer that arrives after signing out is thrown away` — `reset` while `getChannelList` is out → everything stays empty
+  - `only the newest answer counts` — two loads, the first answers last → the second one's numbers stand
+  - `a list that cannot be loaded changes nothing` — it rejects → counts as before, one `console.warn`, no throw
 - [ ] **Step 3: Run** both files → FAIL.
-- [ ] **Step 4: Implement.** `loadChannelCounts` starts a new `touched` set, awaits `getChannelList`, then merges. `markUnread` and `clearUnread` add to the set while a request is out. A second call while one is out replaces it: only the newest answer is applied. `serverUnread` sums the union of ids from `channelsByServer[sid]` and `channelRows` of that server. Remove `clearUnread` from `selectLanding` and `openChannel`.
+- [ ] **Step 4: Implement.** `loadChannelCounts` starts a new `touched` set, awaits `getChannelList`, then merges. `markUnread` and `clearUnread` add to the set while a request is out. A second call while one is out replaces it: only the newest answer is applied. `serverUnread` sums the union of ids from `channelsByServer[sid]` and `channelRows` of that server; a loaded channel's own `category` wins over the row's. The function that empties the state at sign-out (line 310) empties the new refs too and makes an answer still on its way worthless. Leave `selectLanding` and `openChannel` as they are: Task 3 changes them together with what replaces them.
 - [ ] **Step 5: Run** both files → PASS.
 - [ ] **Step 6: Commit** `Fill channel counts from the server`.
 
@@ -111,7 +112,7 @@ A category can be muted. For a server that is not loaded, the client only has th
 
 **Files:**
 - Create: `src/composables/onScreen.ts`
-- Modify: `src/composables/readSync.ts`, `src/views/ChatApp.vue:2679-2696, 3374, 4142-4144, 4378, 5354-5359, 5449-5454, 5690-5709`
+- Modify: `src/composables/readSync.ts`, `src/composables/useServers.ts` (`selectLanding`, `openChannel`), `src/views/ChatApp.vue:2679-2696, 3027, 3376, 3620, 3674, 3690, 3705, 4145, 4176, 4187, 4381, 5357, 5453, 5692-5712`
 - Test: `src/composables/__tests__/onScreen.test.ts`, `src/composables/__tests__/readSync.test.ts`, `src/views/__tests__/chatAppChannelRead.test.ts`
 
 **Interfaces:**
@@ -136,8 +137,10 @@ A category can be muted. For a server that is not loaded, the client only has th
 - [ ] **Step 1: Write the failing tests** for `conversationOnScreen`: a DM, a group and a channel on a computer; `null` for each on a phone with `onConversation: false`; the same three with `onConversation: true`; a channel under an open voice stage → `null`; `friends` → `null`.
 - [ ] **Step 2: Extend `readSync.test.ts`:** `a channel is sent as a channel`, and `now` cancels a waiting `soon` for it.
 - [ ] **Step 3: Write `chatAppChannelRead.test.ts`** in the style of `chatAppMembersSheet.test.ts` (reads the source): `lookingAt`, the channel handler's `looking` and `onScreen()` all go through `conversationOnScreen`; `clearUnread(` appears in ChatApp only inside `readChannel` and the server-wide mark; the server menu's `markRead` calls `api.markServerRead`.
-- [ ] **Step 4: Run** the three files → FAIL.
-- [ ] **Step 5: Implement.** `onScreen()` returns `conversationOnScreen(...)`; `lookingAt(kind, id)` and the channel handler ask it, with `appFocused`. One watcher on the channel on screen while focused calls `readChannel`; it replaces the "an alert is seen" watcher. A channel message that lands on screen calls `readSync.soon('channel', id)`; elsewhere `markUnread(id, mention)`, where `mention` comes from the classification already made there. Coming back to the window and opening a conversation on a phone read what is on screen through the same watcher, for chats too. Mark as read on a category reads each of its channels; on a server it calls `markServerRead` once and clears the counts here.
+  Also: `openDM` and `openGroup` no longer call `readConversation` themselves; every place that reads server notices because they are open asks whether the conversation pane is showing.
+  In `useServers.test.ts`: `choosing where to land does not mark it read` and `opening a channel does not mark it read by itself`; the second replaces today's `opening a channel clears its unread count`.
+- [ ] **Step 4: Run** the files → FAIL.
+- [ ] **Step 5: Implement.** `selectLanding` and `openChannel` stop calling `clearUnread`. `onScreen()` returns `conversationOnScreen(...)`; `lookingAt(kind, id)` and the channel handler ask it, with `appFocused`. One watcher on the conversation on screen while the window is in front (a string key, `immediate`) reads it: `readChannel` for a channel, `readConversation` for a chat. It is the only place that reads by looking: it replaces the "an alert is seen" watcher, the chat and channel branches of the `appFocused` watcher, and the explicit calls in `openDM` and `openGroup`, so one opening is one request. A channel message that lands on screen calls `readSync.soon('channel', id)`; elsewhere `markUnread(id, mention)`, where `mention` comes from the classification already made there. Server notices have no `ConvRef`, so they keep their own calls, each with `(!isMobile.value || mobileNav.onConversation.value)` added. "Has unread" for the two server menus becomes `serverUnread(sid) > 0`, so the entry works for a server not opened yet. Mark as read on a category reads each of its channels; on a server it calls `markServerRead` once and clears the counts here.
 - [ ] **Step 6: Run** the three files and `npx vitest run src` → PASS. `npx vue-tsc --noEmit` → no output.
 - [ ] **Step 7: Commit** `Mark channels read on the server, and only when they are on screen`.
 
@@ -151,7 +154,8 @@ A category can be muted. For a server that is not loaded, the client only has th
 - Consumes: `loadChannelCounts` from Task 2.
 
 - [ ] **Step 1: Write the failing tests** (source): the list is asked for after `loadServers()` settles at sign-in, when `connState` goes back to `'connected'` after having been connected once, and after `refreshServerAccess` and a join; both badges for channels and servers pass `:cap="BADGE_CAP"`.
-- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** After a reconnect wait a random 0 to 3 s before asking, so a server restart does not bring everybody's list at once. **Step 4: Run** → PASS.
+  `the list never puts a count on the channel you are reading`: ChatApp calls `loadChannelCounts` from one function only, which reads the channel on screen again after the answer (window in front).
+- [ ] **Step 2: Run** → FAIL. **Step 3: Implement** `refreshChannelCounts(): Promise<void>` in ChatApp as that one function. After a reconnect wait a random 0 to 3 s before asking, so a server restart does not bring everybody's list at once. **Step 4: Run** → PASS.
 - [ ] **Step 5: Commit** `Ask for channel counts at sign-in and after a reconnect`.
 
 ### Task 5: See it work
