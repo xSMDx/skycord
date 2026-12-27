@@ -23,9 +23,12 @@ import { parseSteam } from './steam'
 import type { LinkPreview } from './types'
 import { parseYouTube } from './youtube'
 
+/** `remember: false`: good for those waiting for it, not for whoever asks next. */
+type Answer = ResolveResult & { remember?: false }
+
 export interface ServiceDeps {
   /** `author` is whose link caused this fetch: what it stores is counted to them. */
-  resolve: (url: string, author: string) => Promise<ResolveResult>
+  resolve: (url: string, author: string) => Promise<Answer>
   /** Marks a stored picture as used and tells whether it is still there. Missing: always. */
   keepPicture?: (key: string) => Promise<boolean>
   send: (msg: SavedMessage, previews: LinkPreview[]) => void
@@ -147,7 +150,7 @@ export const removePreview = async (
 const lookups = ({ resolve, keepPicture }: ServiceDeps, now: () => number) => {
   // A Map keeps insertion order, so putting an entry back marks it as just used.
   const cache = new Map<string, { until: number; result: ResolveResult }>()
-  const running = new Map<string, Promise<ResolveResult>>()
+  const running = new Map<string, Promise<Answer>>()
   const queue: (() => void)[] = []
   const asked = new Map<string, number[]>()
   const said = new Map<string, number>()
@@ -184,7 +187,7 @@ const lookups = ({ resolve, keepPicture }: ServiceDeps, now: () => number) => {
     if (cache.size > CACHED) cache.delete(cache.keys().next().value as string)
   }
 
-  const fetchInTurn = async (url: string, author: string): Promise<ResolveResult> => {
+  const fetchInTurn = async (url: string, author: string): Promise<Answer> => {
     // A finished fetch hands its place straight to the next, so `active` stays.
     if (active < AT_ONCE) active++
     else await new Promise<void>(go => queue.push(go))
@@ -226,7 +229,7 @@ const lookups = ({ resolve, keepPicture }: ServiceDeps, now: () => number) => {
     if (!mayAsk(author)) return Promise.resolve(null)
     const fetch = fetchInTurn(url, author).then(result => {
       running.delete(key)
-      remember(key, url, result)
+      if (result.remember !== false) remember(key, url, result)
       return result
     })
     running.set(key, fetch)
@@ -356,12 +359,17 @@ const hostsOfOurOwn = (): string[] => [config.cors.clientOrigin, config.email.ap
  */
 export const startPreviews = (): ReturnType<typeof createPreviewService> => {
   const { mode, steamCountry } = config.previews
-  const resolve: ServiceDeps['resolve'] = async (url, author) => mode === 'off'
-    ? { state: 'nothing' }
-    : resolveLink(url, {
+  const resolve: ServiceDeps['resolve'] = async (url, author) => {
+    if (mode === 'off') return { state: 'nothing' }
+    let full = false
+    const result = await resolveLink(url, {
       fetch: fetchPublic, steamCountry, knownOnly: mode === 'known',
-      savePicture: body => savePicture(body, author),
+      savePicture: body => savePicture(body, author, () => { full = true }),
     })
+    // Missing its picture because of who posted it: others get their own try.
+    const bare = !(result.state === 'found' && result.preview.picture)
+    return full && bare ? { ...result, remember: false } : result
+  }
   const service = createPreviewService({
     resolve,
     keepPicture,

@@ -501,3 +501,35 @@ describe('a cached card whose picture may be gone', () => {
     expect(resolve.mock.calls).toEqual([[link(1), author.toString()]])
   })
 })
+
+describe('a card that is not to be remembered', () => {
+  it.each<[string, ResolveResult]>([
+    ['a card without its picture', card('bare')],
+    ['nothing', { state: 'nothing' }],
+  ])('%s: serves those waiting and is asked again for the next message', async (_, first) => {
+    const resolve = vi.fn<ServiceDeps['resolve']>(async () => card('full'))
+    resolve.mockResolvedValueOnce({ ...first, remember: false })
+    const { service, sent } = start({ resolve })
+    const a = await post(link(1))
+    await service.idle()
+    expect((await stored(a._id)).previews.map(p => p.title)).toEqual(first.state === 'found' ? ['bare'] : [])
+    const b = await post(link(1))
+    await service.idle()
+    expect((await stored(b._id)).previews.map(p => p.title)).toEqual(['full'])
+    await post(link(1))
+    await service.idle()
+    expect(resolve).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify([sent, await stored(a._id)])).not.toContain('remember')
+  })
+
+  it('serves every message that joined the fetch', async () => {
+    const hand = byHand()
+    const { service } = start({ resolve: hand.resolve })
+    const a = await post(link(1))
+    const b = await post(link(1))
+    await hand.answer(link(1), { ...card('bare'), remember: false } as ResolveResult)
+    await service.idle()
+    for (const msg of [a, b]) expect((await stored(msg._id)).previews.map(p => p.title)).toEqual(['bare'])
+    expect(hand.resolve).toHaveBeenCalledTimes(1)
+  })
+})

@@ -348,7 +348,41 @@ describe('startPreviews', () => {
     const { a, b } = await three()
     await app().post(`/messages/dm/${b.id}`).set(auth(a)).send({ content: 'https://a.example/p.png' }).expect(201)
     await started.idle()
-    expect(save).toHaveBeenCalledWith(body, a.id)
+    expect(save).toHaveBeenCalledWith(body, a.id, expect.any(Function))
+  })
+
+  it('a member over their picture share does not leave others a card without one', async () => {
+    set('on')
+    const storage = config.previews.storageBytes
+    config.previews.storageBytes = 10 * 1024 * 1024
+    const PIXEL = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+    const html = Buffer.from('<head><meta property="og:title" content="A page">'
+      + '<meta property="og:image" content="https://a.example/p.png"></head>')
+    vi.mocked(fetchPublic).mockImplementation(async url => {
+      const picture = url.endsWith('.png')
+      return {
+        ok: true, url, type: picture ? 'image/png' : 'text/html', charset: null, length: null,
+        body: picture ? PIXEL : html, complete: true,
+      }
+    })
+    try {
+      const started = startPreviews()
+      const { a, b } = await three()
+      // Two of these are the whole 8 MB share.
+      const half = Buffer.concat([PIXEL, Buffer.alloc(4 * 1024 * 1024 - PIXEL.length)])
+      for (let i = 0; i < 2; i++) expect(await pictures.savePicture(half, a.id)).not.toBeNull()
+      const sendAs = async (from: TestUser, to: TestUser) => {
+        const sent = await app().post(`/messages/dm/${to.id}`).set(auth(from)).send({ content: LINK }).expect(201)
+        await started.idle()
+        return (await Message.findById(sent.body.message._id))!.previews
+      }
+      expect(await sendAs(a, b)).toMatchObject([{ title: 'A page', picture: null }])
+      expect(await sendAs(b, a)).toMatchObject([{ title: 'A page', picture: { width: 1, height: 1 } }])
+    } finally {
+      config.previews.storageBytes = storage
+      vi.mocked(fetchPublic).mockImplementation(async () => ({ ok: false, reason: 'blocked' }))
+    }
   })
 
   const off = () => { set('off'); return startPreviews() }

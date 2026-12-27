@@ -78,9 +78,12 @@ export const keepPicture = async (key: string): Promise<boolean> => {
 
 /**
  * Null for anything that is not a picture worth keeping, or when `member`,
- * whose link it was, has stored their share for now.
+ * whose link it was, has stored their share for now. `onFull` tells the second
+ * apart: it is called only for a good picture that the share alone refused.
  */
-export const savePicture = async (body: Buffer, member?: string): Promise<PreviewPicture | null> => {
+export const savePicture = async (
+  body: Buffer, member?: string, onFull?: () => void,
+): Promise<PreviewPicture | null> => {
   const { mime, width, height } = sniff(body)
   if (!TYPES.has(mime) || !width || !height) return null
   if (width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_PIXELS) return null
@@ -91,7 +94,10 @@ export const savePicture = async (body: Buffer, member?: string): Promise<Previe
     // Judged before eviction: a refused picture must not push another one out.
     const recent = member === undefined ? [] : recentSaves(member, Date.now())
     const used = recent.reduce((sum, s) => sum + s.size, 0)
-    if (member !== undefined && used + body.length > Math.max(cap / 10, MEMBER_FLOOR)) return null
+    if (member !== undefined && used + body.length > Math.max(cap / 10, MEMBER_FLOOR)) {
+      onFull?.()
+      return null
+    }
     try {
       let stored = total ?? await count()
       if (stored + body.length > cap) stored = (await evict(stored, cap * ROOM - body.length)).left

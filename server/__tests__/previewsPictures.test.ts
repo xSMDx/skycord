@@ -266,6 +266,20 @@ describe('what one member can store', () => {
     expect(await saved('tenth', PIXEL)).toBe(false)
   })
 
+  it('says when the share is what refused a picture, and only then', async () => {
+    config.previews.storageBytes = 12 * MB
+    const onFull = vi.fn()
+    await savePicture(half, 'told', onFull)
+    await savePicture(half, 'told', onFull)
+    expect(await savePicture(Buffer.from('not a picture'), 'told', onFull)).toBeNull()
+    expect(await savePicture(big(13 * MB), 'told', onFull)).toBeNull()
+    expect(await savePicture(png(9000, 10), 'told', onFull)).toBeNull()
+    expect(await savePicture(big(13 * MB), undefined, onFull)).toBeNull()
+    expect(onFull).not.toHaveBeenCalled()
+    expect(await savePicture(PIXEL, 'told', onFull)).toBeNull()
+    expect(onFull).toHaveBeenCalledTimes(1)
+  })
+
   it('sets no limit without a member', async () => {
     for (let i = 0; i < 3; i++) expect(await savePicture(half)).not.toBeNull()
   })
