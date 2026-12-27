@@ -451,3 +451,81 @@ describe('startPreviews', () => {
     expect(await left(id)).toBe(0)
   })
 })
+
+describe('a server that cannot reach YouTube', () => {
+  const YT = 'https://youtu.be/aaaaaaaaaaa'
+  const before = config.previews.mode
+  const set = (m: typeof before) => { (config.previews as { mode: typeof before }).mode = m }
+  const PIXEL = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.mocked(fetchPublic).mockImplementation(async () => ({ ok: false, reason: 'timeout' }))
+  })
+  afterEach(() => {
+    set(before)
+    vi.mocked(fetchPublic).mockImplementation(async () => ({ ok: false, reason: 'blocked' }))
+  })
+
+  /** A person whose app answers when it is asked. */
+  const poster = async (u: TestUser) => {
+    const person = await online(u)
+    const asked: unknown[] = []
+    person.socket.on('message:previews:ask', (ask: unknown, reply: (a: unknown) => void) => {
+      asked.push(ask)
+      reply({ links: [{ title: 'Lanternwake', author: 'Copperhill Crew', picture: PIXEL }] })
+    })
+    return { ...person, asked }
+  }
+
+  const carded = {
+    url: YT, title: 'Lanternwake', author: 'Copperhill Crew',
+    picture: { url: expect.stringMatching(/^\/messages\/previews\/[\w-]+$/), width: 1, height: 1 },
+  }
+
+  type Way = {
+    who: () => Promise<{ author: TestUser; other: TestUser; send: string; history: string }>
+  }
+  it.each<[string, Way]>([
+    ['a DM', { who: async () => {
+      const { a, b } = await three()
+      return { author: a, other: b, send: `/messages/dm/${b.id}`, history: `/messages/dm/${a.id}` }
+    } }],
+    ['a group', { who: async () => {
+      const { a, b } = await three()
+      const path = `/conversations/groups/${(await mkGroup(a, [b]))._id}/messages`
+      return { author: a, other: b, send: path, history: path }
+    } }],
+    ['a channel', { who: async () => {
+      const { owner, member, path } = await mkChannel()
+      return { author: member, other: owner, send: path, history: path }
+    } }],
+  ])('%s: the author’s app is asked and both get the card', async (_, way) => {
+    set('on')
+    const started = startPreviews()
+    const { author, other, send, history } = await way.who()
+    const [pa, pb] = [await poster(author), await poster(other)]
+    const sent = await app().post(send).set(auth(author)).send({ content: YT }).expect(201)
+    await settled(started)
+    const id = sent.body.message._id
+    expect(pa.asked).toEqual([{ messageId: id, links: [{ videoId: 'aaaaaaaaaaa', listId: null }] }])
+    expect(pb.asked).toEqual([])
+    for (const p of [pa, pb]) {
+      expect(p.events).toEqual([{ messageId: id, previews: [expect.objectContaining(carded)] }])
+    }
+    const body = (await app().get(history).set(auth(other)).expect(200)).body
+    expect(body.messages.find((m: any) => m._id === id).previews).toMatchObject([carded])
+  })
+
+  it.each([['off', 0], ['known', 1]] as const)('%s: asked %d times', async (mode, times) => {
+    set(mode)
+    const started = startPreviews()
+    const { a, b } = await three()
+    const pa = await poster(a)
+    await app().post(`/messages/dm/${b.id}`).set(auth(a)).send({ content: YT }).expect(201)
+    await settled(started)
+    expect(pa.asked).toHaveLength(times)
+    expect((await Message.findOne({ content: YT }))!.previews).toHaveLength(times)
+  })
+})

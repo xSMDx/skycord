@@ -168,6 +168,12 @@ let pinned = true
 /** What you are reading, unless that is the newest: kept in place while a card or
  *  a picture above it comes, goes or loads. Not every browser does this itself. */
 let held: Spot | null = null
+/** The height of "Loading older messages…" when `held` was noted. It comes and goes
+ *  above the rows and moves them, which is not a card changing. */
+let heldLine = 0
+const olderLine = ref<HTMLElement | null>(null)
+const lineHeight = () => olderLine.value?.offsetHeight ?? 0
+const hold = (spot: Spot | null) => { held = spot; heldLine = lineHeight() }
 const PINNED_PX = 4
 
 const rowOf = (dbId: string) => {
@@ -201,7 +207,7 @@ const moveDone = () => {
   atBottom.value = gap <= NEAR_BOTTOM_PX
   pinned = gap <= PINNED_PX
   seenTop = el.value?.scrollTop ?? 0
-  held = reading()
+  hold(reading())
   if (atBottom.value) missed.value = 0
 }
 
@@ -215,7 +221,7 @@ const place = () => {
   placed = conversation.value
   moveDone()
   // The spot asked for, which the view may not reach until the rows have loaded.
-  if (row) { held = spot; askForOlder() }
+  if (row) { hold(spot); askForOlder() }
 }
 
 const onScroll = () => {
@@ -234,7 +240,7 @@ const onScroll = () => {
   seenTop = top
   // Scrolling back down to the bottom clears the badge — you've seen them.
   if (atBottom.value && !wasAtBottom) missed.value = 0
-  if (scrolled) { held = reading(); remember(held ?? undefined) }
+  if (scrolled) { hold(reading()); remember(held ?? undefined) }
   askForOlder()
   if (atBottom.value && props.live === false && !props.loadingNewer) emit('loadNewer')
 }
@@ -248,7 +254,7 @@ watch(() => props.messages[0]?.id, async () => {
   const spot = viewSpot()
   await nextTick()
   const row = spot ? rowOf(spot.id) : null
-  if (spot && row) goTo(row.offsetTop - spot.offset)
+  if (spot && row) { goTo(row.offsetTop - spot.offset); hold(spot) }
   // The page may have changed what sits round the spot: note it as it is now.
   remember()
 })
@@ -327,7 +333,7 @@ const holdPlace = () => {
   // browser holding the same place, or by a scroll that is about to be noted.
   else if (held && n.scrollTop === seenTop) {
     const row = rowOf(held.id)
-    const top = row ? row.offsetTop - held.offset : seenTop
+    const top = row ? row.offsetTop - held.offset - (lineHeight() - heldLine) : seenTop
     if (Math.abs(top - seenTop) > 1) goTo(top)
   }
 }
@@ -495,7 +501,7 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
        away with it. The scroller keeps its own class and ref. -->
   <div class="ml-wrap">
   <div class="ml" ref="el" @scroll.passive="onScroll">
-    <div v-if="loadingOlder" class="ml-older" role="status">Loading older messages…</div>
+    <div v-if="loadingOlder" ref="olderLine" class="ml-older" role="status">Loading older messages…</div>
     <!-- Only at the real beginning. Above a window that starts partway back it
          would announce "the very beginning" over messages that are not. -->
     <div v-if="!loadingMsgs && !hasOlder" class="welcome">

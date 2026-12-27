@@ -5,6 +5,8 @@
  * came from. The cache and the limits live in memory on purpose; a stored cache
  * would be a list of posted links that outlives the messages. A cached card may
  * name a picture that has since been pushed out, so it is asked about first.
+ * Where YouTube cannot be reached at all, that is remembered for the whole site
+ * and the app of the author is asked, after the other cards have gone out.
  */
 
 import { randomBytes } from 'crypto'
@@ -17,11 +19,13 @@ import { sendPreviews } from './broadcast'
 import { onMessageSaved, type SavedMessage } from './hook'
 import { cacheKey, previewLinks } from './links'
 import { keepPicture, savePicture } from './pictures'
+import { posterPreview, type PosterAnswer } from './poster'
+import { askPoster } from './posterAsk'
 import { resolveLink, type ResolveResult } from './resolve'
 import { fetchPublic } from './safeFetch'
 import { parseSteam } from './steam'
-import type { LinkPreview } from './types'
-import { parseYouTube } from './youtube'
+import type { LinkPreview, PreviewPicture, ResolvedPreview } from './types'
+import { parseYouTube, type YouTubeLink } from './youtube'
 
 /** `remember: false`: good for those waiting for it, not for whoever asks next. */
 type Answer = ResolveResult & { remember?: false }
@@ -32,6 +36,11 @@ export interface ServiceDeps {
   /** Marks a stored picture as used and tells whether it is still there. Missing: always. */
   keepPicture?: (key: string) => Promise<boolean>
   send: (msg: SavedMessage, previews: LinkPreview[]) => void
+  /** Asked about YouTube links this server cannot reach. Missing: they stay plain. */
+  poster?: {
+    ask: (msg: SavedMessage, links: readonly YouTubeLink[]) => Promise<(PosterAnswer | null)[] | null>
+    savePicture: (body: Buffer, author: string) => Promise<PreviewPicture | null>
+  }
   ownHosts: readonly string[]
   /** No event is sent sooner than this after the save: the app must know the message first. */
   waitMs?: number
@@ -42,11 +51,35 @@ const MINUTE = 60_000
 const AT_ONCE = 4
 const WAITING = 100
 const NEW_PER_MINUTE = 20
+const ASKS_PER_MINUTE = 20
 const CACHED = 500
 const FOUND_MS = 6 * 60 * MINUTE
 const STEAM_MS = 60 * MINUTE
 const NOTHING_MS = 30 * MINUTE
 const FAILED_MS = 5 * MINUTE
+/** How long YouTube is left alone after it could not be reached: doubled by each failed try. */
+const OUT_MS = 5 * MINUTE
+const OUT_MAX_MS = 60 * MINUTE
+const UNREACHABLE: ResolveResult = { state: 'failed', unreachable: true }
+
+const unreachable = (result: ResolveResult): boolean => result.state === 'failed' && result.unreachable === true
+const isYouTube = (url: string): boolean => parseYouTube(new URL(url)) !== null
+
+/** At most `max` yeses a minute for one member. */
+const perMinute = (max: number, now: () => number) => {
+  const asked = new Map<string, number[]>()
+  return (author: string): boolean => {
+    const since = now() - MINUTE
+    if (asked.size > 1000) {
+      for (const [who, times] of asked) if (times[times.length - 1] <= since) asked.delete(who)
+    }
+    const times = (asked.get(author) ?? []).filter(t => t > since)
+    const ok = times.length < max
+    if (ok) times.push(now())
+    asked.set(author, times)
+    return ok
+  }
+}
 
 // ── Writing ─────────────────────────────────────────────────────────────────
 
@@ -147,33 +180,34 @@ export const removePreview = async (
 // ── Fetching ────────────────────────────────────────────────────────────────
 
 /** The cache, the shared fetches and the limits. Null: this link stays plain. */
-const lookups = ({ resolve, keepPicture }: ServiceDeps, now: () => number) => {
+const lookups = ({ resolve, keepPicture, poster }: ServiceDeps, now: () => number) => {
   // A Map keeps insertion order, so putting an entry back marks it as just used.
   const cache = new Map<string, { until: number; result: ResolveResult }>()
   const running = new Map<string, Promise<Answer>>()
   const queue: (() => void)[] = []
-  const asked = new Map<string, number[]>()
+  const mayAsk = perMinute(NEW_PER_MINUTE, now)
   const said = new Map<string, number>()
   let active = 0
+  /** Set while YouTube cannot be reached from here. */
+  let out: { until: number; ms: number } | null = null
+  const leftAlone = (): boolean => out !== null && out.until > now()
 
-  const mayAsk = (author: string): boolean => {
-    const since = now() - MINUTE
-    if (asked.size > 1000) {
-      for (const [who, times] of asked) if (times[times.length - 1] <= since) asked.delete(who)
-    }
-    const times = (asked.get(author) ?? []).filter(t => t > since)
-    const ok = times.length < NEW_PER_MINUTE
-    if (ok) times.push(now())
-    asked.set(author, times)
-    return ok
+  /** What a try of a YouTube link showed. */
+  const note = (result: ResolveResult): void => {
+    if (!unreachable(result)) { out = null; return }
+    // Tries that were under way together count as one.
+    if (leftAlone()) return
+    const ms = out ? Math.min(out.ms * 2, OUT_MAX_MS) : OUT_MS
+    out = { until: now() + ms, ms }
   }
 
   /** Only the two known sites are named: a log of others would be a log of what members share. */
-  const complain = (url: URL): void => {
+  const complain = (url: URL, askingPosters = false): void => {
     const site = parseYouTube(url) ? 'YouTube' : parseSteam(url) ? 'Steam' : null
     if (!site || now() - (said.get(site) ?? -Infinity) < 60 * MINUTE) return
     said.set(site, now())
-    console.warn(`[previews] could not reach ${site}; links to it stay plain.`)
+    const then = askingPosters ? 'the app of whoever posts a link to it is asked instead' : 'links to it stay plain'
+    console.warn(`[previews] could not reach ${site}; ${then}.`)
   }
 
   const remember = (key: string, url: string, result: ResolveResult): void => {
@@ -192,7 +226,14 @@ const lookups = ({ resolve, keepPicture }: ServiceDeps, now: () => number) => {
     if (active < AT_ONCE) active++
     else await new Promise<void>(go => queue.push(go))
     try {
-      return await resolve(url, author)
+      const youtube = isYouTube(url)
+      if (youtube && leftAlone()) return UNREACHABLE
+      const result = await resolve(url, author)
+      // Noted before the place is handed on, so that the next in line sees it.
+      if (youtube) note(result)
+      // A short link that ended there shows that it answers; never that it does not.
+      else if (result.state === 'found' && result.preview.youtube) out = null
+      return result
     } catch {
       return { state: 'failed' }
     } finally {
@@ -223,13 +264,16 @@ const lookups = ({ resolve, keepPicture }: ServiceDeps, now: () => number) => {
         )
       }
     }
+    if (isYouTube(url) && leftAlone()) return Promise.resolve(UNREACHABLE)
     const already = running.get(key)
     if (already) return already
     if (active >= AT_ONCE && queue.length >= WAITING) return Promise.resolve(null)
     if (!mayAsk(author)) return Promise.resolve(null)
     const fetch = fetchInTurn(url, author).then(result => {
       running.delete(key)
-      if (result.remember !== false) remember(key, url, result)
+      // Not cached: the mark covers it, and each author is asked for themselves.
+      if (unreachable(result)) complain(new URL(url), poster !== undefined)
+      else if (result.remember !== false) remember(key, url, result)
       return result
     })
     running.set(key, fetch)
@@ -250,6 +294,7 @@ export const createPreviewService = (deps: ServiceDeps): {
   // Per message, how to tell the newest job that its text is out of date.
   const newest = new Map<string, () => void>()
   const lookup = lookups(deps, deps.now ?? Date.now)
+  const mayAskPoster = perMinute(ASKS_PER_MINUTE, deps.now ?? Date.now)
 
   /** Links that may have a card: none without the permission to embed them. */
   const linksOf = async (msg: SavedMessage): Promise<string[]> => {
@@ -296,18 +341,45 @@ export const createPreviewService = (deps: ServiceDeps): {
     const results = await Promise.race([Promise.all(wanted.map(url => lookup(url, author))), outdated])
     if (results === 'outdated') return
 
-    const fresh: LinkPreview[] = []
-    results.forEach((r, i) => {
-      if (r?.state !== 'found') return
-      fresh.push({ ...r.preview, id: randomBytes(8).toString('base64url'), url: wanted[i] })
-    })
-    if (!fresh.length) return
+    const card = (url: string, preview: ResolvedPreview): LinkPreview =>
+      ({ ...preview, id: randomBytes(8).toString('base64url'), url })
+    const shown = [...kept]
+    /** Adds cards to the message and sends them. False: the message is not what it was. */
+    const add = async (more: LinkPreview[]): Promise<boolean> => {
+      if (!more.length) return true
+      shown.push(...more)
+      const list = links.flatMap(url => shown.filter(p => p.url === url))
+      await settle()
+      const after = await write(msg, list)
+      // Nothing new in it when every one of them was removed meanwhile.
+      if (after?.some(p => more.some(m => m.id === p.id))) deps.send(msg, after)
+      return after !== null
+    }
 
-    const list = links.flatMap(url => [...kept, ...fresh].filter(p => p.url === url))
-    await settle()
-    const after = await write(msg, list)
-    // Nothing new in it when every fresh one was removed meanwhile.
-    if (after?.some(p => fresh.some(f => f.id === p.id))) deps.send(msg, after)
+    const { poster } = deps
+    const found: LinkPreview[] = []
+    const theirs: { url: string; link: YouTubeLink }[] = []
+    results.forEach((r, i) => {
+      const url = wanted[i]
+      if (r?.state === 'found') found.push(card(url, r.preview))
+      else if (poster && r && unreachable(r)) {
+        const link = parseYouTube(new URL(url))
+        if (link && mayAskPoster(author)) theirs.push({ url, link })
+      }
+    })
+    // The others go out first; they do not wait for anyone's app.
+    if (!await add(found) || !poster || !theirs.length) return
+
+    const answers = await Promise.race([poster.ask(msg, theirs.map(t => t.link)), outdated])
+    if (answers === 'outdated' || !answers) return
+    const late: LinkPreview[] = []
+    for (const [i, { url, link }] of theirs.entries()) {
+      const answer = answers[i]
+      if (!answer) continue
+      const preview = await posterPreview(link, answer, body => poster.savePicture(body, author))
+      if (preview) late.push(card(url, preview))
+    }
+    await add(late)
   }
 
   const saved = (live: SavedMessage, how: 'new' | 'edit'): void => {
@@ -375,6 +447,9 @@ export const startPreviews = (): ReturnType<typeof createPreviewService> => {
     keepPicture,
     send: sendPreviews,
     ownHosts: hostsOfOurOwn(),
+    ...(mode === 'off' ? {} : {
+      poster: { ask: askPoster, savePicture: (body: Buffer, author: string) => savePicture(body, author) },
+    }),
   })
   onMessageSaved(mode === 'off' ? (msg, how) => { if (how === 'edit') service.saved(msg, how) } : service.saved)
   return service
