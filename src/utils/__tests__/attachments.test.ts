@@ -3,6 +3,7 @@ import {
   mosaicLayout, previewText, isGifOnly, klipyGifLinks,
   formatBytes, fileTypeLabel, splitName, fileIconFor,
   loadsGifDirectly, filePreviewFor,
+  cleanPreviewText, decodePreview, hasMoreText,
 } from '../attachments'
 import { toClientMessage } from '@/composables/useMessageAdapter'
 
@@ -151,5 +152,31 @@ describe('filePreviewFor', () => {
 
   it('has nothing for the rest', () => {
     for (const name of ['a.svg', 'a.zip', 'a.docx', 'noending', '.txt', 'a.pdf.exe']) expect(filePreviewFor(name), name).toBeNull()
+  })
+})
+
+describe('the text of a file, before it is shown', () => {
+  it('drops control characters and direction marks, and keeps newlines and tabs', () => {
+    expect(cleanPreviewText('a\r\n\tb\u0000\u001b[0m\u202e\u2066c\ufeff\u200b\u200f')).toBe('a\n\tb[0mc')
+  })
+
+  it('keeps the two joiners that Persian spelling and joined emoji need', () => {
+    expect(cleanPreviewText('می\u200cروم 👩\u200d💻')).toBe('می\u200cروم 👩\u200d💻')
+  })
+
+  it('shows no replacement mark where the cut split a character', () => {
+    const bytes = new TextEncoder().encode('ab€').slice(0, 4)
+    expect(decodePreview(bytes, true)).toBe('ab')
+    expect(decodePreview(new TextEncoder().encode('ab€'), false)).toBe('ab€')
+  })
+
+  it('says there is more only when something is missing from the first lines', () => {
+    expect(hasMoreText('hello', 6)).toBe(false)
+    expect(hasMoreText('a\nb\nc', 10)).toBe(false) // CRLF and a last newline
+    expect(hasMoreText('hello', 600)).toBe(true)
+    const twelve = Array.from({ length: 12 }, () => 'x').join('\n')
+    expect(hasMoreText(twelve, twelve.length + 1)).toBe(false)
+    expect(hasMoreText(twelve, twelve.length + 2)).toBe(true)
+    expect(hasMoreText('y'.repeat(200), 205)).toBe(true)
   })
 })

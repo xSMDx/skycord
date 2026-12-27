@@ -3,6 +3,7 @@ import item from '../MessageItem.vue?raw'
 import list from '../AttachmentList.vue?raw'
 import viewer from '../MediaViewer.vue?raw'
 import gif from '../GifImage.vue?raw'
+import fileRow from '../FileRow.vue?raw'
 
 /**
  * How a message shows its files and GIFs. The layout and labels are pure and
@@ -57,10 +58,13 @@ describe('AttachmentList', () => {
   })
 
   it('keeps a file\'s extension outside the truncating stem, and downloads at 44px', () => {
-    expect(t).toMatch(/class="stem"/)
-    expect(t).toMatch(/class="ext"/)
-    expect(t).toMatch(/:download="a\.name"/)
-    expect(css).toMatch(/\.dl[^{]*\{[^}]*width:\s*44px/)
+    // The card is FileRow's; the list hands it the file and asks it to download.
+    expect(t).toMatch(/<FileRow[^>]*:name="a\.name"[^>]*:download="true"/)
+    const row = templateOf(fileRow)
+    expect(row).toMatch(/class="stem"/)
+    expect(row).toMatch(/class="ext"/)
+    expect(row).toMatch(/:download="download \? name : undefined"/)
+    expect(styleOf(fileRow)).toMatch(/\.dl[^{]*\{[^}]*width:\s*44px/)
   })
 
   it('keeps a broken image\'s box and says which file it was', () => {
@@ -114,6 +118,6 @@ describe('GifImage', () => {
 
 describe('tokens only', () => {
   it('no hex colours in the new components', () => {
-    for (const src of [list, viewer, gif]) expect(styleOf(src)).not.toMatch(/#[0-9a-f]{3,8}\b/i)
+    for (const src of [list, viewer, gif, fileRow]) expect(styleOf(src)).not.toMatch(/#[0-9a-f]{3,8}\b/i)
   })
 })
