@@ -13,7 +13,7 @@
 ## Global constraints
 
 - No new dependency, no `npm install`. `node_modules` is a junction to another checkout.
-- Work only in `H:\projects\sykord-wt\link-previews`. Never edit `H:\projects\sykord`. Do not touch `src/views/ChatApp.vue`, `src/composables/useMobileNav.ts`, `server/controllers/conversationsController.ts`.
+- Work only in `H:\projects\sykord-wt\link-previews`. Never edit `H:\projects\sykord`. Do not touch `src/views/ChatApp.vue` (Task 9 alone may, in a commit of its own), `src/composables/useMobileNav.ts`, `server/controllers/conversationsController.ts`.
 - Commit locally in small steps, only your own files (`git add <paths>`, then `git commit -m … -- <paths>`). No push, no branch switch, no stash, no reset.
 - The repo is public: made-up hosts end in `.example`; no server addresses; no names of private services.
 - No test may reach the internet.
@@ -32,7 +32,7 @@ cd /h/projects/sykord-wt/link-previews && MONGO_URI=mongodb://127.0.0.1:27017/sy
 ## Review focus
 
 1. A message that is only a GIF link, when there is no picture for it: the link must show, never an empty message. (Tasks 5, 7)
-2. A card that arrives above someone who has scrolled up: what they read stays where it is. (Task 9)
+2. A card that arrives above someone who has scrolled up: what they read stays where it is. (Task 10)
 3. A file named to look like something else, uploaded or linked: the real ending shows. (Tasks 2, 3)
 4. Your own message gets its card although it had a temporary id when the event came. (Task 4)
 5. A price older than three days, or a preview with every optional part missing: the card still looks whole. (Tasks 5, 7)
@@ -170,18 +170,20 @@ export const filePreviewFor = (name: string): FilePreview
 - YouTube frame: `referrerpolicy="strict-origin-when-cross-origin"`, `allow="autoplay; encrypted-media; fullscreen; picture-in-picture"`, a `title`. The picture stays until the frame has loaded. Not playable: the play button is a link to YouTube with an "open" icon.
 - A linked video or audio plays here only if its address is `https` (or the page itself is `http`); otherwise the card is just the link.
 - Adult: the picture's `src` is not set until "Show picture".
-- X: 28 px, hit area 40 px, `Remove preview`; on hover and focus with a mouse, always with `@media (hover: none)`. A failed removal shows the toast and the card stays.
+- X: 28 px, hit area 40 px, `Remove preview`; on hover and keyboard focus. Not drawn with `@media (hover: none)`: a stray tap would remove a card for everyone, so a phone has it in the long-press menu (Task 9). A failed removal shows the toast and the card stays.
 
 Motion spec (all through `@/motion`):
 
 | Element | Trigger | Motion | Spring or tween | Blur | Reduced motion |
 |---|---|---|---|---|---|
 | Card | arrives after mount | opacity 0 → 1, y 6 → 0 | 300 ms `EASE_CONTENT` | 4 → 0 | fade only |
-| Card | removed | scale 1 → .92, opacity 1 → 0 | 160 ms | 0 → 4 | fade only |
+| Card | removed | scale 1 → .92, opacity 1 → 0, then its height and margin close | 160 ms, then `glideHeight` on `closeUp` 200/16 | 0 → 4 | fade, closes at once |
 | Play, X, "Show picture" | press | `v-press` .94, .94, .97 | `press` 550/30 | none | `v-press` rules |
 | Thumbnail → player | frame loaded | opacity 1 → 0 | 200 ms ease-out | none | at once |
 | Adult cover | "Show picture" | opacity 1 → 0 | 150 ms | 0 → 4 | fade only |
 | X | hover, focus | opacity 0 → 1 | `--dur-1` | none | same |
+
+**Taste vs project, settled:** the closing gap is a height glide. The owner took the recommended picks on 2026-12-27, this one among them, so it becomes the fourth named exception: DESIGN.md (motion rule 9 says "three"), the comment in `noLayoutAnimation.test.ts`, and the list in `src/motion/__tests__/glideAllowList.test.ts`.
 
 - [ ] **Step 1: failing source tests** for: the frame's `referrerpolicy`; no `v-html`; no `src` on an adult picture before it is asked for; the container after `AttachmentList` and before `GroupInviteCard`; the text shown when a GIF is gone; every `href` through `safeLink`; `aria-label`s
 - [ ] **Step 2: implement. Step 3: run** the chat, style and motion source tests and `npx vue-tsc --noEmit -p tsconfig.json`. **Step 4: commit** `feat: link previews in chat, by kind`
@@ -199,6 +201,14 @@ Motion spec (all through `@/motion`):
 
 - [ ] **Step 1: failing tests** (the audio composable with a stand-in for `Audio`; source tests for the rest). **Step 2: implement. Step 3: run** as in Task 7. **Step 4: commit** `feat: previews for text, audio and PDF files`
 
-### Task 9: In a real browser
+### Task 9: "Remove preview" in the message menu
 
-Run by the lead, headless: a real server on port 3951 with two accounts, desktop and 390 px, dark and light. Each shape, several links, adult, removal by author and moderator, GIF-only with and without a picture, a card arriving at the bottom and above a scrolled-up reader, text, audio and PDF uploads, no request to another site before a press.
+**Files:** Modify `src/composables/contextMenus/messageMenu.ts` (+ its test), and in a commit of its own the few lines of `openCtx` in `src/views/ChatApp.vue`; Create `src/composables/removePreviews.ts`
+
+**Produces:** `MessageMenuState.previews: number`, `MessageMenuHandlers.removePreviews`; `removePreview(messageId, previewId): Promise<boolean>` and `removePreviewsOf(msg: Message): Promise<void>` (one after the other, one toast if any fails). `LinkPreviews.vue` uses the first.
+
+- [ ] The item stands just before "Delete Message", label `Remove preview`, or `Remove previews` with two or more, only for `isOwn || can.deleteOthers`
+
+### Task 10: In a real browser
+
+Run by the lead, headless: a real server on port 3951 with two accounts, desktop and 390 px, dark and light. Each shape, several links, adult, removal by author and moderator, GIF-only with and without a picture, a card arriving at the bottom and above a scrolled-up reader, text, audio and PDF uploads, no request to another site before a press. Also: reduced motion; a card inside a chat bubble (a narrow parent); the YouTube player in Electron with a hidden window.

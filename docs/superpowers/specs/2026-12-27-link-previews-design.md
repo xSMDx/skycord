@@ -151,8 +151,7 @@ Values are from the approved palette. The space for an arriving card is made at 
 because the message list keeps your place by measuring it.
 
 **Taste vs project:** "the gap closes" animates height, which DESIGN.md allows only in named places. It
-is the same motion already approved for a deleted message. The owner decides whether removing a preview
-may use it too; otherwise the gap closes at once.
+is the same motion already approved for a deleted message. The owner accepted it with the other picks.
 
 ## 4. Ways to build the server side
 
@@ -338,7 +337,9 @@ would be a log of what members share.
   while a fetch runs; permission; who receives the event; the off switch.
 - No test touches the internet.
 
-## 10. My picks, for the owner to change
+## 10. My picks
+
+The owner on 2026-12-27: "Use your picks".
 
 1. Direction A, "By kind".
 2. No skeleton while waiting.
@@ -360,11 +361,11 @@ would be a log of what members share.
   which belongs to the phone redesign session, does not change.
 - `src/components/chat/LinkPreviews.vue` and `LinkCard.vue`: the cards, after attachments and before the invite
   cards. They take the width they are given, so they also fit in a chat bubble.
-- The X shows on hover and keyboard focus with a mouse, and always on a touch screen, where there is no hover.
-- **Wanted in `ChatApp.vue` later:** "Remove preview" in the message's long-press menu, so the X can leave the
-  touch layout.
-- The gap of a removed card closes at once. "Smoothly" needs a named exception in DESIGN.md, which is the
-  owner's to give.
+- The X shows on hover and keyboard focus. On a touch screen it is not there, because a stray tap would remove
+  the card for everyone; "Remove preview" is in the message's long-press menu instead, which takes a few lines in
+  `ChatApp.vue`.
+- The gap of a removed card closes smoothly: the owner took the recommended picks on 2026-12-27. It is the
+  fourth named exception to "layout does not animate" in DESIGN.md.
 
 ## 12. Common files and GIFs
 
