@@ -201,6 +201,7 @@ const _h: Record<string, CB<any>> = {
   onDeleted:        ((_p: any) => {}) as CB<any>,
   onPinned:         ((_p: any) => {}) as CB<any>,
   onReacted:        ((_p: any) => {}) as CB<any>,
+  onPreviews:       ((_p: any) => {}) as CB<any>,
   onGroupCreated:   ((_p: any) => {}) as CB<any>,
   onGroupUpdated:   ((_p: any) => {}) as CB<any>,
   onGroupMessage:   ((_p: any) => {}) as CB<any>,
@@ -439,13 +440,7 @@ export const useSocket = () => {
     _socket.on('message:deleted', (p: any) => _h.onDeleted(p))
     _socket.on('message:pinned',  (p: any) => _h.onPinned(p))
     _socket.on('message:reacted', (p: any) => _h.onReacted(p))
-    // Straight into the message stores: no view has to register for it. Imported
-    // on arrival, so this module does not load the stores and everything they use.
-    _socket.on('message:previews', (p: unknown) => {
-      // A chunk that will not load loses nothing: history brings previews too.
-      // Only the load is caught; a fault in the handler still shows.
-      import('./linkPreviewSync').then(m => m.receivePreviews(p), () => {})
-    })
+    _socket.on('message:previews', (p: any) => _h.onPreviews(p))
 
     // Group events
     _socket.on('group:created', (p: any) => _h.onGroupCreated(p))

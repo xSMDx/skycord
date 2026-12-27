@@ -53,7 +53,9 @@ afterEach(() => {
 describe('receivePreviews', () => {
   it('is what the socket hands the event to', () => {
     const socket = readFileSync(new URL('../useSocket.ts', import.meta.url), 'utf8')
-    expect(socket).toMatch(/on\('message:previews',[\s\S]{0,400}receivePreviews\(p\)/)
+    expect(socket).toMatch(/on\('message:previews',[^\n]*_h\.onPreviews\(p\)/)
+    const chat = readFileSync(new URL('../../views/ChatApp.vue', import.meta.url), 'utf8')
+    expect(chat).toMatch(/socketOn\('onPreviews', receivePreviews\)/)
   })
 
   it.each(['dmMessages', 'groupMessages', 'serverMessages'] as const)('finds a message in %s', store => {
