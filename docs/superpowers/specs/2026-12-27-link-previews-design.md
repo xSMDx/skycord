@@ -125,7 +125,7 @@ it is "Remove preview" in the message's long-press menu.
 
 ### Playing a video
 
-- Nothing from YouTube loads until you press play. Pressing play loads YouTube's player inside the same
+- Nothing from YouTube loads until you press play. (Posting a link is the one exception, section 13.) Pressing play loads YouTube's player inside the same
   box, so nothing moves. The help text says so once, in Settings.
 - The player uses `youtube-nocookie.com`. **Pressing play shows your address to YouTube**, exactly as
   opening the link would. Reading the chat does not.
@@ -320,8 +320,8 @@ LINK_PREVIEWS_STORAGE_MB=512     # space for preview pictures
 message or someone removes the card. An unreadable value counts as `off`,
 so a typo never opens the server up more than the host meant.
 
-**If the server cannot reach a site** (some networks block YouTube or Steam), the link stays plain. For YouTube
-and Steam the log says so, at most once an hour each. For any other site it says nothing: a log of sites
+**If the server cannot reach a site** (some networks block YouTube or Steam), the link stays plain. YouTube has a
+way around it, section 13. For YouTube and Steam the log says so, at most once an hour each. For any other site it says nothing: a log of sites
 would be a log of what members share.
 
 ## 9. Tests
@@ -404,3 +404,69 @@ its real ending. Pressing play on an audio link loads it from the other site, as
 decision), what is inside a ZIP, and Word, Excel or PowerPoint contents.
 
 **Taste vs project (motion):** nothing here animates height. "Show more" opens at once.
+
+## 13. When the server cannot reach YouTube
+
+Some networks block YouTube. A server on one gives no YouTube cards, although the people in the chat can often
+reach YouTube themselves. The owner on 2026-12-27: "Yes, build it", to letting the poster's own app look the
+video up. **Only then, and only the poster's app.** Everyone else still contacts nobody by reading.
+
+### Ways to build it
+
+1. **Every reader's app asks YouTube.** Shows YouTube who reads the chat. Rejected, as in section 4.
+2. **The app looks the video up before sending** and puts the card in the message. Then it always contacts
+   YouTube, also when the server could, and it may send a card for any link. Rejected.
+3. **The server asks the poster's app, when it needs to. Picked.** The server decides when, about which video,
+   and takes one answer. The question goes over the connection the app already has, so there is no new address
+   that someone could send answers to.
+
+### How it goes
+
+1. The server tries YouTube itself, as always. A cached card is used, as always.
+2. **Only when no connection was possible** (the name is not found or leads to a private address, no connection, no
+   answer in time) for a YouTube link that stands in the message itself does it go on. Any answer from YouTube, also
+   an error, means YouTube can be reached, and then nobody's app is asked. A short link that leads to YouTube does
+   not count: its own server could be slow on purpose to make YouTube look unreachable.
+3. The server remembers it for 5 minutes, then tries again itself. Every further failure doubles that, up to an
+   hour. Any answer from YouTube ends it. So people wait out the 5 seconds once in a while, not on every link.
+4. Cards for the other links in the message go out first; they do not wait for the app.
+5. The server sends `message:previews:ask` to the author's own connections: `{ messageId, links: [{ videoId, listId }] }`,
+   ids from its own reading of the link. The app answers in the acknowledgement:
+   `{ links: [{ title, author, picture } | null] }`, or `null`. The first usable answer counts, for 20 seconds.
+6. The app answers only if **the message was sent or edited on this device** and "Show link previews" is on there.
+   So a phone in a pocket does not contact YouTube for a link posted at the desk.
+7. The app asks YouTube's oEmbed address and picture host, with no cookies and no referrer. All pictures of
+   one answer together are at most 600 KB, because the connection drops anything over 1 MB; when one is too large, a
+   smaller size is taken.
+
+### What the server believes
+
+The answer comes from a program the poster controls. So:
+
+- Title and channel go through the same reader and cleaning as an answer from YouTube, the picture through the same
+  checks, limits and daily share as a fetched one. Nothing else in the answer is looked at.
+- The video, the start time and the player come from the server's own reading of the link. Pressing play always
+  plays the video that was linked.
+- The card goes onto that one message, under the same condition as any other: the text is still the same and
+  nobody has removed the card. An edit ends the wait.
+- **It is never put in the cache.** Someone who posts the same link later gets an answer from their own app.
+- One member can cause at most 20 such lookups a minute.
+
+**What remains:** a changed app can put a false title or picture on its own message. Its author could write the
+same false thing as text, and pressing play or opening the link shows what it really is. The owner knew this
+when they said yes.
+
+### What YouTube sees
+
+The poster's address, and the address of the Skycord site they use, which a browser puts on every such request.
+The same as pressing play. The text under "Show link previews" in Settings says that posting may do this. With the
+switch off the link stays plain for everyone, because nobody else's app is asked instead.
+
+### When it stays plain
+
+- The app is from before this version, was closed, or cannot reach YouTube either.
+- The video cannot be described (401 or 403: private, or not allowed on other sites). The server then reads the video's
+  page, but a browser may not read another site's page. The app would only have a picture without a name, and
+  could not say whether the video plays here. A card that cannot say what it is does not help, so there is none.
+- `LINK_PREVIEWS=off`. The server then never asks. With `known` it does, since YouTube is a known site.
+- The server reaches YouTube but not its picture host. Then the card has no picture, as before.
