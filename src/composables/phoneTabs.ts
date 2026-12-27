@@ -12,7 +12,7 @@ export interface TabBadges { chats: number; servers: number; voice: number }
  * servers: servers with something unread. `serverUnread` is the count on the
  * rail's icon, which leaves muted channels and muted servers out; useServers'
  * own `serverUnread` does not.
- * voice: people in voice rooms you can see, each once.
+ * voice: people in voice rooms that have a name here, each once.
  */
 export const tabBadges = (s: {
   chats: readonly { id: string; unread?: number }[]
@@ -23,7 +23,8 @@ export const tabBadges = (s: {
 }): TabBadges => ({
   chats: s.chats.filter(c => (c.unread ?? 0) > 0 && !s.isMuted(c.id)).length,
   servers: s.servers.filter(v => s.serverUnread(v.id) > 0).length,
-  // A room without a name is not yours to see, and is left out there.
+  // Rooms without a name are left out there: not yours to see, or of a server
+  // whose channels have not been loaded yet.
   voice: roomsByPerson(s.voice).size,
 })
 
