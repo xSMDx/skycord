@@ -363,7 +363,8 @@ Not built. Listed here so the next session can start.
 - `src/components/chat/MessageList.vue`: check that a card arriving above what you are reading keeps your
   place.
 - `src/utils/richText.ts`: show `<https://…>` without the brackets.
-- `src/composables/permissionMeta.ts`: drop "Soon" from "Embed links".
+- `src/composables/permissionMeta.ts`: "Embed links" no longer says "Soon" (done here already, because the server
+  now checks it), so this branch must not be released before the cards exist.
 - Settings: "Show link previews".
 - An older leak worth closing in the same round: a message that is only a link ending in `.gif` is loaded
   by every reader straight from that site today. With this server side it can become an ordinary picture
