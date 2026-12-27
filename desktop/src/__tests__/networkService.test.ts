@@ -11,7 +11,7 @@ const rig = (initial: Adapter[], opts: { startFails?: boolean; slowStart?: boole
   const updaterLog: string[] = []
   let clock = 1_000
   let adapters = initial
-  const forwarders: { address: string; closed: boolean; onError: (c: string) => void }[] = []
+  const forwarders: { address: string; name: string; closed: boolean; onError: (c: string) => void }[] = []
   const service = createNetworkService({
     sessions: [
       {
@@ -26,10 +26,10 @@ const rig = (initial: Adapter[], opts: { startFails?: boolean; slowStart?: boole
     ],
     adapters: () => adapters,
     now: () => clock,
-    start: async (address, onError) => {
+    start: async (address, onError, name) => {
       if (opts.startFails) throw new Error('no port')
       if (opts.slowStart) await new Promise(r => setTimeout(r, 5))
-      const f = { address, closed: false, onError }
+      const f = { address, name, closed: false, onError }
       forwarders.push(f)
       const fw: Forwarder = { host: '127.0.0.1', port: 4000 + forwarders.length, close: async () => { f.closed = true } }
       return fw
@@ -75,6 +75,8 @@ describe('the network service', () => {
     const eff = await r.service.apply({ adapter: 'Wi-Fi', systemProxy: true })
     expect(eff.adapter).toEqual(wifi)
     expect(r.forwarders.map(f => f.address)).toEqual(['10.0.0.5'])
+    // The forwarder is told which adapter, so the names it looks up are asked of that adapter's DNS.
+    expect(r.forwarders.map(f => f.name)).toEqual(['Wi-Fi'])
     expect(r.log[0]).toBe('proxy {"mode":"fixed_servers","proxyRules":"socks5://127.0.0.1:4001"}')
   })
 

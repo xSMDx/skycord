@@ -22,8 +22,9 @@ const open = () => { void desktop?.network?.open(pickerHints()) }
         <span class="st-field-value muted">
           Pick the adapter Skycord's connections leave from, for instance to keep it off a VPN, and choose whether it
           follows the Windows system proxy or connects directly.
-          This covers Skycord's web traffic and a call's connection to the server. It does not move the voice and video
-          itself, which WebRTC sends by Windows' own routing, or name lookups.
+          This covers Skycord's web traffic and a call's connection to the server, with the server's name asked of
+          that adapter's own DNS first. It does not move the voice and video itself, which WebRTC sends by Windows'
+          own routing.
           The choices are kept by the app, so no server can read or change them.
         </span>
       </div>

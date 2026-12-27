@@ -24,7 +24,8 @@ export interface NetworkDeps {
   adapters(): Adapter[]
   /** The time, for the failure window; injected so a test can move it. */
   now?(): number
-  start(localAddress: string, onConnectError: (code: string) => void): Promise<Forwarder>
+  /** `adapterName` is for the lookups: they are asked of that adapter's own DNS. */
+  start(localAddress: string, onConnectError: (code: string) => void, adapterName: string): Promise<Forwarder>
 }
 
 export interface NetworkHealth { failures: number; lastCode: string | null }
@@ -56,7 +57,7 @@ export const createNetworkService = (deps: NetworkDeps) => {
     failed = []
     if (eff.adapter) {
       try {
-        forwarder = await deps.start(eff.adapter.address, code => { failed.push({ at: now(), code }); if (failed.length > 200) failed.shift() })
+        forwarder = await deps.start(eff.adapter.address, code => { failed.push({ at: now(), code }); if (failed.length > 200) failed.shift() }, eff.adapter.name)
       } catch {
         // No local port to listen on: the choice cannot be carried out, so it is not made.
         eff = { adapter: null, systemProxy: settings.systemProxy, missing: wanted.adapter!.name }

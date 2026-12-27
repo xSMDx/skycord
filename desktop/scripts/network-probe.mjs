@@ -67,6 +67,9 @@ const run = async (label, network) => {
   writeFileSync(resolve(dir, 'skycord.json'), JSON.stringify({ instanceOrigin: target.slice(0, -1), network }))
   const app = await _electron.launch({ args: ['-r', HIDE, '.', `--user-data-dir=${dir}`], cwd: root })
   try {
+    // The choice is put in force while the app starts (an adapter's DNS servers are read first), and
+    // launch() returns before that is done: wait for it, as the first window does.
+    if (network.adapter) for (let i = 0; i < 60; i++) { if (!(await app.evaluate(({ session }) => session.defaultSession.resolveProxy('https://example.com/'), null)).startsWith('DIRECT')) break; await new Promise(r => setTimeout(r, 250)) }
     let seen = null, error = null
     try { seen = await app.evaluate(async ({ net }, url) => (await net.fetch(url)).text(), target) } catch (e) { error = String(e.message) }
     const viaOutside = await app.evaluate(({ session }) => session.defaultSession.resolveProxy('https://example.com/'), null)
