@@ -4253,7 +4253,7 @@ const openConversationMenu = (e: MouseEvent, c: any) => {
   }
   // A swipe can mark a chat read, so its menu must too. The computer's is as it was.
   const markRead = (kind: 'dm' | 'group', id: string, unread?: number) => isMobile.value && unread
-    ? [{ label: 'Mark as Read', icon: CheckCheck, onSelect: () => readConversation(kind, id) }] : []
+    ? [{ label: 'Mark as Read', icon: CheckCheck, onSelect: () => readByHand(kind, id) }] : []
   if (c.kind === 'dm') {
     openMenu(e, [...markRead('dm', c.dm.id, c.dm.unread), ...dmMenu(
       {
@@ -4346,8 +4346,13 @@ const openRowMenu = (e: MouseEvent, c: Convo) => {
   openRow.value = null
   openConversationMenu(e, c)
 }
-// A swipe or a button, chosen by hand: read whether or not the chat is on screen.
-const readChat = (c: Convo): void => c.kind === 'server' ? readNotices(c.thread.serverId) : readConversation(c.kind, c.id)
+// A swipe, a button or the menu, chosen by hand: read whether or not the chat is on screen.
+const readByHand = (kind: 'dm' | 'group', id: string): void => {
+  readConversation(kind, id)
+  // Never on screen, so the app has not been told to take its notification away.
+  try { appBridge()?.seen?.({ kind, id }) } catch { /* the app's to report */ }
+}
+const readChat = (c: Convo): void => c.kind === 'server' ? readNotices(c.thread.serverId) : readByHand(c.kind, c.id)
 const toggleRowMute = (id: string) => void convActions.setMute(id, isConvMuted(id) ? null : 'forever')
 const toggleRowPin = (id: string) => void convActions.setPinned(id, !isPinned(id))
 

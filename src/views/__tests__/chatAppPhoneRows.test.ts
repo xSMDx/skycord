@@ -133,14 +133,21 @@ describe('what the row’s buttons do', () => {
   })
 
   it('Read goes through the functions that tell the server', () => {
-    expect(script).toContain("c.kind === 'server' ? readNotices(c.thread.serverId) : readConversation(c.kind, c.id)")
+    expect(script).toContain("c.kind === 'server' ? readNotices(c.thread.serverId) : readByHand(c.kind, c.id)")
     expect(phone).toContain('@read="readChat(c)"')
+  })
+
+  // Read by hand, the chat was never on screen, so the app has to be told.
+  it('a chat marked read by hand loses its notification too', () => {
+    const read = between('const readByHand = ', '\n}')
+    expect(read).toContain('readConversation(kind, id)')
+    expect(read).toContain('try { appBridge()?.seen?.({ kind, id }) } catch')
   })
 
   it('the menu can mark read too, on a phone only', () => {
     const menu = between('const openConversationMenu = ', 'const openServerMenu')
     expect(menu).toContain('isMobile.value && unread\n')
-    expect(menu).toContain("[{ label: 'Mark as Read', icon: CheckCheck, onSelect: () => readConversation(kind, id) }]")
+    expect(menu).toContain("[{ label: 'Mark as Read', icon: CheckCheck, onSelect: () => readByHand(kind, id) }]")
     expect(menu).toContain("...markRead('dm', c.dm.id, c.dm.unread),")
     expect(menu).toContain("...markRead('group', c.group.id, c.group.unread),")
   })
