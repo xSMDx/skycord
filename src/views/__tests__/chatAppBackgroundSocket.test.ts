@@ -67,6 +67,8 @@ describe('topping up the open conversation', () => {
   it('asks through catchUp: never after sign-out, and the list read again as it merges', () => {
     const body = between('const catchUpConversation = ', 'const jumpToPresent = ').replace(/\r\n/g, '\n')
     expect(body).toContain('catchUp(anchors, {\n  onScreen: () => !unmounted && sameConv(c),\n  loading: () => history.loading.value,\n')
+    expect(body).toContain('\n  has: id => getMsgList().some(m => m.dbId === id),\n'
+      + '  live: () => windowOf(c.kind, c.id).live,\n')
     expect(body).toContain('const page = await fetchHistory(c, { after })')
     expect(body).toContain('setWindow(c.kind, c.id, mergeCaughtUp(getMsgList(), page.messages),')
     expect(body).toContain('\n  jumpToPresent,\n')

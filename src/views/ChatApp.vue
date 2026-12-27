@@ -3076,6 +3076,8 @@ const loadNewerMessages = async () => {
 const catchUpConversation = (c: { kind: ConvKind; id: string }, anchors: readonly string[]) => catchUp(anchors, {
   onScreen: () => !unmounted && sameConv(c),
   loading: () => history.loading.value,
+  has: id => getMsgList().some(m => m.dbId === id),
+  live: () => windowOf(c.kind, c.id).live,
   fetchAfter: async after => {
     const page = await fetchHistory(c, { after })
     return { messages: toClient(page), hasNewer: !!page.hasNewer }

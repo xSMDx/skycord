@@ -37,16 +37,20 @@ describe('catchUp: asking for what was missed', () => {
 
   let open: boolean
   let loading: boolean
+  let live: boolean
+  /** Messages no longer in the list. */
+  let left: Set<string>
   const fetchAfter = vi.fn<(id: string) => Promise<CatchUpPage<{ dbId?: string }>>>()
   const merge = vi.fn()
   const jumpToPresent = vi.fn(async () => {})
   const run = (anchors: string[]) => catchUp(anchors, {
-    onScreen: () => open, loading: () => loading, fetchAfter, merge, jumpToPresent,
+    onScreen: () => open, loading: () => loading, has: id => !left.has(id), live: () => live,
+    fetchAfter, merge, jumpToPresent,
   })
   const asked = () => fetchAfter.mock.calls.map(c => c[0])
 
   beforeEach(() => {
-    open = true; loading = false
+    open = true; loading = false; live = true; left = new Set()
     fetchAfter.mockReset(); merge.mockReset(); jumpToPresent.mockClear()
     vi.useFakeTimers()
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -103,6 +107,48 @@ describe('catchUp: asking for what was missed', () => {
     await done
     expect(asked()).toEqual(['2', '2', '3', '3'])
     expect(merge).toHaveBeenCalledTimes(2)
+  })
+
+  it('gives each starting point its own second try', async () => {
+    fetchAfter.mockImplementationOnce(offline).mockImplementationOnce(gone)
+      .mockImplementationOnce(offline).mockResolvedValueOnce(page(['9']))
+    const done = run(['2', '1'])
+    await vi.advanceTimersByTimeAsync(2 * CATCH_UP_RETRY_MS)
+    await done
+    expect(asked()).toEqual(['2', '2', '1', '1'])
+    expect(merge).toHaveBeenCalledTimes(1)
+  })
+
+  // A tap on a reply quote or a pin loads another part of the chat while the
+  // page is on its way: merged there, it would leave a gap in the middle.
+  it('stops when the message asked after has left a window back in history', async () => {
+    fetchAfter.mockImplementation(async () => { left.add('2'); live = false; return page(['3']) })
+    await run(['2', '1'])
+    expect(asked()).toEqual(['2'])
+    expect(merge).not.toHaveBeenCalled()
+    expect(jumpToPresent).not.toHaveBeenCalled()
+  })
+
+  it('takes the next one when it has left a window at the present: deleted just then', async () => {
+    fetchAfter.mockImplementationOnce(async () => { left.add('2'); return page(['3']) })
+      .mockResolvedValueOnce(page(['4']))
+    await run(['2', '1'])
+    expect(asked()).toEqual(['2', '1'])
+    expect(merge.mock.calls.map(c => c[0])).toEqual([page(['4'])])
+  })
+
+  it('loads the newest when the last one has left a window at the present', async () => {
+    fetchAfter.mockImplementation(async () => { left.add('2'); return page(['3']) })
+    await run(['2'])
+    expect(merge).not.toHaveBeenCalled()
+    expect(jumpToPresent).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks the same of a later page', async () => {
+    fetchAfter.mockResolvedValueOnce(page(['3'], true))
+      .mockImplementationOnce(async () => { left.add('3'); live = false; return page(['4']) })
+    await run(['2'])
+    expect(merge).toHaveBeenCalledTimes(1)
   })
 
   it('does not try again for a conversation that has been left', async () => {

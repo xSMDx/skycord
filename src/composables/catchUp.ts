@@ -33,6 +33,10 @@ export const catchUp = async <M extends { dbId?: string }>(anchors: readonly str
   onScreen: () => boolean
   /** Whether it is being loaded as it is. */
   loading: () => boolean
+  /** Whether that message is still in the list. */
+  has: (id: string) => boolean
+  /** Whether the window reaches the present. */
+  live: () => boolean
   fetchAfter: (id: string) => Promise<CatchUpPage<M>>
   merge: (page: CatchUpPage<M>) => void
   jumpToPresent: () => Promise<void>
@@ -47,6 +51,12 @@ export const catchUp = async <M extends { dbId?: string }>(anchors: readonly str
       return
     }
     let retried = false
+    /** On to the next starting point; with none left, load the newest. */
+    const moveOn = async () => {
+      from = rest.shift()
+      retried = false
+      if (!from) await d.jumpToPresent()
+    }
     for (let pages = 0; from && pages < CATCH_UP_PAGES;) {
       let page: CatchUpPage<M>
       try { page = await d.fetchAfter(from) }
@@ -54,8 +64,7 @@ export const catchUp = async <M extends { dbId?: string }>(anchors: readonly str
         if (!d.onScreen()) return
         // Deleted since: the server cannot say what came after it.
         if ((e as { status?: number }).status === 404) {
-          from = rest.shift()
-          if (!from) await d.jumpToPresent()
+          await moveOn()
           continue
         }
         if (retried) throw e
@@ -65,6 +74,14 @@ export const catchUp = async <M extends { dbId?: string }>(anchors: readonly str
         continue
       }
       if (!d.onScreen()) return
+      // Gone from the list meanwhile. In a window at the present it was
+      // deleted just then. Otherwise another part of the chat was loaded,
+      // which pages for itself: merged there, the page would leave a gap.
+      if (!d.has(from)) {
+        if (!d.live()) return
+        await moveOn()
+        continue
+      }
       d.merge(page)
       if (!page.hasNewer) return
       pages++
