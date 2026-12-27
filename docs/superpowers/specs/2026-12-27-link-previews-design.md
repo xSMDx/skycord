@@ -1,7 +1,8 @@
 # Link previews in chat: design
 
-**Status:** draft for the owner. The look (section 3) waits for a pick. The server side (sections 5 to
-9) does not depend on that pick and is built on the branch `link-previews`.
+**Status:** the owner picked direction A, "By kind", on 2026-12-27 and asked for previews of common files
+and GIFs in the same update (section 12). The server side (sections 5 to 9) is built on the branch
+`link-previews`; the cards follow `docs/superpowers/plans/2026-12-27-link-previews-app.md`.
 **Date:** 2026-12-27
 **Branch:** `link-previews`, from `334e55b` (v0.27.0)
 
@@ -25,7 +26,6 @@ see what it is without leaving Skycord, on a phone too.
 
 ### Not in this round
 
-- Building the cards. They wait for the owner's pick.
 - Cards for more sites with their own look (Spotify, X, Twitch). They get the ordinary page card.
 - A preview in the message box before sending.
 - Previews in end-to-end encrypted chats, if those ever come: the server cannot read those messages, so
@@ -39,6 +39,8 @@ see what it is without leaving Skycord, on a phone too.
 | YouTube playlist | The same, marked "Playlist"; the player opens the list | The same |
 | Steam game page: `store.steampowered.com/app/ID` | Art, name, price or discount, short description, platforms, release state | Steam's public store address (`appdetails`), no key needed |
 | Steam community, workshop, guides, profiles, bundles, sales | The ordinary page card, with the site named "Steam Workshop" or "Steam Community" and the `Steam Workshop::` prefix cut from the title | The page itself |
+| A GIF: a page on Tenor or Giphy, or a link straight to an animated GIF or WebP | The GIF itself, playing, with no card around it | The page's own tags, or the file |
+| A link straight to a common file (PDF, document, archive, audio, code, installer) | A file row: name, type, size and site. Audio plays on click | The file's name and the first part of the answer. The file itself is never kept |
 | Any other page | Site name, title, description, picture | The page's own Open Graph, Twitter or plain title tags |
 | A link straight to a picture | The picture, shown the way an attached photo is | The file |
 | A link straight to a video file | A video tile with its file name and site; plays on click | The first part of the file |
@@ -112,6 +114,7 @@ The review page shows all three next to today's look, in dark and light, at desk
 | Removed by the author or a moderator | The card leaves for everyone. The link stays. Editing something else in the message does not bring it back. |
 | Edited message | A link that is gone loses its card straight away. A new link gets one. Unchanged links keep theirs without a flicker. |
 | Hidden by you | Settings, Appearance: "Show link previews", next to "Always underline links". Only for you, on this device. |
+| A message that is only a GIF link | The GIF takes the link's place once it is there. Without a picture (off, too big, not reachable, gone) the link shows as text. |
 | Steam price is old | The price was true when the link was posted. It shows for 3 days and then leaves; the rest of the card stays. (My pick: a wrong price is worse than none.) |
 
 ### Who can remove a preview
@@ -202,7 +205,7 @@ pattern that a crafted page can make slow.
 - **The linked site sees the server's own address.** For most hosts that is nothing new, because calls
   connect to the server directly. A host who hides the server behind a proxy should know that any member
   could learn its address by posting a link to a site they own. For that there is `LINK_PREVIEWS=known`,
-  which only ever contacts YouTube and Steam.
+  which only ever contacts YouTube, Steam, Tenor and Giphy.
 - **What the address check cannot know.** A home whose router hands out several IPv6 networks: only the
   server's own one is refused. A server inside Docker: it sees the container's addresses, not the public
   ones of the machine around it. Both only matter for something that answers on port 80 or 443 there, and
@@ -309,7 +312,7 @@ the app should keep an event for an unknown message for 10 seconds.
 ## 8. Settings for hosts
 
 ```
-LINK_PREVIEWS=on            # on | known (YouTube and Steam only) | off
+LINK_PREVIEWS=on            # on | known (YouTube, Steam, Tenor and Giphy only) | off
 LINK_PREVIEWS_STEAM_COUNTRY=us   # whose Steam prices to show, two letters
 LINK_PREVIEWS_STORAGE_MB=512     # space for preview pictures
 ```
@@ -341,7 +344,7 @@ would be a log of what members share.
 2. No skeleton while waiting.
 3. At most 4 previews per message, rows when there are two or more.
 4. Steam prices in US dollars unless the host sets a country; shown for 3 days.
-5. All sites by default, with `known` for hosts who want only YouTube and Steam.
+5. All sites by default, with `known` for hosts who want only YouTube, Steam, Tenor and Giphy.
 6. Pictures copied to the server, 512 MB.
 7. Adult pictures behind a cover for everyone, with no setting to turn that off yet.
 8. Moderators can remove previews in channels. In groups only the author can.
@@ -349,23 +352,51 @@ would be a log of what members share.
 10. The server's own IPv6 network is refused, not only its own address.
 11. One member can store at most a tenth of the picture space in 24 hours.
 
-## 11. What the app side will need later
+## 11. The app side
 
-Not built. Listed here so the next session can start.
+- `src/types/index.ts` and `src/composables/useMessageAdapter.ts`: `previews` on `Message`.
+- `src/composables/linkPreviewSync.ts`: puts `message:previews` on the message in whichever list holds it, and
+  holds an event for an unknown message for 10 seconds. Registered in `useSocket.ts`, so `src/views/ChatApp.vue`,
+  which belongs to the phone redesign session, does not change.
+- `src/components/chat/LinkPreviews.vue` and `LinkCard.vue`: the cards, after attachments and before the invite
+  cards. They take the width they are given, so they also fit in a chat bubble.
+- The X shows on hover and keyboard focus with a mouse, and always on a touch screen, where there is no hover.
+- **Wanted in `ChatApp.vue` later:** "Remove preview" in the message's long-press menu, so the X can leave the
+  touch layout.
+- The gap of a removed card closes at once. "Smoothly" needs a named exception in DESIGN.md, which is the
+  owner's to give.
 
-- `src/types/index.ts`: `previews` on `Message`.
-- `src/composables/useSocket.ts` and `src/views/ChatApp.vue`: handle `message:previews`, including the
-  10-second wait for unknown messages, and carry `previews` through the message mapping. `ChatApp.vue`
-  belongs to the phone redesign session at the moment.
-- `src/components/chat/MessageItem.vue`: the cards, after attachments and before the invite cards. The phone
-  redesign may put direct messages in bubbles, so a card must also fit inside one. Its change to this file
-  comes after this one.
-- `src/components/chat/MessageList.vue`: check that a card arriving above what you are reading keeps your
-  place.
-- `src/utils/richText.ts`: show `<https://…>` without the brackets.
-- `src/composables/permissionMeta.ts`: "Embed links" no longer says "Soon" (done here already, because the server
-  now checks it), so this branch must not be released before the cards exist.
-- Settings: "Show link previews".
-- An older leak worth closing in the same round: a message that is only a link ending in `.gif` is loaded
-  by every reader straight from that site today. With this server side it can become an ordinary picture
-  preview.
+## 12. Common files and GIFs
+
+Asked for by the owner on 2026-12-27: "build a preview for common file and gifs as well in this update".
+
+**GIFs.** Until now a message that was only a link ending in `.gif` was loaded by every reader straight from that
+site. Now it is copied like any other preview picture and the app loads it from Skycord. GIFs from the built-in
+picker (KLIPY) stay as they are. Messages from before this version keep playing the old way, so nobody's old
+GIFs disappear; no new message can. KLIPY's own web pages refuse the server, so links to those stay links.
+
+**Links to files.** Only for file names with a common extension. The server reads at most 64 KB to learn the
+type and size and keeps nothing of the file. The name is cleaned the way upload names are, so a name cannot hide
+its real ending. Pressing play on an audio link loads it from the other site, as opening the link would.
+
+**Uploaded files.** They had a name, a type, a size and a download button. Now:
+
+| File | What shows |
+|---|---|
+| Text and code (txt, md, log, csv, json, code) | The first lines (at most 12 lines, 1,000 characters) under the name. "Show more" opens up to 100 KB in place |
+| Audio (mp3, wav, ogg, flac, m4a) | A play button in place of the icon, a seek bar and the time |
+| PDF | "Open" shows it in the browser's own viewer, in a new tab. Not in the desktop and Android apps, which have none |
+| Everything else | As before |
+
+- The first lines are read once, by the server, when the file is uploaded, and travel with the message. So the box
+  has its height from the start and reading a channel makes no extra requests. Files uploaded before this
+  version have no lines, and get "Show preview" instead.
+- The lines are plain text, cleaned of control and direction-changing characters, which can make code read
+  differently from what it does.
+- An uploaded file is still served as a download, never as something a browser would run. Only the type of an
+  audio file is now named, because some browsers refuse to play one without it.
+
+**Not in this round:** the first page of a PDF inside the chat (it needs a library of about 1 MB, the owner's
+decision), what is inside a ZIP, and Word, Excel or PowerPoint contents.
+
+**Taste vs project (motion):** nothing here animates height. "Show more" opens at once.
