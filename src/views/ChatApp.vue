@@ -161,6 +161,10 @@ import { stripMarkers } from '@/utils/richText'
 import type { DM, Server, Channel, Category, Message, ReplyGraph, Group, AvatarCrop } from '@/types'
 import EditCategoryModal from '@/components/modals/EditCategoryModal.vue'
 import StatusDot from '@/components/ui/StatusDot.vue'
+import PhoneChatRow from '@/components/phone/PhoneChatRow.vue'
+import {
+  phoneRow, roomsByPerson, nextOpen, tapWhileOpen, rowStand, movedOn, minuteClock, type RowContext,
+} from '@/composables/phoneRows'
 import UnreadBadge from '@/components/ui/UnreadBadge.vue'
 import SlashIcon from '@/components/ui/SlashIcon.vue'
 import ToastStack from '@/components/ui/ToastStack.vue'
@@ -4247,8 +4251,11 @@ const openConversationMenu = (e: MouseEvent, c: any) => {
     ])
     return
   }
+  // A swipe can mark a chat read, so its menu must too. The computer's is as it was.
+  const markRead = (kind: 'dm' | 'group', id: string, unread?: number) => isMobile.value && unread
+    ? [{ label: 'Mark as Read', icon: CheckCheck, onSelect: () => readConversation(kind, id) }] : []
   if (c.kind === 'dm') {
-    openMenu(e, dmMenu(
+    openMenu(e, [...markRead('dm', c.dm.id, c.dm.unread), ...dmMenu(
       {
         id: c.dm.id,
         channelId: dmConvId(authUser?.value?.id || '', c.dm.id),
@@ -4260,9 +4267,9 @@ const openConversationMenu = (e: MouseEvent, c: any) => {
         startCall:   userMenuHandlers.startCall,
         closeDM:     hideConv,
         deleteDM,
-      }))
+      })])
   } else {
-    openMenu(e, groupMenu({ id: c.group.id }, {
+    openMenu(e, [...markRead('group', c.group.id, c.group.unread), ...groupMenu({ id: c.group.id }, {
       ...convActions,
       // Both modals read `activeGroup`, so the group has to be opened first or
       // they'd act on whichever group happened to be selected.
@@ -4270,9 +4277,78 @@ const openConversationMenu = (e: MouseEvent, c: any) => {
       editGroup:   () => { openGroup(c.group); showEditGroup.value = true },
       hideGroup:   hideConv,
       leaveGroup:  (id) => doLeaveGroup(id),
-    }))
+    })])
   }
 }
+
+// ── The chat list on a phone ───────────────────────────────────────────────
+// Swipeable rows in place of the computer's (PhoneChatRow), fed by phoneRows.
+/** What the rows' times are written against: "14:05" has to turn into "Yesterday". */
+const rowNow = ref(Date.now())
+const rowClock = minuteClock(() => { rowNow.value = Date.now() })
+watch([isMobile, appFocused], () => rowClock(isMobile.value), { immediate: true })
+onBeforeUnmount(() => rowClock(false))
+
+const personRooms = computed(() => roomsByPerson(voiceActivityByServer.value))
+/** The voice room a person is in, when it is one you can see and its server is loaded. */
+const roomOf = (userId: string): string | null => personRooms.value.get(userId) ?? null
+
+const phoneChats = computed(() => {
+  if (!isMobile.value) return []
+  const ctx: RowContext = {
+    me: authUser.value?.id ?? '', now: rowNow.value,
+    activeId: view.value === 'dm' ? activeDM.value?.id ?? null
+      : view.value === 'group' ? activeGroup.value?.id ?? null
+      : view.value === 'notices' && noticeServerId.value ? noticeConvId(noticeServerId.value) : null,
+    muted: isConvMuted, pinned: isPinned, inCall: convHasCall,
+    typing: typingUsers.value, roomOf, groupName: groupDisplayName,
+  }
+  return conversations.value.map(c => ({ c, row: phoneRow(c, ctx) }))
+})
+
+/** The chat whose swipe buttons show. One at a time. */
+const openRow = ref<string | null>(null)
+const setRowOpen = (id: string, open: boolean) => { openRow.value = nextOpen(openRow.value, id, open) }
+const onRowTap = (e: MouseEvent) => {
+  const at = e.target as Element
+  const tap = tapWhileOpen(at.closest('.pc-row')?.getAttribute('data-chat') === openRow.value ? 'row'
+    : at.closest('.sidebar') ? 'list' : 'outside')
+  if (tap.close) openRow.value = null
+  if (tap.swallow) { e.preventDefault(); e.stopPropagation() }
+}
+// Android Back sends Escape to what carries data-overlay (androidBack.ts).
+const onRowKey = (e: KeyboardEvent) => { if (e.key === 'Escape') openRow.value = null }
+/** Only while a row is open, and in the capture phase: before a row, or the rail, hears the tap. */
+const listenForRow = (on: boolean) => {
+  if (on) {
+    document.addEventListener('click', onRowTap, true)
+    document.addEventListener('keydown', onRowKey)
+  } else {
+    document.removeEventListener('click', onRowTap, true)
+    document.removeEventListener('keydown', onRowKey)
+  }
+}
+watch(() => openRow.value !== null, listenForRow)
+onBeforeUnmount(() => listenForRow(false))
+watch([view, () => mobileNav.onConversation.value, isMobile], () => { openRow.value = null })
+watch(() => rowStand(openRow.value, phoneChats.value.map(p => p.row)), (now, before) => {
+  if (movedOn(before, now)) openRow.value = null
+})
+
+const openChat = (c: Convo) => {
+  openRow.value = null
+  if (c.kind === 'dm') void openDM(c.dm)
+  else if (c.kind === 'group') void openGroup(c.group)
+  else openNotices(c.thread.serverId)
+}
+const openRowMenu = (e: MouseEvent, c: Convo) => {
+  openRow.value = null
+  openConversationMenu(e, c)
+}
+// A swipe or a button, chosen by hand: read whether or not the chat is on screen.
+const readChat = (c: Convo): void => c.kind === 'server' ? readNotices(c.thread.serverId) : readConversation(c.kind, c.id)
+const toggleRowMute = (id: string) => void convActions.setMute(id, isConvMuted(id) ? null : 'forever')
+const toggleRowPin = (id: string) => void convActions.setPinned(id, !isPinned(id))
 
 // The sidebar header's chevron — the home for server-level actions (invite,
 // channel management, leave/delete) that had nowhere to live before. Also the
@@ -6411,7 +6487,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <span>Find or start a conversation</span>
           </button>
         </div>
-        <div class="sb-body"
+        <div class="sb-body" @scroll.passive="openRow = null"
           @dragover="onChannelDragOver($event, null)"
           @drop="onChannelDrop($event, null)">
           <div class="sb-nav">
@@ -6426,75 +6502,98 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             </button>
           </div>
           <!-- Unified conversation list: 1:1 DMs and group DMs together -->
-          <template v-for="c in conversations" :key="c.id">
-            <!-- 1:1 DM -->
-            <div
-              v-if="c.kind === 'dm'"
-              class="dm-item" :class="{ active: view==='dm' && activeDM?.id===c.dm.id }"
-              @click.stop="openDM(c.dm)"
-              @contextmenu="openConversationMenu($event, c)"
+          <template v-if="isMobile">
+            <PhoneChatRow
+              v-for="{ c, row } in phoneChats" :key="c.id"
+              v-bind="row"
+              :open="openRow === c.id" :data-overlay="openRow === c.id ? '' : undefined"
+              @open="setRowOpen(c.id, $event)" @select="openChat(c)" @menu="openRowMenu($event, c)"
+              @mute="toggleRowMute(c.id)" @pin="toggleRowPin(c.id)" @read="readChat(c)"
             >
-              <div class="dm-av">
-                <Avatar :src="c.dm.avatar" :alt="c.dm.name" :crop="(c.dm as any).avatarCrop" />
-                <StatusDot class="dm-dot" :status="livePresence(c.dm.id, c.dm.status)" />
+              <template #face>
+                <template v-if="c.kind === 'dm'">
+                  <Avatar still :src="c.dm.avatar" :alt="c.dm.name" :crop="c.dm.avatarCrop" />
+                  <StatusDot class="pr-dot" :status="livePresence(c.dm.id, c.dm.status)" />
+                </template>
+                <Avatar still v-else-if="c.kind === 'server'" :src="serverIconFor(c.thread.name, c.thread.icon)" :alt="c.thread.name" :crop="c.thread.crop" square />
+                <span v-else class="grp-av pr-grp">
+                  <Avatar still v-if="c.group.avatar" :src="c.group.avatar" :alt="groupDisplayName(c.group)" />
+                  <UsersRound v-else :size="22" :stroke-width="2.25" />
+                </span>
+              </template>
+            </PhoneChatRow>
+          </template>
+          <template v-else>
+            <template v-for="c in conversations" :key="c.id">
+              <!-- 1:1 DM -->
+              <div
+                v-if="c.kind === 'dm'"
+                class="dm-item" :class="{ active: view==='dm' && activeDM?.id===c.dm.id }"
+                @click.stop="openDM(c.dm)"
+                @contextmenu="openConversationMenu($event, c)"
+              >
+                <div class="dm-av">
+                  <Avatar :src="c.dm.avatar" :alt="c.dm.name" :crop="(c.dm as any).avatarCrop" />
+                  <StatusDot class="dm-dot" :status="livePresence(c.dm.id, c.dm.status)" />
+                </div>
+                <div class="dm-info">
+                  <span class="dm-name">{{ c.dm.name }}</span>
+                  <span class="dm-last">{{ c.dm.lastMsg }}</span>
+                </div>
+                <span v-if="isPinned(c.dm.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
+                <span v-if="isConvMuted(c.dm.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
+                <span v-if="convHasCall('dm', c.dm.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
+                <UnreadBadge :count="c.dm.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.dm.id)" />
+                <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
+                  <X :size="14" :stroke-width="1.5" />
+                </button>
               </div>
-              <div class="dm-info">
-                <span class="dm-name">{{ c.dm.name }}</span>
-                <span class="dm-last">{{ c.dm.lastMsg }}</span>
+              <!-- A server's own messages: kicked, banned, a ban lifted -->
+              <div
+                v-else-if="c.kind === 'server'"
+                class="dm-item" :class="{ active: view==='notices' && noticeServerId===c.thread.serverId }"
+                role="button" tabindex="0"
+                @keydown.self.enter.prevent="openNotices(c.thread.serverId)"
+                @keydown.self.space.prevent="openNotices(c.thread.serverId)"
+                @click.stop="openNotices(c.thread.serverId)"
+                @contextmenu="openConversationMenu($event, c)"
+              >
+                <div class="dm-av srv-av">
+                  <Avatar :src="serverIconFor(c.thread.name, c.thread.icon)" :alt="c.thread.name" :crop="c.thread.crop" square />
+                </div>
+                <div class="dm-info">
+                  <span class="dm-name dm-name-srv"><span class="dm-srv-name">{{ c.thread.name }}</span> <ShieldCheck class="dm-srv-mark" :size="13" :stroke-width="2.25" role="img" aria-label="Server" /></span>
+                  <span class="dm-last">{{ c.thread.preview }}</span>
+                </div>
+                <UnreadBadge :count="c.thread.unread" :cap="BADGE_CAP" />
+                <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
+                  <X :size="14" :stroke-width="1.5" />
+                </button>
               </div>
-              <span v-if="isPinned(c.dm.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
-              <span v-if="isConvMuted(c.dm.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
-              <span v-if="convHasCall('dm', c.dm.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <UnreadBadge :count="c.dm.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.dm.id)" />
-              <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
-                <X :size="14" :stroke-width="1.5" />
-              </button>
-            </div>
-            <!-- A server's own messages: kicked, banned, a ban lifted -->
-            <div
-              v-else-if="c.kind === 'server'"
-              class="dm-item" :class="{ active: view==='notices' && noticeServerId===c.thread.serverId }"
-              role="button" tabindex="0"
-              @keydown.self.enter.prevent="openNotices(c.thread.serverId)"
-              @keydown.self.space.prevent="openNotices(c.thread.serverId)"
-              @click.stop="openNotices(c.thread.serverId)"
-              @contextmenu="openConversationMenu($event, c)"
-            >
-              <div class="dm-av srv-av">
-                <Avatar :src="serverIconFor(c.thread.name, c.thread.icon)" :alt="c.thread.name" :crop="c.thread.crop" square />
+              <!-- Group DM -->
+              <div
+                v-else
+                class="dm-item" :class="{ active: view==='group' && activeGroup?.id===c.group.id }"
+                @click.stop="openGroup(c.group)"
+                @contextmenu="openConversationMenu($event, c)"
+              >
+                <div class="grp-av">
+                  <Avatar v-if="c.group.avatar" :src="c.group.avatar" :alt="groupDisplayName(c.group)" />
+                  <UsersRound v-else :size="16" :stroke-width="2.25" />
+                </div>
+                <div class="dm-info">
+                  <span class="dm-name">{{ groupDisplayName(c.group) }}</span>
+                  <span class="dm-last">{{ c.group.lastMsg || `${c.group.memberCount} Members` }}</span>
+                </div>
+                <span v-if="isPinned(c.group.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
+                <span v-if="isConvMuted(c.group.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
+                <span v-if="convHasCall('group', c.group.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
+                <UnreadBadge :count="c.group.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.group.id)" />
+                <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
+                  <X :size="14" :stroke-width="1.5" />
+                </button>
               </div>
-              <div class="dm-info">
-                <span class="dm-name dm-name-srv"><span class="dm-srv-name">{{ c.thread.name }}</span> <ShieldCheck class="dm-srv-mark" :size="13" :stroke-width="2.25" role="img" aria-label="Server" /></span>
-                <span class="dm-last">{{ c.thread.preview }}</span>
-              </div>
-              <UnreadBadge :count="c.thread.unread" :cap="BADGE_CAP" />
-              <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
-                <X :size="14" :stroke-width="1.5" />
-              </button>
-            </div>
-            <!-- Group DM -->
-            <div
-              v-else
-              class="dm-item" :class="{ active: view==='group' && activeGroup?.id===c.group.id }"
-              @click.stop="openGroup(c.group)"
-              @contextmenu="openConversationMenu($event, c)"
-            >
-              <div class="grp-av">
-                <Avatar v-if="c.group.avatar" :src="c.group.avatar" :alt="groupDisplayName(c.group)" />
-                <UsersRound v-else :size="16" :stroke-width="2.25" />
-              </div>
-              <div class="dm-info">
-                <span class="dm-name">{{ groupDisplayName(c.group) }}</span>
-                <span class="dm-last">{{ c.group.lastMsg || `${c.group.memberCount} Members` }}</span>
-              </div>
-              <span v-if="isPinned(c.group.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
-              <span v-if="isConvMuted(c.group.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
-              <span v-if="convHasCall('group', c.group.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <UnreadBadge :count="c.group.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.group.id)" />
-              <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
-                <X :size="14" :stroke-width="1.5" />
-              </button>
-            </div>
+            </template>
           </template>
         </div>
         <!-- What is playing, above the voice strip: the music outlives the
@@ -7787,6 +7886,10 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   display:flex;align-items:center;justify-content:center;color: var(--text-strong);
 }
 
+/* A phone row's face fills its 48px; the dot is ringed in the row's own fill. */
+.grp-av.pr-grp{display:flex;width:48px;height:48px}
+.pr-dot{position:absolute;right:-1px;bottom:-1px;width:13px;height:13px;border-radius: 50%;border:2.5px solid var(--bg-raised);background:var(--bg-raised)}
+
 /* Group header avatar */
 .grp-header-av{
   width:28px;height:28px;border-radius: 50%;flex-shrink:0;overflow:hidden;
@@ -8137,7 +8240,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .shell.mobile .ch-item{min-height:44px}
 .shell.mobile .vc-invite{min-height:44px}
 .shell.mobile .ch-group-label{min-height:44px}
-.shell.mobile .dm-item{min-height:44px}
 
 /* ── Hover does not exist here ─────────────────────────────────────────
    These two are opacity:0 until :hover, which on a phone means never. The
@@ -8251,8 +8353,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 }
 
 /* Touch targets. The desktop sizes are built for a cursor; 44px is the floor
-   for a fingertip, and the taller rows also make the list easier to scan. */
-.shell.mobile .dm-item{padding: 10px 12px;margin: 0 8px;min-height:56px}
+   for a fingertip. */
 .shell.mobile .icon-btn{min-width:44px;min-height:44px}
 /* Every interactive control on a phone, not just .icon-btn. Measured at 390px:
    up-chev was 14x30, the user-panel buttons 30x30, the Friends tabs 63x27 and
@@ -8356,13 +8457,10 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 
 /* Press feedback belongs on pointer-down, and hover doesn't exist on a phone —
    a :hover rule either never fires or sticks after the tap. */
-.shell.mobile .dm-item:active{background:var(--hover)}
 .shell.mobile .icon-btn:active{opacity:.6}
 
-/* The X on a conversation row is hover-revealed on desktop, which on touch
-   means it's either invisible or permanently showing. Long-press opens the
-   context menu instead, which is the same set of actions. */
-.shell.mobile .dm-x{display:none}
+/* Hover-revealed buttons are either invisible or permanently showing on touch.
+   Long-press opens the context menu instead, which is the same set of actions. */
 .shell.mobile .ch-more{display:none}
 .shell.mobile .ch-add-btn{display:none}
 

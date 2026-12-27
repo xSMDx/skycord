@@ -283,7 +283,9 @@ describe('server notices', () => {
     // Every call, not a list of spellings: the ones chosen by hand (a menu row,
     // a notification's "read") aside, each stands behind inView().
     const byItself = code.split('\n').filter(l => l.includes('readNotices(')
-      && !l.includes('label:') && !l.includes("if (a.type === 'read') readNotices(fromServer)"))
+      && !l.includes('label:') && !l.includes("if (a.type === 'read') readNotices(fromServer)")
+      // A phone row's swipe or Read button.
+      && !l.includes('const readChat = '))
     expect(byItself.length).toBeGreaterThanOrEqual(4)
     for (const line of byItself) {
       expect(line).toMatch(/^\s*if \((?:[^|]*&& )?inView\(\)(?: &&[^|]*)?\) readNotices\(/)

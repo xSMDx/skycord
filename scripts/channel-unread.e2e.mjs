@@ -47,7 +47,7 @@ import {
 } from './lib/e2eApp.mjs'
 
 const goBack = async page => { await page.locator('.m-back').first().tap(); await sleep(700) }
-const chatRow = (page, name) => page.locator('.dm-item', { hasText: name }).first()
+const chatRow = (page, name) => page.locator('.dm-item, .pc-row', { hasText: name }).first()
 
 runE2E('unread', async ({ open, signIn, shot, together }) => {
   const F = await register('f', 'Fin E2E')
