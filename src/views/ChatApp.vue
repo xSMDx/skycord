@@ -33,6 +33,7 @@ import { toClientMessage } from '@/composables/useMessageAdapter'
 import { ownEcho } from '@/composables/ownEcho'
 import { statusLabel, setChosenStatus, chosenStatus, startIdleWatch, stopIdleWatch, applyPresence, livePresence, resetPresenceMap, type ChosenStatus } from '@/composables/usePresence'
 import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundSocket'
+import { createConnectCatchUp } from '@/composables/connectCatchUp'
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { installWatcherCue } from '@/composables/watcherCue'
@@ -265,7 +266,7 @@ const {
   selectLanding, openChannel, upsertServer, removeServer, upsertChannel, removeChannel, markUnread, serverUnread,
   viewedVoiceId, viewVoiceChannel,
   upsertCategory, removeCategory, toggleCategory, toggleVoiceCollapsed,
-  clearUnread, clearServerUnread, lastChannelIn,
+  clearUnread, clearServerUnread, lastChannelIn, channelRows, loadChannelCounts,
   loadingServerDetail,
   upsertMember, removeMember,
   loadServers, loadServerDetail, loadServerMembers, openServer: enterServer, moveChannel,
@@ -2697,6 +2698,9 @@ const conversations = computed<Convo[]>(() => {
 // A count is only worth showing if it is still there after a reload, so "read"
 // is a marker the server keeps (readSync.ts) and the counts come back with the
 // lists (loadFriends, loadMyGroups, loadChannelCounts).
+/** An answer can arrive after sign-out, and must not act for whoever signed in next. */
+let unmounted = false
+onBeforeUnmount(() => { unmounted = true })
 const readSync = createReadSync((kind, id) => (
   kind === 'dm' ? api.markDMRead(id) : kind === 'group' ? api.markGroupRead(id) : api.markChannelRead(id)))
 /** One message, one sound and one count, however often the wire hands it over. */
@@ -3134,6 +3138,7 @@ const handleServerJoined = async (
   server: any, channel?: { id: string; name: string } | null,
 ) => {
   joinPromptCode.value = null   // close the direct-link modal, if that's how we got here
+  void refreshChannelCounts()
   const enter = async () => {
     await onServerCreated(server.id)
     // An invite to a voice channel does not merely deliver you to the server —
@@ -3413,6 +3418,12 @@ const setupSocket = () => {
     // For you at this channel's level: a mention, or anything in a channel
     // set to All Messages. That is what the badge counts.
     const kind = classify(event(home), ruleState())
+    // A server's icon finds a channel through its list or its row: a count for
+    // one with neither would show nowhere. Asked before it is counted below,
+    // so the answer is weighed against that count.
+    if (!home && !channelRows.value[channelId] && connectCatchUp.firstAskAbout(channelId)) {
+      void refreshChannelCounts()
+    }
     // Read as it lands, or counted: muted or not, with mentions kept apart too.
     if (looking) readSync.soon('channel', channelId)
     else markUnread(channelId, kind === 'mention')
@@ -3536,6 +3547,7 @@ const setupSocket = () => {
       const couldRead = abilities.value.readHistory
       try { await refreshServerAccess(sid) }
       catch (e) { console.error('[onServerAccessChanged]', e); return }
+      void refreshChannelCounts()
       // The store has landed them on another channel (the same recovery as a
       // deleted one), or their right to read this one's history has changed.
       if (view.value === 'server' && activeServerId.value === sid && activeChannelId.value
@@ -3745,6 +3757,25 @@ const syncNotices = async (): Promise<void> => {
   }
 }
 watch(socketConnected, on => { if (on) void syncNotices().catch(e => console.warn('[notices] unavailable', e)) }, { immediate: true })
+
+// ── Catching up ─────────────────────────────────────────────────────────────
+/**
+ * The only way the list of channel counts is asked for. The answer can be late
+ * enough to bring a count to the channel on screen, so that one is read again.
+ */
+const refreshChannelCounts = async (): Promise<void> => {
+  await loadChannelCounts()
+  if (unmounted) return
+  const c = appFocused.value ? onScreen() : null
+  if (c?.kind === 'channel') readChannel(c.id)
+}
+const connectCatchUp = createConnectCatchUp({
+  catchUp: () => {
+    void refreshChannelCounts()
+  },
+})
+watch(socketConnected, on => { if (on) connectCatchUp.connected() }, { immediate: true })
+onBeforeUnmount(connectCatchUp.stop)
 
 // ── Context menus ───────────────────────────────────────────────────────────
 // One handler set feeds every surface that shows a person, so the menu can't
@@ -4603,6 +4634,7 @@ const joinFromDiscover = async (srv: WireServer) => {
   joiningServerId.value = srv.id
   try {
     await api.joinPublicServer(srv.id)
+    void refreshChannelCounts()
     // Re-read the rail from the server rather than pushing the row in by hand:
     // loadServers is what every other join path uses, and it keeps the rail's
     // ordering and unread state consistent with the backend.
@@ -5689,6 +5721,7 @@ const backgroundSocket = createBackgroundSocket({
     // so this only guards a call begun in the meantime, whose state is live and
     // not the page's to forget.
     if (!voice.connected && !voice.connecting) forgetCallsForWake()
+    connectCatchUp.woke()
     socketConnect()
   },
 })
@@ -6247,7 +6280,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :class="{ mine: myVoiceServerId === srv.id }" aria-hidden="true">
             <Volume2 :size="11" :stroke-width="2.75"/>
           </span>
-          <UnreadBadge class="ri-badge-pos" :count="serverUnread(srv.id, channelMuted)" ring="var(--bg-floor)" />
+          <UnreadBadge class="ri-badge-pos" :count="serverUnread(srv.id, channelMuted)" :cap="BADGE_CAP" ring="var(--bg-floor)" />
         </div>
         <div class="ri-divider" />
         <button class="ri add"     v-tip:right="'Add server'" @click.stop="showCreateServer = true">  <div class="ri-pip"/><div class="ri-icon add-icon"><Plus :size="20" :stroke-width="1.5"/></div></button>
@@ -6558,7 +6591,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               </button>
               <!-- Outside the button: a count is a description of the row, not
                    part of the name of the control that opens it. -->
-              <UnreadBadge :count="shownUnread(ch)" :label="`${shownUnread(ch)} unread`" />
+              <UnreadBadge :count="shownUnread(ch)" :cap="BADGE_CAP" :label="`${countLabel(shownUnread(ch))} unread`" />
               <span v-if="!shownUnread(ch) && channelMuted(ch)" class="ch-muted" v-tip="'Muted'" aria-label="Muted"><BellOff :size="12" :stroke-width="2.25"/></span>
               <button class="ch-more" type="button" :tabindex="rowFolded(group, ch) ? -1 : 0"
                 @click.stop="openChannelMenu($event, ch)" v-tip="'More'"

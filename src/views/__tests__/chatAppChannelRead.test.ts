@@ -58,8 +58,9 @@ describe('the count of a channel', () => {
   })
 
   it('is read by looking in one place only', () => {
-    // The watcher, and "Mark as Read" from a category's menu and from a notice.
-    expect(count(code, 'readChannel(')).toBe(3)
+    // The watcher, "Mark as Read" from a category's menu and from a notice, and
+    // a list of counts that answers while the channel is on screen.
+    expect(count(code, 'readChannel(')).toBe(4)
     expect(block('const openDM = ')).not.toContain('readConversation')
     expect(block('const openGroup = ')).not.toContain('readConversation')
     expect(block('watch(appFocused, ')).not.toContain('readConversation')
@@ -80,6 +81,65 @@ describe('the count of a channel', () => {
     const handler = source.slice(source.indexOf("socketOn('onChannelMessage'"), source.indexOf("socketOn('onChannelCreated'"))
     expect(handler).toContain("\n    if (looking) readSync.soon('channel', channelId)\n    else markUnread(channelId, kind === 'mention')\n")
     expect(count(handler, 'classify(')).toBe(1)
+  })
+})
+
+describe('when the list of counts is asked for', () => {
+  it('has one caller, which reads the channel on screen again after the answer', () => {
+    expect(count(code, 'loadChannelCounts(')).toBe(1)
+    const body = block('const refreshChannelCounts = ')
+    // Signed out meanwhile: what is on screen is the next person's, not this page's.
+    expect(body).toContain('\n  await loadChannelCounts()\n  if (unmounted) return\n'
+      + "  const c = appFocused.value ? onScreen() : null\n  if (c?.kind === 'channel') readChannel(c.id)\n")
+    expect(app).toContain('let unmounted = false\nonBeforeUnmount(() => { unmounted = true })\n')
+  })
+
+  it('is asked on every connect, the first included, and not after loadServers', () => {
+    expect(block('const connectCatchUp = createConnectCatchUp(')).toContain('\n    void refreshChannelCounts()\n')
+    expect(app).toContain(
+      'watch(socketConnected, on => { if (on) connectCatchUp.connected() }, { immediate: true })\n'
+      + 'onBeforeUnmount(connectCatchUp.stop)\n')
+  })
+
+  it('does not wait when the page had rested the socket itself', () => {
+    expect(block('const backgroundSocket = ')).toContain('\n    connectCatchUp.woke()\n    socketConnect()\n')
+  })
+
+  it('is declared before the rest that reports to it', () => {
+    const declared = app.indexOf('const connectCatchUp = ')
+    expect(declared).toBeGreaterThan(-1)
+    expect(declared).toBeLessThan(app.indexOf('const backgroundSocket = '))
+  })
+
+  it('is asked after access to a server changed, once the new detail is in', () => {
+    expect(app).toContain("      catch (e) { console.error('[onServerAccessChanged]', e); return }\n"
+      + '      void refreshChannelCounts()\n')
+  })
+
+  it('is asked after a join, from Discover or from an invite, and not for a server you made', () => {
+    expect(block('const joinFromDiscover = ')).toContain(
+      '\n    await api.joinPublicServer(srv.id)\n    void refreshChannelCounts()\n')
+    expect(block('const handleServerJoined = ')).toContain('\n  void refreshChannelCounts()\n')
+    expect(block('const onServerCreated = ')).not.toContain('refreshChannelCounts')
+  })
+
+  it('is asked again for a channel that no server icon could count', () => {
+    // Before markUnread, so the count made here is weighed against the answer.
+    const handler = source.slice(source.indexOf("socketOn('onChannelMessage'"), source.indexOf("socketOn('onChannelCreated'"))
+      .replace(/\r\n/g, '\n')
+    const asks = '\n    if (!home && !channelRows.value[channelId] && connectCatchUp.firstAskAbout(channelId)) {\n'
+      + '      void refreshChannelCounts()\n    }\n'
+    expect(handler).toContain(asks)
+    expect(handler.indexOf(asks)).toBeLessThan(handler.indexOf('markUnread('))
+  })
+})
+
+describe('the badges of channels and servers', () => {
+  it('say "99+" past the cap, as a chat’s does', () => {
+    expect(app).toContain(
+      '<UnreadBadge class="ri-badge-pos" :count="serverUnread(srv.id, channelMuted)" :cap="BADGE_CAP" ring="var(--bg-floor)" />')
+    expect(app).toContain(
+      '<UnreadBadge :count="shownUnread(ch)" :cap="BADGE_CAP" :label="`${countLabel(shownUnread(ch))} unread`" />')
   })
 })
 
