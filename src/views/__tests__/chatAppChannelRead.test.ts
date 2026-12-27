@@ -234,7 +234,7 @@ describe('catching up the chat list', () => {
 describe('the badges of channels and servers', () => {
   it('say "99+" past the cap, as a chat’s does', () => {
     expect(app).toContain(
-      '<UnreadBadge class="ri-badge-pos" :count="serverUnread(srv.id, channelMuted)" :cap="BADGE_CAP" ring="var(--bg-floor)" />')
+      '<UnreadBadge class="ri-badge-pos" :count="serverUnreads[srv.id] ?? 0" :cap="BADGE_CAP" ring="var(--bg-floor)" />')
     expect(app).toContain(
       '<UnreadBadge :count="shownUnread(ch)" :cap="BADGE_CAP" :label="`${countLabel(shownUnread(ch))} unread`" />')
   })
@@ -243,7 +243,20 @@ describe('the badges of channels and servers', () => {
 describe('the server icon’s hover card', () => {
   it('says "99+" as the badge does', () => {
     expect(app).toContain(
-      '\n    sub: serverUnread(srv.id, channelMuted)\n      ? `${countLabel(serverUnread(srv.id, channelMuted))} unread`\n')
+      '\n    sub: serverUnreads.value[srv.id]\n      ? `${countLabel(serverUnreads.value[srv.id])} unread`\n')
+  })
+})
+
+// The template also holds the composer: anything it calls runs on every keystroke.
+describe('the servers’ unread totals', () => {
+  it('are added up in one computed, which the template and the hover card only read', () => {
+    expect(app).toContain('\nconst serverUnreads = computed(() => unreadByServer(channelMuted))\n')
+    expect(count(code, 'unreadByServer(')).toBe(1)
+    const template = app.slice(app.indexOf('\n<template>'))
+    expect(template).not.toContain('serverUnread(')
+    expect(template).not.toContain('unreadByServer(')
+    // Read before the line that declares it, it would throw only at mount.
+    expect(app.indexOf('const serverUnreads = ')).toBeLessThan(app.indexOf('countLabel(serverUnreads.value'))
   })
 })
 

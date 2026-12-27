@@ -38,7 +38,7 @@ describe('rail card: what it draws', () => {
   })
 
   it('the state line is unread, then "You are in voice", then the summary, in that order', () => {
-    expect(chatApp).toMatch(/\? `\$\{countLabel\(serverUnread\(srv\.id, channelMuted\)\)\} unread`\s*:\s*liveVoiceChannel\.value\?\.serverId === srv\.id\s*\? 'You are in voice'\s*:\s*\(summary \|\| null\)/)
+    expect(chatApp).toMatch(/\? `\$\{countLabel\(serverUnreads\.value\[srv\.id\]\)\} unread`\s*:\s*liveVoiceChannel\.value\?\.serverId === srv\.id\s*\? 'You are in voice'\s*:\s*\(summary \|\| null\)/)
   })
 
   it('the rail item\'s aria-label carries the same summary', () => {

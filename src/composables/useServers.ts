@@ -582,18 +582,26 @@ export const useServers = () => {
    * A channel is attributed to its server by the loaded channel list, or by the
    * server's list of rows for one never opened. A loaded channel is the fresher
    * of the two, so its category is the one the muted rule sees.
+   *
+   * One pass for every server at once: the icons read this on a template that
+   * is redrawn on every keystroke. The muted rule is not free, so it is asked
+   * only about channels that have a count.
    */
-  const serverUnread = (
-    sid: string,
+  const unreadByServer = (
     muted: (c: { id: string; category?: string | null; serverId: string }) => boolean = () => false,
-  ): number => {
-    const known = new Map<string, { id: string; category?: string | null; serverId: string }>()
-    for (const r of Object.values(channelRows.value)) if (r.serverId === sid) known.set(r.id, r)
-    for (const c of channelsByServer.value[sid] ?? []) known.set(c.id, c)
-    let n = 0
-    for (const c of known.values()) if (!muted(c)) n += unreadChannels.value[c.id] ?? 0
-    return n
+  ): Record<string, number> => {
+    const loaded = new Map<string, Channel>()
+    for (const list of Object.values(channelsByServer.value)) for (const c of list) loaded.set(c.id, c)
+    const totals: Record<string, number> = {}
+    for (const [id, n] of Object.entries(unreadChannels.value)) {
+      if (!n) continue
+      const c = loaded.get(id) ?? channelRows.value[id]
+      if (c && !muted(c)) totals[c.serverId] = (totals[c.serverId] ?? 0) + n
+    }
+    return totals
   }
+  /** One server's total, muted channels included: whether there is anything to mark read. */
+  const serverUnread = (sid: string): number => unreadByServer()[sid] ?? 0
 
   const markUnread = (cid: string, mention = false) => {
     unreadChannels.value[cid] = (unreadChannels.value[cid] || 0) + 1
@@ -1138,7 +1146,7 @@ export const useServers = () => {
     upsertServer, removeServer, receiveDetail, upsertChannel, removeChannel,
     upsertCategory, removeCategory, toggleCategory, toggleVoiceCollapsed,
     upsertMember, removeMember,
-    markUnread, clearUnread, clearServerUnread, serverUnread, selectLanding, openChannel, viewVoiceChannel,
+    markUnread, clearUnread, clearServerUnread, serverUnread, unreadByServer, selectLanding, openChannel, viewVoiceChannel,
     canInChannel, isPrivateChannel, knowsPrivacy,
     loadingServerDetail,
     loadChannelCounts,

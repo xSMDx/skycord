@@ -265,7 +265,7 @@ const {
   servers, activeServerId, activeChannelId, unreadChannels, channelsByServer, membersByServer,
   activeServer, activeChannel, activeCategories, groupedChannels, collapsedCategories, collapsedVoice, activeMembers,
   voiceActivityByServer,
-  selectLanding, openChannel, upsertServer, removeServer, upsertChannel, removeChannel, markUnread, serverUnread,
+  selectLanding, openChannel, upsertServer, removeServer, upsertChannel, removeChannel, markUnread, serverUnread, unreadByServer,
   viewedVoiceId, viewVoiceChannel,
   upsertCategory, removeCategory, toggleCategory, toggleVoiceCollapsed,
   clearUnread, clearServerUnread, lastChannelIn, channelRows, loadChannelCounts,
@@ -277,6 +277,8 @@ const {
   reorderChannels, applyMemberRoles, applyRolePositions,
   canInChannel, isPrivateChannel,
 } = useServers()
+/** Each server icon’s count, muted channels left out. */
+const serverUnreads = computed(() => unreadByServer(channelMuted))
 
 // ── Socket ─────────────────────────────────────────────────────────────────
 const {
@@ -1261,8 +1263,8 @@ const railPreview = computed(() => {
      * particular line is not available to be shown — inventing it would be a
      * label that lies. These are the states we actually hold.
      */
-    sub: serverUnread(srv.id, channelMuted)
-      ? `${countLabel(serverUnread(srv.id, channelMuted))} unread`
+    sub: serverUnreads.value[srv.id]
+      ? `${countLabel(serverUnreads.value[srv.id])} unread`
       : liveVoiceChannel.value?.serverId === srv.id
         ? 'You are in voice'
         : (summary || null),
@@ -6333,7 +6335,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :class="{ mine: myVoiceServerId === srv.id }" aria-hidden="true">
             <Volume2 :size="11" :stroke-width="2.75"/>
           </span>
-          <UnreadBadge class="ri-badge-pos" :count="serverUnread(srv.id, channelMuted)" :cap="BADGE_CAP" ring="var(--bg-floor)" />
+          <UnreadBadge class="ri-badge-pos" :count="serverUnreads[srv.id] ?? 0" :cap="BADGE_CAP" ring="var(--bg-floor)" />
         </div>
         <div class="ri-divider" />
         <button class="ri add"     v-tip:right="'Add server'" @click.stop="showCreateServer = true">  <div class="ri-pip"/><div class="ri-icon add-icon"><Plus :size="20" :stroke-width="1.5"/></div></button>

@@ -174,8 +174,8 @@ describe('useServers', () => {
     ])
     s.markUnread('c1'); s.markUnread('c2'); s.markUnread('c2')
     expect(s.serverUnread('s1')).toBe(3)
-    expect(s.serverUnread('s1', c => c.id === 'c2')).toBe(1)
-    expect(s.serverUnread('s1', () => true)).toBe(0)
+    expect(s.unreadByServer(c => c.id === 'c2')).toEqual({ s1: 1 })
+    expect(s.unreadByServer(() => true)).toEqual({})
   })
 
   it('lands on the first text channel, never a voice one', () => {
@@ -1269,14 +1269,26 @@ describe('channel counts from the server', () => {
   it('the muted rule sees the category of a channel that is not loaded', async () => {
     answer(row('a', { category: 'quiet', unread: 2 }), row('b', { unread: 3 }))
     await s.loadChannelCounts()
-    expect(s.serverUnread('s', c => c.category === 'quiet' && c.serverId === 's')).toBe(3)
+    expect(s.unreadByServer(c => c.category === 'quiet' && c.serverId === 's')).toEqual({ s: 3 })
   })
 
   it("a loaded channel's own category wins over the row's", async () => {
     s.receiveDetail(wireServer('s'), [{ ...wireChannel('a', 's', 'general', 'text'), category: 'now' }])
     answer(row('a', { category: 'before', unread: 2 }))
     await s.loadChannelCounts()
-    expect(s.serverUnread('s', c => c.category === 'now')).toBe(0)
+    expect(s.unreadByServer(c => c.category === 'now')).toEqual({})
+  })
+
+  it('totals every server in one pass, and asks the muted rule only about channels with a count', async () => {
+    s.receiveDetail(wireServer('s'), [wireChannel('a', 's', 'general', 'text'), wireChannel('b', 's', 'idle', 'text', 1)])
+    answer(row('a'), row('b'), row('c', { serverId: 'other', unread: 7 }), row('d', { serverId: 'other' }))
+    await s.loadChannelCounts()
+    s.markUnread('a')
+    // Neither a loaded channel nor a row: no icon can show it.
+    s.markUnread('stray')
+    const asked: string[] = []
+    expect(s.unreadByServer(c => { asked.push(c.id); return false })).toEqual({ s: 1, other: 7 })
+    expect(asked.sort()).toEqual(['a', 'c'])
   })
 
   it('a mention is counted apart, and reading the channel clears both', () => {
