@@ -427,7 +427,8 @@ video up. **Only then, and only the poster's app.** Everyone else still contacts
 2. **Only when no connection was possible** (the name is not found or leads to a private address, no connection, no
    answer in time) for a YouTube link that stands in the message itself does it go on. Any answer from YouTube, also
    an error, means YouTube can be reached, and then nobody's app is asked. A short link that leads to YouTube does
-   not count: its own server could be slow on purpose to make YouTube look unreachable.
+   not count: its own server could be slow on purpose to make YouTube look unreachable. If it does get its card,
+   that is an answer from YouTube.
 3. The server remembers it for 5 minutes, then tries again itself. Every further failure doubles that, up to an
    hour. Any answer from YouTube ends it. So people wait out the 5 seconds once in a while, not on every link.
 4. Cards for the other links in the message go out first; they do not wait for the app.
@@ -466,8 +467,12 @@ switch off the link stays plain for everyone, because nobody else's app is asked
 ### When it stays plain
 
 - The app is from before this version, was closed, or cannot reach YouTube either.
+- The message was a reply typed into an Android notification. The phone sends that without opening the app.
 - The video cannot be described (401 or 403: private, or not allowed on other sites). The server then reads the video's
   page, but a browser may not read another site's page. The app would only have a picture without a name, and
   could not say whether the video plays here. A card that cannot say what it is does not help, so there is none.
 - `LINK_PREVIEWS=off`. The server then never asks. With `known` it does, since YouTube is a known site.
 - The server reaches YouTube but not its picture host. Then the card has no picture, as before.
+
+**The other way round:** a server that can reach YouTube, but is so busy that a try takes over 5 seconds, counts it as
+out of reach for those minutes too. The cards still come, through the posters' apps.

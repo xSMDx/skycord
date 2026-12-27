@@ -667,6 +667,36 @@ describe('when YouTube cannot be reached', () => {
     expect(resolve).toHaveBeenCalledTimes(4)
   })
 
+  it('a short link that got its card from YouTube ends it too', async () => {
+    const { service, resolve, ask } = setup()
+    await post(yt(1))
+    await service.idle()
+    expect(ask).toHaveBeenCalledTimes(1)
+    resolve.mockResolvedValueOnce(card('t', {
+      kind: 'youtube', youtube: { type: 'video', videoId: 'v', listId: null, start: 0, playable: true },
+    }))
+    await post(link(1))
+    await service.idle()
+    resolve.mockResolvedValueOnce(card('from the server'))
+    // The very link that failed: nothing about it was kept.
+    const again = await post(yt(1))
+    await service.idle()
+    expect(resolve).toHaveBeenCalledTimes(3)
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect((await stored(again._id)).previews[0].title).toBe('from the server')
+  })
+
+  it('any other card does not', async () => {
+    const { service, resolve } = setup()
+    await post(yt(1))
+    await service.idle()
+    await post(link(1))
+    await service.idle()
+    await post(yt(2))
+    await service.idle()
+    expect(resolve).toHaveBeenCalledTimes(2)
+  })
+
   it('a link already waiting does not try on its own once the site is marked', async () => {
     const waiting: ((r: ResolveResult) => void)[] = []
     const resolve = vi.fn((_url: string) => new Promise<ResolveResult>(done => { waiting.push(done) }))

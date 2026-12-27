@@ -231,6 +231,8 @@ const lookups = ({ resolve, keepPicture, poster }: ServiceDeps, now: () => numbe
       const result = await resolve(url, author)
       // Noted before the place is handed on, so that the next in line sees it.
       if (youtube) note(result)
+      // A short link that ended there shows that it answers; never that it does not.
+      else if (result.state === 'found' && result.preview.youtube) out = null
       return result
     } catch {
       return { state: 'failed' }
