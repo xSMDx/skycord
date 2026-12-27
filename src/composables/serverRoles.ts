@@ -15,8 +15,11 @@ import { useApi, type WireRole } from './useApi'
  */
 export const rolesByServer = ref<Record<string, WireRole[]>>({})
 
+/** Which account the store holds: a list asked for before a reset is not kept. */
+let account = 0
+
 /** Forget every server's roles: the account that loaded them signed out. */
-export const resetServerRoles = (): void => { rolesByServer.value = {} }
+export const resetServerRoles = (): void => { account++; rolesByServer.value = {} }
 
 /** Highest first, @everyone last — the order the hierarchy is drawn in. */
 export const byRank = (a: WireRole, b: WireRole): number =>
@@ -35,7 +38,9 @@ export const useServerRoles = () => {
   const { listRolesApi } = useApi()
 
   const loadServerRoles = async (sid: string) => {
+    const asked = account
     const { roles } = await listRolesApi(sid)
+    if (asked !== account) return
     rolesByServer.value[sid] = [...roles].sort(byRank)
   }
 
