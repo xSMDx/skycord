@@ -140,10 +140,10 @@ it is "Remove preview" in the message's long-press menu.
 
 | Element | Trigger | Motion (from → to) | Spring or tween | Blur | Reduced motion |
 |---|---|---|---|---|---|
-| Card | preview arrives | opacity 0 → 1, y 6 → 0 px | 300 ms `cubic-bezier(.215,.61,.355,1)` | 4 → 0 px | fade only |
+| Card | preview arrives | opacity 0 → 1, y 6 → 0 px | 300 ms `cubic-bezier(.215,.61,.355,1)` | 4 → 0 px | there at once |
 | Play button | press | scale 1 → .94, no transition down | release 550/30 | none | veil only |
 | Thumbnail → player | press play | thumbnail stays until the player has loaded, then fades | 200 ms ease-out | none | instant |
-| Adult cover | "Show picture" | cover opacity 1 → 0 | 150 ms | 0 → 4 px | fade only |
+| Adult cover | "Show picture" | cover opacity 1 → 0 | 150 ms | 0 → 4 px | there at once |
 | Card | removed | scale 1 → .92, opacity 1 → 0, then the gap closes | 160 ms, then 200/16 | 0 → 4 px | fade, gap closes at once |
 | X button | hover, focus | opacity 0 → 1 | 150 ms | none | same |
 
@@ -357,8 +357,11 @@ The owner on 2026-12-27: "Use your picks".
 
 - `src/types/index.ts` and `src/composables/useMessageAdapter.ts`: `previews` on `Message`.
 - `src/composables/linkPreviewSync.ts`: puts `message:previews` on the message in whichever list holds it, and
-  holds an event for an unknown message for 10 seconds. Registered in `useSocket.ts`, so `src/views/ChatApp.vue`,
-  which belongs to the phone redesign session, does not change.
+  holds an event for an unknown message for 10 seconds. `useSocket.ts` offers it as `onPreviews`, and
+  `src/views/ChatApp.vue`, which belongs to the phone redesign session, registers it in one line.
+- A message from before this feature has no `previews` field, and the server says so with `null`. The app then loads
+  a lone GIF link itself, as it always did. Only a new message gets an empty list, so a pin or a reaction leaves
+  an old message as it was.
 - `src/components/chat/LinkPreviews.vue` and `LinkCard.vue`: the cards, after attachments and before the invite
   cards. They take the width they are given, so they also fit in a chat bubble.
 - The X shows on hover and keyboard focus. On a touch screen it is not there, because a stray tap would remove

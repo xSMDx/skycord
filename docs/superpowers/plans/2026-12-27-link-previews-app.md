@@ -175,11 +175,11 @@ Motion spec (all through `@/motion`):
 
 | Element | Trigger | Motion | Spring or tween | Blur | Reduced motion |
 |---|---|---|---|---|---|
-| Card | arrives after mount | opacity 0 → 1, y 6 → 0 | 300 ms `EASE_CONTENT` | 4 → 0 | fade only |
+| Card | arrives after mount | opacity 0 → 1, y 6 → 0 | 300 ms `EASE_CONTENT` | 4 → 0 | there at once |
 | Card | removed | scale 1 → .92, opacity 1 → 0, then its height and margin close | 160 ms, then `glideHeight` on `closeUp` 200/16 | 0 → 4 | fade, closes at once |
 | Play, X, "Show picture" | press | `v-press` .94, .94, .97 | `press` 550/30 | none | `v-press` rules |
 | Thumbnail → player | frame loaded | opacity 1 → 0 | 200 ms ease-out | none | at once |
-| Adult cover | "Show picture" | opacity 1 → 0 | 150 ms | 0 → 4 | fade only |
+| Adult cover | "Show picture" | opacity 1 → 0 | 150 ms | 0 → 4 | there at once |
 | X | hover, focus | opacity 0 → 1 | `--dur-1` | none | same |
 
 **Taste vs project, settled:** the closing gap is a height glide. The owner took the recommended picks on 2026-12-27, this one among them, so it becomes the fourth named exception: DESIGN.md (motion rule 9 says "three"), the comment in `noLayoutAnimation.test.ts`, and the list in `src/motion/__tests__/glideAllowList.test.ts`.
