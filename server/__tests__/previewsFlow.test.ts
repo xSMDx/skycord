@@ -11,6 +11,7 @@ import { Role } from '../models/Role'
 import { Server } from '../models/Server'
 import { PERMISSIONS, serializeBits } from '../permissions'
 import { sendPreviews } from '../previews/broadcast'
+import * as pictures from '../previews/pictures'
 import { onMessageSaved } from '../previews/hook'
 import type { ResolveResult } from '../previews/resolve'
 import { fetchPublic } from '../previews/safeFetch'
@@ -335,6 +336,19 @@ describe('startPreviews', () => {
     await started.idle()
     expect(fetchPublic).toHaveBeenCalled()
     expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it('stores a picture in the name of whoever posted the link', async () => {
+    set('on')
+    const started = startPreviews()
+    const save = vi.spyOn(pictures, 'savePicture').mockResolvedValue({ key: 'abc', width: 1, height: 1 })
+    const body = Buffer.from('a picture')
+    vi.mocked(fetchPublic).mockResolvedValueOnce(
+      { ok: true, url: 'https://a.example/p.png', type: 'image/png', charset: null, length: null, body, complete: true })
+    const { a, b } = await three()
+    await app().post(`/messages/dm/${b.id}`).set(auth(a)).send({ content: 'https://a.example/p.png' }).expect(201)
+    await started.idle()
+    expect(save).toHaveBeenCalledWith(body, a.id)
   })
 
   const off = () => { set('off'); return startPreviews() }

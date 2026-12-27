@@ -395,3 +395,91 @@ describe('edits, deletes and removals', () => {
     expect(m.has).toEqual(['link', 'image', 'embed'])
   })
 })
+
+describe('a cached card whose picture may be gone', () => {
+  const pictured = (key: string) => card('t', { picture: { key, width: 1, height: 1 } })
+  /** A new picture key for every fetch. */
+  const numbered = () => {
+    let n = 0
+    return vi.fn(async (_url: string, _author: string) => pictured(`k${++n}`))
+  }
+  const keyOf = async (id: unknown) => (await stored(id)).previews[0].picture?.key
+
+  it('is fetched again when the picture is gone', async () => {
+    const resolve = numbered()
+    const keepPicture = vi.fn(async (_key: string) => false)
+    const { service } = start({ resolve, keepPicture })
+    const first = await post(link(1))
+    await service.idle()
+    const second = await post(link(1))
+    await service.idle()
+    expect(keepPicture.mock.calls).toEqual([['k1']])
+    expect(resolve).toHaveBeenCalledTimes(2)
+    expect(await keyOf(first._id)).toBe('k1')
+    expect(await keyOf(second._id)).toBe('k2')
+  })
+
+  it('is used as it is while the picture is there', async () => {
+    const resolve = numbered()
+    const keepPicture = vi.fn(async (_key: string) => true)
+    const { service } = start({ resolve, keepPicture })
+    await post(link(1))
+    await service.idle()
+    const second = await post(link(1))
+    await service.idle()
+    expect(keepPicture.mock.calls).toEqual([['k1']])
+    expect(resolve).toHaveBeenCalledTimes(1)
+    expect(await keyOf(second._id)).toBe('k1')
+  })
+
+  it('asks nothing for a card without a picture', async () => {
+    const keepPicture = vi.fn(async (_key: string) => false)
+    const { service, resolve } = start({ keepPicture })
+    await post(link(1))
+    await service.idle()
+    await post(link(1))
+    await service.idle()
+    expect(keepPicture).not.toHaveBeenCalled()
+    expect(resolve).toHaveBeenCalledTimes(1)
+  })
+
+  it('is fetched once when two messages find it gone at the same time', async () => {
+    const resolve = numbered()
+    const held: (() => void)[] = []
+    const keepPicture = vi.fn((key: string) => key === 'k1'
+      ? new Promise<boolean>(done => { held.push(() => done(false)) })
+      : Promise.resolve(true))
+    const { service } = start({ resolve, keepPicture })
+    await post(link(1))
+    await service.idle()
+    const a = await post(link(1))
+    const b = await post(link(1))
+    await vi.waitFor(() => expect(held).toHaveLength(2))
+    // The second answer comes only after the fetch the first one caused is over.
+    held[0]()
+    await vi.waitFor(async () => expect((await stored(a._id)).previews.length + (await stored(b._id)).previews.length).toBe(1))
+    held[1]()
+    await service.idle()
+    expect(resolve).toHaveBeenCalledTimes(2)
+    expect([await keyOf(a._id), await keyOf(b._id)]).toEqual(['k2', 'k2'])
+  })
+
+  it('stays plain when the picture cannot be asked about', async () => {
+    const resolve = numbered()
+    const { service } = start({ resolve, keepPicture: async () => { throw new Error('down') } })
+    await post(link(1))
+    await service.idle()
+    const second = await post(`${link(1)} ${link(2)}`)
+    await service.idle()
+    expect(urls((await stored(second._id)).previews)).toEqual([link(2)])
+  })
+
+  it('tells resolve who posted the link', async () => {
+    const resolve = numbered()
+    const { service } = start({ resolve })
+    const author = new Types.ObjectId()
+    await post(link(1), author)
+    await service.idle()
+    expect(resolve.mock.calls).toEqual([[link(1), author.toString()]])
+  })
+})

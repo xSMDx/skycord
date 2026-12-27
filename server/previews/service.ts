@@ -3,7 +3,8 @@
  * starts after the save, asks the cache or the network, then writes the result
  * in one step that only applies if the message still has the text the links
  * came from. The cache and the limits live in memory on purpose; a stored cache
- * would be a list of posted links that outlives the messages.
+ * would be a list of posted links that outlives the messages. A cached card may
+ * name a picture that has since been pushed out, so it is asked about first.
  */
 
 import { randomBytes } from 'crypto'
@@ -15,7 +16,7 @@ import { classifyHas } from '../utils/searchFields'
 import { sendPreviews } from './broadcast'
 import { onMessageSaved, type SavedMessage } from './hook'
 import { cacheKey, previewLinks } from './links'
-import { savePicture } from './pictures'
+import { keepPicture, savePicture } from './pictures'
 import { resolveLink, type ResolveResult } from './resolve'
 import { fetchPublic } from './safeFetch'
 import { parseSteam } from './steam'
@@ -23,7 +24,10 @@ import type { LinkPreview } from './types'
 import { parseYouTube } from './youtube'
 
 export interface ServiceDeps {
-  resolve: (url: string) => Promise<ResolveResult>
+  /** `author` is whose link caused this fetch: what it stores is counted to them. */
+  resolve: (url: string, author: string) => Promise<ResolveResult>
+  /** Marks a stored picture as used and tells whether it is still there. Missing: always. */
+  keepPicture?: (key: string) => Promise<boolean>
   send: (msg: SavedMessage, previews: LinkPreview[]) => void
   ownHosts: readonly string[]
   /** No event is sent sooner than this after the save: the app must know the message first. */
@@ -140,7 +144,7 @@ export const removePreview = async (
 // ── Fetching ────────────────────────────────────────────────────────────────
 
 /** The cache, the shared fetches and the limits. Null: this link stays plain. */
-const lookups = (resolve: ServiceDeps['resolve'], now: () => number) => {
+const lookups = ({ resolve, keepPicture }: ServiceDeps, now: () => number) => {
   // A Map keeps insertion order, so putting an entry back marks it as just used.
   const cache = new Map<string, { until: number; result: ResolveResult }>()
   const running = new Map<string, Promise<ResolveResult>>()
@@ -180,12 +184,12 @@ const lookups = (resolve: ServiceDeps['resolve'], now: () => number) => {
     if (cache.size > CACHED) cache.delete(cache.keys().next().value as string)
   }
 
-  const fetchInTurn = async (url: string): Promise<ResolveResult> => {
+  const fetchInTurn = async (url: string, author: string): Promise<ResolveResult> => {
     // A finished fetch hands its place straight to the next, so `active` stays.
     if (active < AT_ONCE) active++
     else await new Promise<void>(go => queue.push(go))
     try {
-      return await resolve(url)
+      return await resolve(url, author)
     } catch {
       return { state: 'failed' }
     } finally {
@@ -195,21 +199,32 @@ const lookups = (resolve: ServiceDeps['resolve'], now: () => number) => {
     }
   }
 
-  return (url: string, author: string): Promise<ResolveResult | null> => {
+  const lookup = (url: string, author: string): Promise<ResolveResult | null> => {
     const key = cacheKey(url)
     const hit = cache.get(key)
     if (hit) {
       cache.delete(key)
       if (hit.until > now()) {
         cache.set(key, hit)
-        return Promise.resolve(hit.result)
+        const picture = hit.result.state === 'found' ? hit.result.preview.picture : null
+        if (!picture || !keepPicture) return Promise.resolve(hit.result)
+        return keepPicture(picture.key).then(
+          kept => {
+            if (kept) return hit.result
+            // Someone else may have dropped it, and put a fresh one there.
+            if (cache.get(key) === hit) cache.delete(key)
+            return lookup(url, author)
+          },
+          // Not knowing is no reason to ask the site again: this link stays plain.
+          () => null,
+        )
       }
     }
     const already = running.get(key)
     if (already) return already
     if (active >= AT_ONCE && queue.length >= WAITING) return Promise.resolve(null)
     if (!mayAsk(author)) return Promise.resolve(null)
-    const fetch = fetchInTurn(url).then(result => {
+    const fetch = fetchInTurn(url, author).then(result => {
       running.delete(key)
       remember(key, url, result)
       return result
@@ -217,6 +232,7 @@ const lookups = (resolve: ServiceDeps['resolve'], now: () => number) => {
     running.set(key, fetch)
     return fetch
   }
+  return lookup
 }
 
 // ── Jobs ────────────────────────────────────────────────────────────────────
@@ -230,7 +246,7 @@ export const createPreviewService = (deps: ServiceDeps): {
   const pending = new Set<Promise<void>>()
   // Per message, how to tell the newest job that its text is out of date.
   const newest = new Map<string, () => void>()
-  const lookup = lookups(deps.resolve, deps.now ?? Date.now)
+  const lookup = lookups(deps, deps.now ?? Date.now)
 
   /** Links that may have a card: none without the permission to embed them. */
   const linksOf = async (msg: SavedMessage): Promise<string[]> => {
@@ -340,11 +356,15 @@ const hostsOfOurOwn = (): string[] => [config.cors.clientOrigin, config.email.ap
  */
 export const startPreviews = (): ReturnType<typeof createPreviewService> => {
   const { mode, steamCountry } = config.previews
-  const resolve: ServiceDeps['resolve'] = async url => mode === 'off'
+  const resolve: ServiceDeps['resolve'] = async (url, author) => mode === 'off'
     ? { state: 'nothing' }
-    : resolveLink(url, { fetch: fetchPublic, savePicture, steamCountry, knownOnly: mode === 'known' })
+    : resolveLink(url, {
+      fetch: fetchPublic, steamCountry, knownOnly: mode === 'known',
+      savePicture: body => savePicture(body, author),
+    })
   const service = createPreviewService({
     resolve,
+    keepPicture,
     send: sendPreviews,
     ownHosts: hostsOfOurOwn(),
   })
