@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   mosaicLayout, previewText, isGifOnly, klipyGifLinks,
   formatBytes, fileTypeLabel, splitName, fileIconFor,
+  loadsGifDirectly, filePreviewFor,
+  cleanPreviewText, decodePreview, hasMoreText,
 } from '../attachments'
 import { toClientMessage } from '@/composables/useMessageAdapter'
 
@@ -114,5 +116,67 @@ describe('toClientMessage', () => {
     expect(toClientMessage({ ...wire, attachments: [att] }).attachments).toEqual([att])
     expect(toClientMessage(wire).attachments).toBeUndefined()
     expect(toClientMessage({ ...wire, attachments: [] }).attachments).toBeUndefined()
+  })
+})
+
+describe('loadsGifDirectly', () => {
+  it('always loads a KLIPY GIF', () => {
+    expect(loadsGifDirectly('https://static.klipy.com/a.gif')).toBe(true)
+    expect(loadsGifDirectly(' https://klipy.com/a.gif?x=1 ', false)).toBe(true)
+  })
+
+  it('loads another lone GIF link only from a message older than previews', () => {
+    for (const link of ['https://a.example/a.gif', 'http://static.klipy.com/a.gif',
+      'https://klipy.com.evil.example/a.gif', 'https://klipy.com@evil.example/a.gif']) {
+      expect(loadsGifDirectly(link, true)).toBe(true)
+      expect(loadsGifDirectly(link, false)).toBe(false)
+      expect(loadsGifDirectly(link)).toBe(false)
+    }
+  })
+
+  it('never loads from longer text', () => {
+    expect(loadsGifDirectly('look https://static.klipy.com/a.gif', true)).toBe(false)
+    expect(loadsGifDirectly('https://a.example/a.png', true)).toBe(false)
+  })
+})
+
+describe('filePreviewFor', () => {
+  it('knows text, audio and PDF', () => {
+    for (const ext of ('txt md log csv tsv json js ts jsx tsx vue css scss html xml yml yaml toml ini cfg conf env '
+      + 'py go rs java kt c cpp h hpp cs sh bat ps1 sql lua srt vtt diff patch').split(' ')) {
+      expect(filePreviewFor(`a.${ext}`), ext).toBe('text')
+    }
+    for (const ext of 'mp3 wav ogg oga opus flac m4a aac'.split(' ')) expect(filePreviewFor(`A.${ext.toUpperCase()}`), ext).toBe('audio')
+    expect(filePreviewFor('rules.pdf')).toBe('pdf')
+  })
+
+  it('has nothing for the rest', () => {
+    for (const name of ['a.svg', 'a.zip', 'a.docx', 'noending', '.txt', 'a.pdf.exe']) expect(filePreviewFor(name), name).toBeNull()
+  })
+})
+
+describe('the text of a file, before it is shown', () => {
+  it('drops control characters and direction marks, and keeps newlines and tabs', () => {
+    expect(cleanPreviewText('a\r\n\tb\u0000\u001b[0m\u202e\u2066c\ufeff\u200b\u200f')).toBe('a\n\tb[0mc')
+  })
+
+  it('keeps the two joiners that Persian spelling and joined emoji need', () => {
+    expect(cleanPreviewText('می\u200cروم 👩\u200d💻')).toBe('می\u200cروم 👩\u200d💻')
+  })
+
+  it('shows no replacement mark where the cut split a character', () => {
+    const bytes = new TextEncoder().encode('ab€').slice(0, 4)
+    expect(decodePreview(bytes, true)).toBe('ab')
+    expect(decodePreview(new TextEncoder().encode('ab€'), false)).toBe('ab€')
+  })
+
+  it('says there is more only when something is missing from the first lines', () => {
+    expect(hasMoreText('hello', 6)).toBe(false)
+    expect(hasMoreText('a\nb\nc', 10)).toBe(false) // CRLF and a last newline
+    expect(hasMoreText('hello', 600)).toBe(true)
+    const twelve = Array.from({ length: 12 }, () => 'x').join('\n')
+    expect(hasMoreText(twelve, twelve.length + 1)).toBe(false)
+    expect(hasMoreText(twelve, twelve.length + 2)).toBe(true)
+    expect(hasMoreText('y'.repeat(200), 205)).toBe(true)
   })
 })

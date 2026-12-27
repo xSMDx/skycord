@@ -13,7 +13,7 @@ const URL_RE    = /https?:\/\/[^\s<>"']+/gi
 const IMAGE_EXT = /\.(?:gif|png|jpe?g|webp|avif)(?:\?\S*)?$/i
 const VIDEO_EXT = /\.(?:mp4|webm|mov)(?:\?\S*)?$/i
 /** The links MessageItem draws as cards: server invite, group invite, theme. */
-const CARD_LINK_RE = /https?:\/\/[^/\s]+\/(?:join|invite|theme)\/[A-Za-z0-9_-]{6,16}\/?/i
+export const CARD_LINK_RE = /https?:\/\/[^/\s]+\/(?:join|invite|theme)\/[A-Za-z0-9_-]{6,16}\/?/i
 /** Mirrors THEME_CODE_RE in src/composables/useAppearance.ts — pinned by a parity test. */
 export const THEME_CODE_RE = /(?:skycord|sykord)-theme:[A-Za-z0-9_-]+/
 /** A person token. `<@&Name>` is a role, which the negative lookahead keeps out. */

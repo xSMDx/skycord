@@ -136,7 +136,6 @@ export const PERMISSION_META: Record<PermissionName, PermissionMeta> = {
   EmbedLinks: {
     label: 'Embed links',
     desc: 'Links they post unfurl into a preview card with the page title and image. Without it the link stays plain text.',
-    soon: true,
   },
   AttachFiles: {
     label: 'Attach files',

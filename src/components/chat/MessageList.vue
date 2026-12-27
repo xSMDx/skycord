@@ -5,6 +5,7 @@ import { ChevronDown, CornerUpLeft, Pencil, Ellipsis } from 'lucide-vue-next'
 import { useSharedHighlight, shouldType, flipDeltas, closeUpSpring, springAnimate, tweenAnimate } from '@/motion'
 import { createScrollMemory, spotAt, type ScrollMemory, type Spot } from '@/composables/scrollMemory'
 import MessageItem    from './MessageItem.vue'
+import { useServers } from '@/composables/useServers'
 import TypingIndicator from './TypingIndicator.vue'
 import type { Message } from '@/types'
 
@@ -154,13 +155,18 @@ const askForOlder = () => {
 const memory = props.memory ?? createScrollMemory()
 const conversation = computed(() => props.conversation ?? '')
 
+// Who may take another's link preview off. The conversation is "channel:<id>".
+const { canInChannel } = useServers()
+const canModerate = computed(() => !!props.serverId && canInChannel(props.serverId, conversation.value.replace(/^channel:/, '') || null, 'ManageMessages'))
+
 /** The conversation whose rows are drawn and placed; null while one is arriving. */
 let placed: string | null = null
 /** Where the view was last put, or last seen. Anything else is someone scrolling it. */
 let seenTop = 0
 /** At the very newest message: stay there while anything above or below grows. */
 let pinned = true
-/** The spot just returned to, held while late media loads, until you move. */
+/** What you are reading, unless that is the newest: kept in place while a card or
+ *  a picture above it comes, goes or loads. Not every browser does this itself. */
 let held: Spot | null = null
 const PINNED_PX = 4
 
@@ -176,11 +182,11 @@ const viewSpot = () => {
   }), n.scrollTop)
 }
 /** Note where this conversation is being left. */
-const remember = () => {
+const remember = (spot?: Spot | null) => {
   if (placed !== conversation.value || props.loadingMsgs || !el.value?.clientHeight) return
   // The foot of a window back in history is not the newest message.
   const atEnd = props.live !== false && distanceFromBottom() <= NEAR_BOTTOM_PX
-  memory.leave(conversation.value, atEnd ? null : viewSpot())
+  memory.leave(conversation.value, atEnd ? null : spot === undefined ? viewSpot() : spot)
 }
 /** The list moving the view itself: not the person leaving for somewhere. */
 const goTo = (top: number) => {
@@ -188,12 +194,14 @@ const goTo = (top: number) => {
   n.scrollTop = top
   seenTop = n.scrollTop
 }
+const reading = () => (pinned && props.live !== false ? null : viewSpot())
 /** After the list has moved, or been moved to a message asked for. */
 const moveDone = () => {
   const gap = distanceFromBottom()
   atBottom.value = gap <= NEAR_BOTTOM_PX
   pinned = gap <= PINNED_PX
   seenTop = el.value?.scrollTop ?? 0
+  held = reading()
   if (atBottom.value) missed.value = 0
 }
 
@@ -204,10 +212,10 @@ const place = () => {
   if (spot && row) goTo(row.offsetTop - spot.offset)
   // Back in history with nothing remembered: a jump, which shows its own target.
   else if (props.live !== false) goTo(n.scrollHeight)
-  held = row ? spot : null
   placed = conversation.value
   moveDone()
-  if (row) askForOlder()
+  // The spot asked for, which the view may not reach until the rows have loaded.
+  if (row) { held = spot; askForOlder() }
 }
 
 const onScroll = () => {
@@ -226,7 +234,7 @@ const onScroll = () => {
   seenTop = top
   // Scrolling back down to the bottom clears the badge — you've seen them.
   if (atBottom.value && !wasAtBottom) missed.value = 0
-  if (scrolled) { held = null; remember() }
+  if (scrolled) { held = reading(); remember(held ?? undefined) }
   askForOlder()
   if (atBottom.value && props.live === false && !props.loadingNewer) emit('loadNewer')
 }
@@ -264,7 +272,6 @@ const scrollToBottom = async () => {
   await nextTick()
   const n = el.value; if (!n) return
   goTo(n.scrollHeight)
-  held = null
   moveDone()
   if (props.live !== false) memory.leave(conversation.value, null)
 }
@@ -316,9 +323,12 @@ const holdPlace = () => {
   if (hidden) { hidden = false; place(); return }
   if (placed !== conversation.value) return
   if (pinned && props.live !== false) goTo(n.scrollHeight)
-  else if (held) {
+  // A view that is not where it was last seen has been moved already: by the
+  // browser holding the same place, or by a scroll that is about to be noted.
+  else if (held && n.scrollTop === seenTop) {
     const row = rowOf(held.id)
-    if (row) goTo(row.offsetTop - held.offset)
+    const top = row ? row.offsetTop - held.offset : seenTop
+    if (Math.abs(top - seenTop) > 1) goTo(top)
   }
 }
 let sizes: ResizeObserver | null = null
@@ -464,7 +474,6 @@ const revealMessage = async (dbId: string): Promise<boolean> => {
   if (!node) return false
   node.scrollIntoView({ block: 'center' })
   // A jump you asked for is where you are now.
-  held = null
   moveDone()
   remember()
   node.classList.add('msg-flash')
@@ -548,6 +557,7 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
           :serverId="serverId"
           :can-send="canSend"
           :can-react="canReact"
+          :can-moderate="canModerate"
           :typeIn="shouldType(row.msg, { settledIds, myId, channelVisible: pageVisible })"
           :class="{ 'msg-no-anim': !isNewMessage(row.msg.id) }"
           @react="(msgId,emoji) => emit('react',msgId,emoji)"

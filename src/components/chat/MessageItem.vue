@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { Pencil, CornerUpLeft, Ellipsis, UserPlus, ArrowRight, ArrowLeft, PhoneCall, PhoneOff } from 'lucide-vue-next'
 import type { Message } from '@/types'
 import GroupInviteCard from './GroupInviteCard.vue'
@@ -7,7 +7,9 @@ import ServerInviteCard from './ServerInviteCard.vue'
 import ThemeCard from './ThemeCard.vue'
 import AttachmentList from './AttachmentList.vue'
 import GifImage from './GifImage.vue'
-import { isGifOnly, klipyGifLinks, previewText } from '@/utils/attachments'
+import LinkPreviews from './LinkPreviews.vue'
+import { isGifOnly, klipyGifLinks, loadsGifDirectly, previewText } from '@/utils/attachments'
+import { hidesText } from '@/utils/linkPreviews'
 import { renderMessage, stripMarkers } from '@/utils/richText'
 import { rolesByServer } from '@/composables/serverRoles'
 import { roleByName } from '@/composables/roleMentions'
@@ -21,9 +23,9 @@ import { PALETTE } from '@/motion/springs'
 const compact = computed(() => appearance.msgLayout === 'compact')
 
 const props = withDefaults(
-  defineProps<{ msg: Message; idx: number; consecutive: boolean; isOwn: boolean; isEditing: boolean; editText: string; myId: string; typeIn?: boolean; serverId?: string | null; canSend?: boolean; canReact?: boolean }>(),
+  defineProps<{ msg: Message; idx: number; consecutive: boolean; isOwn: boolean; isEditing: boolean; editText: string; myId: string; typeIn?: boolean; serverId?: string | null; canSend?: boolean; canReact?: boolean; canModerate?: boolean }>(),
   // Vue reads a missing boolean as false; anything that does not say may do both.
-  { canSend: true, canReact: true },
+  { canSend: true, canReact: true, canModerate: false },
 )
 const emit  = defineEmits<{
   react:         [msgId: number, emoji: string]
@@ -106,11 +108,21 @@ const systemIcon = computed(() => {
   }
 })
 
-// A message whose ENTIRE content is a .gif link (what the GIF picker sends —
-// see ChatApp's handleGifSelect) plays as a GIF instead of showing the link.
-// KLIPY GIF links inside longer text get the same preview under the text.
-// Both rules live in utils/attachments, beside the preview-text one, so the
-// conversation list and this row agree on what counts as a GIF.
+// A message that is only a GIF link shows the GIF instead of the link. The
+// picker's own links, and messages from before link previews, load from their
+// site; any other is shown by its preview card once the server has a copy, and
+// reads as text until then and whenever that picture is not to be had.
+// KLIPY GIF links inside longer text get a picture under the text. The rules
+// live in utils/attachments and utils/linkPreviews.
+/** Previews less those whose picture would not load. */
+const gone = ref<string[]>([])
+const shownPreviews = computed(() => props.msg.previews?.filter(p => !gone.value.includes(p.id)))
+const loneLink = computed(() => (props.msg.content || '').trim())
+const standsIn = computed(() => appearance.linkPreviews && hidesText(loneLink.value, shownPreviews.value))
+const failedGif = ref<string | null>(null)
+const directGif = computed(() => loadsGifDirectly(loneLink.value, props.msg.beforePreviews)
+  && failedGif.value !== loneLink.value
+  && !(appearance.linkPreviews && props.msg.previews?.some(p => p.url === loneLink.value)))
 const gifLinks = computed(() => (isGifOnly(props.msg.content || '') ? [] : klipyGifLinks(props.msg.content || '')))
 
 // Emoji-only messages (1-3 emoji, nothing else) render larger — matches the
@@ -149,9 +161,10 @@ const themeRef = computed<{ code?: string; slug?: string } | null>(() => {
 })
 // The ugly base64 code is hidden from the rendered text (the card replaces it);
 // links stay visible like invite links do.
-const displayContent = computed(() =>
-  themeRef.value?.code ? props.msg.content.replace(THEME_CODE_RE, '').trim() : props.msg.content,
-)
+const displayContent = computed(() => {
+  if (standsIn.value) return ''
+  return themeRef.value?.code ? props.msg.content.replace(THEME_CODE_RE, '').trim() : props.msg.content
+})
 
 /*
  * @everyone pings highlight the whole message row (Discord-style gold rail + tint).
@@ -240,7 +253,7 @@ const onReplyPillLeave = () => {
 
       <template v-if="!isEditing">
         <span v-if="compact" class="msg-author msg-author-inline" @click.stop="emit('clickAuthor', msg.authorId)">{{ msg.author }}</span>
-        <GifImage v-if="isGifOnly(msg.content)" :src="msg.content.trim()" class="msg-gif" />
+        <GifImage v-if="directGif" :src="loneLink" class="msg-gif" @error="failedGif = loneLink" />
         <p v-else-if="displayContent" class="msg-text" v-type-out="typeIn" :class="{ jumbo: isJumboEmoji(displayContent) }" v-html="renderMessage(displayContent, { role: roleResolver })" />
         <span v-if="compact && msg.edited" class="msg-edited">(edited)</span>
         <div v-if="gifLinks.length" class="msg-gifs">
@@ -261,6 +274,9 @@ const onReplyPillLeave = () => {
         </div>
       </template>
 
+      <!-- Outside the edit switch: editing must not stop a video that is playing. -->
+      <LinkPreviews v-if="appearance.linkPreviews" :previews="shownPreviews" :message-id="msg.dbId" :author="msg.author"
+        :can-remove="isOwn || canModerate" @gone="gone.push($event)" />
       <GroupInviteCard v-if="inviteCode" :code="inviteCode" @joined="emit('groupJoined', $event)" />
       <ServerInviteCard v-if="joinCode" :code="joinCode" @joined="(s, ch) => emit('serverJoined', s, ch)" />
       <ThemeCard v-if="themeRef" v-bind="themeRef" />

@@ -5,6 +5,7 @@
  * Markers are stored verbatim in the message `content` string (no schema change):
  *   **bold**  *italic* / _italic_  __underline__  ~~strike~~  `code`  ```block```
  *   > quote          [label](url)           bare https URLs
+ *   <https://…>  (a link that asks for no preview)
  *   <@Name>  (member mention)   @everyone   <t:unixSeconds:style>  (time token)
  *
  * Everything is HTML-escaped before marker substitution, so user content can't
@@ -118,6 +119,11 @@ export const renderMessage = (raw: string, opts: RenderOptions = {}): string => 
   s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)"'<>]+)\)/g, (_m, label, url) =>
     stash(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="msg-link">${escapeHtml(label)}</a>`))
 
+  // 2b. <https://…>: brackets around a link ask for no preview, so only the
+  //     link is drawn. Before the bare rule, which would leave the brackets.
+  s = s.replace(/<(https?:\/\/[^\s<>"']+)>/g, (_m, url) =>
+    stash(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="msg-link">${escapeHtml(url)}</a>`))
+
   // 3. Bare URLs.
   s = s.replace(/(https?:\/\/[^\s<>"']+)/g, (url) =>
     stash(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="msg-link">${escapeHtml(url)}</a>`))
@@ -181,6 +187,7 @@ export const stripMarkers = (raw: string): string =>
     .replace(/```([\s\S]+?)```/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
+    .replace(/<(https?:\/\/[^\s<>"']+)>/g, '$1')
     .replace(/<@&?([^>\n]+)>/g, '@$1')
     .replace(/<t:(\d+):([tTdDfFR])>/g, (_m, unix, style) => formatTimeToken(+unix, style as TimeStyle))
     .replace(/\*\*([^\n]+?)\*\*/g, '$1')

@@ -7,6 +7,8 @@ import { loadInstanceVoiceServers, setInstanceVoiceServers } from './config/inst
 import { backfillSearchFields } from './utils/searchBackfill'
 import { readInstanceProfile, scanInstanceDir, instanceDir } from './utils/instanceProfile'
 import { sweepAttachments } from './services/attachments'
+import { sweepPictures } from './previews/pictures'
+import { startPreviews } from './previews/service'
 
 const start = async () => {
   try { config } catch (err) {
@@ -56,11 +58,21 @@ const start = async () => {
       .catch(err => console.error('❌ Attachment sweep failed:', err))
   }, 60 * 60 * 1000).unref()
 
+  // Preview pictures no message shows, and whatever is over their space.
+  // Also when previews are off: the ones already kept still age out.
+  setInterval(() => {
+    sweepPictures()
+      .then(r => { if (r.unused || r.evicted) console.log(`✓ Preview pictures swept: ${r.unused} unused, ${r.evicted} over the limit`) })
+      .catch(err => console.error('❌ Preview picture sweep failed:', err))
+  }, 60 * 60 * 1000).unref()
+
   const app        = createApp()
   const httpServer = createServer(app)
 
   initSocket(httpServer)
   console.log('✓ Socket.io ready')
+  // After the socket, which the cards are sent over.
+  startPreviews()
 
   /**
    * Bind to a single interface, loopback by default.

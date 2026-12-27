@@ -522,9 +522,11 @@ Rules:
 8. **Frequency still caps expression.** Badges are fast and flat; keyboard
    surfaces (quick switcher, autocomplete) only fade; switching channels stays
    instant.
-9. **Layout does not animate, with three named exceptions.** Height and width
-   glide only in the category fold, the member list and tab panels, through
-   `glideHeight` / `glideWidth` (`glideAllowList.test.ts` keeps the list closed).
+9. **Layout does not animate, with four named exceptions.** Height and width
+   glide only in the category fold, the member list, tab panels and the gap a
+   removed link card leaves, through `glideHeight` / `glideWidth`
+   (`glideAllowList.test.ts` keeps the list closed; it also names the letter
+   widths of a swapping status label and the slider thumb).
 10. **JS motion obeys the same switches as CSS.** `motionMode()` reads the Motion
     setting and the OS preference every frame: Reduced halves time, Off snaps
     without travel.

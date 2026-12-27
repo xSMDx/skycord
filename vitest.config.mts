@@ -14,8 +14,9 @@ export default defineConfig({
     // Mongoose connections and Express apps are shared process-wide, so
     // parallel files would fight over the same test database.
     fileParallelism: false,
-    // Autoplay looks singers up at two outside services. No test may.
-    env: { MUSIC_AUTOPLAY_LOOKUP: 'off' },
+    // Autoplay looks singers up at two outside services, and link previews open
+    // whatever a message links to. No test may.
+    env: { MUSIC_AUTOPLAY_LOOKUP: 'off', LINK_PREVIEWS: 'off' },
     hookTimeout: 20000,
     testTimeout: 20000,
   },

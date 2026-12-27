@@ -5,11 +5,11 @@ import type { PermissionName } from '../../permissionMeta'
 
 const handlers = () => ({
   addReaction: vi.fn(), reply: vi.fn(), replyChain: vi.fn(), edit: vi.fn(),
-  copyText: vi.fn(), pin: vi.fn(), copyId: vi.fn(), remove: vi.fn(),
+  copyText: vi.fn(), pin: vi.fn(), copyId: vi.fn(), remove: vi.fn(), removePreviews: vi.fn(),
 })
 const labels = (s: Partial<MessageMenuState>) =>
   buildMessageMenu(
-    { isOwn: false, hasReplyChain: false, pinned: false, can: channelAbilities(null), ...s }, handlers(),
+    { isOwn: false, hasReplyChain: false, pinned: false, previews: 0, can: channelAbilities(null), ...s }, handlers(),
   ).flatMap(i => ('label' in i ? [i.label] : []))
 const holding = (...names: PermissionName[]) => channelAbilities(p => names.includes(p))
 
@@ -42,8 +42,19 @@ describe('buildMessageMenu', () => {
 
   it('never ends on a separator', () => {
     const items = buildMessageMenu(
-      { isOwn: false, hasReplyChain: false, pinned: false, can: holding() }, handlers())
+      { isOwn: false, hasReplyChain: false, pinned: false, previews: 0, can: holding() }, handlers())
     expect('sep' in items[items.length - 1]).toBe(false)
     expect('sep' in items[0]).toBe(false)
+  })
+
+  it('offers to remove a preview just before the delete, and counts them', () => {
+    expect(labels({ isOwn: true, previews: 1 }).slice(-2)).toEqual(['Remove preview', 'Delete Message'])
+    expect(labels({ isOwn: true, previews: 3 }).slice(-2)).toEqual(['Remove previews', 'Delete Message'])
+    expect(labels({ isOwn: true })).not.toContain('Remove preview')
+  })
+
+  it('offers that only to the author or somebody who may manage messages', () => {
+    expect(labels({ previews: 1 })).not.toContain('Remove preview')
+    expect(labels({ previews: 1, can: holding('ManageMessages') })).toContain('Remove preview')
   })
 })

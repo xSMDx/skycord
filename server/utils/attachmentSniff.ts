@@ -7,7 +7,9 @@
  * the app's own origin. Calling an HTML or SVG file an image would let an
  * upload run script as Skycord. So the list of inline types is short and
  * closed — PNG, JPEG, GIF, WebP, MP4/MOV, WebM — and everything else, however
- * it is named, is a download (`application/octet-stream`, `attachment`).
+ * it is named, is a download (`attachment`, `application/octet-stream`). Audio
+ * is still a download, but with its type named: some browsers will not play it
+ * without one.
  *
  * Image dimensions come along because the message list reserves each image's
  * box before it loads; without them every photo arriving shoves the
@@ -25,6 +27,8 @@ export interface Sniffed {
 }
 
 const FILE: Sniffed = { kind: 'file', mime: 'application/octet-stream', width: null, height: null }
+
+const audio = (mime: string): Sniffed => ({ ...FILE, mime })
 
 const startsWith = (buf: Buffer, bytes: number[], at = 0): boolean =>
   buf.length >= at + bytes.length && bytes.every((b, i) => buf[at + i] === b)
@@ -95,8 +99,8 @@ const webp = (buf: Buffer): Sniffed => {
 
 /**
  * ISO base media brands that are video a browser plays. HEIC and AVIF use the
- * same container for still images and must not land here; neither must M4A,
- * which is audio.
+ * same container for still images and must not land here. M4A is audio, and is
+ * typed as that.
  */
 const MP4_BRANDS = new Set([
   'isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'M4VH', 'M4VP',
@@ -108,7 +112,23 @@ const isoMedia = (buf: Buffer): Sniffed | null => {
   const brand = ascii(buf, 8, 4)
   if (brand === 'qt  ') return { kind: 'video', mime: 'video/quicktime', width: null, height: null }
   if (MP4_BRANDS.has(brand)) return { kind: 'video', mime: 'video/mp4', width: null, height: null }
-  return FILE
+  return brand === 'M4A ' ? audio('audio/mp4') : FILE
+}
+
+/** An MPEG audio frame header, layer III: eleven set bits, then no reserved or unused value. */
+const mp3Frame = (buf: Buffer): boolean =>
+  buf.length >= 4 && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0
+  && (buf[1] & 0x18) !== 0x08 && (buf[1] & 0x06) === 0x02
+  && (buf[2] & 0xf0) !== 0xf0 && (buf[2] & 0xf0) !== 0 && (buf[2] & 0x0c) !== 0x0c
+
+/** Each magic is checked with the bytes after it, so that text starting the same way stays unnamed. */
+const sound = (buf: Buffer): Sniffed | null => {
+  if (ascii(buf, 0, 3) === 'ID3' && buf.length >= 10 && buf[3] >= 2 && buf[3] <= 4 && buf[4] === 0) return audio('audio/mpeg')
+  if (ascii(buf, 0, 4) === 'OggS' && buf[4] === 0) return audio('audio/ogg')
+  // The first block of a FLAC file is always STREAMINFO, type 0.
+  if (ascii(buf, 0, 4) === 'fLaC' && buf.length > 4 && (buf[4] & 0x7f) === 0) return audio('audio/flac')
+  if (ascii(buf, 0, 4) === 'RIFF' && ascii(buf, 8, 4) === 'WAVE') return audio('audio/wav')
+  return mp3Frame(buf) ? audio('audio/mpeg') : null
 }
 
 export const sniff = (buf: Buffer): Sniffed => {
@@ -117,7 +137,7 @@ export const sniff = (buf: Buffer): Sniffed => {
   if (startsWith(buf, [0xff, 0xd8, 0xff])) return jpeg(buf)
   if (ascii(buf, 0, 4) === 'RIFF' && ascii(buf, 8, 4) === 'WEBP') return webp(buf)
   if (startsWith(buf, [0x1a, 0x45, 0xdf, 0xa3])) return { kind: 'video', mime: 'video/webm', width: null, height: null }
-  return isoMedia(buf) ?? FILE
+  return isoMedia(buf) ?? sound(buf) ?? FILE
 }
 
 // ── names ────────────────────────────────────────────────────────────────

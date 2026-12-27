@@ -51,7 +51,7 @@ export const claimAttachments = async (
   const byKey = new Map(docs.map(d => [d.key, d]))
   const attachments = wanted.map(k => {
     const d = byKey.get(k)!
-    return { key: d.key, name: d.name, size: d.size, mime: d.mime, kind: d.kind, width: d.width ?? null, height: d.height ?? null }
+    return { key: d.key, name: d.name, size: d.size, mime: d.mime, kind: d.kind, width: d.width ?? null, height: d.height ?? null, snippet: d.snippet ?? null }
   })
   return { ok: true, attachments }
 }

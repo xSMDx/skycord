@@ -64,6 +64,35 @@ const denyEveryone = async (owner: TestUser, sid: string, cid: string, bits: big
   })
 }
 
+describe('the first lines of a file', () => {
+  const notes = async (u: TestUser) => (await app().post('/messages/attachments').set(auth(u))
+    .set('Content-Type', 'text/plain').set('X-Filename', 'notes.txt').send('one\ntwo')).body.attachment.key as string
+  const history = async (a: TestUser, b: TestUser) =>
+    (await app().get(`/messages/dm/${b.id}`).set(auth(a)).expect(200)).body.messages
+
+  it('travel with the sent message and with history', async () => {
+    const a = await register(), b = await register(); await befriend(a, b)
+    const sent = await app().post(`/messages/dm/${b.id}`).set(auth(a))
+      .send({ content: '', attachments: [await notes(a)] }).expect(201)
+    expect(sent.body.message.attachments[0].snippet).toBe('one\ntwo')
+    expect((await history(a, b))[0].attachments[0].snippet).toBe('one\ntwo')
+  })
+
+  it('are null on a message and an upload from before them', async () => {
+    const a = await register(), b = await register(); await befriend(a, b)
+    const key = await notes(a)
+    await Attachment.collection.updateOne({ key }, { $unset: { snippet: '' } })
+    const sent = await app().post(`/messages/dm/${b.id}`).set(auth(a))
+      .send({ content: 'x', attachments: [key] }).expect(201)
+    expect(sent.body.message.attachments[0].snippet).toBeNull()
+
+    await Message.collection.updateOne({}, { $unset: { 'attachments.0.snippet': '' } })
+    expect((await history(a, b))[0].attachments[0].snippet).toBeNull()
+    await app().patch(`/messages/${sent.body.message._id}`).set(auth(a)).send({ content: 'y' }).expect(200)
+    expect((await history(a, b))[0]).toMatchObject({ content: 'y', attachments: [{ key, snippet: null }] })
+  })
+})
+
 describe('each send path carries files', () => {
   it('socket dm:send', async () => {
     const a = await register(), b = await register(); await befriend(a, b)

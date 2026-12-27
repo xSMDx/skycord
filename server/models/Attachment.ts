@@ -21,6 +21,8 @@ export interface EmbeddedAttachment {
   kind:   AttachmentKind
   width:  number | null
   height: number | null
+  /** The first lines of a text file, made at upload. Null for everything else. */
+  snippet: string | null
 }
 
 export type WireAttachment = EmbeddedAttachment & { url: string }
@@ -46,6 +48,7 @@ const AttachmentSchema = new Schema<IAttachment>(
     kind:           { type: String, enum: ['image', 'video', 'file'], required: true },
     width:          { type: Number, default: null },
     height:         { type: Number, default: null },
+    snippet:        { type: String, default: null },
     store:          { type: { kind: { type: String, enum: ['gridfs'] }, id: Schema.Types.ObjectId }, required: true, _id: false },
     messageId:      { type: Schema.Types.ObjectId, ref: 'Message', default: null },
     conversationId: { type: String, default: null },

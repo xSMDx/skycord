@@ -9,18 +9,22 @@
  * place with ordinary controls — never on its own — in a 16:9 box, letterboxed,
  * so nothing moves when a portrait clip's size arrives.
  *
- * Everything else is a card: type icon, name (the extension stays visible),
- * type and size, and a download button. The name downloads too.
+ * Everything else is a FileRow each. What can be seen or heard of one is added
+ * by its ending: the first lines of a text file, a play button for a sound, and
+ * Open for a PDF in a browser that can show it.
  *
  * Each image's box is reserved from the width and height the server read out
  * of the file, so the conversation does not jump as photos arrive.
  */
 import { computed, ref } from 'vue'
-import { Download, Play, Maximize2, ImageOff, FileText, FileSpreadsheet, FileArchive, FileAudio, FileCode, File as FileIcon } from 'lucide-vue-next'
+import { Play, Maximize2, ImageOff } from 'lucide-vue-next'
 import type { Attachment } from '@/types'
-import { mosaicLayout, splitName, formatBytes, fileTypeLabel, fileIconFor } from '@/utils/attachments'
+import { mosaicLayout, formatBytes, fileTypeLabel, filePreviewFor } from '@/utils/attachments'
+import { appBridge } from '@/composables/desktopBridge'
 import GifImage from './GifImage.vue'
 import MediaViewer from './MediaViewer.vue'
+import FileRow from './FileRow.vue'
+import TextPreview from './TextPreview.vue'
 
 const props = defineProps<{ attachments: Attachment[]; author: string }>()
 
@@ -42,8 +46,35 @@ const singleBox = computed(() => {
 const broken = ref<Record<string, boolean>>({})
 const isGif = (a: Attachment) => a.mime === 'image/gif'
 
-const ICONS = { doc: FileText, sheet: FileSpreadsheet, archive: FileArchive, audio: FileAudio, code: FileCode, file: FileIcon }
-const iconFor = (a: Attachment) => ICONS[fileIconFor(a.name)]
+// The apps have no PDF viewer, though Electron says it has one.
+const canOpenPdf = appBridge() === null && typeof navigator !== 'undefined' && navigator.pdfViewerEnabled === true
+
+const saveFile = (a: Attachment) => {
+  const link = document.createElement('a')
+  link.href = a.url
+  link.download = a.name
+  link.click()
+}
+
+/** The tab is opened at once, while the press still allows it, and pointed at
+ *  the file when it has arrived. Uploads are served as downloads, so the tab
+ *  gets a blob whose type is ours, never the response's: a file named .pdf
+ *  that holds a page must not run as one. */
+const openPdf = async (a: Attachment) => {
+  const tab = window.open('', '_blank')
+  if (!tab) { saveFile(a); return }
+  tab.opener = null
+  try {
+    const res = await fetch(a.url)
+    if (!res.ok) throw new Error(String(res.status))
+    const blob = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: 'application/pdf' }))
+    tab.location.replace(blob)
+    setTimeout(() => URL.revokeObjectURL(blob), 60_000)
+  } catch {
+    tab.close()
+    saveFile(a)
+  }
+}
 
 const viewerAt = ref<number | null>(null)
 const open = (i: number) => { viewerAt.value = i }
@@ -88,18 +119,10 @@ const thumbAt = (i: number) => thumbs[i] ?? null
     </div>
 
     <!-- Everything else: a card each. -->
-    <div v-for="a in files" :key="a.key" class="file">
-      <span class="ftile" aria-hidden="true"><component :is="iconFor(a)" :size="22" :stroke-width="1.5" /></span>
-      <span class="finfo">
-        <a class="fname" :href="a.url" :download="a.name" :title="a.name">
-          <span class="stem">{{ splitName(a.name).stem }}</span><span class="ext">{{ splitName(a.name).ext }}</span>
-        </a>
-        <span class="fmeta">{{ fileTypeLabel(a.name) }} · {{ formatBytes(a.size) }}</span>
-      </span>
-      <a class="dl" :href="a.url" :download="a.name" v-tip="'Download'" :aria-label="`Download ${a.name}`">
-        <Download :size="18" :stroke-width="1.75" />
-      </a>
-    </div>
+    <FileRow v-for="a in files" :key="a.key" :name="a.name" :meta="`${fileTypeLabel(a.name)} · ${formatBytes(a.size)}`" :href="a.url" :download="true"
+      :audio="filePreviewFor(a.name) === 'audio' ? a.url : null" :open="canOpenPdf && filePreviewFor(a.name) === 'pdf'" @open="openPdf(a)">
+      <TextPreview v-if="filePreviewFor(a.name) === 'text'" :url="a.url" :size="a.size" :snippet="a.snippet ?? null" />
+    </FileRow>
 
     <MediaViewer v-if="viewerAt !== null" :items="media" :start="viewerAt" :author="author" :origin-of="thumbAt" @close="viewerAt = null" />
   </div>
@@ -163,35 +186,9 @@ button { background: none; border: none; padding: 0; font: inherit; color: inher
   color: var(--text-3); font-size: 12px; text-align: center; word-break: break-word;
 }
 
-.file {
-  display: flex; align-items: center; gap: 12px; width: 420px; max-width: 100%;
-  padding: 10px 4px 10px 12px;
-  background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--edge-lg);
-}
-.ftile {
-  width: 40px; height: 40px; flex-shrink: 0; border-radius: var(--edge-md);
-  display: grid; place-items: center; background: var(--bg-input); color: var(--text-2);
-}
-.finfo { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.fname {
-  display: flex; min-width: 0; font-size: 14.5px; font-weight: 600; line-height: 1.3;
-  color: var(--text-link); text-decoration: var(--link-decoration, none);
-}
-.fname:hover { text-decoration: underline; }
-.stem { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ext { flex-shrink: 0; white-space: nowrap; }
-.fmeta { font-size: 12.5px; color: var(--text-3); }
-.dl {
-  width: 44px; height: 44px; flex-shrink: 0; border-radius: var(--edge-md);
-  display: grid; place-items: center; color: var(--icon);
-  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
-}
-.dl:hover { background: var(--hover-strong); color: var(--text-1); }
-.dl:active { transform: scale(.94); }
-
 /* Phone: the box takes the message column; controls stay finger-sized. */
 @media (max-width: 768px) {
-  .media.video, .mosaic, .file { width: 100%; }
+  .media.video, .mosaic { width: 100%; }
   .media.one { max-height: 300px; }
   .expand { opacity: 1; width: 44px; height: 44px; top: 6px; right: 6px; }
 }

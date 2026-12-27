@@ -381,7 +381,7 @@ describe('GET /users/me/missed', () => {
 describe('files on caught-up messages', () => {
   const photo = { key: 'k-photo-0000000000000', name: 'IMG_2041.jpg', size: 3100, mime: 'image/jpeg', kind: 'image', width: 4, height: 3 }
   const notes = { key: 'k-notes-0000000000000', name: 'notes.pdf', size: 900, mime: 'application/octet-stream', kind: 'file', width: null, height: null }
-  const wire = (a: typeof photo | typeof notes) => ({ ...a, url: `/messages/attachments/${a.key}/${encodeURIComponent(a.name)}` })
+  const wire = (a: typeof photo | typeof notes) => ({ ...a, snippet: null, url: `/messages/attachments/${a.key}/${encodeURIComponent(a.name)}` })
 
   it('sends a files-only DM, group and channel message with its attachments, as the live events do', async () => {
     const { a, b, cid } = await world()

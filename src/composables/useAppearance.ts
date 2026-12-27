@@ -35,6 +35,7 @@ export interface Appearance {
   contrast:       number           // -1 (reduced) .. 1 (high)
   emojiPack:      EmojiPack        // emoji rendering style in messages
   underlineLinks: boolean          // always underline message links
+  linkPreviews:   boolean          // cards, pictures and GIFs under links; not part of a theme
   displayNameStyles: boolean       // render custom name colors/effects (off = plain)
   msgLayout:      MsgLayout        // Chat Message Display — 'compact' = single-line
   zoom:           number           // interface zoom, 50–200 (%)
@@ -64,7 +65,7 @@ const DEFAULTS: Appearance = {
   theme: 'default', accent: 'auto', density: 'cozy', musicColour: 'artwork',
   msgSize: 15, groupSpacing: 17, fontUi: 'Archivo', fontMono: 'Consolas',
   showSendButton: true, custom: {}, scheme: 'off', contrast: 0, emojiPack: 'native',
-  underlineLinks: false, displayNameStyles: true, msgLayout: 'cozy', zoom: 100,
+  underlineLinks: false, linkPreviews: true, displayNameStyles: true, msgLayout: 'cozy', zoom: 100,
   reduceMotion: false, automatic: false, lastLight: 'light', lastDark: 'default',
 }
 
@@ -130,7 +131,8 @@ const keyOf = (map: Record<string, string>) => (v: unknown) =>
 const numberIn = (min: number, max: number) => (v: unknown) =>
   typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max
 const isBool = (v: unknown) => typeof v === 'boolean'
-/** Every theme field but `custom`, which customColours filters entry by entry. */
+/** Every theme field but `custom`, which customColours filters entry by entry,
+ *  and linkPreviews, which is checked when the saved settings load. */
 const FIELD_OK: Partial<Record<keyof Appearance, (v: unknown) => boolean>> = {
   theme:             v => typeof v === 'string' && THEME_IDS.has(v),
   accent:            v => v === 'auto' || isHexColour(v),
@@ -144,6 +146,7 @@ const FIELD_OK: Partial<Record<keyof Appearance, (v: unknown) => boolean>> = {
   contrast:          numberIn(-1, 1),
   emojiPack:         oneOf(['native', 'twemoji', 'noto']),
   underlineLinks:    isBool,
+  linkPreviews:      isBool,
   displayNameStyles: isBool,
   msgLayout:         oneOf(['cozy', 'compact']),
   zoom:              numberIn(50, 200),
@@ -164,7 +167,10 @@ const rgbTriple = (hex: string) => { const { r, g, b } = parseHex(hex); return `
 const load = (): Partial<Appearance> => {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || '{}')
-    return migrateSavedAppearance(saved, Object.keys(UI_FONTS), Object.keys(MONO_FONTS)) as Partial<Appearance>
+    const out = migrateSavedAppearance(saved, Object.keys(UI_FONTS), Object.keys(MONO_FONTS)) as Partial<Appearance>
+    // Decides whether pictures load, so anything but a switch is the default.
+    if (!FIELD_OK.linkPreviews!(out.linkPreviews)) delete out.linkPreviews
+    return out
   } catch { return {} }
 }
 

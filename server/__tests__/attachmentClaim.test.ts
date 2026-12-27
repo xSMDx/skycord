@@ -41,7 +41,7 @@ describe('claimAttachments', () => {
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(r.attachments.map(x => x.name)).toEqual(['b.pdf', 'a.png'])
-    expect(r.attachments[1]).toEqual({ key: a, name: 'a.png', size: 10, mime: 'image/png', kind: 'image', width: 4, height: 3 })
+    expect(r.attachments[1]).toEqual({ key: a, name: 'a.png', size: 10, mime: 'image/png', kind: 'image', width: 4, height: 3, snippet: null })
     const docs = await Attachment.find({ key: { $in: [a, b] } }).lean()
     for (const d of docs) {
       expect(d.messageId?.toString()).toBe(messageId.toString())
