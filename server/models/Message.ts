@@ -140,7 +140,13 @@ const MessageSchema = new Schema<IMessage>(
     mentions:       [{ type: Schema.Types.ObjectId, ref: 'User' }],
     mentionRoles:   { type: [{ type: Schema.Types.ObjectId, ref: 'Role' }], default: [] },
     words:          { type: [String], select: false },
-    previews:        { type: [PreviewSubSchema], default: [] },
+    // Only a new message starts with an empty list. A message from before
+    // previews has none at all, which is how the app knows its GIFs, and a
+    // plain default would be written onto it by the next pin or reaction.
+    previews:        {
+      type: [PreviewSubSchema],
+      default: function (this: { isNew: boolean }) { return this.isNew ? [] : undefined },
+    },
     previewsRemoved: { type: [String], select: false, default: undefined },
     edited:         { type: Boolean, default: false },
     replyTo:        { type: Schema.Types.ObjectId, ref: 'Message', default: null },
