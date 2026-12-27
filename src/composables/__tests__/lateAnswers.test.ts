@@ -1,0 +1,139 @@
+/**
+ * What was asked for before a sign-out and answered after it. The stores are at
+ * module level and signing out does not reload the page, so such an answer
+ * would write one account's data back into the next one's app.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import chatApp from '@/views/ChatApp.vue?raw'
+import { createHistoryLoad, type HistoryLoadDeps, type NewestPage } from '../historyLoad'
+
+// The stores read it as they are loaded, and node has none.
+vi.hoisted(() => { (globalThis as any).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} } })
+
+const waiting = vi.hoisted(() => [] as { resolve: (v: any) => void; reject: (e: unknown) => void }[])
+const held = vi.hoisted(() => () => new Promise((resolve, reject) => { waiting.push({ resolve, reject }) }))
+vi.mock('../useApi', () => ({
+  useApi: () => ({ getMyServers: held, getServerDetail: held, getServerMembers: held, listRolesApi: held }),
+}))
+vi.mock('../useSocket', async () => {
+  const { ref } = await import('vue')
+  return { activeCalls: ref({}), voiceRoomServers: ref({}) }
+})
+
+const { useServers, resetServers } = await import('../useServers')
+const { useServerRoles, rolesByServer } = await import('../serverRoles')
+
+const settle = () => new Promise<void>(r => setTimeout(r, 0))
+const server = { id: 's1', name: 'Old', icon: null, iconCrop: null, bannerColor: null, description: null, owner: 'u', memberCount: 1, isPublic: false }
+const channel = { id: 'c1', server: 's1', name: 'general', type: 'text', position: 0, category: null }
+const detail = { server, channels: [channel], categories: [], me: { isOwner: true, permissions: '0', highestPosition: 0 }, voiceRestrictions: [], privateChannels: [] }
+const member = { id: 'u', username: 'u', displayName: 'U', avatar: null, roles: [] }
+
+beforeEach(() => { waiting.length = 0; resetServers() })
+
+describe('a server store answered after sign-out', () => {
+  const late = async (ask: () => Promise<unknown>, answer: unknown) => {
+    const asked = ask()
+    resetServers()
+    waiting[0].resolve(answer)
+    await asked
+  }
+
+  it('keeps the list of servers empty', async () => {
+    const s = useServers()
+    await late(s.loadServers, { servers: [server] })
+    expect(s.servers.value).toEqual([])
+  })
+
+  it('keeps no channels and no access of a server', async () => {
+    const s = useServers()
+    await late(() => s.loadServerDetail('s1'), detail)
+    expect(s.servers.value).toEqual([])
+    expect(s.channelsByServer.value).toEqual({})
+    expect(s.myAccessIn('s1')).toBeNull()
+  })
+
+  it('keeps no members', async () => {
+    const s = useServers()
+    await late(() => s.loadServerMembers('s1'), { members: [member] })
+    expect(s.membersByServer.value).toEqual({})
+  })
+
+  it('keeps no roles', async () => {
+    await late(() => useServerRoles().loadServerRoles('s1'), { roles: [{ id: 'r', position: 0, isEveryone: true }] })
+    expect(rolesByServer.value).toEqual({})
+  })
+
+  it('lands on no channel of a server that was opening', async () => {
+    const s = useServers()
+    await late(() => s.openServer('s1'), detail)
+    expect(s.activeServerId.value).toBeNull()
+    expect(s.activeChannelId.value).toBeNull()
+  })
+
+  it('still takes what is asked for afterwards', async () => {
+    const s = useServers()
+    const asked = s.loadServers()
+    waiting[0].resolve({ servers: [server] })
+    await asked
+    expect(s.servers.value.map(x => x.id)).toEqual(['s1'])
+  })
+})
+
+describe('history answered after sign-out', () => {
+  const page: NewestPage = { messages: [], hasOlder: false }
+  const setup = (over: Partial<HistoryLoadDeps> = {}) => {
+    const wrote: string[] = []
+    const deps: HistoryLoadDeps = {
+      fetchNewest: () => held() as Promise<NewestPage>,
+      fetchAround: () => held() as Promise<any>,
+      spotOf: () => null,
+      forgetSpot: () => { wrote.push('forgetSpot') },
+      setWindow: () => { wrote.push('setWindow') },
+      clear: () => { wrote.push('clear') },
+      touch: () => { wrote.push('touch') },
+      evict: () => { wrote.push('evict') },
+      scrollToBottom: () => {},
+      onScreen: () => ({ kind: 'dm', id: 'a' }),
+      ...over,
+    }
+    return { wrote, history: createHistoryLoad(deps) }
+  }
+
+  it.each([['an answer', true], ['a failure', false]])('%s writes nothing once stopped', async (_, ok) => {
+    const { wrote, history } = setup()
+    const opened = history.open({ kind: 'dm', id: 'a' })
+    history.stop()
+    if (ok) waiting[0].resolve(page)
+    else waiting[0].reject(new Error('lost'))
+    await opened
+    expect(wrote).toEqual([])
+  })
+
+  it('a spot that turns out deleted is not forgotten once stopped', async () => {
+    const { wrote, history } = setup({ spotOf: () => 'm1' })
+    const loaded = history.load({ kind: 'dm', id: 'a' })
+    waiting[0].resolve(page)
+    await settle()
+    history.stop()
+    waiting[1].reject({ status: 404 })
+    expect(await loaded).toBe(false)
+    expect(wrote).toEqual([])
+  })
+
+  it('a load asked for after it is not made', async () => {
+    const { wrote, history } = setup()
+    history.stop()
+    await history.open({ kind: 'dm', id: 'a' })
+    await history.load({ kind: 'dm', id: 'a' }, { latest: true })
+    expect(waiting).toEqual([])
+    expect(wrote).toEqual([])
+  })
+
+  // ChatApp cannot be mounted here, so this reads its source.
+  it('is stopped when the app is torn down', () => {
+    const at = chatApp.indexOf('  resetServers()\n')
+    const teardown = chatApp.slice(chatApp.lastIndexOf('onBeforeUnmount(', at), chatApp.indexOf('\n})', at))
+    expect(teardown).toContain('\n  history.stop()\n')
+  })
+})
