@@ -235,6 +235,7 @@ describe('catching up the chat list', () => {
     const body = block('const loadMyGroups = ')
     expect(body).toContain('\n    const listed: Group[] = data.groups.map(g => ({\n      ...toGroup(g),\n'
       + '      lastMsg: previewText({ content: g.lastMessage, summary: g.lastAttachments }),\n')
+    expect(body).toContain('\n      unread: g.unread,\n')
     expect(body).toContain('\n    const open = groupsData.value.find(g => g.id === activeGroup.value?.id)\n'
       + '    if (open) activeGroup.value = open\n')
   })

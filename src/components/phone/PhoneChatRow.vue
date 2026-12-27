@@ -15,7 +15,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Bell, BellOff, MailOpen, Phone, Pin, PinOff, ShieldCheck, Volume2 } from 'lucide-vue-next'
 import UnreadBadge from '@/components/ui/UnreadBadge.vue'
 import { createSpring, PALETTE } from '@/motion'
-import { REST, claim, fingerSpeed, inDeadEdge, keepSide, rowAt, rowName, settle, type Side } from '@/composables/rowSwipe'
+import { REST, claim, fingerSpeed, inDeadEdge, keepSide, rowFrom, rowName, settle, type Side } from '@/composables/rowSwipe'
 
 const props = defineProps<{
   id: string; name: string; time: string; who: string; line: string
@@ -76,8 +76,11 @@ let swallow = false
 
 const onDown = (e: PointerEvent) => {
   // A second finger changes nothing.
-  if (!e.isPrimary || gesture?.claimed) return
+  if (!e.isPrimary) return
   swallow = false
+  // A first finger down proves the one before it is gone, though its end was
+  // never reported. A row it left mid-drag goes back to where it rested.
+  if (gesture?.claimed) goTo(props.open ? REST : 0)
   gesture = null
   if (e.pointerType === 'mouse') return
   const box = root.value!.getBoundingClientRect()
@@ -101,7 +104,7 @@ const onMove = (e: PointerEvent) => {
     gesture.base = x
     try { root.value!.setPointerCapture(e.pointerId) } catch { /* a pointer that already left */ }
   }
-  const at = rowAt(gesture.base + dx, can())
+  const at = rowFrom(gesture.base, dx, can())
   if (at !== 0) side.value = at > 0 ? 'read' : 'acts'
   spring.jump(at)
 }

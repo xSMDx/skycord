@@ -47,6 +47,31 @@ export const rowAt = (x: number, can: RowCan): number => {
   return x < REST ? Math.max(FURTHEST, REST + rubber(x - REST, 200)) : x
 }
 
+/** rubber backwards: how far past a stop a finger is for the row to show `r` past it. */
+const unrubber = (r: number, dim: number, c = 0.55): number => {
+  const short = Math.min(r, dim - 1)
+  return (short * dim) / (c * (dim - short))
+}
+
+/** rowAt backwards: where the finger would be for the row to be drawn at x. */
+const fingerFor = (x: number): number =>
+  x > READ_STOP ? READ_STOP + unrubber(x - READ_STOP, 160)
+  : x < REST ? REST - unrubber(REST - x, 200)
+  : x
+
+/**
+ * Where the row is drawn when the finger that took it at `drawn` has gone `dx`.
+ * A row can be caught on its way somewhere: it starts from where it is, not
+ * resisted a second time. From rest (0) this is rowAt.
+ */
+export const rowFrom = (drawn: number, dx: number, can: RowCan): number => {
+  const at = drawn + dx
+  // Caught over a side that offers nothing (Read, once read): home, or back to where it was, no further.
+  if (drawn > 0 && !can.read) return at > 0 ? Math.min(drawn, at) : rowAt(at, can)
+  if (drawn < 0 && !can.act) return at < 0 ? Math.max(drawn, at) : rowAt(at, can)
+  return rowAt(fingerFor(drawn) + dx, can)
+}
+
 /** Where it goes when let go at x with speed v px/s. */
 export const settle = (x: number, v: number, can: RowCan): { to: 0 | -144; read: boolean } => {
   if (x > READ_AT && can.read) return { to: 0, read: true }

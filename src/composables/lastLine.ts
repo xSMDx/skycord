@@ -12,6 +12,9 @@ export interface LastLine {
   lastSystem?: string | null
 }
 
+/** A group's row, which keeps who by name and counts mentions; a chat of two has no last message time. */
+export const isGroupRow = (row: DM | Group): row is Group => 'lastMessageAt' in row
+
 /** Put one row's line on another, with its author, nulls included. */
 export const copyLine = (to: LastLine, from: LastLine): void => {
   to.lastMsg = from.lastMsg
@@ -38,7 +41,7 @@ export const noteLast = (row: DM | Group, payload: LastPayload, now = Date.now()
   const system = payload.kind === 'system'
   row.lastMsg = previewText(payload)
   row.lastAuthorId = system ? null : payload.authorId ?? null
-  if ('lastMessageAt' in row) {
+  if (isGroupRow(row)) {
     row.lastAuthorName = system ? null : payload.authorName ?? null
     row.lastSystem = system ? payload.systemType ?? null : null
     row.lastMessageAt = payload.createdAt || new Date(now).toISOString()

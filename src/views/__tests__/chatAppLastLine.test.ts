@@ -20,13 +20,12 @@ const count = (text: string, part: string): number => text.split(part).length - 
 
 describe('loading the lists keeps who wrote last', () => {
   it('the DM list takes the author', () => {
-    // A call line comes with its caller and no text: nobody said it.
     expect(between('api.getMyDMs()', '.catch('))
-      .toContain('lastAuthorId: d.lastMessage || d.lastAttachments ? d.lastAuthorId ?? null : null,')
+      .toContain('lastAuthorId: d.lastAuthorId ?? null,')
     expect(api).toMatch(/export interface ApiDM \{[\s\S]*?lastAuthorId\?: +string \| null/)
   })
 
-  it('a DM answer’s line is taken whole, empty or not, and a friend row’s never', () => {
+  it('a DM answer’s newer line is taken whole, and a friend row’s never', () => {
     const merge = between('const mergeDMs = ', 'const friendsAnswer')
     expect(merge).toContain(`if (asked && cur.lastActiveAt === asked.activeAt.get(next.id)) {
         copyLine(cur, next)
@@ -92,6 +91,6 @@ describe('mentions in a group', () => {
 
   it('reading the group clears them', () => {
     expect(between('const readConversation = ', 'const readChannel'))
-      .toContain("if (row && 'lastMessageAt' in row) row.mentions = undefined")
+      .toContain('if (row && isGroupRow(row)) row.mentions = undefined')
   })
 })

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import longPress from '../useLongPress.ts?raw'
 import {
   REST, READ_AT, EDGE, CLAIM_AFTER,
-  claim, rowAt, settle, fingerSpeed, inDeadEdge, keepSide, rowName,
+  claim, rowAt, rowFrom, settle, fingerSpeed, inDeadEdge, keepSide, rowName,
 } from '../rowSwipe'
 
 const both = { read: true, act: true }
@@ -73,6 +73,52 @@ describe('rowAt: where the row is drawn', () => {
   it('never goes left of its place without actions', () => {
     expect(rowAt(-50, noAct)).toBe(0)
     expect(rowAt(50, noAct)).toBe(50)
+  })
+})
+
+describe('rowFrom: a finger that catches the row where it is', () => {
+  /** How far the row is from where it was caught, after the finger has gone dx since it landed. */
+  const moved = (drawn: number, dx: number, can = both) => rowFrom(drawn, dx, can) - drawn
+
+  it('from rest it is the normal drag, to the pixel', () => {
+    for (const can of [both, noRead, noAct])
+      for (let dx = -400; dx <= 400; dx += 7) expect(rowFrom(0, dx, can)).toBe(rowAt(dx, can))
+  })
+
+  it.each([
+    ['past the buttons', -215, both],
+    ['inside the buttons', -100, both],
+    ['on the way home after a read, with nothing left to read', 50, noRead],
+    ['past the Read stop', 90, both],
+    ['past the buttons on a row with nothing to read', -215, noRead],
+  ])('starts exactly where it is drawn: %s', (_what, drawn, can) => {
+    expect(rowFrom(drawn, 0, can)).toBeCloseTo(drawn, 8)
+  })
+
+  it('follows the finger from there with no dead stretch', () => {
+    expect(rowFrom(-100, -11, both)).toBe(-111)
+    expect(rowFrom(-100, 11, both)).toBe(-89)
+    expect(rowFrom(50, -11, noRead)).toBe(39)
+    for (const dx of [-11, 11]) {
+      // resisted past the stops, so less than the finger, but never nothing
+      for (const drawn of [-215, 90]) {
+        expect(Math.sign(moved(drawn, dx))).toBe(Math.sign(dx))
+        expect(Math.abs(moved(drawn, dx))).toBeGreaterThan(1)
+      }
+    }
+  })
+
+  it('goes on through its place to the other side', () => {
+    expect(rowFrom(50, -60, noRead)).toBe(-10)
+    expect(rowFrom(50, -60, { read: false, act: false })).toBe(0)
+    expect(rowFrom(-100, 120, both)).toBe(20)
+    expect(rowFrom(-100, 120, noRead)).toBe(0)
+  })
+
+  it('goes no further out over a side that offers nothing', () => {
+    expect(rowFrom(50, 30, noRead)).toBe(50)
+    expect(rowFrom(-50, -30, noAct)).toBe(-50)
+    expect(rowFrom(-50, 30, noAct)).toBe(-20)
   })
 })
 

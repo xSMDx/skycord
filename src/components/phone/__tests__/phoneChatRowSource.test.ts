@@ -110,10 +110,18 @@ describe('the finger', () => {
 
   it('is not a mouse, not a second finger, and not at the edge', () => {
     const down = fn('onDown')
-    expect(down).toMatch(/if \(!e\.isPrimary \|\| gesture\?\.claimed\) return/)
+    expect(down).toMatch(/if \(!e\.isPrimary\) return/)
     expect(down).toMatch(/if \(e\.pointerType === 'mouse'\) return/)
     expect(down).toMatch(/if \(inDeadEdge\(e\.clientX, box\.left, box\.right\)\) return/)
     for (const name of ['onMove', 'onUp', 'onCancel']) expect(fn(name)).toMatch(/e\.pointerId !== gesture\.id\) return/)
+  })
+
+  it('lets a new primary finger in when the old one never reported its end', () => {
+    // two primary pointers cannot be down at once, so the old one is gone
+    const down = fn('onDown')
+    expect(down).not.toMatch(/claimed\) return/)
+    // a row left mid-drag goes back to where it rested, or a plain tap would strand it
+    expect(down).toMatch(/if \(gesture\?\.claimed\) goTo\(props\.open \? REST : 0\)\s*gesture = null/)
   })
 
   it('takes the row only once claimed, from where the row is', () => {
@@ -122,7 +130,7 @@ describe('the finger', () => {
     expect(move).toMatch(/if \(owner === 'scroll'\) \{ gesture = null; return \}/)
     expect(move.indexOf('spring.jump(x)')).toBeGreaterThan(-1)
     expect(move.indexOf('setPointerCapture')).toBeGreaterThan(move.indexOf("owner === 'scroll'"))
-    expect(move).toMatch(/rowAt\(gesture\.base \+ dx, can\(\)\)/)
+    expect(move).toMatch(/rowFrom\(gesture\.base, dx, can\(\)\)/)
   })
 
   it('reads on letting go, hands the spring the speed and asks the parent', () => {

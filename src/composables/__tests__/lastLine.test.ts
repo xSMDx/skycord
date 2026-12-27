@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { noteLast, copyLine } from '../lastLine'
+import { noteLast, copyLine, isGroupRow } from '../lastLine'
 import type { DM, Group } from '@/types'
 
 const dm = (over: Partial<DM> = {}): DM => ({ id: 'd', name: 'Sam', avatar: '', status: 'online', lastMsg: 'old', lastAuthorId: 'u9', ...over })
@@ -59,5 +59,12 @@ describe('copyLine: a line and who wrote it move together', () => {
     const row = group({ lastSystem: 'call' })
     copyLine(row, { lastMsg: 'new', lastAuthorId: null, lastAuthorName: null, lastSystem: null })
     expect([row.lastMsg, row.lastAuthorId, row.lastAuthorName, row.lastSystem]).toEqual(['new', null, null, null])
+  })
+})
+
+describe('isGroupRow: a group’s row, which keeps a name and counts mentions', () => {
+  it('is told from a chat of two by the time of its last message', () => {
+    expect(isGroupRow(group())).toBe(true)
+    expect(isGroupRow({ id: 'd', name: 'Ana', avatar: '', status: 'online', lastMsg: '' })).toBe(false)
   })
 })

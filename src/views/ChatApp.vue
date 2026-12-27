@@ -38,7 +38,7 @@ import { catchUp, catchUpAnchors } from '@/composables/catchUp'
 import { createCountAsker, readElsewhere } from '@/composables/countAsker'
 import { createConnectCatchUp, createLatestAnswer } from '@/composables/connectCatchUp'
 import { mergeGroups } from '@/composables/groupMerge'
-import { copyLine, noteLast } from '@/composables/lastLine'
+import { copyLine, noteLast, isGroupRow } from '@/composables/lastLine'
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, resetTyping, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { installWatcherCue } from '@/composables/watcherCue'
@@ -2725,7 +2725,7 @@ const firstSight = createSeenIds()
 const readConversation = (kind: 'dm' | 'group', id: string): void => {
   const row = kind === 'dm' ? dmsData.value.find(x => x.id === id) : groupsData.value.find(x => x.id === id)
   if (row) row.unread = undefined
-  if (row && 'lastMessageAt' in row) row.mentions = undefined
+  if (row && isGroupRow(row)) row.mentions = undefined
   chatReads.read(id)
   readSync.now(kind, id)
 }
@@ -2853,7 +2853,8 @@ const mergeDMs = (incoming: DM[], asked?: {
       cur.status = next.status
       // A friend row says nothing about a line. A line that landed here while the
       // list was on its way is newer than the list's; otherwise the list's is taken
-      // whole, the empty one of a call too, so its time never sits on an older text.
+      // whole, so its time never sits on an older text. (The server's list leaves
+      // call lines out: "Call ended" shows until a reload.)
       if (asked && cur.lastActiveAt === asked.activeAt.get(next.id)) {
         copyLine(cur, next)
         cur.lastActiveAt = next.lastActiveAt
@@ -2914,8 +2915,7 @@ const loadFriends = async (quiet = false) => {
           avatar:   avatarFor(d.username, d.avatar),
           status:   d.status as any,
           lastMsg:  previewText({ content: d.lastMessage, summary: d.lastAttachments }),
-          // A call line has a caller but no text: nobody said it.
-          lastAuthorId: d.lastMessage || d.lastAttachments ? d.lastAuthorId ?? null : null,
+          lastAuthorId: d.lastAuthorId ?? null,
           lastActiveAt: d.lastMessageAt ? +new Date(d.lastMessageAt) : 0,
           unread:   d.unread && d.unread > 0 ? d.unread : undefined,
         })), asked)
