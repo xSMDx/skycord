@@ -30,6 +30,13 @@ const bind = (el: TipEl, binding: DirectiveBinding) => {
 
   const enter = () => showTip(el, state.text, state.placement)
   const leave = () => hideTip()
+  /*
+   * Pointer events, because they say what is doing the hovering. A finger has
+   * no hover, yet after a tap a phone sends `mouseenter` as if a mouse had
+   * come to rest there, and never the leave: the tip stayed up over whatever
+   * the tap had opened.
+   */
+  const hover = (e: PointerEvent) => { if (e.pointerType !== 'touch') enter() }
   // A tooltip that survives the click it described just sits there covering
   // whatever the click revealed.
   const press = () => hideTip()
@@ -53,15 +60,15 @@ const bind = (el: TipEl, binding: DirectiveBinding) => {
     enter()
   }
 
-  el.addEventListener('mouseenter', enter)
-  el.addEventListener('mouseleave', leave)
+  el.addEventListener('pointerenter', hover)
+  el.addEventListener('pointerleave', leave)
   el.addEventListener('focus', focusEnter)
   el.addEventListener('blur', leave)
   el.addEventListener('pointerdown', press)
 
   state.cleanup = () => {
-    el.removeEventListener('mouseenter', enter)
-    el.removeEventListener('mouseleave', leave)
+    el.removeEventListener('pointerenter', hover)
+    el.removeEventListener('pointerleave', leave)
     el.removeEventListener('focus', focusEnter)
     el.removeEventListener('blur', leave)
     el.removeEventListener('pointerdown', press)

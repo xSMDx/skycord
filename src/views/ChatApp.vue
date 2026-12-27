@@ -342,6 +342,8 @@ const stopBackground = appBridge()?.onBackground?.(b => { backgrounded.value = !
 onBeforeUnmount(() => stopBackground?.())
 const pageAlerts = computed(() => alertsBelongToPage(appBridge()?.platform, backgrounded.value))
 const appFocused = computed(() => !backgrounded.value && (windowInFront.value ?? domFocused.value))
+/** The window in front, and on a phone the conversation pane showing: what is open there is being looked at. */
+const inView = (): boolean => appFocused.value && (!isMobile.value || mobileNav.onConversation.value)
 onMounted(() => {
   window.addEventListener('focus', syncFocus)
   window.addEventListener('blur', syncFocus)
@@ -365,9 +367,9 @@ const incomingCall = computed<{ room: string; kind: 'dm' | 'group'; convId: stri
     if (modalAckedRooms.value.has(room)) continue    // declined / seen in-chat / left
     if (engagedCallRooms.value.has(room)) continue   // already accepted/joined this call
     if (room === joiningFromApp.value) continue      // answered in the Android app, joining now
-    // Viewing it → the CallBar shows it. Only while the window is in front:
-    // an open chat in a hidden window is a call nobody would see.
-    if (room === openRoom && appFocused.value) continue
+    // Viewing it → the CallBar shows it. Only while it can be seen: an open chat
+    // in a hidden window, or behind a phone's list, is a call nobody would see.
+    if (room === openRoom && inView()) continue
     if (ids.includes(myId) || ids.length === 0) continue   // I'm in it, or it's empty
 
     if (room.startsWith('dm:')) {
@@ -1192,7 +1194,10 @@ const railCard = createHoverCard<string>({
     railPreviewAnchor.value = { serverId: st.key, x: r.left, y: r.top, w: r.width, h: r.height }
   },
 })
-const onRailHover = (e: MouseEvent, serverId: string) => {
+const onRailHover = (e: PointerEvent, serverId: string) => {
+  // A finger does not hover. On mouse events this opened after every tap on a
+  // phone, over the channels the tap had just opened (see vTip).
+  if (e.pointerType === 'touch') return
   railIcons.set(serverId, e.currentTarget as HTMLElement)
   railCard.enterAnchor(serverId)
 }
@@ -1619,13 +1624,14 @@ const dismissCurrentCall = () => {
 // so leaving and re-entering the chat doesn't re-trigger the ring modal. Modal
 // only — the in-chat bar stays visible regardless.
 //
-// Only while the window is in front: the bar is "seen" only if someone can see
-// it. Acknowledging it in a window hidden in the tray swallowed the call — the
-// person whose chat happened to be open could never ring you. Coming back to
-// the window acknowledges it then, which also closes the call window.
-watch([currentCall, activeCalls, appFocused], () => {
+// Only while it is in view: the bar is "seen" only if someone can see it.
+// Acknowledging it in a window hidden in the tray swallowed the call — the
+// person whose chat happened to be open could never ring you — and so did the
+// chat you went back from on a phone. Coming back to the window, or opening the
+// chat again, acknowledges it then, which also closes the call window.
+watch([currentCall, activeCalls, inView], () => {
   const c = currentCall.value
-  if (!c || !appFocused.value) return
+  if (!c || !inView()) return
   const myId = authUser.value?.id || ''
   const room = voiceRoomName(c.kind, c.id, myId)
   const ids = activeCalls.value[room]
@@ -6188,8 +6194,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           :aria-current="view==='server' && activeServerId===srv.id ? 'page' : undefined"
           @keydown.self.enter.prevent="openServer(srv)"
           @keydown.self.space.prevent="openServer(srv)"
-          @mouseenter="onRailHover($event, srv.id)"
-          @mouseleave="railCard.leaveAnchor()"
+          @pointerenter="onRailHover($event, srv.id)"
+          @pointerleave="railCard.leaveAnchor()"
           @pointerdown="railCard.close()"
           @contextmenu.prevent.stop="openRailMenu($event, srv)"
           @click.stop="openServer(srv)">
