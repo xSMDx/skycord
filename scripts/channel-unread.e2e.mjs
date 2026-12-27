@@ -43,7 +43,7 @@
  * Prints one line per check. Exits 0 when every check passed, 1 otherwise.
  */
 import {
-  api, badgeIs, befriend, breakable, check, COMPUTER, connectAs, makeServer, PHONES, register, runE2E, serverCounts, sleep, waitFor,
+  api, badgeIs, befriend, breakable, check, COMPUTER, connectAs, makeServer, openTab, PHONES, register, runE2E, serverCounts, sleep, tabButton, waitFor,
 } from './lib/e2eApp.mjs'
 
 const goBack = async page => { await page.locator('.m-back').first().tap(); await sleep(700) }
@@ -80,23 +80,39 @@ runE2E('unread', async ({ open, signIn, shot, together }) => {
     const row = (page, name, kind = ':not(.voice)') =>
       page.locator(`.ch-item${kind}`, { has: page.locator('.ch-name', { hasText: new RegExp(`^${name}$`) }) })
 
+    // A phone's rail is in its Servers tab; its chats are in Chats.
+    const toServers = async p => { if (phone) await openTab(p, 'Servers') }
+    const toChats = async p => { if (phone) await openTab(p, 'Chats') }
+
     const page = await signIn(ctx, me)
-    await icon(page).waitFor()
+    // The rail is in the page before it is shown: this waits for the server list.
+    await icon(page).waitFor({ state: 'attached' })
     await sleep(1200)
 
     await write.channel(sideId, 'side one')
     await write.channel(sideId, 'side two')
     await write.channel(generalId, 'general one')
+    if (phone) say('U1: a server never opened here counts on the Servers tab', await badgeIs(tabButton(page, 'Servers'), 1))
+    await toServers(page)
     say('U1: a server never opened here has a count on its icon', await badgeIs(icon(page), 3))
+    if (phone) {
+      // The tab opens the only server, on the list: its landing channel is not on screen.
+      await row(page, 'general').waitFor()
+      say('U3: choosing the Servers tab leaves the landing channel unread', await badgeIs(row(page, 'general'), 1))
+      say('U3: after choosing the tab the server agrees', await serverSays('channel', generalId, 1))
+    }
     await page.reload()
+    await toServers(page)
     await icon(page).waitFor()
     say('U2: the count is still there after a reload', await badgeIs(icon(page), 3))
     await shot(page, 'count-after-reload', size)
     const second = await signIn(ctx, me)
+    await toServers(second)
     await icon(second).waitFor()
     say('U6: a second window shows the count too', await badgeIs(icon(second), 3))
 
     if (phone) {
+      await toChats(page)
       for (const [kind, id, name] of [['dm', F.id, F.name], ['group', group.id, `Group ${size}`]]) {
         await write[kind]('before you open it')
         const r = chatRow(page, name)
@@ -111,6 +127,7 @@ runE2E('unread', async ({ open, signIn, shot, together }) => {
       await shot(page, 'chats-after-going-back', size)
     }
 
+    await toServers(page)
     await press(icon(page))
     await row(page, 'side').waitFor()
     const landing = phone ? 1 : 0
@@ -126,6 +143,7 @@ runE2E('unread', async ({ open, signIn, shot, together }) => {
       await sleep(1000)
       say('P2: joining a voice room does not read the channel under it', await serverSays('channel', generalId, 1))
       await page.reload()
+      await toServers(page)
       await icon(page).waitFor()
       await sleep(1000)
       await icon(page).tap()
@@ -153,10 +171,12 @@ runE2E('unread', async ({ open, signIn, shot, together }) => {
     }
 
     await page.reload()
+    await toServers(page)
     await icon(page).waitFor()
     await sleep(1500)
     say('U5: still clear after a reload', await badgeIs(icon(page), 0))
     await second.reload()
+    await toServers(second)
     await icon(second).waitFor()
     await sleep(1500)
     say('U6: the second window has lost it after its own reload', await badgeIs(icon(second), 0))
@@ -170,6 +190,7 @@ runE2E('unread', async ({ open, signIn, shot, together }) => {
     // On the phones one was waiting already, from P1.
     const waiting = phone ? 2 : 1
     say('U8: back online, the channel is counted', await badgeIs(icon(page), 1, 20_000))
+    await toChats(page)
     say('U8: back online, the direct message is counted', await badgeIs(chatRow(page, F.name), waiting))
     say('U8: back online, the group is counted', await badgeIs(chatRow(page, `Group ${size}`), waiting))
     await shot(page, 'back-online', size)

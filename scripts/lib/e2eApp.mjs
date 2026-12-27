@@ -138,6 +138,13 @@ export const connectAs = who => new Promise((resolve, reject) => {
   socket.on('connect_error', reject)
 })
 
+/** A phone's list: 'Chats', 'Servers', 'Voice' or 'You' in the bar at the foot. Only while no conversation covers it. */
+export const openTab = async (page, name) => {
+  await page.locator('.ptb-tab', { has: page.locator('.ptb-label', { hasText: name }) }).tap()
+}
+/** The bar's button for a tab, to read its badge. */
+export const tabButton = (page, name) => page.locator('.ptb-tab', { has: page.locator('.ptb-label', { hasText: name }) })
+
 /** The number on a badge inside `at`, or 0 when there is none. "99+" stays text. */
 const badge = async at => {
   // Read in one go: a badge on its way out may be gone between two questions.

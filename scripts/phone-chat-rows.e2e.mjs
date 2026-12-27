@@ -34,7 +34,7 @@
  * Prints one line per check. Exits 0 when every check passed, 1 otherwise.
  */
 import {
-  api, badgeIs, befriend, check, COMPUTER, connectAs, drag, makeServer, PASSWORD, PHONES, register, runE2E, serverCounts, sleep, waitFor,
+  api, badgeIs, befriend, check, COMPUTER, connectAs, drag, makeServer, openTab, PASSWORD, PHONES, register, runE2E, serverCounts, sleep, waitFor,
 } from './lib/e2eApp.mjs'
 
 const LONG_NAME = 'Maximiliana Featherstonehaugh-Cholmondeley'
@@ -169,9 +169,10 @@ runE2E('rows', async ({ open, signIn, shot, together }) => {
 
     // Other people, and yourself on another device.
     fin.emit('call:join', { conversationId: (await api(`/servers/${home.id}`, { token: F.token })).channels.find(c => c.type === 'voice').id, kind: 'channel' })
+    await openTab(page, 'Servers')
     await page.locator('.ri', { has: page.locator(`img[alt="${home.name}"]`) }).tap()
     await page.locator('.ch-item').first().waitFor()
-    await page.locator('.ri').first().tap()
+    await openTab(page, 'Chats')
     await sleep(700)
     if (!(await onList())) await page.locator('.m-back').first().tap()
     await sleep(700)
