@@ -74,7 +74,7 @@ Uploads: `EmbeddedAttachment.snippet: string | null` on the server, `Attachment.
 
 **Files:** Create `server/previews/files.ts`; Modify `server/previews/resolve.ts`; Test `server/__tests__/previewsFiles.test.ts`
 
-**Produces:** `linkedFile(asked: URL, final: URL, type: string): { name: string; audio: boolean } | null`. The name is the last path part of `asked` if it has a common ending, else of `final`, decoded, through `cleanFileName` from `server/utils/attachmentSniff.ts`. Null without a common ending. `audio` when the ending is an audio one, or the type starts `audio/`.
+**Produces:** `linkedFile(asked: URL, final: URL, type: string): { name: string; audio: boolean } | null`. The name is the last path part of `asked` if it has a common ending, else of `final` (and of `final` when both have one and they differ), decoded, through `cleanFileName` from `server/utils/attachmentSniff.ts`. Null without a common ending. `audio` when the ending is an audio one, or the type starts `audio/`.
 
 Common endings: `pdf doc docx odt rtf txt md epub pages`, `xls xlsx csv ods tsv numbers`, `ppt pptx odp key`, `zip 7z rar tar gz tgz bz2 xz jar iso dmg`, `mp3 wav flac ogg oga opus m4a aac`, `js ts json css py go rs java c cpp h sh bat ps1 yml yaml xml toml ini log sql lua diff patch`, `exe msi apk deb rpm appimage`.
 
@@ -127,8 +127,7 @@ export const playerUrl = (y: YouTubeInfo): string | null
 export const cardName = (p: LinkPreview): string
 export const fitBox = (w: number, h: number, maxW: number, maxH: number): { width: string; aspectRatio: string }
 // src/utils/attachments.ts
-export const OLD_GIFS_UNTIL = Date.UTC(2026, 11, 27)
-export const loadsGifDirectly = (content: string, sentAt: number): boolean
+export const loadsGifDirectly = (content: string, beforePreviews?: boolean): boolean
 export type FilePreview = 'text' | 'audio' | 'pdf' | null
 export const filePreviewFor = (name: string): FilePreview
 ```
@@ -142,7 +141,7 @@ export const filePreviewFor = (name: string): FilePreview
   - `playerUrl`: `https://www.youtube-nocookie.com/embed/<id>?autoplay=1&rel=0&start=72`; a list `…/embed/videoseries?list=<id>&autoplay=1&rel=0`; a video in a list keeps the video and adds `list`; null when not playable or an id does not match `/^[\w-]+$/`
   - `cardName`: `Title, on Site`; without a title the host of the link
   - `fitBox(1600, 900, 400, 300)` → `{ width: '400px', aspectRatio: '1600 / 900' }`; smaller pictures are not enlarged
-  - `loadsGifDirectly`: a KLIPY `https` link always; any other lone `.gif` link only when sent before `OLD_GIFS_UNTIL`; longer text never
+  - `loadsGifDirectly`: a KLIPY `https` link always; any other lone `.gif` link only in a message from before link previews (the server sends `previews: null` for those, the adapter sets `beforePreviews`); longer text never
   - `filePreviewFor`: text for the endings of Task 3 without `svg`, audio for `mp3 wav ogg oga opus flac m4a aac`, `pdf`, else null
 - [ ] **Step 2 to 5.** Commit `feat: rules for how a link preview is drawn`
 
@@ -164,7 +163,7 @@ export const filePreviewFor = (name: string): FilePreview
 
 `LinkCard.vue`: props `{ p: LinkPreview; many: boolean; author: string; canRemove: boolean; busy: boolean }`, emits `remove`, `broken`.
 
-- `MessageItem`: the text is hidden when `hidesText(...)` and the GIF has not failed; `GifImage` straight from the link only when `loadsGifDirectly(content, timestamp)` and there is no preview for it. `canRemove` is `isOwn || canModerate`; `MessageList` gives `canModerate` from `useServers().canInChannel(serverId, conversation, 'ManageMessages')`, false without a server.
+- `MessageItem`: the text is hidden when `hidesText(...)` and the GIF has not failed; `GifImage` straight from the link only when `loadsGifDirectly(content, beforePreviews)` and there is no preview for it. `canRemove` is `isOwn || canModerate`; `MessageList` gives `canModerate` from `useServers().canInChannel(serverId, conversation, 'ManageMessages')`, false without a server.
 - Shapes as in the review page: `video` 16:9 picture, play button, chip, then site and channel, title; `game` 460:215 art, then site, title, description, price line; `tile` 16:9 `--media-ground` with a play button, then site, title; `row` text left, 80 px square right (none without a picture), for a game the price line instead of the description; `photo` in `fitBox(…, 400, 300)`, opens `MediaViewer`; `gif` in `fitBox(…, 320, 240)` with `GifImage`.
 - The title's link covers the card (`::after`). Play, X and "Show picture" lie above it. A playing row turns into the full shape.
 - YouTube frame: `referrerpolicy="strict-origin-when-cross-origin"`, `allow="autoplay; encrypted-media; fullscreen; picture-in-picture"`, a `title`. The picture stays until the frame has loaded. Not playable: the play button is a link to YouTube with an "open" icon.

@@ -10,6 +10,7 @@ import { Message } from '../models/Message'
 import { Role } from '../models/Role'
 import { Server } from '../models/Server'
 import { PERMISSIONS, serializeBits } from '../permissions'
+import { resolveMessages } from '../controllers/messagesController'
 import { sendPreviews } from '../previews/broadcast'
 import * as pictures from '../previews/pictures'
 import { onMessageSaved } from '../previews/hook'
@@ -247,6 +248,17 @@ const posted = async () => {
   return { ...c, id: msg._id as string, previewId, url: `/messages/${msg._id}/previews/${previewId}` }
 }
 const left = async (id: string) => (await Message.findById(id))!.previews.length
+
+describe('a message from before link previews', () => {
+  it('is told apart from one that has none', async () => {
+    const author = '656565656565656565656565'
+    const make = () => Message.create({ kind: 'dm', conversationId: 'old_gifs', authorId: author, authorName: 'a', content: 'https://a.example/x.gif' })
+    const [old, fresh] = [await make(), await make()]
+    await Message.collection.updateOne({ _id: old._id }, { $unset: { previews: '' } })
+    const list = await Message.find({ _id: { $in: [old._id, fresh._id] } }).sort({ _id: 1 }).lean()
+    expect((await resolveMessages(list, 'old_gifs')).map((m: any) => m.previews)).toEqual([null, []])
+  })
+})
 
 describe('DELETE /messages/:messageId/previews/:previewId', () => {
   it('lets the author remove it, and tells everyone', async () => {

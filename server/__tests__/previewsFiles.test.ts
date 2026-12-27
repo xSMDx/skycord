@@ -39,6 +39,11 @@ describe('linkedFile', () => {
       .toEqual({ name: 'Notes.PDF', audio: false })
   })
 
+  it('says where the link really ends when that is another kind of file', () => {
+    expect(linkedFile(at('https://a.example/report.pdf'), at('https://a.example/payload.exe'), 'application/pdf')?.name).toBe('payload.exe')
+    expect(linkedFile(at('https://a.example/latest.zip'), at('https://a.example/tool-2.1.ZIP'), 'application/zip')?.name).toBe('latest.zip')
+  })
+
   it('is null without a common ending', () => {
     for (const path of ['', '/', '/items', '/a.unknown', '/zip', '/a.zip/']) {
       expect(linkedFile(at(`https://a.example${path}`), at(`https://a.example${path}`), 'application/zip')).toBeNull()

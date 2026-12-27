@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   mosaicLayout, previewText, isGifOnly, klipyGifLinks,
   formatBytes, fileTypeLabel, splitName, fileIconFor,
-  OLD_GIFS_UNTIL, loadsGifDirectly, filePreviewFor,
+  loadsGifDirectly, filePreviewFor,
 } from '../attachments'
 import { toClientMessage } from '@/composables/useMessageAdapter'
 
@@ -119,24 +119,23 @@ describe('toClientMessage', () => {
 })
 
 describe('loadsGifDirectly', () => {
-  const before = OLD_GIFS_UNTIL - 1
   it('always loads a KLIPY GIF', () => {
-    expect(loadsGifDirectly('https://static.klipy.com/a.gif', OLD_GIFS_UNTIL + 1)).toBe(true)
-    expect(loadsGifDirectly(' https://klipy.com/a.gif?x=1 ', Date.now() + 1e12)).toBe(true)
+    expect(loadsGifDirectly('https://static.klipy.com/a.gif')).toBe(true)
+    expect(loadsGifDirectly(' https://klipy.com/a.gif?x=1 ', false)).toBe(true)
   })
 
   it('loads another lone GIF link only from a message older than previews', () => {
-    expect(OLD_GIFS_UNTIL).toBe(Date.UTC(2026, 11, 27))
     for (const link of ['https://a.example/a.gif', 'http://static.klipy.com/a.gif',
       'https://klipy.com.evil.example/a.gif', 'https://klipy.com@evil.example/a.gif']) {
-      expect(loadsGifDirectly(link, before)).toBe(true)
-      expect(loadsGifDirectly(link, OLD_GIFS_UNTIL)).toBe(false)
+      expect(loadsGifDirectly(link, true)).toBe(true)
+      expect(loadsGifDirectly(link, false)).toBe(false)
+      expect(loadsGifDirectly(link)).toBe(false)
     }
   })
 
   it('never loads from longer text', () => {
-    expect(loadsGifDirectly('look https://static.klipy.com/a.gif', before)).toBe(false)
-    expect(loadsGifDirectly('https://a.example/a.png', before)).toBe(false)
+    expect(loadsGifDirectly('look https://static.klipy.com/a.gif', true)).toBe(false)
+    expect(loadsGifDirectly('https://a.example/a.png', true)).toBe(false)
   })
 })
 

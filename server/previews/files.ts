@@ -28,8 +28,14 @@ const named = (url: URL): { name: string; ending: string } | null => {
   return dot >= 0 && COMMON.has(ending) ? { name, ending } : null
 }
 
-/** The link as written comes first: where a release link lands often has no name at all. */
+/**
+ * The link as written comes first: where a release link lands often has no name
+ * at all. Unless it lands on another kind of file, which is then what a click
+ * gets: a link may not say PDF and lead to a program.
+ */
 export const linkedFile = (asked: URL, final: URL, type: string): { name: string; audio: boolean } | null => {
-  const file = named(asked) ?? named(final)
+  const written = named(asked)
+  const landed = named(final)
+  const file = written && landed && landed.ending !== written.ending ? landed : written ?? landed
   return file && { name: file.name, audio: AUDIO.has(file.ending) || type.startsWith('audio/') }
 }

@@ -114,6 +114,8 @@ export interface Message {
   attachments?: Attachment[]
   /** Cards for the links in the message. Absent when there are none. */
   previews?:   LinkPreview[]
+  /** Saved before link previews existed: its GIF may load from its own site. */
+  beforePreviews?: true
   dbId?:       string
   /** Whether this message pings everyone. The server's verdict, stored at send
    *  time; the client never works it out from the text. */

@@ -15,8 +15,9 @@ const MAX_LINES = 12
 const MAX_LINE = 200
 const MAX_ALL = 1000
 
-/** Controls except tab and newline, and every mark that hides itself or turns text around. */
-const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu
+/** Controls except tab and newline, and every mark that hides itself or turns text around.
+ *  Not the two joiners (200C, 200D): Persian spelling and joined emoji need them. */
+const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu
 
 const decode = (buf: Buffer): string | null => {
   try {

@@ -48,6 +48,8 @@ export const toClientMessage = (m: WireMessage, myId?: string): Message => {
     replyTo: Array.isArray(m.replyTo) && m.replyTo.length ? m.replyTo : undefined,
     attachments: Array.isArray(m.attachments) && m.attachments.length ? m.attachments : undefined,
     previews: Array.isArray(m.previews) && m.previews.length ? m.previews : undefined,
+    // Null is the server's word for it. A live message has no field at all.
+    beforePreviews: m.previews === null || undefined,
     // Decided by the server at send time, never re-derived from the text here
     // — see `hasEveryone` in MessageItem. Absent on older messages: false.
     mentionsEveryone: !!m.mentionsEveryone,

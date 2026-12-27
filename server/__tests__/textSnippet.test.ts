@@ -37,7 +37,9 @@ describe('textSnippet', () => {
 
   it('removes control, direction and zero-width characters', () => {
     expect(snip('a\u0001\u0008\u000b\u000c\r\u001b\u007f\u0085\u009fb')).toBe('ab')
-    expect(snip('a\u00ad\u061c\u180e\u200b\u200c\u200d\u200e\u200f\u2028\u2029b')).toBe('ab')
+    expect(snip('a\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029b')).toBe('ab')
+    // The two joiners stay: Persian is misspelled and joined emoji fall apart without them.
+    expect(snip('\u0645\u06cc\u200c\u0634\u0648\u062f \u{1f469}\u200d\u{1f4bb}')).toBe('\u0645\u06cc\u200c\u0634\u0648\u062f \u{1f469}\u200d\u{1f4bb}')
     expect(snip('a\u202a\u202e\u2060\u2064\u2066\u2069\u206f\ufeff\ufff9\u{e0041}b')).toBe('ab')
   })
 

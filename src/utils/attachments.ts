@@ -28,10 +28,6 @@ export const mosaicLayout = (count: number): { shown: number; extra: number; tem
 const GIF_URL_RE = /^https?:\/\/\S+\.gif(\?\S*)?$/i
 export const isGifOnly = (content: string): boolean => GIF_URL_RE.test(content.trim())
 
-/** GIF links in messages from before this moment keep loading from their own
- *  site, so old GIFs do not disappear. No newer message can. */
-export const OLD_GIFS_UNTIL = Date.UTC(2026, 11, 27)
-
 const isKlipy = (content: string): boolean => {
   try {
     const u = new URL(content.trim())
@@ -42,10 +38,11 @@ const isKlipy = (content: string): boolean => {
 
 /**
  * Whether the message row may load a lone GIF link straight from its site,
- * which tells that site who is reading. The GIF picker's own links may.
+ * which tells that site who is reading. The GIF picker's own links may, and so
+ * may messages from before link previews, or old GIFs would disappear.
  */
-export const loadsGifDirectly = (content: string, sentAt: number): boolean =>
-  isGifOnly(content) && (isKlipy(content) || sentAt < OLD_GIFS_UNTIL)
+export const loadsGifDirectly = (content: string, beforePreviews = false): boolean =>
+  isGifOnly(content) && (beforePreviews || isKlipy(content))
 
 const URL_RE = /https?:\/\/[^\s<>"']+/gi
 /** Sentence punctuation after a link is not part of it (the server's rule too). */

@@ -73,6 +73,13 @@ describe('toClientMessage', () => {
 })
 
 describe('toClientMessage: link previews', () => {
+  it('marks a message the server says is older than previews, and no other', () => {
+    expect(toClientMessage({ ...base, previews: null }).beforePreviews).toBe(true)
+    // A live message comes without the field; that must not count as old.
+    for (const previews of [undefined, [], [{ id: 'p1' }]]) {
+      expect(toClientMessage({ ...base, previews }).beforePreviews).toBeUndefined()
+    }
+  })
   it('carries the previews', () => {
     const previews = [{ id: 'p1', kind: 'page', url: 'https://a.example/' }]
     expect(toClientMessage({ ...base, previews }).previews).toEqual(previews)

@@ -176,7 +176,9 @@ export const resolveMessages = async (messages: any[], conversationId: string) =
   // caller that asked for it cannot send it on.
   return messages.map(({ previewsRemoved: _removed, ...m }) => ({
     ...m,
-    previews:         wirePreviews(m.previews),
+    // Null: saved before link previews existed. The app then lets a lone GIF
+    // link load from its own site, as it always did for that message.
+    previews:         m.previews ? wirePreviews(m.previews) : null,
     authorAvatar:     avatarByAuthorId.get(m.authorId.toString())?.src  ?? null,
     authorAvatarCrop: avatarByAuthorId.get(m.authorId.toString())?.crop ?? null,
     // Stored without URLs (the key and name are enough to rebuild one), so
