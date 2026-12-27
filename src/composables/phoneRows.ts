@@ -3,7 +3,7 @@
  * row whose swipe buttons are showing. Plain functions, so they can be tested
  * without the view.
  */
-import type { DM, Group } from '@/types'
+import type { AvatarCrop, DM, Group } from '@/types'
 import type { NoticeThread } from './serverNotices'
 import { chatLine, rowTime } from './chatLine'
 import { typingIn } from './dmTyping'
@@ -26,18 +26,30 @@ export interface RowContext {
   typing: Record<string, { username: string }>
   roomOf: (userId: string) => string | null
   groupName: (g: Group) => string
+  /** A person's presence now; `fallback` is what the list came with. */
+  presence: (userId: string, fallback: string) => string
+  serverIcon: (name: string, icon: string | null) => string
 }
 
-/** PhoneChatRow's props, all but `open`. */
+/**
+ * PhoneChatRow's props, all but `open`. Each is a plain value or the store's own
+ * object, never a fresh one: Vue draws a row again only when one of them differs.
+ */
 export const phoneRow = (c: PhoneChat, ctx: RowContext) => {
   const base = {
     id: c.id, who: '', mentions: 0, muted: false, pinned: false,
     typing: false, room: null as string | null, inCall: false, active: c.id === ctx.activeId, server: false,
+    // The face.
+    shape: 'group' as 'person' | 'group' | 'server', src: null as string | null,
+    crop: null as AvatarCrop | null, status: null as string | null,
   }
   // A server's own messages: nobody's name in front, and nothing to mute or pin.
   if (c.kind === 'server') {
     const t = c.thread
-    return { ...base, name: t.name, time: rowTime(t.ts, ctx.now), line: t.preview, unread: t.unread, server: true }
+    return {
+      ...base, name: t.name, time: rowTime(t.ts, ctx.now), line: t.preview, unread: t.unread, server: true,
+      shape: 'server' as const, src: ctx.serverIcon(t.name, t.icon), crop: t.crop ?? null,
+    }
   }
   const chat = { ...base, muted: ctx.muted(c.id), pinned: ctx.pinned(c.id), inCall: ctx.inCall(c.kind, c.id) }
   if (c.kind === 'dm') {
@@ -46,6 +58,7 @@ export const phoneRow = (c: PhoneChat, ctx: RowContext) => {
     return {
       ...chat, name: d.name, time: rowTime(d.lastActiveAt ?? 0, ctx.now), who: said.who, line: said.text,
       unread: d.unread ?? 0, typing: typingIn(ctx.typing, d.id) !== null, room: ctx.roomOf(d.id),
+      shape: 'person' as const, src: d.avatar, crop: d.avatarCrop ?? null, status: ctx.presence(d.id, d.status),
     }
   }
   const g = c.group
@@ -56,7 +69,7 @@ export const phoneRow = (c: PhoneChat, ctx: RowContext) => {
   return {
     ...chat, name: ctx.groupName(g), time: rowTime(+new Date(g.lastMessageAt), ctx.now),
     who: said.who, line: said.text || `${g.memberCount} Members`,
-    unread: g.unread ?? 0, mentions: g.mentions ?? 0,
+    unread: g.unread ?? 0, mentions: g.mentions ?? 0, src: g.avatar ?? null,
   }
 }
 

@@ -15,6 +15,8 @@ const ctx = (over: Partial<RowContext> = {}): RowContext => ({
   muted: () => false, pinned: () => false, inCall: () => false,
   typing: {}, roomOf: () => null,
   groupName: g => g.name ?? 'the members',
+  presence: (_id, fallback) => fallback ?? 'offline',
+  serverIcon: (name, icon) => icon ?? `initials:${name}`,
   ...over,
 })
 const dm = (over: Partial<DM> = {}): PhoneChat => ({
@@ -38,7 +40,33 @@ describe('phoneRow: a chat as the phone’s row wants it', () => {
     expect(phoneRow(dm({ unread: 4 }), ctx())).toEqual({
       id: 'ana', name: 'Ana', time: rowTime(NOW - 60_000, NOW), who: '', line: 'see you', unread: 4, mentions: 0,
       muted: false, pinned: false, typing: false, room: null, inCall: false, active: false, server: false,
+      shape: 'person', src: '', crop: null, status: 'online',
     })
+  })
+
+  it('draws a person’s face, with the presence the app knows over the one the list came with', () => {
+    const crop = { x: 1, y: 2, width: 3, height: 4 } as any
+    const presence = vi.fn(() => 'idle')
+    const row = phoneRow(dm({ avatar: '/a.png', avatarCrop: crop }), ctx({ presence }))
+    expect([row.shape, row.src, row.status]).toEqual(['person', '/a.png', 'idle'])
+    expect(presence).toHaveBeenCalledWith('ana', 'online')
+    expect(row.crop).toBe(crop)
+  })
+
+  it('a group and a server have no presence dot', () => {
+    expect([phoneRow(group({ avatar: '/g.png' }), ctx()).shape, phoneRow(group({ avatar: '/g.png' }), ctx()).src]).toEqual(['group', '/g.png'])
+    expect(phoneRow(group(), ctx()).src).toBeNull()
+    expect(phoneRow(group(), ctx()).status).toBeNull()
+    expect(phoneRow(server, ctx()).status).toBeNull()
+  })
+
+  // Vue compares each prop by identity: a fresh object would redraw every row.
+  it('gives the same values for the same chat', () => {
+    const crop = { x: 1, y: 2, width: 3, height: 4 } as any
+    for (const c of [dm({ avatarCrop: crop }), group(), server]) {
+      const [one, two] = [phoneRow(c, ctx()), phoneRow(c, ctx())]
+      for (const key of Object.keys(one) as (keyof typeof one)[]) expect(two[key]).toBe(one[key])
+    }
   })
 
   it('says You for what you wrote', () => {
@@ -72,6 +100,7 @@ describe('phoneRow: a chat as the phone’s row wants it', () => {
     expect(phoneRow(server, ctx({ muted: () => true, pinned: () => true, inCall: () => true }))).toEqual({
       id: 'notice:s1', name: 'Hills', time: rowTime(NOW - 180_000, NOW), who: '', line: 'You were removed', unread: 2,
       mentions: 0, muted: false, pinned: false, typing: false, room: null, inCall: false, active: false, server: true,
+      shape: 'server', src: 'initials:Hills', crop: null, status: null,
     })
   })
 

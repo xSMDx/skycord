@@ -56,13 +56,11 @@ describe('which list is drawn', () => {
     expect(script).toContain(": view.value === 'notices' && noticeServerId.value ? noticeConvId(noticeServerId.value) : null,")
   })
 
-  it('draws a face for each kind, never one with a button in it', () => {
-    expect(phone).toContain('<template #face>')
-    expect(count(phone, '<Avatar ')).toBe(3)
-    expect(count(phone, '<Avatar still ')).toBe(3)
-    expect(phone).toContain('<StatusDot class="pr-dot" :status="livePresence(c.dm.id, c.dm.status)" />')
-    expect(phone).toContain('<UsersRound v-else')
-    expect(phone).toContain(':src="serverIconFor(c.thread.name, c.thread.icon)"')
+  it('hands the row plain props only: a slot would redraw every row whenever the app draws', () => {
+    expect(phone).not.toContain('<template #')
+    expect(phone).not.toContain('<Avatar')
+    expect(phone).toContain('/>')
+    for (const line of ['presence: livePresence,', 'serverIcon: serverIconFor,']) expect(script).toContain(line)
   })
 
   it('the times are written against a clock that runs on a phone only and stops with the view', () => {

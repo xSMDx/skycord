@@ -46,6 +46,7 @@ const RULED: RuledSite[] = [
   // them follow the accent is later work, not part of this sweep.
   { file: 'components/modals/QuickSwitcherModal.vue', selector: '.qs-av-group', why: 'gradient partner: kept for now, accent-following is later work' },
   { file: 'views/ChatApp.vue', selector: '.grp-av', why: 'gradient partner: kept for now, accent-following is later work' },
+  { file: 'components/phone/PhoneChatRow.vue', selector: '.pc-grp', why: 'gradient partner: the same group avatar, in the phone’s row' },
   { file: 'views/ChatApp.vue', selector: '.grp-header-av', why: 'gradient partner: kept for now, accent-following is later work' },
   { file: 'components/modals/SettingsModal.vue', selector: '.acc-banner-bg', why: 'gradient partner: kept for now, accent-following is later work' },
   { file: 'views/AuthPage.vue', selector: '.b2', why: 'gradient partner: kept for now, accent-following is later work' },

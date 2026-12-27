@@ -12,9 +12,12 @@
  * knows neither `inset` nor `translate`.
  */
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { Bell, BellOff, MailOpen, Phone, Pin, PinOff, ShieldCheck, Volume2 } from 'lucide-vue-next'
+import { Bell, BellOff, MailOpen, Phone, Pin, PinOff, ShieldCheck, UsersRound, Volume2 } from 'lucide-vue-next'
+import Avatar from '@/components/ui/Avatar.vue'
+import StatusDot from '@/components/ui/StatusDot.vue'
 import UnreadBadge from '@/components/ui/UnreadBadge.vue'
 import { createSpring, PALETTE } from '@/motion'
+import type { AvatarCrop } from '@/types'
 import { REST, claim, fingerSpeed, inDeadEdge, keepSide, rowFrom, rowName, settle, type Side } from '@/composables/rowSwipe'
 
 const props = defineProps<{
@@ -23,9 +26,10 @@ const props = defineProps<{
   typing: boolean; room: string | null; inCall: boolean; active: boolean; open: boolean
   /** A server's own messages: marked as one, with no Mute, no Pin and no swipe to the left. */
   server: boolean
+  /** The face. Plain values, so a row nothing happened to is not drawn again. */
+  shape: 'person' | 'group' | 'server'; src: string | null; crop: AvatarCrop | null; status: string | null
 }>()
 const emit = defineEmits<{ select: []; menu: [MouseEvent]; mute: []; pin: []; read: []; open: [boolean] }>()
-defineSlots<{ face?(): unknown }>()
 
 const label = computed(() => rowName(props))
 const can = () => ({ read: props.unread > 0, act: !props.server })
@@ -166,7 +170,17 @@ const onMenu = (e: MouseEvent) => {
       ref="main" type="button" class="pc-main" :class="{ active: props.active }"
       :aria-label="label" :aria-current="props.active ? 'true' : undefined" @click="onTap"
     >
-      <span class="pc-face"><slot name="face" /></span>
+      <span class="pc-face">
+        <template v-if="props.shape === 'person'">
+          <Avatar still :src="props.src ?? ''" :alt="props.name" :crop="props.crop" />
+          <StatusDot class="pr-dot" :status="props.status" />
+        </template>
+        <Avatar still v-else-if="props.shape === 'server'" :src="props.src ?? ''" :alt="props.name" :crop="props.crop" square />
+        <span v-else class="pc-grp">
+          <Avatar still v-if="props.src" :src="props.src" :alt="props.name" />
+          <UsersRound v-else :size="22" :stroke-width="2.25" />
+        </span>
+      </span>
       <span class="pc-body">
         <span class="pc-top">
           <span class="pc-name" :class="{ muted: props.muted }">{{ props.name }}</span>
@@ -229,6 +243,13 @@ const onMenu = (e: MouseEvent) => {
 .pc-main:focus-visible, .pc-under button:focus-visible { outline-offset: -2px !important; }
 
 .pc-face { position: relative; flex: none; width: 48px; height: 48px; }
+.pc-grp {
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+  width: 48px; height: 48px; border-radius: 50%; flex-shrink: 0;
+  background: linear-gradient(135deg, var(--accent), #7b68ee); color: var(--text-strong);
+}
+/* The dot's holes show the surface under it. */
+.pr-dot { position: absolute; right: -1px; bottom: -1px; width: 13px; height: 13px; border-radius: 50%; border: 2.5px solid var(--bg-raised); background: var(--bg-raised); }
 .pc-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
 .pc-top { display: flex; align-items: center; gap: 4px; }

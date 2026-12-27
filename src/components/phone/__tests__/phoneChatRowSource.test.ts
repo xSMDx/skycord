@@ -71,6 +71,30 @@ describe('the row and its names', () => {
   })
 })
 
+describe('the face', () => {
+  const face = () => /<span class="pc-face">[\s\S]*?<span class="pc-body">/.exec(mainButton())?.[0] ?? ''
+
+  it('is drawn by the row from plain props, with no slot', () => {
+    expect(template).not.toContain('<slot')
+    expect(script).toContain("shape: 'person' | 'group' | 'server'; src: string | null; crop: AvatarCrop | null; status: string | null")
+    expect((face().match(/<Avatar\b/g) ?? []).length).toBe(3)
+    expect((face().match(/<Avatar\s+still\b/g) ?? []).length).toBe(3)
+  })
+
+  it('a person has a presence dot, a server a square picture, a group without one the people icon', () => {
+    expect(face()).toMatch(/<template v-if="props\.shape === 'person'">[\s\S]*?<Avatar still :src="props\.src \?\? ''" :alt="props\.name" :crop="props\.crop" \/>\s*<StatusDot class="pr-dot" :status="props\.status" \/>/)
+    expect(face()).toMatch(/v-else-if="props\.shape === 'server'"[^>]*:crop="props\.crop" square/)
+    expect(face()).toMatch(/<span v-else class="pc-grp">\s*<Avatar still v-if="props\.src"[^>]*\/>\s*<UsersRound v-else :size="22" :stroke-width="2\.25" \/>/)
+  })
+
+  it('keeps the sizes it had', () => {
+    expect(rule('.pc-face')).toMatch(/width: 48px; height: 48px/)
+    expect(rule('.pc-grp')).toMatch(/width: 48px; height: 48px; border-radius: 50%/)
+    expect(rule('.pr-dot')).toMatch(/right: -1px; bottom: -1px; width: 13px; height: 13px/)
+    expect(rule('.pr-dot')).toMatch(/border: 2\.5px solid var\(--bg-raised\); background: var\(--bg-raised\)/)
+  })
+})
+
 describe('the buttons under the row', () => {
   it('are real buttons, named by their words', () => {
     expect(button('pc-read')).toMatch(/<MailOpen[\s\S]*<span>Read<\/span>/)

@@ -4302,6 +4302,7 @@ const phoneChats = computed(() => {
       : view.value === 'notices' && noticeServerId.value ? noticeConvId(noticeServerId.value) : null,
     muted: isConvMuted, pinned: isPinned, inCall: convHasCall,
     typing: typingUsers.value, roomOf, groupName: groupDisplayName,
+    presence: livePresence, serverIcon: serverIconFor,
   }
   return conversations.value.map(c => ({ c, row: phoneRow(c, ctx) }))
 })
@@ -6512,19 +6513,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               :open="openRow === c.id" :data-overlay="openRow === c.id ? '' : undefined"
               @open="setRowOpen(c.id, $event)" @select="openChat(c)" @menu="openRowMenu($event, c)"
               @mute="toggleRowMute(c.id)" @pin="toggleRowPin(c.id)" @read="readChat(c)"
-            >
-              <template #face>
-                <template v-if="c.kind === 'dm'">
-                  <Avatar still :src="c.dm.avatar" :alt="c.dm.name" :crop="c.dm.avatarCrop" />
-                  <StatusDot class="pr-dot" :status="livePresence(c.dm.id, c.dm.status)" />
-                </template>
-                <Avatar still v-else-if="c.kind === 'server'" :src="serverIconFor(c.thread.name, c.thread.icon)" :alt="c.thread.name" :crop="c.thread.crop" square />
-                <span v-else class="grp-av pr-grp">
-                  <Avatar still v-if="c.group.avatar" :src="c.group.avatar" :alt="groupDisplayName(c.group)" />
-                  <UsersRound v-else :size="22" :stroke-width="2.25" />
-                </span>
-              </template>
-            </PhoneChatRow>
+            />
           </template>
           <template v-else>
             <template v-for="c in conversations" :key="c.id">
@@ -7890,8 +7879,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 }
 
 /* A phone row's face fills its 48px; the dot is ringed in the row's own fill. */
-.grp-av.pr-grp{display:flex;width:48px;height:48px}
-.pr-dot{position:absolute;right:-1px;bottom:-1px;width:13px;height:13px;border-radius: 50%;border:2.5px solid var(--bg-raised);background:var(--bg-raised)}
 
 /* Group header avatar */
 .grp-header-av{
