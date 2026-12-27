@@ -121,11 +121,13 @@ These were shown in the mock but never asked one by one. The plan follows them u
 - Produces: `const listShown = computed<'home' | 'server' | 'none'>()`. On a computer it follows `view` exactly as today; on a phone it is `home` for Chats, `server` for Servers and `none` for the others.
 - `PhoneChatsHeader.vue`: props `{ requests: number }`, emits `friends`, `newMessage`, `search`. `PhoneNoServers.vue`: emits `create`, `join`, `explore`.
 
-- [ ] **Step 1: Write the failing tests** (source, as `navMotionSource.test.ts` does): both sidebars are chosen by `listShown`; the rail shows on a phone only in the Servers tab; the logo and the unread faces are not drawn in it there; the user panel is not drawn on a phone; the bar's height is kept free under both lists.
+- [ ] **Step 1: Write the failing tests** (source, as `navMotionSource.test.ts` does): both sidebars are chosen by `listShown`; the rail shows on a phone only in the Servers tab; the logo and the unread faces are not drawn in it there; the user panel is not drawn on a phone; the bar's height is kept free under both lists; joining, creating and picking a server end in the Servers tab; opening a channel from search leaves the tab as it was.
 - [ ] **Step 2: Run** → FAIL.
 - [ ] **Step 3: Implement.**
   - Chats: `PhoneChatsHeader` ("Chats", friends with a badge, new message, a search field that opens the quick switcher) replaces the search button, the Friends row and the "Direct Messages" label. The rows stay as they are; slice 2 changes them. The list takes the full width.
   - Servers: rail and channels as today. Choosing the tab with no server open opens the last one, else the first. No servers → `PhoneNoServers`.
+  - `view` follows the tab, so everything that asks for it stays true: choosing Servers goes through `openServer` unless `view` is already `server`; choosing Chats from a server sets `friends` without pushing it over the list. Voice and You leave it alone. The rail marks its server by `listShown` on a phone, not by `view`.
+  - `openServer` itself never changes the tab, because a channel opened from search or a notification has its own way back. The places that end on a server's list do: joining by an invite or from Explore, creating one, and picking a server in search call `selectTab('servers')`.
   - A server that went away: on a phone, `openFriends()` as the way out becomes `selectTab('servers')`; on a computer nothing changes.
 - [ ] **Step 4: Run** → PASS, with `npx vitest run src` and `npx vue-tsc --noEmit`. **Step 5: Commit** `Put chats and servers in their own tabs`.
 
