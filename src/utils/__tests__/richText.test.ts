@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from 'vitest'
 // not load under Node. Only the pack name is read, so a stand-in is enough.
 vi.mock('@/composables/useAppearance', () => ({ appearance: { emojiPack: 'native' } }))
 
-const { renderMessage } = await import('../richText')
+const { renderMessage, stripMarkers } = await import('../richText')
 
 // The line break either side of a block element is dropped: the block already
 // breaks the line, and a <br> beside it renders as an empty line. The rule
@@ -100,5 +100,30 @@ describe('renderMessage: role mentions', () => {
   it('stripMarkers gives @Name for a role and for a person', async () => {
     const { stripMarkers } = await import('../richText')
     expect(stripMarkers('hey <@&Mods> and <@Bea>')).toBe('hey @Mods and @Bea')
+  })
+})
+
+// Angle brackets around a link ask for no preview; they are not part of the text.
+describe('a link in angle brackets', () => {
+  it('is drawn as the link alone', () => {
+    const html = renderMessage('see <https://a.example/x> now')
+    expect(html).toBe('see <a href="https://a.example/x" target="_blank" rel="noopener noreferrer" class="msg-link">https://a.example/x</a> now')
+    expect(stripMarkers('see <https://a.example/x> now')).toBe('see https://a.example/x now')
+  })
+
+  it('is still escaped', () => {
+    const html = renderMessage('<https://a.example/?a=1&b=2>')
+    expect(html).toContain('href="https://a.example/?a=1&amp;b=2"')
+    expect(html).toContain('>https://a.example/?a=1&amp;b=2</a>')
+    expect(renderMessage('<https://a.example/"onmouseover=alert(1)>')).not.toContain('"onmouseover')
+  })
+
+  it('leaves mentions, time tokens and a spaced bracket alone', () => {
+    expect(renderMessage('<@Name>')).toBe('<span class="mention">@Name</span>')
+    expect(renderMessage('<t:1:R>')).toContain('msg-time-token')
+    const html = renderMessage('a < b https://a.example >')
+    expect(html).toContain('a &lt; b ')
+    expect(html).toMatch(/<\/a> &gt;$/)
+    expect(stripMarkers('a < b https://a.example >')).toBe('a < b https://a.example >')
   })
 })

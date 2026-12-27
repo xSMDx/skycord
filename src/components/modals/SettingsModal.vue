@@ -1236,6 +1236,13 @@ const handleSelfRevoked = () => handleLogout()
               </div>
               <div class="st-field st-field-sep">
                 <div class="st-field-left">
+                  <span class="st-field-label">Show link previews</span>
+                  <span class="st-field-value muted">Cards, pictures and GIFs under messages with links. Playing a video connects you to YouTube.</span>
+                </div>
+                <ToggleSwitch :model-value="appearance.linkPreviews" label="Show link previews" @update:model-value="setAppearance({ linkPreviews: !appearance.linkPreviews })" />
+              </div>
+              <div class="st-field st-field-sep">
+                <div class="st-field-left">
                   <span class="st-field-label">Display Name Styles</span>
                   <span class="st-field-value muted">Enable custom display-name colors and effects across Skycord.</span>
                 </div>
