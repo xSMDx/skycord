@@ -82,7 +82,7 @@ describe('v-tip and the click that opened something', () => {
   const settle = () => vi.advanceTimersByTime(OPEN_DELAY + 50)
 
   const listening = () => {
-    const on: Record<string, () => void> = {}
+    const on: Record<string, (e?: { pointerType: string }) => void> = {}
     const a = new Map<string, string>()
     const el = {
       textContent: '',
@@ -90,7 +90,7 @@ describe('v-tip and the click that opened something', () => {
       setAttribute: (k: string, v: string) => { a.set(k, v) },
       hasAttribute: (k: string) => a.has(k),
       removeAttribute: (k: string) => { a.delete(k) },
-      addEventListener: (k: string, fn: () => void) => { on[k] = fn },
+      addEventListener: (k: string, fn: (e?: { pointerType: string }) => void) => { on[k] = fn },
       removeEventListener: () => {},
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }),
     } as unknown as HTMLElement
@@ -124,14 +124,37 @@ describe('v-tip and the click that opened something', () => {
     expect(tipState.open).toBe(false)
   })
 
-  it('a hover still shows it, pointer or not — mouseenter is not focus', () => {
+  it('a hover still shows it, pointer or not — hovering is not focus', () => {
     const { el, on } = listening()
     ;(vTip as any).mounted(el, tip('Mute'))
     inputWas('pointer')
-    on.mouseenter()
+    on.pointerenter({ pointerType: 'mouse' })
     settle()
     expect(tipState.open).toBe(true)
-    on.mouseleave()
+    on.pointerleave({ pointerType: 'mouse' })
+    expect(tipState.open).toBe(false)
+  })
+
+  it('a pen that hovers shows it too', () => {
+    const { el, on } = listening()
+    ;(vTip as any).mounted(el, tip('Mute'))
+    on.pointerenter({ pointerType: 'pen' })
+    settle()
+    expect(tipState.open).toBe(true)
+    on.pointerleave({ pointerType: 'pen' })
+  })
+
+  it('a tap never shows it, not even through the mouse events a phone makes up after one', () => {
+    // A finger has no hover. After a tap the browser also sends mouseenter, as
+    // if a mouse had come to rest there, and nothing ever sends the leave: the
+    // tip stayed up over whatever the tap had opened.
+    const { el, on } = listening()
+    ;(vTip as any).mounted(el, tip('Deafen'))
+    inputWas('pointer')
+    const touch = { pointerType: 'touch' }
+    for (const k of ['pointerenter', 'pointerdown', 'pointerup', 'pointerleave']) on[k]?.(touch)
+    for (const k of ['mouseover', 'mouseenter', 'mousemove', 'mousedown', 'focus', 'mouseup', 'click']) on[k]?.()
+    settle()
     expect(tipState.open).toBe(false)
   })
 })

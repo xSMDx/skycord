@@ -1192,7 +1192,10 @@ const railCard = createHoverCard<string>({
     railPreviewAnchor.value = { serverId: st.key, x: r.left, y: r.top, w: r.width, h: r.height }
   },
 })
-const onRailHover = (e: MouseEvent, serverId: string) => {
+const onRailHover = (e: PointerEvent, serverId: string) => {
+  // A finger does not hover. On mouse events this opened after every tap on a
+  // phone, over the channels the tap had just opened (see vTip).
+  if (e.pointerType === 'touch') return
   railIcons.set(serverId, e.currentTarget as HTMLElement)
   railCard.enterAnchor(serverId)
 }
@@ -6188,8 +6191,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           :aria-current="view==='server' && activeServerId===srv.id ? 'page' : undefined"
           @keydown.self.enter.prevent="openServer(srv)"
           @keydown.self.space.prevent="openServer(srv)"
-          @mouseenter="onRailHover($event, srv.id)"
-          @mouseleave="railCard.leaveAnchor()"
+          @pointerenter="onRailHover($event, srv.id)"
+          @pointerleave="railCard.leaveAnchor()"
           @pointerdown="railCard.close()"
           @contextmenu.prevent.stop="openRailMenu($event, srv)"
           @click.stop="openServer(srv)">

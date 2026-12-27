@@ -50,7 +50,13 @@ describe('rail card: what it draws', () => {
 describe('rail card: the pointer', () => {
   it('opens on the tooltip delay and follows the pointer from icon to icon through createHoverCard', () => {
     expect(chatApp).toMatch(/const railCard = createHoverCard<string>\(\{\s*openDelay: TIP_OPEN_DELAY, closeGrace: RAIL_CLOSE_GRACE,/)
-    expect(chatApp).toMatch(/@mouseenter="onRailHover\(\$event, srv\.id\)"\s*@mouseleave="railCard\.leaveAnchor\(\)"\s*@pointerdown="railCard\.close\(\)"/)
+    expect(chatApp).toMatch(/@pointerenter="onRailHover\(\$event, srv\.id\)"\s*@pointerleave="railCard\.leaveAnchor\(\)"\s*@pointerdown="railCard\.close\(\)"/)
+  })
+
+  it('never opens for a finger: a phone sends a mouseenter after a tap, and no leave', () => {
+    const hover = /const onRailHover = \(e: PointerEvent, serverId: string\) => \{([\s\S]*?)\n\}/.exec(chatApp)?.[1] ?? ''
+    expect(hover).toMatch(/^\s*if \(e\.pointerType === 'touch'\) return/m)
+    expect(chatApp).not.toMatch(/@mouse(enter|over)="onRailHover/)
   })
 
   it('is still not a menu: nothing inside takes the pointer', () => {
