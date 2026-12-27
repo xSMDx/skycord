@@ -33,7 +33,7 @@ import { toClientMessage } from '@/composables/useMessageAdapter'
 import { ownEcho } from '@/composables/ownEcho'
 import { statusLabel, setChosenStatus, chosenStatus, startIdleWatch, stopIdleWatch, applyPresence, livePresence, resetPresenceMap, type ChosenStatus } from '@/composables/usePresence'
 import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundSocket'
-import { createConnectCatchUp } from '@/composables/connectCatchUp'
+import { createConnectCatchUp, createLatestAnswer } from '@/composables/connectCatchUp'
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { installWatcherCue } from '@/composables/watcherCue'
@@ -144,7 +144,7 @@ import {
   alertedChannels, noteAlert, clearAlert, desktopDelivers, windowInFront,
 } from '@/composables/useNotifications'
 import { soundMessage, soundNotification, soundRemoved, soundBanLifted } from '@/composables/useSounds'
-import { homeUnread, countLabel, BADGE_CAP } from '@/composables/homeUnread'
+import { homeUnread, countLabel, createChatReads, BADGE_CAP } from '@/composables/homeUnread'
 import { createReadSync, type ReadKind } from '@/composables/readSync'
 import { conversationOnScreen } from '@/composables/onScreen'
 import { createSeenIds } from '@/composables/seenIds'
@@ -2703,6 +2703,8 @@ let unmounted = false
 onBeforeUnmount(() => { unmounted = true })
 const readSync = createReadSync((kind, id) => (
   kind === 'dm' ? api.markDMRead(id) : kind === 'group' ? api.markGroupRead(id) : api.markChannelRead(id)))
+/** So a list asked for before a reading cannot bring the count back. */
+const chatReads = createChatReads()
 /** One message, one sound and one count, however often the wire hands it over. */
 const firstSight = createSeenIds()
 /**
@@ -2713,6 +2715,7 @@ const firstSight = createSeenIds()
 const readConversation = (kind: 'dm' | 'group', id: string): void => {
   const row = kind === 'dm' ? dmsData.value.find(x => x.id === id) : groupsData.value.find(x => x.id === id)
   if (row) row.unread = undefined
+  chatReads.read(id)
   readSync.now(kind, id)
 }
 /** The only way a channel becomes read, for the same reason. */
@@ -2819,24 +2822,49 @@ const currentTypers = computed(() => {
  * Two sources feed this — message history and the friends list — and they
  * arrive in either order, so a row already carrying a real last message must
  * not be flattened by the blank one a friend row supplies.
+ *
+ * `asked` comes with the message history only: what the rows showed when it was
+ * asked for, to weigh its counts and lines against what has happened since.
  */
-const mergeDMs = (incoming: DM[]) => {
+const mergeDMs = (incoming: DM[], asked?: {
+  count: (id: string, now: number, server: number) => number
+  activeAt: Map<string, number | undefined>
+}) => {
   const byId = new Map(dmsData.value.map(d => [d.id, d]))
   for (const next of incoming) {
-    const cur = byId.get(next.id)
-    if (!cur) { dmsData.value.push(next); byId.set(next.id, next); continue }
-    cur.name   = next.name
-    cur.avatar = next.avatar
-    cur.status = next.status
-    // The server's count, once: never over a live one, never for the chat on screen.
-    if (next.unread && cur.unread === undefined && !lookingAt('dm', next.id)) cur.unread = next.unread
-    if (next.lastMsg) cur.lastMsg = next.lastMsg
-    if (next.lastActiveAt) cur.lastActiveAt = next.lastActiveAt
+    let cur = byId.get(next.id)
+    if (!cur) {
+      dmsData.value.push(next)
+      cur = dmsData.value[dmsData.value.length - 1]!
+      byId.set(next.id, cur)
+    } else {
+      cur.name   = next.name
+      cur.avatar = next.avatar
+      cur.status = next.status
+      // A line that landed here while the list was on its way is newer than the list's.
+      if (!asked || cur.lastActiveAt === asked.activeAt.get(next.id)) {
+        if (next.lastMsg) cur.lastMsg = next.lastMsg
+        if (next.lastActiveAt) cur.lastActiveAt = next.lastActiveAt
+      }
+    }
+    // A friend row says nothing about counts, and must not clear one.
+    if (!asked) continue
+    const looking = lookingAt('dm', next.id)
+    cur.unread = (looking ? 0 : asked.count(next.id, cur.unread ?? 0, next.unread ?? 0)) || undefined
+    // The server still counts what is on screen: tell it, or a reload brings the count back.
+    if (looking && next.unread) readConversation('dm', next.id)
   }
 }
 
-const loadFriends = async () => {
-  apiLoading.value = true
+// Both lists are loaded again after a reconnect, so two requests can be out at once.
+const friendsAnswer = createLatestAnswer()
+const dmsAnswer = createLatestAnswer()
+const groupsAnswer = createLatestAnswer()
+
+/** `quiet` is for loading again behind a list that is already there. */
+const loadFriends = async (quiet = false) => {
+  if (!quiet) apiLoading.value = true
+  const latest = friendsAnswer()
   try {
     // Prefs ride along with the boot fetch so the sidebar can order itself
     // without visibly reshuffling after first paint — but they are NOT allowed
@@ -2845,6 +2873,7 @@ const loadFriends = async () => {
     // (the DM list is rebuilt from friends). Pin/mute are a nicety; the
     // conversation list is the app. Worst case here is an unsorted sidebar.
     const [fr, pnd] = await Promise.all([getFriends(), getPending()])
+    if (unmounted || !latest()) return
     api.getConvPrefs()
       .then(cp => setAllConvPrefs(cp.prefs || {}))
       .catch(e => console.warn('[prefs] pin/mute unavailable — sidebar unsorted', e))
@@ -2859,16 +2888,24 @@ const loadFriends = async () => {
     // Conversations you've actually had, whoever you're friends with now.
     // Detached like prefs above: if this fails you lose history-only DMs for
     // the session, not the whole sidebar.
+    const asked = {
+      count: chatReads.asked(dmsData.value),
+      activeAt: new Map(dmsData.value.map(d => [d.id, d.lastActiveAt])),
+    }
+    const latestDMs = dmsAnswer()
     api.getMyDMs()
-      .then(({ dms }) => mergeDMs(dms.map(d => ({
-        id:       d.id,
-        name:     d.displayName || d.username,
-        avatar:   avatarFor(d.username, d.avatar),
-        status:   d.status as any,
-        lastMsg:  previewText({ content: d.lastMessage, summary: d.lastAttachments }),
-        lastActiveAt: d.lastMessageAt ? +new Date(d.lastMessageAt) : 0,
-        unread:   d.unread && d.unread > 0 ? d.unread : undefined,
-      }))))
+      .then(({ dms }) => {
+        if (unmounted || !latestDMs()) return
+        mergeDMs(dms.map(d => ({
+          id:       d.id,
+          name:     d.displayName || d.username,
+          avatar:   avatarFor(d.username, d.avatar),
+          status:   d.status as any,
+          lastMsg:  previewText({ content: d.lastMessage, summary: d.lastAttachments }),
+          lastActiveAt: d.lastMessageAt ? +new Date(d.lastMessageAt) : 0,
+          unread:   d.unread && d.unread > 0 ? d.unread : undefined,
+        })), asked)
+      })
       .catch(e => console.warn('[dms] history unavailable — showing friends only', e))
 
     // Friends get a row too, so you can start a conversation that doesn't
@@ -2884,7 +2921,7 @@ const loadFriends = async () => {
   } catch (e) {
     console.error('[loadFriends]', e)
   } finally {
-    apiLoading.value = false
+    if (!quiet) apiLoading.value = false
   }
 }
 
@@ -2942,14 +2979,35 @@ const toGroup = (g: any): Group => ({
 })
 
 const loadMyGroups = async () => {
+  const count = chatReads.asked(groupsData.value)
+  const saidAt = new Map(groupsData.value.map(g => [g.id, g.lastMessageAt]))
+  const latest = groupsAnswer()
   try {
     const data = await getMyGroups()
-    // The count is added here and not in toGroup: a group:updated goes through
-    // toGroup too, and it carries no count, so it must not be able to erase one.
-    groupsData.value = data.groups.map(g => ({
-      ...toGroup(g),
-      ...(g.unread > 0 && !lookingAt('group', g.id) ? { unread: g.unread as number } : {}),
-    }))
+    if (unmounted || !latest()) return
+    const had = new Map(groupsData.value.map(g => [g.id, g]))
+    const seen: string[] = []
+    // The count and the last line are added here and not in toGroup: a
+    // group:updated goes through toGroup too, and it carries neither, so it
+    // must not be able to erase them.
+    groupsData.value = data.groups.map(g => {
+      const old = had.get(g.id)
+      const row: Group = { ...toGroup(g), lastMsg: previewText({ content: g.lastMessage, summary: g.lastAttachments }) }
+      // Something said here while the list was on its way is newer than its line.
+      if (old?.lastMsg && old.lastMessageAt !== saidAt.get(g.id)) {
+        row.lastMsg = old.lastMsg
+        row.lastMessageAt = old.lastMessageAt
+      }
+      const looking = lookingAt('group', g.id)
+      const unread = looking ? 0 : count(g.id, old?.unread ?? 0, g.unread ?? 0)
+      if (unread) row.unread = unread
+      if (looking && g.unread) seen.push(row.id)
+      return row
+    })
+    // The open group's header reads its own copy of the row.
+    const open = groupsData.value.find(g => g.id === activeGroup.value?.id)
+    if (open) activeGroup.value = open
+    for (const id of seen) readConversation('group', id)
   } catch (e) { console.error('[loadMyGroups]', e) }
 }
 
@@ -3770,8 +3828,12 @@ const refreshChannelCounts = async (): Promise<void> => {
   if (c?.kind === 'channel') readChannel(c.id)
 }
 const connectCatchUp = createConnectCatchUp({
-  catchUp: () => {
+  catchUp: first => {
     void refreshChannelCounts()
+    // Sign-in loads the chat lists itself; only a lost connection leaves them behind.
+    if (first) return
+    void loadFriends(true)
+    void loadMyGroups()
   },
 })
 watch(socketConnected, on => { if (on) connectCatchUp.connected() }, { immediate: true })

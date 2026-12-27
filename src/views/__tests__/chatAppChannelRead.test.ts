@@ -87,6 +87,8 @@ describe('the count of a channel', () => {
 describe('when the list of counts is asked for', () => {
   it('has one caller, which reads the channel on screen again after the answer', () => {
     expect(count(code, 'loadChannelCounts(')).toBe(1)
+    // A connect, changed access, the two joins and an unknown channel: none at boot.
+    expect(count(code, 'refreshChannelCounts(')).toBe(5)
     const body = block('const refreshChannelCounts = ')
     // Signed out meanwhile: what is on screen is the next person's, not this page's.
     expect(body).toContain('\n  await loadChannelCounts()\n  if (unmounted) return\n'
@@ -131,6 +133,85 @@ describe('when the list of counts is asked for', () => {
       + '      void refreshChannelCounts()\n    }\n'
     expect(handler).toContain(asks)
     expect(handler.indexOf(asks)).toBeLessThan(handler.indexOf('markUnread('))
+  })
+})
+
+describe('catching up the chat list', () => {
+  it('loads both lists after every connect but the first, with the same wait as the counts', () => {
+    expect(block('const connectCatchUp = createConnectCatchUp(')).toContain(
+      '\n  catchUp: first => {\n    void refreshChannelCounts()\n')
+    expect(block('const connectCatchUp = createConnectCatchUp(')).toContain(
+      '\n    if (first) return\n    void loadFriends(true)\n    void loadMyGroups()\n')
+  })
+
+  it('shows no loading state over the list that is there', () => {
+    const body = block('const loadFriends = ')
+    expect(body).toContain('const loadFriends = async (quiet = false) => {\n')
+    expect(body).toContain('\n  if (!quiet) apiLoading.value = true\n')
+    expect(body).toContain('\n    if (!quiet) apiLoading.value = false\n')
+  })
+
+  it('drops an answer that was overtaken, or that lands after sign-out', () => {
+    expect(block('const loadFriends = ')).toContain('\n  const latest = friendsAnswer()\n')
+    expect(block('const loadFriends = ')).toContain('\n    if (unmounted || !latest()) return\n    api.getConvPrefs()\n')
+    expect(block('const loadFriends = ')).toContain('\n    const latestDMs = dmsAnswer()\n')
+    expect(block('const loadFriends = ')).toContain('\n        if (unmounted || !latestDMs()) return\n')
+    expect(block('const loadMyGroups = ')).toContain('\n  const latest = groupsAnswer()\n')
+    expect(block('const loadMyGroups = ')).toContain('\n    if (unmounted || !latest()) return\n')
+  })
+
+  it('notes the rows as each list is asked for, and every reading', () => {
+    expect(block('const readConversation = ')).toContain('\n  chatReads.read(id)\n')
+    const friends = block('const loadFriends = ')
+    const noted = friends.indexOf('\n    const asked = {\n      count: chatReads.asked(dmsData.value),\n'
+      + '      activeAt: new Map(dmsData.value.map(d => [d.id, d.lastActiveAt])),\n    }\n')
+    expect(noted).toBeGreaterThan(-1)
+    expect(noted).toBeLessThan(friends.indexOf('api.getMyDMs()'))
+    const groups = block('const loadMyGroups = ')
+    expect(groups).toContain('\n  const count = chatReads.asked(groupsData.value)\n'
+      + '  const saidAt = new Map(groupsData.value.map(g => [g.id, g.lastMessageAt]))\n')
+    expect(groups.indexOf('const count = ')).toBeLessThan(groups.indexOf('await getMyGroups()'))
+  })
+
+  it('lets only the message list’s answer settle a DM’s count, not a friend row', () => {
+    const body = block('const mergeDMs = ')
+    expect(body).toContain('\n    if (!asked) continue\n    const looking = lookingAt(\'dm\', next.id)\n'
+      + '    cur.unread = (looking ? 0 : asked.count(next.id, cur.unread ?? 0, next.unread ?? 0)) || undefined\n')
+    expect(block('const loadFriends = ')).toContain('\n        })), asked)\n')
+    expect(count(code, 'mergeDMs(')).toBe(2)
+    expect(count(code, '})), asked)')).toBe(1)
+  })
+
+  it('settles a group’s count by the same rule, none for the one on screen', () => {
+    expect(block('const loadMyGroups = ')).toContain("\n      const looking = lookingAt('group', g.id)\n"
+      + '      const unread = looking ? 0 : count(g.id, old?.unread ?? 0, g.unread ?? 0)\n'
+      + '      if (unread) row.unread = unread\n')
+  })
+
+  it('tells the server about a count for the chat on screen, or a reload brings it back', () => {
+    expect(block('const mergeDMs = ')).toContain("\n    if (looking && next.unread) readConversation('dm', next.id)\n")
+    const groups = block('const loadMyGroups = ')
+    expect(groups).toContain('\n      if (looking && g.unread) seen.push(row.id)\n')
+    // After the rows are in: reading clears the row it finds.
+    expect(groups).toContain("\n    for (const id of seen) readConversation('group', id)\n")
+  })
+
+  it('keeps a line that landed while the list was on its way', () => {
+    expect(block('const mergeDMs = ')).toContain(
+      '\n      if (!asked || cur.lastActiveAt === asked.activeAt.get(next.id)) {\n'
+      + '        if (next.lastMsg) cur.lastMsg = next.lastMsg\n'
+      + '        if (next.lastActiveAt) cur.lastActiveAt = next.lastActiveAt\n      }\n')
+    expect(block('const loadMyGroups = ')).toContain(
+      '\n      if (old?.lastMsg && old.lastMessageAt !== saidAt.get(g.id)) {\n'
+      + '        row.lastMsg = old.lastMsg\n        row.lastMessageAt = old.lastMessageAt\n      }\n')
+  })
+
+  it('takes a group’s last line from the list, and keeps the open group’s header on its new row', () => {
+    const body = block('const loadMyGroups = ')
+    expect(body).toContain(
+      'const row: Group = { ...toGroup(g), lastMsg: previewText({ content: g.lastMessage, summary: g.lastAttachments }) }\n')
+    expect(body).toContain('\n    const open = groupsData.value.find(g => g.id === activeGroup.value?.id)\n'
+      + '    if (open) activeGroup.value = open\n')
   })
 })
 

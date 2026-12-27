@@ -52,3 +52,18 @@ export const createConnectCatchUp = (opts: {
     stop,
   }
 }
+
+/**
+ * For a list that can be asked for again before it has answered. Call it as the
+ * request goes; call what it returns as the answer comes, which is false once a
+ * later request has gone. The older answer is not used even if it comes first:
+ * the later one's rows were noted before it, so what it changed would pass for
+ * something that happened here.
+ */
+export const createLatestAnswer = () => {
+  let sent = 0
+  return () => {
+    const mine = ++sent
+    return (): boolean => mine === sent
+  }
+}

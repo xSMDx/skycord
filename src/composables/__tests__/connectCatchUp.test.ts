@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { RECONNECT_SPREAD_MS, createConnectCatchUp } from '../connectCatchUp'
+import { RECONNECT_SPREAD_MS, createConnectCatchUp, createLatestAnswer } from '../connectCatchUp'
 
 describe('createConnectCatchUp: what to ask the server when the socket connects', () => {
   const catchUp = vi.fn()
@@ -79,5 +79,22 @@ describe('createConnectCatchUp: what to ask the server when the socket connects'
     expect(c.firstAskAbout('c2')).toBe(true)
     c.connected()
     expect(c.firstAskAbout('c1')).toBe(true)
+  })
+})
+
+describe('createLatestAnswer: two requests for one list', () => {
+  it('uses the answer of a request that nothing has followed', () => {
+    const ask = createLatestAnswer()
+    expect(ask()()).toBe(true)
+    expect(ask()()).toBe(true)
+  })
+
+  it('drops an overtaken answer, whether it arrives first or last', () => {
+    const ask = createLatestAnswer()
+    const one = ask()
+    const two = ask()
+    expect(one()).toBe(false)
+    expect(two()).toBe(true)
+    expect(one()).toBe(false)
   })
 })
