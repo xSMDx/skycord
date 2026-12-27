@@ -35,6 +35,10 @@ services:
       ATTACH_MAX_BYTES: ${ATTACH_MAX_BYTES:-}
       CLAMD_HOST: ${CLAMD_HOST:-}
       CLAMD_PORT: ${CLAMD_PORT:-}
+      # Link previews: on, known (YouTube and Steam only) or off. Empty = on.
+      LINK_PREVIEWS: ${LINK_PREVIEWS:-}
+      LINK_PREVIEWS_STEAM_COUNTRY: ${LINK_PREVIEWS_STEAM_COUNTRY:-}
+      LINK_PREVIEWS_STORAGE_MB: ${LINK_PREVIEWS_STORAGE_MB:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
       TRUST_CF_IP: ${TRUST_CF_IP:-false}
