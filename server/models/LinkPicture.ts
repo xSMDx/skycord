@@ -36,7 +36,7 @@ const LinkPictureSchema = new Schema<ILinkPicture>(
   { timestamps: true, versionKey: false },
 )
 
-LinkPictureSchema.index({ usedAt: 1 })
+LinkPictureSchema.index({ usedAt: 1, _id: 1 })
 LinkPictureSchema.index({ createdAt: 1 })
 
 export const LinkPicture = mongoose.model<ILinkPicture>('LinkPicture', LinkPictureSchema)
