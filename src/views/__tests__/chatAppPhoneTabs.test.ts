@@ -196,7 +196,10 @@ describe('the view follows the tab', () => {
 
 describe('a server that goes away', () => {
   it('leaves a phone on Servers if it was on screen, and alone if not', () => {
-    expect(between('const leaveLostServer = ', '\n}')).toContain("if (!isMobile.value) openFriends()\n  else if (view.value === 'server') showTab('servers')")
+    const leave = between('const leaveLostServer = ', '\n}')
+    expect(leave).toContain("if (!isMobile.value) { openFriends(); return }\n  if (view.value !== 'server') return\n")
+    // Looking at it: its channel is up, or its list is. Under the other tabs the view lets go quietly.
+    expect(leave).toContain("if (mobileNav.onConversation.value || mobileNav.tab.value === 'servers') showTab('servers')\n  else view.value = 'friends'")
     for (const [start, end] of [['const doLeaveServer = ', 'const doDeleteServer'], ["socketOn('onServerDeleted'", '})'], ["socketOn('onServerMemberLeft'", 'const openDM = ']]) {
       expect(between(start, end)).toContain('leaveLostServer()')
     }
@@ -230,5 +233,15 @@ describe('what ends on the list of a server', () => {
     expect(made.indexOf('toServerList()')).toBeLessThan(made.indexOf("view.value = 'server'"))
     const found = between('const joinFromDiscover = ', '\n}')
     expect(found).toContain('toServerList()\n      await openServer(joined)')
+  })
+})
+
+describe('what a list that is up leaves behind', () => {
+  it('parks the view on Friends when there is no server to open', () => {
+    expect(between('const followTab = (): void => {', '\n}')).toContain("else if (to === 'server' && noServers.value) { view.value = 'friends'; activeDM.value = null }")
+  })
+
+  it('fills no chat row: none is open while the list is up', () => {
+    expect(app).toContain("activeId: !mobileNav.onConversation.value ? null\n      : view.value === 'dm'")
   })
 })

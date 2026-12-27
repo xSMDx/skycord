@@ -4336,7 +4336,9 @@ const phoneChats = computed(() => {
   if (!isMobile.value) return []
   const ctx: RowContext = {
     me: authUser.value?.id ?? '', now: rowNow.value,
-    activeId: view.value === 'dm' ? activeDM.value?.id ?? null
+    // On a phone no chat is open while the list is up, though the view still names one.
+    activeId: !mobileNav.onConversation.value ? null
+      : view.value === 'dm' ? activeDM.value?.id ?? null
       : view.value === 'group' ? activeGroup.value?.id ?? null
       : view.value === 'notices' && noticeServerId.value ? noticeConvId(noticeServerId.value) : null,
     muted: isConvMuted, pinned: isPinned, inCall: convHasCall,
@@ -4813,8 +4815,10 @@ const openFriends = () => {
 
 /** A server that was on screen and is gone. */
 const leaveLostServer = (): void => {
-  if (!isMobile.value) openFriends()
-  else if (view.value === 'server') showTab('servers')
+  if (!isMobile.value) { openFriends(); return }
+  if (view.value !== 'server') return
+  if (mobileNav.onConversation.value || mobileNav.tab.value === 'servers') showTab('servers')
+  else view.value = 'friends'
 }
 
 // ── What a phone's tab does to the view ─────────────────────────────────────
@@ -4828,6 +4832,8 @@ const followTab = (): void => {
   if (to === 'friends') { view.value = 'friends'; activeDM.value = null; return }
   const srv = to === 'server' ? activeServer.value ?? servers.value[0] : null
   if (srv) void openServer(srv)
+  // None left to be on: a window widened from here must not draw an empty server.
+  else if (to === 'server' && noServers.value) { view.value = 'friends'; activeDM.value = null }
 }
 /** The pop's length (--dur-4). Changing the view sooner changes what the leaving screen shows. */
 const POP_MS = 340
