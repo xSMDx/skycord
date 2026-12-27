@@ -52,6 +52,8 @@ export const useMobileNav = () => {
     progress.value = 1
   }
   const backToList = () => { screen.value = 'list'; progress.value = 0 }
+  /** Name the home tab and leave the screen as it is: a call answered. */
+  const setHome = (home: MobileTab) => { tab.value = home }
   /** Show a tab's list. Takes a pushed conversation off the screen. */
   const selectTab = (t: MobileTab) => { tab.value = t; backToList() }
 
@@ -65,6 +67,7 @@ export const useMobileNav = () => {
 
     openConversation,
     backToList,
+    setHome,
     selectTab,
 
     /** Called by the gesture layer — the only writers of the raw refs. */

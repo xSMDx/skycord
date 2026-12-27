@@ -103,7 +103,7 @@ describe('the open row', () => {
   })
 
   it('it closes when the list is left, the window grows, or its chat moves on', () => {
-    expect(script).toContain('watch([view, () => mobileNav.onConversation.value, isMobile], () => { openRow.value = null })')
+    expect(script).toContain('watch([view, () => mobileNav.tab.value, () => mobileNav.onConversation.value, isMobile], () => { openRow.value = null })')
     // The list is handed over to be asked for: with no row open it is not read.
     expect(script).toContain('watch(() => rowStand(openRow.value, () => phoneChats.value), (now, before) => {')
     expect(script).toContain('if (movedOn(before, now)) openRow.value = null')

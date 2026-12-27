@@ -10,7 +10,7 @@ import {
 
 import { useAuth }                          from '@/composables/useAuth'
 import { useViewport }                      from '@/composables/useViewport'
-import { useMobileNav }                     from '@/composables/useMobileNav'
+import { useMobileNav, type MobileTab }    from '@/composables/useMobileNav'
 import { useEdgeSwipe }                     from '@/composables/useEdgeSwipe'
 import { useMessages, resetMessages, type ConvKind } from '@/composables/useMessages'
 import { createScrollMemory }               from '@/composables/scrollMemory'
@@ -162,6 +162,8 @@ import type { DM, Server, Channel, Category, Message, ReplyGraph, Group, AvatarC
 import EditCategoryModal from '@/components/modals/EditCategoryModal.vue'
 import StatusDot from '@/components/ui/StatusDot.vue'
 import PhoneChatRow from '@/components/phone/PhoneChatRow.vue'
+import PhoneTabBar from '@/components/phone/PhoneTabBar.vue'
+import { tabBadges } from '@/composables/phoneTabs'
 import {
   phoneRow, roomsByPerson, nextOpen, tapWhileOpen, rowStand, movedOn, minuteClock, type RowContext,
 } from '@/composables/phoneRows'
@@ -204,7 +206,7 @@ const { user: authUser, authFetch, updateUser, accessToken } = useAuth()
 // breakpoint the two become a stack — list is the root, a conversation pushes
 // on top of it — driven entirely by CSS off `mobileProgress`, so none of the
 // existing markup has to change.
-const { isMobile, canOwnEdgeSwipe } = useViewport()
+const { isMobile, canOwnEdgeSwipe, keyboardOpen } = useViewport()
 const mobileNav = useMobileNav()
 const mobileProgress = mobileNav.progress
 const shellRef = ref<HTMLElement | null>(null)
@@ -418,6 +420,7 @@ const incomingCall = computed<{ room: string; kind: 'dm' | 'group'; convId: stri
 const acceptIncomingCall  = () => {
   const c = incomingCall.value; if (!c) return
   engagedCallRooms.value = new Set([...engagedCallRooms.value, c.room])  // don't re-ring if media flaps
+  mobileNav.setHome('chats')   // where a phone finds the call's chat
   vConnect(c.convId, c.kind, c.name).catch(() => {})
 }
 // Decline only silences the ring modal (acked) — it must NOT hide the in-chat
@@ -508,6 +511,9 @@ const { open: searchResultsOpen, setScope: setSearchScope, close: closeSearch } 
 const showSearchFilters = ref(false)
 const showSearchScreen  = ref(false)
 
+/** Every tap on a tab, and Back's way to Chats, go through this. */
+const showTab = (t: MobileTab): void => { mobileNav.selectTab(t) }
+
 // Android: the back button, offered to the page first (see androidBack.ts),
 // and the system bars in the theme's colour.
 const stopAndroidBack = appBridge()?.onBack?.(() => {
@@ -517,6 +523,7 @@ const stopAndroidBack = appBridge()?.onBack?.(() => {
     searchOpen: showSearchScreen.value && isMobile.value,
     overlayOpen: overlayOpen(),
     onConversation: mobileNav.onConversation.value && isMobile.value,
+    onOtherTab: isMobile.value && mobileNav.tab.value !== 'chats',
     // connected covers channels, DMs and groups; connecting is a join or a reconnect, which is still a call
     // (Android silences the microphone of an app in the background once it is up).
     inCall: voice.connected || voice.connecting,
@@ -524,6 +531,7 @@ const stopAndroidBack = appBridge()?.onBack?.(() => {
   if (a === 'close-search') showSearchScreen.value = false
   else if (a === 'escape') pressEscape()
   else if (a === 'to-list') mobileNav.backToList()
+  else if (a === 'to-chats') showTab('chats')
   else if (a === 'stay-in-call') showToast('Leave the call first — Android stops your microphone when Skycord is in the background')
   return a !== 'none'
 })
@@ -4315,6 +4323,19 @@ const phoneChats = computed(() => {
   return conversations.value.map(c => ({ c, row: phoneRow(c, ctx) }))
 })
 
+/** The tab bar's counts. Apart from the rows: who is typing and the time are nothing to it. */
+const phoneTabBadges = computed(() => tabBadges({
+  chats: conversations.value.map(c => ({
+    id: c.id,
+    unread: c.kind === 'dm' ? c.dm.unread : c.kind === 'group' ? c.group.unread : c.thread.unread,
+  })),
+  isMuted: isConvMuted,
+  servers: servers.value,
+  // The rail's own count, which leaves muted channels and servers out.
+  serverUnread: id => serverUnreads.value[id] ?? 0,
+  voice: voiceActivityByServer.value,
+}))
+
 /** The chat whose swipe buttons show. One at a time. */
 const openRow = ref<string | null>(null)
 const setRowOpen = (id: string, open: boolean) => { openRow.value = nextOpen(openRow.value, id, open) }
@@ -4339,7 +4360,7 @@ const listenForRow = (on: boolean) => {
 }
 watch(() => openRow.value !== null, listenForRow)
 onBeforeUnmount(() => listenForRow(false))
-watch([view, () => mobileNav.onConversation.value, isMobile], () => { openRow.value = null })
+watch([view, () => mobileNav.tab.value, () => mobileNav.onConversation.value, isMobile], () => { openRow.value = null })
 watch(() => rowStand(openRow.value, () => phoneChats.value), (now, before) => {
   if (movedOn(before, now)) openRow.value = null
 })
@@ -5562,6 +5583,8 @@ onBeforeUnmount(() => {
   // Same reason: a second account on this device must not inherit the first
   // one's status dots while its own presence events are still arriving.
   resetPresenceMap()
+  // And the phone's tab: the next account starts on its chats.
+  mobileNav.selectTab('chats')
   // And what this one's chats left: the channels that alerted, who was typing,
   // the messages themselves, and which chats are muted and pinned.
   resetAlerts()
@@ -5726,11 +5749,13 @@ const openConversationRef = async (c: ConvRef): Promise<boolean> => {
   if (c.kind === 'dm') {
     const dm = dmsData.value.find(d => d.id === c.id)
     if (!dm) return false
+    mobileNav.openConversation('chats')
     await openDM(dm); return true
   }
   if (c.kind === 'group') {
     const g = groupsData.value.find(x => x.id === c.id)
     if (!g) return false
+    mobileNav.openConversation('chats')
     await openGroup(g); return true
   }
   const home = channelHome(c.id)
@@ -5739,7 +5764,12 @@ const openConversationRef = async (c: ConvRef): Promise<boolean> => {
   lastChannelIn.value[home.srv.id] = home.ch.id
   await openServer(home.srv)
   if (unmounted) return false
-  await selectChannel(home.ch)
+  // It has switched, or refused, by the time it returns; only the history is
+  // waited for. Named after that wait, the home tab would pull the conversation
+  // up again for somebody who had gone back.
+  const shown = selectChannel(home.ch)
+  if (activeChannelId.value === home.ch.id) mobileNav.openConversation('servers')
+  await shown
   // It refuses a locked channel and leaves another on screen. A reply from a
   // notification must not be sent there.
   return activeChannelId.value === home.ch.id
@@ -5756,7 +5786,10 @@ const stopNotices = onNoticeActivated(async a => {
   const fromServer = serverOfNotice(a.notice.id)
   if (fromServer) {
     if (a.type === 'read') readNotices(fromServer)
-    else if (noticeThreads.value.some(t => t.serverId === fromServer)) openNotices(fromServer)
+    else if (noticeThreads.value.some(t => t.serverId === fromServer)) {
+      openNotices(fromServer)
+      mobileNav.openConversation('chats')
+    }
     return
   }
   if (a.type === 'read') { markConversationRead(c); return }
@@ -5778,6 +5811,7 @@ const stopCallActions = onCallAction(a => {
   if (!c) return
   if (a === 'accept') {
     engagedCallRooms.value = new Set([...engagedCallRooms.value, c.room])
+    mobileNav.setHome('chats')
     vConnect(c.convId, c.kind, c.name).catch(() => {})
   } else {
     modalAckedRooms.value = new Set([...modalAckedRooms.value, c.room])
@@ -6396,7 +6430,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
     <div
       class="shell"
       ref="shellRef"
-      :class="{ mobile: isMobile, 'm-chat': mobileNav.onConversation.value, 'm-drag': mobileNav.dragging.value }"
+      :class="{ mobile: isMobile, 'has-tabs': isMobile && !keyboardOpen, 'm-chat': mobileNav.onConversation.value, 'm-drag': mobileNav.dragging.value }"
       :style="isMobile ? { '--m': mobileProgress } : undefined"
     >
 
@@ -7595,6 +7629,11 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         </aside>
       </template>
 
+      <!-- A phone's four tabs, under the list and under the conversation. Gone
+           while the keyboard is up: the list takes its room. -->
+      <div v-if="isMobile" v-show="!keyboardOpen" class="tabs-dock">
+        <PhoneTabBar :tab="mobileNav.tab.value" :badges="phoneTabBadges" @select="showTab" />
+      </div>
     </div>
     <MusicModal
       v-if="musicModal" :rooms="musicRoomChoices"
@@ -8229,6 +8268,33 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   transition: transform var(--dur-4) var(--ease-out), opacity var(--dur-4) var(--ease-out);
   z-index:1;
 }
+
+/* ── The four tabs ─────────────────────────────────────────────────────
+   Under the list: --tabs-h is the room they take at its foot, none while the
+   keyboard is up. The bar carries the bottom inset then, so the rail and the
+   user panel drop theirs. It travels and dims as the list does. */
+.shell.mobile{--tabs-h:0px}
+.shell.mobile.has-tabs{--tabs-h:calc(60px + env(safe-area-inset-bottom, 0px))}
+.shell.mobile .rail,
+.shell.mobile .sidebar{bottom:var(--tabs-h)}
+.shell.mobile.has-tabs .rail{padding-bottom:10px}
+.shell.mobile.has-tabs .user-panel{padding-bottom:0}
+.tabs-dock{
+  position:absolute;right:0;bottom:0;left:0;z-index:1;
+  transform:translate3d(calc(var(--m, 0) * -28vw), 0, 0);
+  opacity:calc(1 - (var(--m, 0) * 0.35));
+  transition: transform var(--dur-4) var(--ease-out), opacity var(--dur-4) var(--ease-out), visibility 0s;
+}
+/* Under a conversation it cannot be tapped or reached with Tab. Hidden only
+   once the push has ended, and back from the first pixel of a swipe. */
+.shell.mobile.m-chat:not(.m-drag) .tabs-dock{
+  visibility:hidden;
+  transition: transform var(--dur-4) var(--ease-out), opacity var(--dur-4) var(--ease-out), visibility 0s linear var(--dur-4);
+}
+.shell.mobile.m-drag .tabs-dock{transition:none}
+/* With motion reduced it fades where it stands. */
+@media (prefers-reduced-motion: reduce){.tabs-dock{transform:none}}
+:global(:root[data-motion="off"] .tabs-dock){transform:none}
 
 /* Both the friends view and the chat section are "the conversation screen". */
 .shell.mobile .main-content,

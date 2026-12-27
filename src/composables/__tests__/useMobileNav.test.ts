@@ -67,6 +67,18 @@ describe('the tabs', () => {
     expect(nav.tab.value).toBe('voice')
   })
 
+  it('a home can be set with the screen left as it is', () => {
+    nav.selectTab('voice')
+    nav.setHome('chats')
+    expect(nav.tab.value).toBe('chats')
+    expect(nav.screen.value).toBe('list')
+    nav.openConversation()
+    nav.setHome('servers')
+    expect(nav.tab.value).toBe('servers')
+    expect(nav.screen.value).toBe('conversation')
+    expect(nav.progress.value).toBe(1)
+  })
+
   it('the tab is read-only', () => {
     ;(nav.tab as { value: string }).value = 'you'
     expect(nav.tab.value).toBe('chats')

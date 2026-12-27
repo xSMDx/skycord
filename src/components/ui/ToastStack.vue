@@ -96,7 +96,8 @@ const dragStyle = (id: string) =>
 
 <style scoped>
 .ts {
-  position: fixed; left: 50%; bottom: 84px; z-index: 1600;
+  /* The inset too: a phone's tab bar stands on it, 60px high. */
+  position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); z-index: 1600;
   width: min(440px, calc(100vw - 32px)); transform: translateX(-50%);
   height: 0;
 }
