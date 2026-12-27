@@ -8,6 +8,7 @@ import { messageAccessFor, allowsInChannel } from '../utils/messageAccess'
 import { getIO } from '../sockets/chatSocket'
 import { summarize, createWithAttachments, hasKeys, wireAttachments, removeAttachmentsOf, type AttachmentSummary } from '../services/attachments'
 import type { EmbeddedAttachment } from '../models/Attachment'
+import { wirePreviews } from '../previews/types'
 
 // Make a stable conversation ID from two user IDs (sorted so A↔B = B↔A)
 export const dmConvId = (a: string, b: string) =>
@@ -171,8 +172,11 @@ export const resolveMessages = async (messages: any[], conversationId: string) =
     authors.map(a => [a._id.toString(), { src: a.avatar ?? null, crop: (a as any).avatarCrop ?? null }])
   )
 
-  return messages.map(m => ({
+  // `previewsRemoved` is left out of queries already; dropped here as well, so a
+  // caller that asked for it cannot send it on.
+  return messages.map(({ previewsRemoved: _removed, ...m }) => ({
     ...m,
+    previews:         wirePreviews(m.previews),
     authorAvatar:     avatarByAuthorId.get(m.authorId.toString())?.src  ?? null,
     authorAvatarCrop: avatarByAuthorId.get(m.authorId.toString())?.crop ?? null,
     // Stored without URLs (the key and name are enough to rebuild one), so

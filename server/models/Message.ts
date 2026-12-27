@@ -6,6 +6,8 @@ import { Role } from './Role'
 import { mentionCandidates } from '../utils/searchMembers'
 import { searchWords } from '../utils/searchWords'
 import type { EmbeddedAttachment } from './Attachment'
+import { messageSaved } from '../previews/hook'
+import { wirePreviews, type LinkPreview } from '../previews/types'
 
 export type SystemType = 'rename' | 'icon' | 'add' | 'join' | 'leave' | 'call'
 
@@ -59,6 +61,10 @@ export interface IMessage extends Document {
   mentionRoles: Types.ObjectId[]
   /** Its words as search reads them, for whole-word matching. Never sent to clients. */
   words:      string[]
+  /** Cards for links in the text, written after the send by server/previews. */
+  previews:   LinkPreview[]
+  /** Links whose card was removed, so it is not made again. Never sent to clients. */
+  previewsRemoved?: string[]
   edited:     boolean
   replyTo:    Types.ObjectId | null   // legacy single parent (read-only back-compat)
   replyToIds: Types.ObjectId[]        // new: a reply can target multiple messages
@@ -78,6 +84,34 @@ const AttachmentSubSchema = new Schema<EmbeddedAttachment>(
   },
   { _id: false },
 )
+
+// A link preview as stored. Nothing is required: the server writes these whole,
+// and a later save of the message must never fail on one. The optional parts
+// default to absent, not to an empty object.
+const sub = (fields: Record<string, unknown>) => new Schema(fields as never, { _id: false })
+const text = { type: String, default: null }
+const count = { type: Number, default: null }
+
+const PreviewSubSchema = sub({
+  id: String, url: String, kind: String,
+  site: text, title: text, description: text, author: text,
+  picture: { type: sub({ key: String, width: Number, height: Number }), default: null },
+  adult: { type: Boolean, default: false },
+  youtube: {
+    type: sub({ type: { type: String }, videoId: text, listId: text, start: Number, playable: Boolean }),
+    default: undefined,
+  },
+  steam: {
+    type: sub({
+      appId: Number, type: { type: String }, free: Boolean, ageLimit: Number,
+      price: { type: sub({ now: String, before: text, discount: Number, at: Date }), default: null },
+      platforms: [String],
+      release: sub({ soon: Boolean, date: text }),
+    }),
+    default: undefined,
+  },
+  media: { type: sub({ mime: String, width: count, height: count, size: count }), default: undefined },
+})
 
 const MessageSchema = new Schema<IMessage>(
   {
@@ -105,6 +139,8 @@ const MessageSchema = new Schema<IMessage>(
     mentions:       [{ type: Schema.Types.ObjectId, ref: 'User' }],
     mentionRoles:   { type: [{ type: Schema.Types.ObjectId, ref: 'Role' }], default: [] },
     words:          { type: [String], select: false },
+    previews:        { type: [PreviewSubSchema], default: [] },
+    previewsRemoved: { type: [String], select: false, default: undefined },
     edited:         { type: Boolean, default: false },
     replyTo:        { type: Schema.Types.ObjectId, ref: 'Message', default: null },
     replyToIds:     [{ type: Schema.Types.ObjectId, ref: 'Message' }],
@@ -113,8 +149,17 @@ const MessageSchema = new Schema<IMessage>(
     timestamps: true, versionKey: false,
     // `words` is there to be searched, not read: `select: false` keeps it out
     // of queries, and this keeps it out of a document just created or edited
-    // when that document is sent as it is.
-    toJSON: { transform: (_doc, ret) => { delete (ret as { words?: unknown }).words; return ret } },
+    // when that document is sent as it is. The same for `previewsRemoved`, and
+    // previews leave with picture addresses on this server, not storage keys.
+    toJSON: {
+      transform: (_doc, ret) => {
+        const out = ret as unknown as { words?: unknown; previewsRemoved?: unknown; previews?: unknown }
+        delete out.words
+        delete out.previewsRemoved
+        out.previews = wirePreviews(out.previews as LinkPreview[] | undefined)
+        return ret
+      },
+    },
   }
 )
 
@@ -134,9 +179,14 @@ MessageSchema.index({ conversationId: 1, authorId: 1, createdAt: -1 })
  * doc.save() alike. A member lookup happens only when the text has a mention.
  */
 MessageSchema.pre('validate', async function () {
+  // What post('save') tells the preview service. Cleared first, so a note from
+  // an earlier save of this document is never acted on again.
+  this.$locals.textSaved = undefined
   if (!this.isNew && !this.isModified('content')) return
   if (this.kind === 'system') { this.has = []; this.mentions = []; this.mentionRoles = []; this.words = []; return }
+  this.$locals.textSaved = this.isNew ? 'new' : 'edit'
   this.has = classifyHas(this.content, this.attachments ?? [])
+  if (this.previews?.length && !this.has.includes('embed')) this.has.push('embed')
   this.words = searchWords(this.content)
   // Read before it is overwritten below: on an edit these are the people the
   // message already pinged, which is the most a role ping may keep.
@@ -181,6 +231,14 @@ MessageSchema.pre('validate', async function () {
   this.mentions = [...mentioned].map(id => new Types.ObjectId(id))
 })
 
+// The text is new or changed: link previews are made after the save, so nothing
+// waits for another site. Pins and reactions save too and leave no note.
+MessageSchema.post('save', function () {
+  const how = this.$locals.textSaved as 'new' | 'edit' | undefined
+  this.$locals.textSaved = undefined
+  if (how) messageSaved(this, how)
+})
+
 /**
  * Search. `none` tokenises on whitespace and punctuation in any language
  * instead of stemming everything as English: "running" does not find "run",
@@ -194,5 +252,7 @@ MessageSchema.index({ conversationId: 1, has: 1, createdAt: -1 })
 // has an index; with just the mentions one above it fetched every message in
 // the window to test the other. Additive, built in the background at startup.
 MessageSchema.index({ conversationId: 1, mentionsEveryone: 1, createdAt: -1 })
+// The picture sweep asks which stored pictures a message still uses.
+MessageSchema.index({ 'previews.picture.key': 1 }, { sparse: true })
 
 export const Message = mongoose.model<IMessage>('Message', MessageSchema)
