@@ -196,7 +196,7 @@ describe('the last message of a channel', () => {
     const at = Date.now()
     await put(cid, b, 'the latest', at)
     expect(await rowOf(a, cid)).toEqual({
-      id: cid, serverId: sid, lastMessageAt: new Date(at).toISOString(), lastMessage: 'the latest',
+      id: cid, serverId: sid, category: null, lastMessageAt: new Date(at).toISOString(), lastMessage: 'the latest',
       lastAttachments: null, lastAuthorId: b.id, lastAuthorName: b.username,
     })
 
@@ -218,10 +218,20 @@ describe('the last message of a channel', () => {
     expect(await rowOf(a, cid)).toMatchObject({ lastMessage: 'my own words', lastAuthorId: a.id })
   })
 
+  it('each row names its category, or null', async () => {
+    const { a, b, sid, cid } = await world()
+    const inside = await mkText(b, sid, 'inside')
+    const category = await Category.create({ server: sid, name: 'Staff' })
+    await Channel.updateOne({ _id: inside }, { category: category._id })
+
+    expect((await rowOf(a, inside)).category).toBe(category._id.toString())
+    expect((await rowOf(a, cid)).category).toBeNull()
+  })
+
   it('a channel with nothing in it has nulls and no counts', async () => {
     const { a, sid, cid } = await world()
     expect(await rows(a)).toEqual([{
-      id: cid, serverId: sid, lastMessageAt: null, lastMessage: '',
+      id: cid, serverId: sid, category: null, lastMessageAt: null, lastMessage: '',
       lastAttachments: null, lastAuthorId: null, lastAuthorName: null,
     }])
   })

@@ -49,6 +49,7 @@ export const getChannelList = async (req: Request, res: Response, next: NextFunc
         return {
           id:              c.id,
           serverId:        c.serverId,
+          category:        c.categoryId,
           unread:          unread.get(c.id),
           mentions:        mentions.get(c.id),
           lastMessageAt:   last ? last.createdAt : null,
