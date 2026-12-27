@@ -10,7 +10,7 @@ import { config } from '../config/env'
 import { LinkPicture } from '../models/LinkPicture'
 import { Message } from '../models/Message'
 import { previewsFromEnv } from '../previews/config'
-import { savePicture, sweepPictures } from '../previews/pictures'
+import { keepPicture, savePicture, sweepPictures } from '../previews/pictures'
 
 const HOUR = 60 * 60 * 1000
 const DEFAULT_CAP = config.previews.storageBytes
@@ -218,5 +218,81 @@ describe('the sweep', () => {
     await save()
     expect(await sweepPictures(new Date(Date.now() + 23 * HOUR))).toEqual({ unused: 0, evicted: 0 })
     expect(await sweepPictures(new Date(Date.now() + 25 * HOUR))).toEqual({ unused: 1, evicted: 0 })
+  })
+})
+
+describe('keeping a picture in use', () => {
+  it('says whether it is still there and marks it as just used', async () => {
+    const key = await save()
+    await age(key, 'usedAt', 5 * HOUR)
+    expect(await keepPicture(key)).toBe(true)
+    expect(Date.now() - await usedAt(key)).toBeLessThan(HOUR)
+    expect(await keepPicture('nope')).toBe(false)
+    expect(await keys()).toEqual([key])
+  })
+
+  it('saves that picture from the next eviction', async () => {
+    config.previews.storageBytes = 3 * SIZE
+    const [a, b, c] = [await save(), await save(), await save()]
+    await age(a, 'usedAt', 3 * HOUR)
+    await age(b, 'usedAt', 2 * HOUR)
+    await age(c, 'usedAt', HOUR)
+    await keepPicture(a)
+    const d = await save()
+    expect(await keys()).toEqual([a, d].sort())
+  })
+})
+
+describe('what one member can store', () => {
+  const MB = 1024 * 1024
+  const big = (bytes: number): Buffer => Buffer.concat([PIXEL, Buffer.alloc(bytes - SIZE)])
+  const half = big(4 * MB)   // two of these are the whole 8 MB floor
+  const saved = async (member: string, body = half) => await savePicture(body, member) !== null
+  // Small enough that a tenth of it is below the 8 MB floor.
+  beforeEach(() => { config.previews.storageBytes = 80 * MB })
+
+  it('refuses a member at the limit and evicts nothing for it', async () => {
+    config.previews.storageBytes = 12 * MB
+    const other = (await savePicture(half, 'quiet-other'))!.key
+    const mine = [(await savePicture(half, 'at-limit'))!.key, (await savePicture(half, 'at-limit'))!.key]
+    expect(await savePicture(PIXEL, 'at-limit')).toBeNull()
+    expect(await keys()).toEqual([other, ...mine].sort())
+    expect(await saved('someone-else', PIXEL)).toBe(true)
+  })
+
+  it('allows a tenth of the space when that is more than 8 MB', async () => {
+    config.previews.storageBytes = 120 * MB
+    for (let i = 0; i < 3; i++) expect(await saved('tenth')).toBe(true)
+    expect(await saved('tenth', PIXEL)).toBe(false)
+  })
+
+  it('sets no limit without a member', async () => {
+    for (let i = 0; i < 3; i++) expect(await savePicture(half)).not.toBeNull()
+  })
+
+  it('counts an exact rolling 24 hours', async () => {
+    const start = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    expect(await saved('rolling')).toBe(true)
+    clock.mockReturnValue(start + HOUR)
+    expect(await saved('rolling')).toBe(true)
+    clock.mockReturnValue(start + 24 * HOUR - 1)
+    expect(await saved('rolling')).toBe(false)
+    clock.mockReturnValue(start + 24 * HOUR)
+    expect(await saved('rolling')).toBe(true)
+    expect(await saved('rolling')).toBe(false)
+  })
+
+  it('does not count a save that failed', async () => {
+    vi.spyOn(LinkPicture, 'create').mockRejectedValueOnce(new Error('disk full'))
+    await expect(savePicture(half, 'unlucky')).rejects.toThrow('disk full')
+    expect(await saved('unlucky')).toBe(true)
+    expect(await saved('unlucky')).toBe(true)
+  })
+
+  it('holds when ten are saved at once', async () => {
+    const got = await Promise.all(Array.from({ length: 10 }, () => saved('burst')))
+    expect(got.filter(Boolean)).toHaveLength(2)
+    expect(await keys()).toHaveLength(2)
   })
 })
