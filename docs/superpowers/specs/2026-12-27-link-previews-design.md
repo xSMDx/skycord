@@ -357,7 +357,9 @@ Not built. Listed here so the next session can start.
 - `src/composables/useSocket.ts` and `src/views/ChatApp.vue`: handle `message:previews`, including the
   10-second wait for unknown messages, and carry `previews` through the message mapping. `ChatApp.vue`
   belongs to the phone redesign session at the moment.
-- `src/components/chat/MessageItem.vue`: the cards, after attachments and before the invite cards.
+- `src/components/chat/MessageItem.vue`: the cards, after attachments and before the invite cards. The phone
+  redesign may put direct messages in bubbles, so a card must also fit inside one. Its change to this file
+  comes after this one.
 - `src/components/chat/MessageList.vue`: check that a card arriving above what you are reading keeps your
   place.
 - `src/utils/richText.ts`: show `<https://…>` without the brackets.
