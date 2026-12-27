@@ -88,4 +88,22 @@ describe('what one account leaves behind for the next', () => {
     const teardown = chatApp.slice(chatApp.lastIndexOf('onBeforeUnmount(', at), chatApp.indexOf('\n})', at))
     for (const call of ['resetAlerts()', 'resetTyping()', 'resetMessages()', 'setAllConvPrefs({})']) expect(teardown).toContain(`\n  ${call}\n`)
   })
+  // History and the server stores refuse a late answer themselves
+  // (lateAnswers.test.ts); these writes are ChatApp's own.
+  it.each([
+    ['the pins and mutes', 'if (!unmounted) setAllConvPrefs(cp.prefs || {})'],
+    ['a saved notification setting', 'if (!unmounted) setConvPrefLocal(id, r.pref)'],
+    ['a saved pin or mute', 'if (!unmounted) setConvPrefLocal(convId, r.pref)'],
+    ['a refused write put back', 'if (!unmounted) setConvPrefLocal(convId, prev)'],
+    ['a channel message that was being sent', 'if (!unmounted) pushChannelMessage(cid,'],
+    ['the page around a message jumped to', 'if (unmounted || !sameConv(c)) return\n    setWindow('],
+    ['an older page', 'if (!unmounted && sameConv(c) && getMsgList()'],
+    ['a newer page', 'if (!unmounted && sameConv(c) && [...getMsgList()]'],
+  ])('writes nothing late: %s', (_, guarded) => { expect(chatApp).toContain(guarded) })
+
+  it('and no pref is written after an await without asking', () => {
+    const writes = chatApp.split('\n').filter(l => /await api\.setConvPref/.test(l) || /catch \{.*setConvPrefLocal/.test(l))
+    expect(writes).toHaveLength(6)
+    for (const line of writes) expect(line).not.toMatch(/(; |catch \{ )setConvPrefLocal/)
+  })
 })

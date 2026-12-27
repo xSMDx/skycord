@@ -2892,7 +2892,7 @@ const loadFriends = async (quiet = false) => {
     const [fr, pnd] = await Promise.all([getFriends(), getPending()])
     if (unmounted || !latest()) return
     api.getConvPrefs()
-      .then(cp => setAllConvPrefs(cp.prefs || {}))
+      .then(cp => { if (!unmounted) setAllConvPrefs(cp.prefs || {}) })
       .catch(e => console.warn('[prefs] pin/mute unavailable — sidebar unsorted', e))
     apiFriends.value = fr.friends.map((f: any) => ({
       id:            f._id?.toString() || f.id,
@@ -3060,7 +3060,7 @@ const loadOlderMessages = async () => {
     const page = await fetchHistory(c, { before: first.dbId })
     // The view may have moved on while the page was in flight, or left and come
     // back to a list loaded afresh, which this page would not join.
-    if (sameConv(c) && getMsgList().find(m => m.dbId)?.dbId === first.dbId) prependOlder(c.kind, c.id, toClient(page), page.hasOlder)
+    if (!unmounted && sameConv(c) && getMsgList().find(m => m.dbId)?.dbId === first.dbId) prependOlder(c.kind, c.id, toClient(page), page.hasOlder)
   } catch (e) { console.error('[loadOlderMessages]', e) }
   finally { loadingOlder.value = false }
 }
@@ -3075,7 +3075,7 @@ const loadNewerMessages = async () => {
   try {
     const page = await fetchHistory(c, { after: last.dbId })
     // As for an older page: only onto the list it was asked for.
-    if (sameConv(c) && [...getMsgList()].reverse().find(m => m.dbId)?.dbId === last.dbId) appendNewer(c.kind, c.id, toClient(page), page.hasNewer)
+    if (!unmounted && sameConv(c) && [...getMsgList()].reverse().find(m => m.dbId)?.dbId === last.dbId) appendNewer(c.kind, c.id, toClient(page), page.hasNewer)
   } catch (e) { console.error('[loadNewerMessages]', e) }
   finally { loadingNewer.value = false }
 }
@@ -4204,8 +4204,8 @@ const writeNotifyPref = async (
 ) => {
   const prev = convPref(id)
   setConvPrefLocal(id, { ...prev, ...local })
-  try { const r = await api.setConvPref(id, body); setConvPrefLocal(id, r.pref); prefWritten() }
-  catch { setConvPrefLocal(id, prev); showToast(`Couldn’t update ${what}`) }
+  try { const r = await api.setConvPref(id, body); if (!unmounted) setConvPrefLocal(id, r.pref); prefWritten() }
+  catch { if (!unmounted) setConvPrefLocal(id, prev); showToast(`Couldn’t update ${what}`) }
 }
 const notifyActions = {
   setMute: (id: string, mute: string | null) => writeNotifyPref(id,
@@ -4225,16 +4225,16 @@ const convActions = {
   setPinned: async (convId: string, pinned: boolean) => {
     const prev = convPref(convId)
     setConvPrefLocal(convId, { ...prev, pinned })
-    try { const r = await api.setConvPref(convId, { pinned }); setConvPrefLocal(convId, r.pref); prefWritten() }
-    catch { setConvPrefLocal(convId, prev); showToast('Couldn’t update pin') }
+    try { const r = await api.setConvPref(convId, { pinned }); if (!unmounted) setConvPrefLocal(convId, r.pref); prefWritten() }
+    catch { if (!unmounted) setConvPrefLocal(convId, prev); showToast('Couldn’t update pin') }
   },
   setMute: async (convId: string, mute: string | null) => {
     const prev = convPref(convId)
     setConvPrefLocal(convId, {
       ...prev, muted: mute !== null, mutedUntil: mute === 'forever' || mute === null ? null : mute,
     })
-    try { const r = await api.setConvPref(convId, { mute }); setConvPrefLocal(convId, r.pref); prefWritten() }
-    catch { setConvPrefLocal(convId, prev); showToast('Couldn’t update mute') }
+    try { const r = await api.setConvPref(convId, { mute }); if (!unmounted) setConvPrefLocal(convId, r.pref); prefWritten() }
+    catch { if (!unmounted) setConvPrefLocal(convId, prev); showToast('Couldn’t update mute') }
   },
   copy: copyText,
 }
@@ -5073,7 +5073,7 @@ const doSend = async () => {
     // the 201 and the channel:receive echo.
     try {
       const { message } = await sendChannelRest(sid, cid, text, replyIds, keys)
-      pushChannelMessage(cid, toClientMessage(message, authUser.value?.id))
+      if (!unmounted) pushChannelMessage(cid, toClientMessage(message, authUser.value?.id))
       // Started from the send that succeeded, not from the click: a failed
       // send must not lock the composer.
       if (!slowmodeExempt.value) noteSlowmode(cid, slowmodeSeconds.value)
@@ -5346,7 +5346,7 @@ const jumpToMessage = async (dbId: string) => {
   if (!c) return
   try {
     const page = await fetchHistory(c, { around: dbId })
-    if (!sameConv(c)) return
+    if (unmounted || !sameConv(c)) return
     setWindow(c.kind, c.id, toClient(page), page)
   } catch (e: any) {
     showToast(e?.message || 'Couldn’t find that message')
