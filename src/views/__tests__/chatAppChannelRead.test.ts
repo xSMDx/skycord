@@ -162,6 +162,22 @@ describe('while a call’s stage is on its way', () => {
     expect(block('const joinVoiceChannel = ')).toContain(
       "void whileStageComes(() => vConnect(ch.id, 'channel', voiceChannelLabel(ch)))\n")
   })
+
+  it('holds while a moderator’s move takes you off the stage you were watching', () => {
+    // Watching anything else, the move leaves the view alone and holds nothing.
+    const moved = app.slice(app.indexOf("socketOn('onVoiceMoved'"), app.indexOf("socketOn('onServerDeleted'"))
+    expect(moved).toContain(
+      "\n    const watching = viewedVoiceId.value === p.fromChannelId\n    if (watching) viewVoiceChannel(dest.id)\n")
+    expect(moved).toContain("\n    const move = () => vConnect(dest.id, 'channel', voiceChannelLabel(dest))\n")
+    expect(moved).toContain('\n    if (watching) void whileStageComes(move)\n    else void move()\n')
+  })
+
+  it('holds from an invite into a voice channel until its join has begun', () => {
+    const joined = block('const handleServerJoined = ')
+    expect(joined).toContain('\n  const enter = async () => {\n    await onServerCreated(server.id)\n')
+    expect(joined).toContain('\n    if (ch) joinVoiceChannel(ch)\n  }\n')
+    expect(joined).toContain('\n  if (channel) await whileStageComes(enter)\n  else await enter()\n')
+  })
 })
 
 describe('opening one particular channel of another server', () => {

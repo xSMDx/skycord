@@ -3134,17 +3134,22 @@ const handleServerJoined = async (
   server: any, channel?: { id: string; name: string } | null,
 ) => {
   joinPromptCode.value = null   // close the direct-link modal, if that's how we got here
-  await onServerCreated(server.id)
-  // An invite to a voice channel does not merely deliver you to the server —
-  // it delivers you to the room. Resolved against the freshly-cached channel
-  // list rather than trusting the id blind: joinVoiceChannel needs the whole
-  // Channel object, and the list has just been written by receiveDetail.
-  if (!channel) return
-  const ch = channelsByServer.value[server.id]?.find(c => c.id === channel.id)
-  // Gone between the preview and now, or somehow not in the payload. The join
-  // itself succeeded, so this stays silent rather than throwing an error at
-  // someone who did land where the link's primary promise said.
-  if (ch) joinVoiceChannel(ch)
+  const enter = async () => {
+    await onServerCreated(server.id)
+    // An invite to a voice channel does not merely deliver you to the server —
+    // it delivers you to the room. Resolved against the freshly-cached channel
+    // list rather than trusting the id blind: joinVoiceChannel needs the whole
+    // Channel object, and the list has just been written by receiveDetail.
+    if (!channel) return
+    const ch = channelsByServer.value[server.id]?.find(c => c.id === channel.id)
+    // Gone between the preview and now, or somehow not in the payload. The join
+    // itself succeeded, so this stays silent rather than throwing an error at
+    // someone who did land where the link's primary promise said.
+    if (ch) joinVoiceChannel(ch)
+  }
+  // Bound for a room, the text channel shown on the way in is only passed by.
+  if (channel) await whileStageComes(enter)
+  else await enter()
 }
 
 const doLeaveGroup = async (groupId: string) => {
@@ -3583,8 +3588,12 @@ const setupSocket = () => {
     if (!switchTo) return
     const dest = Object.values(channelsByServer.value).flat().find(c => c.id === switchTo && c.type === 'voice')
     if (!dest) return
-    if (viewedVoiceId.value === p.fromChannelId) viewVoiceChannel(dest.id)
-    void vConnect(dest.id, 'channel', voiceChannelLabel(dest))
+    const watching = viewedVoiceId.value === p.fromChannelId
+    if (watching) viewVoiceChannel(dest.id)
+    const move = () => vConnect(dest.id, 'channel', voiceChannelLabel(dest))
+    // Leaving the old room takes a moment, and the stage you were on is gone till then.
+    if (watching) void whileStageComes(move)
+    else void move()
     showToast(`You were moved to ${dest.name}`)
   })
 
