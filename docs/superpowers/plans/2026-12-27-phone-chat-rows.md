@@ -64,7 +64,7 @@
   // On DM and Group, all optional:
   lastAuthorId?: string | null
   lastAuthorName?: string | null   // Group only
-  lastSystem?: boolean             // Group only: a call line, a rename, someone joining
+  lastSystem?: string | null       // Group only: which kind of system line it was (a call, a rename, someone joining)
   mentions?: number                // Group only
 
   // chatLine.ts — pure
@@ -83,7 +83,7 @@
   - `a group names the speaker by first name` — `Sam Vale` → `who: 'Sam: '`
   - `a group speaker nobody can name gets none` — `authorName` null → `who: ''`
   - `a call or a rename has no speaker` — `system: true` → `who: ''`
-  - `mentions are names` — `hi <@sam>` → `hi @sam`; `<@&mods>`, `<#general>` and custom emoji follow whatever `richText.ts` accepts, each as its plain name
+  - `mentions are names` — `hi <@sam>` → `hi @sam`; `<@&mods>` → `@mods`, bold, code and time tokens as plain text: `stripMarkers` in `src/utils/richText.ts` already does this, use it
   - `line breaks and runs of spaces become one space`
   - and for `rowTime`, with a fixed `now`: today, yesterday across midnight, five days ago, seven days ago, last year, `0`.
 - [ ] **Step 2: Write `chatAppLastLine.test.ts`** (reads the source, as its neighbours do): the DM loader and `loadMyGroups` keep the new fields; both live handlers set `lastAuthorId` together with `lastMsg`; sending sets it to your own id; a group message that mentions you while it is not on screen adds to `mentions`, and `readConversation` clears it.
