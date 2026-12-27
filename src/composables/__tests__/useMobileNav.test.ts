@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { useMobileNav, MOBILE_TABS, type MobileTab } from '../useMobileNav'
 
 const nav = useMobileNav()
@@ -12,7 +12,6 @@ describe('the tabs', () => {
   })
 
   it('start on the chats list', async () => {
-    const { vi } = await import('vitest')
     vi.resetModules()
     const fresh = (await import('../useMobileNav')).useMobileNav()
     expect(fresh.tab.value).toBe('chats')
