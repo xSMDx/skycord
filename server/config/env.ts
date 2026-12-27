@@ -1,6 +1,7 @@
 import dotenv from 'dotenv'
 import { durationMs } from '../utils/duration'
 import { maxBytesFromEnv } from '../utils/attachmentLimits'
+import { previewsFromEnv } from '../previews/config'
 dotenv.config()
 
 const req = (key: string): string => {
@@ -76,6 +77,9 @@ export const config = {
   attachments: {
     maxBytes: maxBytesFromEnv(process.env),
   },
+
+  /** Link previews. Mutable so tests can change it, like attachments. */
+  previews: previewsFromEnv(process.env),
 
   /**
    * Hosts an avatar, banner or sticker may be linked FROM.
