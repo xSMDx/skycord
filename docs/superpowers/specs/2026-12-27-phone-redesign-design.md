@@ -72,7 +72,7 @@ picking A.
 - The phone call screen (2026-10-25) stays as built. This design only gives it a place.
 - The conversation stays one push deep, tracked by the finger (2026-08-25).
 - People in a voice channel stay as rows that fold to faces (2026-12-07).
-- Row 6b on the roadmap is designed here and not built until the owner says.
+- Row 6b on the roadmap is built too, after slice 4. The owner said so on 2026-12-27.
 
 ## The picks
 
@@ -169,7 +169,7 @@ pushes content down and never covers it; messages stay readable and a message se
 **Sizes and themes.** Checked at 360, 390 and 430 wide in Dark and Light. Bars add
 `env(safe-area-inset-*)`. Text inputs are 16px so iOS does not zoom.
 
-## Row 6b, designed and not built
+## Row 6b
 
 1. **Online from a phone.** The dot becomes a green phone wherever presence shows. The server has to know
    which connections are phones and say so in presence. The Android background connection still never
@@ -246,7 +246,6 @@ reading on a computer leaves the badge on the phone. Slice 1 does both.
 - `@everyone` in a group. Groups do not store it, so it does not count as a mention.
 - Unread marks for the chat inside a voice channel. The list covers text channels only.
 - A list of past calls, if the Voice tab should have one.
-- Phone presence (row 6b).
 
 ## What this needs in files the link previews work owns
 
@@ -256,8 +255,8 @@ reading on a computer leaves the badge on the phone. Slice 1 does both.
 
 ## Slices
 
-Each can ship alone, in this order. The picks unlock 0 to 7. Slice 8 still waits: choosing how row 6b looks was not
-asking for it to be built.
+Each can ship alone, in this order. The owner gave the word for all of it on
+2026-12-27, on this branch only. Slice 8 comes right after slice 4.
 
 | # | Slice | Depends on |
 |---|---|---|
@@ -269,12 +268,12 @@ asking for it to be built.
 | 5 | The conversation: bubbles, swipe to reply, the long-press sheet, the keyboard | link previews merged |
 | 6 | Servers on a phone: channel rows, the menu, create, invite, members | 3 |
 | 7 | You, settings and first run | 3 |
-| 8 | Row 6b, when the owner says so | 4 |
+| 8 | Row 6b: online from a phone, the camera switch, no camera preview | 4 |
 
 Slice 5 waits for the link previews branch because both change `MessageItem.vue`.
 
-Plans, written and not started: slice 1 in `docs/superpowers/plans/2026-12-27-channel-unread-client.md`, slice 3 in
-`docs/superpowers/plans/2026-12-27-phone-four-tabs.md`.
+Slice 0 is done. Plans, in `docs/superpowers/plans/`: slice 1 in `2026-12-27-channel-unread-client.md`, slice 2 in
+`2026-12-27-phone-chat-rows.md`, slice 3 in `2026-12-27-phone-four-tabs.md`.
 
 Each slice is checked at 360, 390 and 430 wide in both themes, with reduced motion, with the keyboard open,
 and on a real Android phone before release. No slice changes the desktop layout except 0 and 1, which fix
