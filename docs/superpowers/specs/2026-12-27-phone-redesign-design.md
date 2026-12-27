@@ -2,13 +2,13 @@
 
 **Date:** 2026-12-27
 **Surface:** the phone layout of the web client (≤768px), which is also what the Android app shows.
-**Status:** designed overnight, waiting for the owner's pick. No phone screen has been rebuilt. The
-server data every direction needs is built on this branch
+**Status:** picked by the owner on 2026-12-27: direction A, with the nine choices below. No phone screen has
+been rebuilt yet. The server data it needs is built on this branch
 (`docs/superpowers/plans/2026-12-27-phone-chat-list-data.md`).
 **The owner's words:** "phone redesign take inspirations from telegram/whatsapp/discordmobile", and
 "get a design started on both of these then the back end".
-**Review page:** private to the owner. The direction and picks 1 to 9 can be changed there and tried on
-the mock. Picks 10 to 15 are shown in the mock but have no switch.
+**Review page:** private to the owner. The direction and picks 1 to 9 were chosen there, on the mock. Picks 10
+to 15 are shown in the mock but have no switch, so nobody has been asked about them one by one.
 
 ## Intent
 
@@ -45,7 +45,9 @@ Seen by running the client at 390 and 430 wide with invented people, and checked
 
 ## The three directions
 
-| | A. Four tabs (recommended) | B. The rail, on its side | C. One list |
+**The owner picked A.** B and C stay here as the record of what was weighed.
+
+| | A. Four tabs (picked) | B. The rail, on its side | C. One list |
 |---|---|---|---|
 | Borrowed from | WhatsApp, Discord | today's Skycord | Telegram |
 | Bottom of the screen | Chats · Servers · Voice · You | Chats, then one icon per server, then you | filters, search, new message |
@@ -60,8 +62,8 @@ weakness. C is the calmest, but it hides the shape of a server.
 
 **What all three bend.** PRODUCT.md says muscle memory is binding: the three columns, where things live
 and what taps do must not change. No direction keeps that on a phone, because on a phone the three
-columns are the problem. The desktop is not touched. This is the owner's call to make, and picking a
-direction makes it.
+columns are the problem. The desktop is not touched. The owner made that call by
+picking A.
 
 ## Decisions already made (not reopened)
 
@@ -70,9 +72,10 @@ direction makes it.
 - People in a voice channel stay as rows that fold to faces (2026-12-07).
 - Row 6b on the roadmap is designed here and not built until the owner says.
 
-## My picks
+## The picks
 
-Each is a call the owner can overrule. The first nine are questions on the review page.
+The owner chose 1 to 9 on the review page. Eight are what this design proposed. The camera switch is not:
+it goes in the row of call buttons. 10 to 15 are this design's own calls, and the owner can overrule them.
 
 | # | Question | Pick | Why |
 |---|---|---|---|
@@ -83,8 +86,8 @@ Each is a call the owner can overrule. The first nine are questions on the revie
 | 5 | Tapping a voice room | the name shows who is inside, Join joins | still one tap to join, no accidents |
 | 6 | Channel rows | last message only when there is something new | the list stays short |
 | 7 | Online from a phone | a small green phone in place of the dot | what the roadmap asks for |
-| 8 | Front and back camera | a button on your own picture | the row of call buttons is full |
-| 9 | How the reply swipe feels | 500/40, counts at 56px | no approved value exists; the page has knobs |
+| 8 | Front and back camera | **in the row of call buttons**, while the camera is on | the owner's choice, over the button on your own picture proposed here |
+| 9 | How the reply swipe feels | 500/40, counts at 56px | tried on the page and kept |
 | 10 | Friends | in the Chats header, with a badge for requests | not worth a tab |
 | 11 | "Join calls with my mic on" | in You | the setting people look for on a phone |
 | 12 | Copy ID and similar | behind More in every sheet | rarely used |
@@ -94,17 +97,17 @@ Each is a call the owner can overrule. The first nine are questions on the revie
 
 ## Getting around
 
-One stack per direction: a top level, then a conversation, then details. Sheets sit over any of them.
+One stack: a tab, then a conversation, then details. Sheets sit over any of them.
 
 **Back** (Android button, Android gesture, and the edge swipe) does the first of these that applies:
 
-| Where you are | A | B | C |
-|---|---|---|---|
-| Keyboard, open row, sheet or call screen | closes it | closes it | closes it |
-| In a chat or channel | the tab you came from | the server or Chats | the server, then the list |
-| On another tab, server or filter | Chats | Chats | clears the filter |
-| On Chats, in a call | stays, and says why | stays | stays |
-| On Chats | leaves the app | leaves | leaves |
+| Where you are | What back does |
+|---|---|
+| Keyboard, open row, sheet or call screen | closes it |
+| In a chat or channel | the tab you came from |
+| On another tab | Chats |
+| On Chats, in a call | stays, and says why |
+| On Chats | leaves the app |
 
 This extends `backAction` in `src/composables/androidBack.ts`; its order stays. The fourth row is how the
 app behaves today and has to stay: the Android app holds no microphone service, so Android silences the
@@ -115,7 +118,7 @@ commits at half the width or on a flick. Swipe to reply ignores the outer 24px o
 Android's own back works from both edges. In a phone browser the browser owns the edge
 (`canOwnEdgeSwipe` is true only in the installed app), so there the arrow and the browser's back do it.
 
-**One hand.** Tabs, the call bar, the composer, sheets and, in C, search are in the lower half. A header
+**One hand.** Tabs, the call bar, the composer and sheets are in the lower half. A header
 never holds the only way to do something done often.
 
 ## Screens
@@ -169,8 +172,12 @@ pushes content down and never covers it; messages stay readable and a message se
 1. **Online from a phone.** The dot becomes a green phone wherever presence shows. The server has to know
    which connections are phones and say so in presence. The Android background connection still never
    counts as online. Being on a computer as well shows the dot.
-2. **Front and back camera.** A 44px button on your own tile while the camera is on. The picture turns
-   over; it is swapped, not restarted, so nobody sees a gap longer than the switch itself.
+2. **Front and back camera.** A fifth circle in the call sheet's row, between the camera and Leave, there only
+   while the camera is on. Circles stay 56px. The gap goes from 16px to 12px with five of them, which is exactly
+   the 328px a 360-wide phone has; at 320 it closes to 2px. The row is centred, so it moves when the circle comes
+   and goes: where the switch was is then the empty space beside Leave, never Leave itself. The circle fades with
+   the other controls over a video. The picture turns over; it is swapped, not restarted, so nobody sees a gap
+   longer than the switch itself. With one camera there is no circle.
 3. **No camera preview.** The owner's decision of 2026-11-08: on a phone the camera goes on at once, whatever
    "Always preview video" says, and "Preview Camera" is not offered. Today `onCamera` in `CallBar.vue` still
    opens the preview there, because the setting is on by default. The camera starts on the front one.
@@ -188,7 +195,7 @@ Springs are stiffness/damping from `src/motion/palette.json`.
 | Call bar | join, leave | y 100% → 0 | toast 280/24 | none | shown at once |
 | Notice with Undo | after an action | y 100% → 0 | toast 280/24 | none | shown at once |
 | Buttons | press | 1 → .97 at once, then back | press 550/30 | none | no scale |
-| Reply swipe | drag a message | follows the finger; the arrow grows .6 → 1; a tick at 56px | 500/40 **(my pick)** | none | no travel; long press |
+| Reply swipe | drag a message | follows the finger; the arrow grows .6 → 1; a tick at 56px | 500/40 (picked) | none | no travel; long press |
 | Chat row swipe | drag a row | follows the finger, rests at -144px | 300/30 **(my pick)** | none | same, without the settle |
 | Keyboard and call bar | keyboard opens | the bar goes down as the chip fades in | 315/32 **(my pick)** | none | swaps |
 | Badges | count changes | flat, no bounce | badge 520/46 | none | changes |
@@ -229,7 +236,7 @@ use has changed.
 **Every client has to mark channels read, not only the phone.** Until the desktop layout does it too,
 reading on a computer leaves the badge on the phone. Slice 1 does both.
 
-**Left for the morning, because they depend on a pick or on a decision:**
+**Not built, and still waiting for a yes or no:**
 - Typing in groups and channels. `typing:start` reaches one person only.
 - Reading on one device clearing the badge on another, live. Today it clears on the next load.
 - `@everyone` in a group. Groups do not store it, so it does not count as a mention.
@@ -245,19 +252,20 @@ reading on a computer leaves the badge on the phone. Slice 1 does both.
 
 ## Slices
 
-Each can ship alone, in this order. Slices 0 to 2 are the same in every direction.
+Each can ship alone, in this order. The picks unlock 0 to 7. Slice 8 still waits: choosing how row 6b looks was not
+asking for it to be built.
 
 | # | Slice | Depends on |
 |---|---|---|
 | 0 | Hover cards and tooltips ignore touch. A bug fix, shippable today | nothing |
 | 1 | Channel unread and mentions come from the server, on every screen size, and reading marks them read | the server work on this branch |
-| 2 | Chat rows: time, last line, "You:", mention, typing, in a call; swipe and long press | 1, pick 3 |
-| 3 | The bottom of the screen and the back order for the chosen direction; the connection strip | direction |
-| 4 | Voice: "Live now", the Voice tab, Join, the call bar at the bottom | 3, picks 4 and 5 |
-| 5 | The conversation: bubbles, swipe to reply, the long-press sheet, the keyboard | link previews merged, picks 1, 2, 9 |
-| 6 | Servers on a phone: channel rows, the menu, create, invite, members | 3, pick 6 |
+| 2 | Chat rows: time, last line, "You:", mention, typing, in a call; swipe and long press | 1 |
+| 3 | The four tabs and the back order; the connection strip | nothing |
+| 4 | Voice: "Live now", the Voice tab, Join, the call bar at the bottom | 3 |
+| 5 | The conversation: bubbles, swipe to reply, the long-press sheet, the keyboard | link previews merged |
+| 6 | Servers on a phone: channel rows, the menu, create, invite, members | 3 |
 | 7 | You, settings and first run | 3 |
-| 8 | Row 6b, if the owner says so | 4, picks 7 and 8 |
+| 8 | Row 6b, when the owner says so | 4 |
 
 Slice 5 waits for the link previews branch because both change `MessageItem.vue`.
 
