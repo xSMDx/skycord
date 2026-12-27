@@ -38,7 +38,7 @@ describe('when the server is gone from your list', () => {
   const left = between("socketOn('onServerMemberLeft'", '\n  })')
   it('lands on the message instead of Friends, and lets its sound replace the call\'s', () => {
     expect(left).toContain('void (told ? leaveQuietly() : vLeave())')
-    expect(left).toContain('if (told) openNotices(p.serverId); else openFriends()')
+    expect(left).toContain('if (told) openNotices(p.serverId); else leaveLostServer()')
   })
   it('goes by the message that came just before it, not by any unread one: that may be about a kick you came back from', () => {
     expect(left).toContain('const told = removalTold.delete(p.serverId)')

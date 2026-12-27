@@ -31,7 +31,7 @@ describe('opening the phone call screen', () => {
   it('opens it on a touch phone when a call is joined or starts connecting', () => {
     expect(source).toContain('const callSurfaceUp = computed(() => voice.connected || voice.connecting || callFailedId.value !== null)')
     const w = between('watch(callSurfaceUp, (up, was) =>', '\n})')
-    expect(w).toMatch(/if \(up && !was && noPushToTalkKey\.value\) showPhoneCall\(\)/)
+    expect(w).toMatch(/if \(up && !was && noPushToTalkKey\.value\) showPhoneCall\(true\)/)
   })
 
   it('opens it when the voice channel you are in is opened', () => {
@@ -39,7 +39,7 @@ describe('opening the phone call screen', () => {
   })
 
   it('opens it on the call\u2019s own conversation, the only place it draws, closing the members sheet first', () => {
-    const show = between('const showPhoneCall = () => {', '\n}')
+    const show = between('const showPhoneCall = (comingUp?: boolean) => {', '\n}')
     expect(show).toContain('returnToCall()')
     expect(show.indexOf('returnToCall()')).toBeLessThan(show.indexOf('openPhoneCall()'))
     expect(show.indexOf('closeMembersSheet()')).toBeLessThan(show.indexOf('openPhoneCall()'))
@@ -92,7 +92,7 @@ describe('the return-to-call bar', () => {
 
   it('returns to the call and opens the screen when tapped', () => {
     const tag = openingTags('ReturnToCallBar')[0]
-    expect(tag).toContain('@open="showPhoneCall"')
+    expect(tag).toContain('@open="showPhoneCall()"')
   })
 
   it('names the call, says when someone talks, and times it from connectedAt', () => {

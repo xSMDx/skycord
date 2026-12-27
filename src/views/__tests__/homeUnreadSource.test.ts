@@ -24,7 +24,7 @@ const handler = (name: string) => {
 }
 
 describe('the rail: where the unread chats sit', () => {
-  const rail = chatApp.slice(chatApp.indexOf('<nav class="rail">'), chatApp.indexOf('</nav>', chatApp.indexOf('<nav class="rail">')))
+  const rail = chatApp.slice(chatApp.indexOf('<nav class="rail"'), chatApp.indexOf('</nav>', chatApp.indexOf('<nav class="rail"')))
 
   it('puts them directly under the Home logo, above the divider and the servers', () => {
     const home = rail.indexOf('class="ri home"')

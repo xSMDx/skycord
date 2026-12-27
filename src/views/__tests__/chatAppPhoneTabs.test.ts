@@ -21,7 +21,9 @@ const style = app.slice(app.indexOf('\n<style'))
 
 describe('choosing a tab', () => {
   it('goes through one function, and nothing else selects one but signing out', () => {
-    expect(app).toContain('\nconst showTab = (t: MobileTab): void => { mobileNav.selectTab(t) }\n')
+    const show = between('\nconst showTab = (t: MobileTab): void => {', '\n}')
+    expect(show).toContain('mobileNav.selectTab(t)')
+    expect(show).toContain('if (!covered) followTab()')
     expect(count(app, 'mobileNav.selectTab(')).toBe(2)
     expect(app).toContain("\n  mobileNav.selectTab('chats')\n")
     expect(template).toContain('@select="showTab"')
@@ -60,10 +62,13 @@ describe('the home tab of what was not tapped in a tab', () => {
   })
 
   it('is Chats for a call answered from the ring or its notification, with no screen pushed', () => {
-    const ring = between('const acceptIncomingCall ', 'const declineIncomingCall')
-    expect(ring).toContain("mobileNav.setHome('chats')")
-    const action = between('const stopCallActions = onCallAction', '} else {')
-    expect(action).toContain("mobileNav.setHome('chats')")
+    // The ring's and the notification's own handlers name nothing: a join that
+    // fails before a call screen came up must not have moved the tab.
+    expect(between('const acceptIncomingCall ', 'const declineIncomingCall')).not.toContain('mobileNav.')
+    expect(between('const stopCallActions = onCallAction', '} else {')).not.toContain('mobileNav.')
+    const show = between('const showPhoneCall = (', '\n}')
+    expect(show).toContain("returnToCall()\n    if (comingUp === true && callInView.value && (view.value === 'dm' || view.value === 'group')) mobileNav.setHome('chats')")
+    expect(app).toContain('if (up && !was && noPushToTalkKey.value) showPhoneCall(true)')
   })
 
   it('leaves what is tapped in a tab where it is', () => {
@@ -108,11 +113,122 @@ describe('the bar', () => {
   })
 
   it('fades without travelling with motion reduced', () => {
-    expect(style).toContain('@media (prefers-reduced-motion: reduce){.tabs-dock{transform:none}}')
-    expect(style).toContain(':global(:root[data-motion="off"] .tabs-dock){transform:none}')
+    // Except under a finger: the bar goes with the list then, as the list does.
+    expect(style).toContain('@media (prefers-reduced-motion: reduce){.shell.mobile:not(.m-drag) .tabs-dock{transform:none}}')
+    expect(style).toContain(':global(:root[data-motion="off"] .shell.mobile:not(.m-drag) .tabs-dock){transform:none}')
   })
 
   it('is not covered by a toast', () => {
     expect(toastStack).toContain('bottom: calc(84px + env(safe-area-inset-bottom, 0px));')
+  })
+})
+
+describe('the lists behind Chats and Servers', () => {
+  it('are chosen by listShown, which goes by the tab on a phone', () => {
+    expect(app).toContain('const shownList = computed(() => listShown(isMobile.value, mobileNav.tab.value, view.value))')
+    expect(template).toContain('<aside v-if="shownList===\'home\'"')
+    expect(template).toContain('<aside v-else-if="shownList===\'server\'"')
+    expect(template).not.toContain('<aside v-else-if="view===\'server\'"')
+  })
+
+  it('has the rail on a phone only under Servers, with no logo and no unread faces', () => {
+    expect(template).toContain('<nav class="rail" v-show="!isMobile || (shownList === \'server\' && !noServers)">')
+    expect(template).toContain('<div v-if="!isMobile" class="ri home"')
+    expect(template).toContain('@leave="onHomeUnreadLeave" v-if="!isMobile">')
+    expect(template).toContain(':class="{ active: shownList===\'server\' && activeServerId===srv.id }"')
+  })
+
+  it('has the Chats header in place of the search, Friends and the label on a phone', () => {
+    expect(template).toContain('<PhoneChatsHeader v-if="isMobile" :requests="pendingReqs.length"')
+    expect(template).toContain('<div v-else class="sb-search">')
+    expect(template).toContain('<div class="sb-nav" v-if="!isMobile">')
+    expect(template).toContain('<div class="sb-section-label" v-if="!isMobile">')
+  })
+
+  it('says so when there are no servers, once the list of them has come', () => {
+    expect(app).toContain('const noServers = computed(() => serversLoaded.value && servers.value.length === 0)')
+    expect(template).toContain('v-else-if="isMobile && shownList===\'server\' && noServers"')
+    expect(template).toContain('<PhoneNoServers @create="showCreateServer = true" @explore="openDiscover"')
+  })
+
+  it('takes the full width without the rail', () => {
+    expect(style).toContain('.shell.mobile .sidebar.phone-wide{left:0;')
+  })
+
+  it('leaves the status bar to whatever is above it, when something is', () => {
+    expect(style).toContain('--head-inset:max(0px, env(safe-area-inset-top, 0px) - var(--conn-h, 0px) - var(--call-bar-h, 0px))')
+    expect(style).toContain('.shell.mobile :deep(.pth){')
+  })
+})
+
+describe('the view follows the tab', () => {
+  const follow = () => between('const followTab = (): void => {', '\n}')
+
+  it('only with a list up on a phone, and never after sign-out', () => {
+    expect(follow()).toContain('if (unmounted || !isMobile.value || mobileNav.onConversation.value) return')
+    expect(follow()).toContain('viewFollows(mobileNav.tab.value, view.value, !!activeServer.value)')
+    expect(follow()).toContain('activeServer.value ?? servers.value[0]')
+    expect(follow()).not.toContain('openFriends')
+    expect(follow()).not.toContain('openConversation')
+  })
+
+  it('is not set off by the view itself, which changes while a notification opens', () => {
+    expect(app).not.toMatch(/watch\(view[,)][^\n]*followTab/)
+  })
+
+  it('waits for the pop to end, and a new push takes the wait back', () => {
+    const wait = between('watch(() => mobileNav.onConversation.value, on => {\n  clearTimeout(followTimer)', '\n})')
+    expect(wait).toContain('if (!on) followTimer = setTimeout(followTab, POP_MS)')
+    expect(app).toContain('onBeforeUnmount(() => clearTimeout(followTimer))')
+  })
+
+  it('is in order before something is opened from a list the view has not caught up with', () => {
+    expect(between('const selectChannel = ', '\n}')).toContain("if (isMobile.value) view.value = 'server'\n")
+    expect(between('const joinVoiceChannel = ', '\n}')).toContain("if (isMobile.value && ch.serverId === activeServerId.value) view.value = 'server'")
+  })
+
+  it('takes the tab from the view when a window is made narrow', () => {
+    const narrow = between('watch(isMobile, phone => {', '\n})')
+    expect(narrow).toContain('mobileNav.setHome(tabForView(view.value))')
+    expect(narrow).toContain('followTab()')
+  })
+})
+
+describe('a server that goes away', () => {
+  it('leaves a phone on Servers if it was on screen, and alone if not', () => {
+    expect(between('const leaveLostServer = ', '\n}')).toContain("if (!isMobile.value) openFriends()\n  else if (view.value === 'server') showTab('servers')")
+    for (const [start, end] of [['const doLeaveServer = ', 'const doDeleteServer'], ["socketOn('onServerDeleted'", '})'], ["socketOn('onServerMemberLeft'", 'const openDM = ']]) {
+      expect(between(start, end)).toContain('leaveLostServer()')
+    }
+  })
+
+  it('has another under the list at once, without reading it behind a message', () => {
+    const gone = between('watch([() => !!activeServer.value, () => servers.value.length]', '\n})')
+    expect(gone).toContain("if (!isMobile.value || mobileNav.tab.value !== 'servers' || activeServer.value) return")
+    expect(gone).toContain('if (!mobileNav.onConversation.value) followTab()')
+    expect(gone).toContain("else if (first && view.value !== 'server') void enterServer(first.id)")
+  })
+
+  it('keeps the tab for a message a server opens by itself', () => {
+    const open = between('const openNotices = (sid: string): void => {', '\n}')
+    expect(open).toContain('mobileNav.openConversation()')
+    expect(between('const syncNotices = ', 'watch(socketConnected')).not.toMatch(/showTab|setHome|selectTab/)
+  })
+
+  it('stays on the phone\'s Servers tab when it cannot be opened, with nothing pushed', () => {
+    const open = between('const openServer = async ', '\nconst onServerCreated')
+    expect(open).toContain('if (isMobile.value) mobileNav.backToList()\n    else openFriends()\n    return\n')
+    expect(between('const openConversationRef = ', 'const markConversationRead')).toContain('if (isMobile.value && !channelsByServer.value[home.srv.id]) return false')
+  })
+})
+
+describe('what ends on the list of a server', () => {
+  it('goes there before the server is opened, so nothing is read on the way', () => {
+    expect(between('const toServerList = ', '\n}')).toContain("if (!isMobile.value) return\n  mobileNav.setHome('servers')\n  mobileNav.backToList()")
+    const made = between('const onServerCreated = async ', '\n}')
+    expect(made.indexOf('toServerList()')).toBeGreaterThan(-1)
+    expect(made.indexOf('toServerList()')).toBeLessThan(made.indexOf("view.value = 'server'"))
+    const found = between('const joinFromDiscover = ', '\n}')
+    expect(found).toContain('toServerList()\n      await openServer(joined)')
   })
 })

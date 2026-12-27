@@ -99,7 +99,7 @@ describe('the open row', () => {
   })
 
   it('scrolling the list closes it', () => {
-    expect(between('<div class="sb-body"', '<div class="sb-nav">')).toContain('@scroll.passive="openRow = null"')
+    expect(between('<div class="sb-body"', '<div class="sb-nav"')).toContain('@scroll.passive="openRow = null"')
   })
 
   it('it closes when the list is left, the window grows, or its chat moves on', () => {

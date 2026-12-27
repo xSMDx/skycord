@@ -163,7 +163,10 @@ import EditCategoryModal from '@/components/modals/EditCategoryModal.vue'
 import StatusDot from '@/components/ui/StatusDot.vue'
 import PhoneChatRow from '@/components/phone/PhoneChatRow.vue'
 import PhoneTabBar from '@/components/phone/PhoneTabBar.vue'
-import { tabBadges } from '@/composables/phoneTabs'
+import PhoneTabHead from '@/components/phone/PhoneTabHead.vue'
+import PhoneChatsHeader from '@/components/phone/PhoneChatsHeader.vue'
+import PhoneNoServers from '@/components/phone/PhoneNoServers.vue'
+import { tabBadges, listShown, viewFollows, tabForView } from '@/composables/phoneTabs'
 import {
   phoneRow, roomsByPerson, nextOpen, tapWhileOpen, rowStand, movedOn, minuteClock, type RowContext,
 } from '@/composables/phoneRows'
@@ -420,7 +423,6 @@ const incomingCall = computed<{ room: string; kind: 'dm' | 'group'; convId: stri
 const acceptIncomingCall  = () => {
   const c = incomingCall.value; if (!c) return
   engagedCallRooms.value = new Set([...engagedCallRooms.value, c.room])  // don't re-ring if media flaps
-  mobileNav.setHome('chats')   // where a phone finds the call's chat
   vConnect(c.convId, c.kind, c.name).catch(() => {})
 }
 // Decline only silences the ring modal (acked) — it must NOT hide the in-chat
@@ -512,7 +514,15 @@ const showSearchFilters = ref(false)
 const showSearchScreen  = ref(false)
 
 /** Every tap on a tab, and Back's way to Chats, go through this. */
-const showTab = (t: MobileTab): void => { mobileNav.selectTab(t) }
+const showTab = (t: MobileTab): void => {
+  const covered = mobileNav.onConversation.value
+  mobileNav.selectTab(t)
+  // With a conversation on its way off, the view waits for it (see followTab).
+  if (!covered) followTab()
+}
+
+/** The list beside the conversation, or under it on a phone. */
+const shownList = computed(() => listShown(isMobile.value, mobileNav.tab.value, view.value))
 
 // Android: the back button, offered to the page first (see androidBack.ts),
 // and the system bars in the theme's colour.
@@ -861,7 +871,7 @@ const returnToCall = () => {
   // "return to call" would land you next to the call instead of on it).
   const vc = callVoiceChannel.value
   if (vc) {
-    const showStage = () => viewVoiceChannel(vc.id)
+    const showStage = () => { if (!unmounted) viewVoiceChannel(vc.id) }
     // Already in the right server: no navigation needed, but the stage may
     // still be closed (you were reading a different channel), so re-assert it.
     if (activeServerId.value === vc.serverId && view.value === 'server') { showStage(); return }
@@ -913,8 +923,16 @@ const callInView = computed(() => callConvId.value !== null && viewedConvId.valu
 let phoneCallWanted = false
 
 /** Bring the screen up, going to the call's conversation first if need be. */
-const showPhoneCall = () => {
-  if (!callInView.value) returnToCall()
+/**
+ * `comingUp`: a call that has only now started, answered from a ring or a
+ * notification. The chat opened for it, a person's or a group's, is found under
+ * Chats. Going back to a call by its bar keeps the tab.
+ */
+const showPhoneCall = (comingUp?: boolean) => {
+  if (!callInView.value) {
+    returnToCall()
+    if (comingUp === true && callInView.value && (view.value === 'dm' || view.value === 'group')) mobileNav.setHome('chats')
+  }
   if (!callInView.value) { phoneCallWanted = true; return }
   phoneCallWanted = false
   // The members sheet and its scrim sit above the call screen; nothing may be
@@ -936,7 +954,7 @@ const callSurfaceUp = computed(() => voice.connected || voice.connecting || call
 // Joining or connecting opens it; the call ending (left, or a failed join's
 // hold over) puts it away.
 watch(callSurfaceUp, (up, was) => {
-  if (up && !was && noPushToTalkKey.value) showPhoneCall()
+  if (up && !was && noPushToTalkKey.value) showPhoneCall(true)
   if (!up) { phoneCallWanted = false; minimizePhoneCall() }
 })
 // Opening the voice channel you are in: its stage is the screen on a phone.
@@ -1382,6 +1400,8 @@ const railPreviewStyle = computed(() => ({
  */
 const joinVoiceChannel = (ch: Channel) => {
   if (ch.locked) { showToast(NO_ACCESS); return }
+  // As in selectChannel: the stage draws only in the server view.
+  if (isMobile.value && ch.serverId === activeServerId.value) view.value = 'server'
   // The stage lives in the .chat pane, which on a phone is the pushed screen.
   // Without this you joined the call — occupant row, connected panel, audio —
   // while the stage itself sat entirely off screen at x=375, the exact mirror
@@ -3148,6 +3168,8 @@ const NO_ACCESS = "You don't have access to that channel"
 const selectChannel = async (ch: Channel) => {
   if (ch.type !== 'text') return
   if (ch.locked) { showToast(NO_ACCESS); return }
+  // A phone's server list can be tapped before the view has followed it.
+  if (isMobile.value) view.value = 'server'
   // Push to the conversation screen, same as openDM/openGroup/openFriends.
   // A no-op on desktop. This was missing because until the rail came back a
   // channel could not be tapped on a phone at all, so opening one loaded the
@@ -3221,6 +3243,7 @@ const handleServerJoined = async (
   joinPromptCode.value = null   // close the direct-link modal, if that's how we got here
   const enter = async () => {
     await onServerCreated(server.id)
+    if (unmounted) return
     // An invite to a voice channel does not merely deliver you to the server —
     // it delivers you to the room. Resolved against the freshly-cached channel
     // list rather than trusting the id blind: joinVoiceChannel needs the whole
@@ -3286,7 +3309,7 @@ const doLeaveServer = (sid: string) => {
         // below.
         const wasHere = activeServerId.value === sid
         removeServer(sid)
-        if (wasHere) openFriends()
+        if (wasHere) leaveLostServer()
       } catch (e) { console.error('[doLeaveServer]', e); showToast('Couldn’t leave the server') }
     },
   })
@@ -3699,7 +3722,7 @@ const setupSocket = () => {
   socketOn('onServerDeleted', (p: any) => {
     const wasHere = activeServerId.value === p.serverId
     removeServer(p.serverId)
-    if (wasHere) openFriends()
+    if (wasHere) leaveLostServer()
   })
 
   // Neither event carries a memberCount field (confirmed again here — see
@@ -3727,7 +3750,7 @@ const setupSocket = () => {
       removeServer(p.serverId)
       if (serverSettingsFor.value === p.serverId) serverSettingsFor.value = null
     }
-    if (act.openFriends) { if (told) openNotices(p.serverId); else openFriends() }
+    if (act.openFriends) { if (told) openNotices(p.serverId); else leaveLostServer() }
     // Same server's dialog open on a person who is now gone (or on us). A ban
     // stays: it works on someone who has left, and that may be why they left.
     const m = modAction.value
@@ -4788,6 +4811,51 @@ const openFriends = () => {
   activeDM.value = null
 }
 
+/** A server that was on screen and is gone. */
+const leaveLostServer = (): void => {
+  if (!isMobile.value) openFriends()
+  else if (view.value === 'server') showTab('servers')
+}
+
+// ── What a phone's tab does to the view ─────────────────────────────────────
+// Its lists are drawn by the tab alone; the view follows once one is up. Called
+// from showTab and from the way back, never from a watch on the view: that
+// changes while a notification is still opening its channel.
+/** Nothing here pushes a screen or reads anything: a list is up. */
+const followTab = (): void => {
+  if (unmounted || !isMobile.value || mobileNav.onConversation.value) return
+  const to = viewFollows(mobileNav.tab.value, view.value, !!activeServer.value)
+  if (to === 'friends') { view.value = 'friends'; activeDM.value = null; return }
+  const srv = to === 'server' ? activeServer.value ?? servers.value[0] : null
+  if (srv) void openServer(srv)
+}
+/** The pop's length (--dur-4). Changing the view sooner changes what the leaving screen shows. */
+const POP_MS = 340
+let followTimer: ReturnType<typeof setTimeout> | undefined
+watch(() => mobileNav.onConversation.value, on => {
+  clearTimeout(followTimer)
+  if (!on) followTimer = setTimeout(followTab, POP_MS)
+})
+onBeforeUnmount(() => clearTimeout(followTimer))
+// The server under a phone's Servers tab has gone, or the first has arrived.
+watch([() => !!activeServer.value, () => servers.value.length], () => {
+  if (!isMobile.value || mobileNav.tab.value !== 'servers' || activeServer.value) return
+  const first = servers.value[0]
+  if (!mobileNav.onConversation.value) followTab()
+  // Behind a message the list still has to be right: select one, leave the view.
+  else if (first && view.value !== 'server') void enterServer(first.id).catch(e => console.warn('[servers] none opened under the message', e))
+})
+// A window made narrow: the tab comes from what the computer had up.
+watch(isMobile, phone => {
+  if (!phone) return
+  if (mobileNav.tab.value === 'chats' || mobileNav.tab.value === 'servers') mobileNav.setHome(tabForView(view.value))
+  followTab()
+})
+
+/** Whether the rail's list has arrived: until then, none is not "no servers". */
+const serversLoaded = ref(false)
+const noServers = computed(() => serversLoaded.value && servers.value.length === 0)
+
 /* ── Discover ──────────────────────────────────────────────────────────────
    A directory of servers whose owners published them. Nothing appears here
    that an owner did not deliberately list — see `isPublic` in the Server
@@ -4854,7 +4922,10 @@ const joinFromDiscover = async (srv: WireServer) => {
     // endpoint would exclude it on the next fetch anyway.
     discoverServers.value = discoverServers.value.filter(s => s.id !== srv.id)
     const joined = servers.value.find(s => s.id === srv.id)
-    if (joined) await openServer(joined)
+    if (joined) {
+      toServerList()
+      await openServer(joined)
+    }
   } catch (e: any) {
     discoverError.value = e?.message || 'Could not join that server'
   } finally {
@@ -4891,7 +4962,9 @@ const openServer = async (srv: Server) => {
     // Friends rather than stranding the user on a server view with someone
     // else's channel selected underneath it.
     activeChannelId.value = null
-    openFriends()
+    // A phone stays on its Servers tab with the message, and nothing is pushed.
+    if (isMobile.value) mobileNav.backToList()
+    else openFriends()
     return
   }
   if (unmounted) return
@@ -4914,12 +4987,25 @@ const openServer = async (srv: Server) => {
   if (activeChannelId.value) await loadChannelHistory(activeChannelId.value)
 }
 
+/**
+ * A server just made or joined is shown in the phone's Servers tab. Before the
+ * view changes, so that the conversation that was up is off the screen and
+ * nothing is read on the way. Not showTab: its followTab would open the server
+ * that was up, under the one about to be.
+ */
+const toServerList = (): void => {
+  if (!isMobile.value) return
+  mobileNav.setHome('servers')
+  mobileNav.backToList()
+}
+
 const onServerCreated = async (serverId: string) => {
   // The modal already folded the new server and its two default channels
   // into state via receiveDetail, so enterServer finds them cached and
   // makes no second request. Members are not part of that payload, though —
   // CreateServerModal never populates membersByServer — so the guarded fetch
   // below always runs once for a just-created server.
+  toServerList()
   view.value = 'server'
   showInvite.value = false
   showCreateChannel.value = false
@@ -5553,7 +5639,7 @@ onMounted(async () => {
   // The rail is the app's spine — an empty one reads as "you have no servers"
   // rather than "this failed", so a failure is worth a console warning even
   // though it must not block the rest of boot.
-  loadServers().catch(e => console.warn('[servers] rail unavailable', e))
+  loadServers().then(() => { serversLoaded.value = true }).catch(e => console.warn('[servers] rail unavailable', e))
 
   await loadFriends()
   await loadMyGroups()
@@ -5764,6 +5850,8 @@ const openConversationRef = async (c: ConvRef): Promise<boolean> => {
   lastChannelIn.value[home.srv.id] = home.ch.id
   await openServer(home.srv)
   if (unmounted) return false
+  // Refused on a phone: it stayed on a list, and selectChannel would push.
+  if (isMobile.value && !channelsByServer.value[home.srv.id]) return false
   // It has switched, or refused, by the time it returns; only the history is
   // waited for. Named after that wait, the home tab would pull the conversation
   // up again for somebody who had gone back.
@@ -5811,7 +5899,6 @@ const stopCallActions = onCallAction(a => {
   if (!c) return
   if (a === 'accept') {
     engagedCallRooms.value = new Set([...engagedCallRooms.value, c.room])
-    mobileNav.setHome('chats')
     vConnect(c.convId, c.kind, c.name).catch(() => {})
   } else {
     modalAckedRooms.value = new Set([...modalAckedRooms.value, c.room])
@@ -6420,7 +6507,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       :talking="callTalking"
       :started-at="voice.connectedAt"
       :failure="callFailure"
-      @open="showPhoneCall"
+      @open="showPhoneCall()"
     />
     <!-- ══ SHELL ════════════════════════════════════════════════════════════ -->
     <!-- `--m` is the 0..1 pane position. The CSS below reads it, so a drag can
@@ -6435,9 +6522,11 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
     >
 
       <!-- Server Rail -->
-      <nav class="rail">
+      <!-- On a phone the rail belongs to the Servers tab alone, without the logo
+           and the unread chats: those are the Chats tab. -->
+      <nav class="rail" v-show="!isMobile || (shownList === 'server' && !noServers)">
         <!-- Home -->
-        <div class="ri home" :class="{ active: homeActive }" v-tip:right="'Home'"
+        <div v-if="!isMobile" class="ri home" :class="{ active: homeActive }" v-tip:right="'Home'"
           role="button" tabindex="0" aria-label="Home"
           :aria-current="homeActive ? 'page' : undefined"
           @keydown.self.enter.prevent="openFriends" @keydown.self.space.prevent="openFriends"
@@ -6455,7 +6544,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           cannot push the servers off the rail. A TransitionGroup with no tag
           renders no wrapper, so these stay plain children of the flex rail.
         -->
-        <TransitionGroup :css="false" @enter="onHomeUnreadEnter" @leave="onHomeUnreadLeave">
+        <TransitionGroup :css="false" @enter="onHomeUnreadEnter" @leave="onHomeUnreadLeave" v-if="!isMobile">
           <div v-for="u in homeUnreadView.shown" :key="u.kind + ':' + u.id" class="ri ri-dm"
             role="button" tabindex="0"
             :aria-label="`${u.name}, ${countLabel(u.unread ?? 0)} unread`"
@@ -6478,7 +6567,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <div class="ri-icon">+{{ homeUnreadView.more }}</div>
           </div>
         </TransitionGroup>
-        <div class="ri-divider" />
+        <div v-if="!isMobile" class="ri-divider" />
         <!-- Servers -->
         <!--
           One hover, one thing. A server with voice activity gets the rich
@@ -6494,10 +6583,10 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
              reach it. A Tab walk started at "Add server" and never touched a
              single server the user belongs to. -->
         <div v-for="srv in servers" :key="srv.id"
-          class="ri" :class="{ active: view==='server' && activeServerId===srv.id }"
+          class="ri" :class="{ active: shownList==='server' && activeServerId===srv.id }"
           role="button" tabindex="0"
           :aria-label="railLabel(srv)"
-          :aria-current="view==='server' && activeServerId===srv.id ? 'page' : undefined"
+          :aria-current="shownList==='server' && activeServerId===srv.id ? 'page' : undefined"
           @keydown.self.enter.prevent="openServer(srv)"
           @keydown.self.space.prevent="openServer(srv)"
           @pointerenter="onRailHover($event, srv.id)"
@@ -6542,14 +6631,12 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       <!-- ── Left sidebar ──────────────────────────────────────────────── -->
 
       <!-- Friends / DM / Group sidebar -->
-      <!-- The `isMobile && discover` arm is not cosmetic. Discover has no
-           sidebar of its own, and on a phone the sidebar IS the list screen you
-           swipe back to — without this, backing out of Discover lands on a bare
-           68px rail and nothing else. Keeping the conversation list mounted
-           makes back go somewhere. Desktop is unaffected: it never shows this
-           aside for Discover. -->
-      <aside v-if="view==='friends'||view==='dm'||view==='group'||view==='notices'||(isMobile && view==='discover')" class="sidebar">
-        <div class="sb-search">
+      <!-- Which list: see listShown. A phone's is the screen you swipe back to,
+           whatever is on top of it. -->
+      <aside v-if="shownList==='home'" class="sidebar" :class="{ 'phone-wide': isMobile }">
+        <PhoneChatsHeader v-if="isMobile" :requests="pendingReqs.length"
+          @friends="openFriends" @new-message="showNewDM = true" @search="showQuickSwitcher = true" />
+        <div v-else class="sb-search">
           <button class="sb-search-btn" @click.stop="showQuickSwitcher = true">
             <Search :size="14" :stroke-width="1.5" />
             <span>Find or start a conversation</span>
@@ -6558,12 +6645,12 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         <div class="sb-body" @scroll.passive="openRow = null"
           @dragover="onChannelDragOver($event, null)"
           @drop="onChannelDrop($event, null)">
-          <div class="sb-nav">
+          <div class="sb-nav" v-if="!isMobile">
             <button class="sb-nav-item" :class="{ active: view==='friends' }" @click="openFriends">
               <Users :size="18" :stroke-width="1.5" /> Friends
             </button>
           </div>
-          <div class="sb-section-label">
+          <div class="sb-section-label" v-if="!isMobile">
             Direct Messages
             <button class="sb-add-btn" @click.stop="showNewDM = true" v-tip="'New Message'">
               <Pencil :size="14" :stroke-width="1.5" />
@@ -6696,12 +6783,14 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       </aside>
 
       <!-- Channel sidebar (server view) -->
-      <!-- v-else-if, not a bare v-else. As `v-else` this caught every view that
-           was not friends/dm/group, so Discover rendered the channel list of
-           whichever server you happened to be in last — a sidebar belonging to
-           a place you were not looking at. Discover has no sidebar of its own
-           and takes the full width. -->
-      <aside v-else-if="view==='server'" class="sidebar" :class="{ collapsed: !sidebarOpen }">
+      <!-- A phone's Servers tab with no server to show. -->
+      <aside v-else-if="isMobile && shownList==='server' && noServers" class="sidebar phone-wide">
+        <PhoneNoServers @create="showCreateServer = true" @explore="openDiscover" />
+      </aside>
+
+      <!-- v-else-if, not a bare v-else: Discover has no sidebar of its own on a
+           computer, and takes the full width. -->
+      <aside v-else-if="shownList==='server'" class="sidebar" :class="{ collapsed: !sidebarOpen }">
         <div class="sb-header" role="button" tabindex="0"
           @click.stop="openServerMenu($event)"
           @keydown.enter.prevent="openServerMenu($event)"
@@ -7026,6 +7115,11 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             </button>
           </div>
         </div>
+      </aside>
+
+      <!-- A phone's Voice and You tabs. -->
+      <aside v-else-if="isMobile" class="sidebar phone-wide">
+        <PhoneTabHead :title="mobileNav.tab.value === 'voice' ? 'Voice' : 'You'" />
       </aside>
 
       <!-- ══ MAIN ═════════════════════════════════════════════════════════ -->
@@ -8215,6 +8309,13 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    Only transform and opacity animate: both are compositor-only, so the pane
    moves without triggering layout on every frame. */
 .shell.mobile{position:relative}
+/* The status bar's inset for the head of a list: none of it while the
+   connection strip or the call bar is above, which carry it then. */
+.shell.mobile{--head-inset:max(0px, env(safe-area-inset-top, 0px) - var(--conn-h, 0px) - var(--call-bar-h, 0px))}
+.shell.mobile :deep(.pth){
+  min-height:calc(52px + var(--head-inset));
+  padding-top:var(--head-inset);
+}
 
 /* ── The rail on a phone ───────────────────────────────────────────────
    It used to be display:none, with a note saying it would be designed
@@ -8232,7 +8333,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   position:absolute;top:0;bottom:0;left:0;width:68px;
   /* The rail is the left edge of the screen now, and shares the top and
      bottom with nothing, so it carries all three insets itself. */
-  padding-top:calc(10px + env(safe-area-inset-top));
+  padding-top:calc(10px + var(--head-inset));
   padding-bottom:calc(10px + env(safe-area-inset-bottom));
   padding-left:env(safe-area-inset-left);
   /* Same travel as the sidebar, in vw rather than %.
@@ -8269,6 +8370,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   z-index:1;
 }
 
+/* Without the rail a list has the whole width. */
+.shell.mobile .sidebar.phone-wide{left:0;padding-left:env(safe-area-inset-left)}
+
 /* ── The four tabs ─────────────────────────────────────────────────────
    Under the list: --tabs-h is the room they take at its foot, none while the
    keyboard is up. The bar carries the bottom inset then, so the rail and the
@@ -8292,9 +8396,10 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   transition: transform var(--dur-4) var(--ease-out), opacity var(--dur-4) var(--ease-out), visibility 0s linear var(--dur-4);
 }
 .shell.mobile.m-drag .tabs-dock{transition:none}
-/* With motion reduced it fades where it stands. */
-@media (prefers-reduced-motion: reduce){.tabs-dock{transform:none}}
-:global(:root[data-motion="off"] .tabs-dock){transform:none}
+/* With motion reduced it fades where it stands. A finger dragging still takes
+   it along, as it takes the list. */
+@media (prefers-reduced-motion: reduce){.shell.mobile:not(.m-drag) .tabs-dock{transform:none}}
+:global(:root[data-motion="off"] .shell.mobile:not(.m-drag) .tabs-dock){transform:none}
 
 /* Both the friends view and the chat section are "the conversation screen". */
 .shell.mobile .main-content,
@@ -8306,6 +8411,13 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   /* A shadow along the leading edge separates the pushed screen from the list
      underneath, which is what makes the parallax legible. */
   box-shadow:var(--shadow-drawer);
+}
+/* Waiting just off the screen it casts none: it would fall on the list and the
+   bar as a grey strip. Taken away only once the pop has ended. */
+.shell.mobile:not(.m-chat):not(.m-drag) .main-content,
+.shell.mobile:not(.m-chat):not(.m-drag) .chat{
+  box-shadow:none;
+  transition: transform var(--dur-4) var(--ease-out), box-shadow 0s linear var(--dur-4);
 }
 
 /* Mid-drag the finger owns the position; a transition here would fight it. */
@@ -8341,7 +8453,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .shell.mobile .vc-fold-btn{opacity:1}
 .shell.mobile .vc-fold-btn::before{content:'';position:absolute;inset:-11px -8px -11px -14px;border-radius: var(--edge-md)}
 
-.shell.mobile .sb-header{padding-top: env(safe-area-inset-top)}
+.shell.mobile .sb-header{padding-top: var(--head-inset)}
 .shell.mobile .user-panel{padding-bottom: env(safe-area-inset-bottom)}
 /* ── Mobile chat header ────────────────────────────────────────────────────
    The old rule added padding-top for the notch on top of a FIXED 48px height.
@@ -8572,6 +8684,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   .shell.mobile .sidebar,
   .shell.mobile .main-content,
   .shell.mobile .chat{transition: opacity var(--dur-3) var(--ease-out)}
+  /* It leaves at once, and so does its shadow. */
+  .shell.mobile:not(.m-chat):not(.m-drag) .main-content,
+  .shell.mobile:not(.m-chat):not(.m-drag) .chat{transition: opacity var(--dur-3) var(--ease-out)}
 }
 .friends-header{height:48px;flex-shrink:0;background:var(--bg-chat);border-bottom:1px solid var(--seam);display:flex;align-items:center;gap: 8px;padding: 0 16px}
 .fh-icon{color:var(--icon);flex-shrink:0}
