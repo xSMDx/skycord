@@ -116,6 +116,28 @@ describe('the server and category menus', () => {
   })
 })
 
+// The call bar of a chat you went back from is not on screen, so a call there
+// has to ring like any other.
+describe('a call in a chat you went back from', () => {
+  it('rings: the open chat is skipped only while its pane shows', () => {
+    expect(block('const incomingCall = ')).toContain('\n    if (room === openRoom && inView()) continue\n')
+  })
+
+  it('is not marked as seen until its pane shows, and is once it does', () => {
+    const seen = block('watch([currentCall, activeCalls, ')
+    expect(seen).toContain('watch([currentCall, activeCalls, inView], () => {\n')
+    expect(seen).toContain('\n  if (!c || !inView()) return\n')
+  })
+
+  it('has inView declared before either of them runs', () => {
+    // A watcher reads its sources as it is made.
+    const declared = app.indexOf('const inView = ')
+    expect(declared).toBeGreaterThan(-1)
+    expect(declared).toBeLessThan(app.indexOf('const incomingCall = '))
+    expect(declared).toBeLessThan(app.indexOf('watch([currentCall, activeCalls, '))
+  })
+})
+
 describe('while a call’s stage is on its way', () => {
   it('counts the stage as open, so the channel passed on the way is not read', () => {
     expect(app).toContain('const stageComing = ref(0)\n')
