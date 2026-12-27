@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { WireServer, WireChannel, WireCategory, WireMember } from '../useApi'
+import type { ChannelRow } from '../channelCounts'
 
 /**
  * The composable's only I/O. Stubbed rather than reached, so `openServer`'s
@@ -13,6 +14,7 @@ const api = vi.hoisted(() => ({
   getServerDetail:  vi.fn(),
   getServerMembers: vi.fn(),
   moveChannel:      vi.fn(),
+  getChannelList:   vi.fn(),
 }))
 vi.mock('../useApi', () => ({ useApi: () => api }))
 
@@ -112,6 +114,8 @@ describe('useServers', () => {
     s.activeServerId.value = null
     s.activeChannelId.value = null
     s.unreadChannels.value = {}
+    s.mentionChannels.value = {}
+    s.channelRows.value = {}
     s.lastChannelIn.value = {}
     // Plan 3a shipped with lastChannelIn missing from this reset — the suite
     // passed anyway only because of declaration order, and broke the moment
@@ -127,6 +131,7 @@ describe('useServers', () => {
     api.getServerDetail.mockReset()
     api.getServerMembers.mockReset()
     api.moveChannel.mockReset()
+    api.getChannelList.mockReset()
     // usePresence's map is module-level too, shared with every other test
     // file that imports it in this process — the same class of bug the
     // comments above warn about, just in a different module. The live-
@@ -1208,6 +1213,138 @@ describe('useServers', () => {
     await s.loadServerMembers('s1')
     s.resetServers()
     expect(s.membersByServer.value).toEqual({})
+  })
+})
+
+describe('channel counts from the server', () => {
+  let s: ReturnType<typeof useServers>
+
+  const row = (id: string, over: Partial<ChannelRow> = {}): ChannelRow => ({
+    id, serverId: 's', category: null, lastMessageAt: null, lastMessage: '',
+    lastAttachments: null, lastAuthorId: null, lastAuthorName: null, ...over,
+  })
+  const answer = (...channels: ChannelRow[]) => api.getChannelList.mockResolvedValueOnce({ channels })
+  /** A request that answers only when the test says so. */
+  const held = () => {
+    let send!: (...channels: ChannelRow[]) => void
+    api.getChannelList.mockReturnValueOnce(new Promise(done => { send = (...channels) => done({ channels }) }))
+    return send
+  }
+
+  beforeEach(() => {
+    s = useServers()
+    s.resetServers()
+    api.getChannelList.mockReset()
+    api.getServerDetail.mockReset()
+  })
+
+  it('a server that was never opened still has a count', async () => {
+    answer(row('a', { unread: 2, mentions: 1 }), row('b', { unread: 3 }), row('c', { serverId: 'other', unread: 7 }))
+    await s.loadChannelCounts()
+    expect(s.channelsByServer.value).toEqual({})
+    expect(s.serverUnread('s')).toBe(5)
+    expect(s.mentionChannels.value).toEqual({ a: 1 })
+  })
+
+  it('a loaded server counts each channel once', async () => {
+    s.receiveDetail(wireServer('s'), [wireChannel('a', 's', 'general', 'text')])
+    answer(row('a', { unread: 2 }))
+    await s.loadChannelCounts()
+    expect(s.serverUnread('s')).toBe(2)
+    // The number is the live one, not the one the row came with.
+    s.markUnread('a')
+    expect(s.serverUnread('s')).toBe(3)
+  })
+
+  it('the muted rule sees the category of a channel that is not loaded', async () => {
+    answer(row('a', { category: 'quiet', unread: 2 }), row('b', { unread: 3 }))
+    await s.loadChannelCounts()
+    expect(s.serverUnread('s', c => c.category === 'quiet' && c.serverId === 's')).toBe(3)
+  })
+
+  it("a loaded channel's own category wins over the row's", async () => {
+    s.receiveDetail(wireServer('s'), [{ ...wireChannel('a', 's', 'general', 'text'), category: 'now' }])
+    answer(row('a', { category: 'before', unread: 2 }))
+    await s.loadChannelCounts()
+    expect(s.serverUnread('s', c => c.category === 'now')).toBe(0)
+  })
+
+  it('a mention is counted apart, and reading the channel clears both', () => {
+    s.markUnread('a')
+    s.markUnread('a', true)
+    expect(s.unreadChannels.value).toEqual({ a: 2 })
+    expect(s.mentionChannels.value).toEqual({ a: 1 })
+    s.clearUnread('a')
+    expect(s.unreadChannels.value).toEqual({})
+    expect(s.mentionChannels.value).toEqual({})
+  })
+
+  it.each([
+    ['removing a server that was never opened', () => s.removeServer('s')],
+    ['removing a channel', () => s.removeChannel('s', 'a')],
+  ])('%s drops its row too', async (_, remove) => {
+    answer(row('a', { unread: 2, mentions: 1 }), row('z', { serverId: 'other', unread: 1 }))
+    await s.loadChannelCounts()
+    remove()
+    expect(Object.keys(s.channelRows.value)).toEqual(['z'])
+    expect(s.unreadChannels.value).toEqual({ z: 1 })
+    expect(s.mentionChannels.value).toEqual({})
+  })
+
+  it('losing access to a channel drops its row too', async () => {
+    const general = wireChannel('a', 's', 'general', 'text')
+    s.receiveDetail(wireServer('s'), [general, wireChannel('b', 's', 'staff', 'text', 1)])
+    answer(row('a', { unread: 1 }), row('b', { unread: 2, mentions: 2 }))
+    await s.loadChannelCounts()
+    api.getServerDetail.mockResolvedValue({ server: wireServer('s'), channels: [general], categories: [] })
+    await s.refreshServerAccess('s')
+    expect(Object.keys(s.channelRows.value)).toEqual(['a'])
+    expect(s.unreadChannels.value).toEqual({ a: 1 })
+    expect(s.mentionChannels.value).toEqual({})
+  })
+
+  it('what arrives or is read while the list is on its way is kept', async () => {
+    s.markUnread('read')
+    const send = held()
+    const loading = s.loadChannelCounts()
+    s.markUnread('new', true)
+    s.clearUnread('read')
+    send(row('new'), row('read', { unread: 4 }), row('other', { unread: 2 }))
+    await loading
+    expect(s.unreadChannels.value).toEqual({ new: 1, other: 2 })
+    expect(s.mentionChannels.value).toEqual({ new: 1 })
+  })
+
+  it('an answer that arrives after signing out is thrown away', async () => {
+    const send = held()
+    const loading = s.loadChannelCounts()
+    s.resetServers()
+    send(row('a', { unread: 2, mentions: 1 }))
+    await loading
+    expect(s.channelRows.value).toEqual({})
+    expect(s.unreadChannels.value).toEqual({})
+    expect(s.mentionChannels.value).toEqual({})
+  })
+
+  it('only the newest answer counts', async () => {
+    const first = held(), second = held()
+    const a = s.loadChannelCounts(), b = s.loadChannelCounts()
+    second(row('a', { unread: 2 }))
+    await b
+    first(row('a', { unread: 9 }))
+    await a
+    expect(s.unreadChannels.value).toEqual({ a: 2 })
+  })
+
+  it('a list that cannot be loaded changes nothing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    s.markUnread('a', true)
+    api.getChannelList.mockRejectedValueOnce(new Error('offline'))
+    await expect(s.loadChannelCounts()).resolves.toBeUndefined()
+    expect(s.unreadChannels.value).toEqual({ a: 1 })
+    expect(s.mentionChannels.value).toEqual({ a: 1 })
+    expect(warn).toHaveBeenCalledTimes(1)
+    warn.mockRestore()
   })
 })
 

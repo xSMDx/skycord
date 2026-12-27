@@ -8,6 +8,7 @@ import type { LevelChoice } from './notifyLevels'
 import type { AttachmentSummary } from '@/types'
 import type { HistoryEntry } from './musicControl'
 import type { ServerNotice } from './serverNotices'
+import type { ChannelRow } from './channelCounts'
 
 /**
  * Turn a failed response into something a caller can actually branch on.
@@ -604,6 +605,13 @@ export const useApi = () => {
     put<{ ok: true }>(`/conversations/dms/${encodeURIComponent(partnerId)}/read`)
   const markGroupRead = (groupId: string) =>
     put<{ ok: true }>(`/conversations/groups/${encodeURIComponent(groupId)}/read`)
+  // The same for server channels, which are listed apart from chats.
+  const getChannelList = () =>
+    get<{ channels: ChannelRow[] }>('/conversations/channels')
+  const markChannelRead = (channelId: string) =>
+    put<{ ok: true }>(`/conversations/channels/${encodeURIComponent(channelId)}/read`)
+  const markServerRead = (serverId: string) =>
+    put<{ ok: true }>(`/conversations/servers/${encodeURIComponent(serverId)}/read`)
 
   // ── Logged-in devices ────────────────────────────────────────────────────
   // Every one of these depends on the refresh cookie to identify which row is
@@ -665,6 +673,7 @@ export const useApi = () => {
   return {
     listSessions, revokeSession, revokeOtherSessions,
     searchGifs, trendingGifs, getMyDMs, markDMRead, markGroupRead,
+    getChannelList, markChannelRead, markServerRead,
     searchUsers, getFriends, getPending,
     sendFriendRequest, acceptFriendRequest, declineFriendRequest, removeFriend, getUserProfile,
     getConvPrefs, setConvPref,
