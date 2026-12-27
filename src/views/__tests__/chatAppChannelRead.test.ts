@@ -329,7 +329,7 @@ describe('while a call’s stage is on its way', () => {
 
   it('holds until a join that had to change server has begun', () => {
     // The join is inside: the channel is read between the two otherwise.
-    expect(app).toContain('await whileStageComes(async () => { await openServer(srv); joinVoiceChannel(ch) })\n')
+    expect(app).toContain('await whileStageComes(async () => { await openServer(srv); if (!unmounted) joinVoiceChannel(ch) })\n')
   })
 
   it('holds while a join leaves the call before it', () => {
