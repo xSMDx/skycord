@@ -443,7 +443,8 @@ export const useSocket = () => {
     // on arrival, so this module does not load the stores and everything they use.
     _socket.on('message:previews', (p: unknown) => {
       // A chunk that will not load loses nothing: history brings previews too.
-      import('./linkPreviewSync').then(m => m.receivePreviews(p)).catch(() => {})
+      // Only the load is caught; a fault in the handler still shows.
+      import('./linkPreviewSync').then(m => m.receivePreviews(p), () => {})
     })
 
     // Group events
