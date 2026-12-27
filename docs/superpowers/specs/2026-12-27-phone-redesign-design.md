@@ -42,6 +42,8 @@ Seen by running the client at 390 and 430 wide with invented people, and checked
 8. Long-press sheets give Copy ID the same weight as Reply.
 9. One tap on a voice channel puts you live in the room.
 10. A new account opens on an empty panel with one heading.
+11. **A second bug:** go back from a chat to the list, and a new message in that chat gets no badge and is marked
+    as read on the server, because the app still counts the chat as open. Slice 1 fixes it.
 
 ## The three directions
 
@@ -173,10 +175,12 @@ pushes content down and never covers it; messages stay readable and a message se
    which connections are phones and say so in presence. The Android background connection still never
    counts as online. Being on a computer as well shows the dot.
 2. **Front and back camera.** A fifth circle in the call sheet's row, between the camera and Leave, there only
-   while the camera is on. Circles stay 56px. The gap goes from 16px to 12px with five of them, which is exactly
-   the 328px a 360-wide phone has; at 320 it closes to 2px. The row is centred, so it moves when the circle comes
-   and goes: where the switch was is then the empty space beside Leave, never Leave itself. The circle fades with
-   the other controls over a video. The picture turns over; it is swapped, not restarted, so nobody sees a gap
+   while the camera is on. With five circles the gap goes from 16px to 12px, and 56px circles then take exactly
+   the 328px a 360-wide phone has. Below 360 wide they are 48px, which fits 320. The row is centred, so it moves
+   when the circle comes and goes. Tapping the camera twice never reaches Leave, but the last 16px of the switch
+   (20px in a phone browser, which has no speaker button) are where Leave lands if the camera stops by itself, so
+   Leave ignores a press for 300ms after the row changes (this design's number). The circle fades with the other
+   controls over a video. The picture turns over; it is swapped, not restarted, so nobody sees a gap
    longer than the switch itself. With one camera there is no circle.
 3. **No camera preview.** The owner's decision of 2026-11-08: on a phone the camera goes on at once, whatever
    "Always preview video" says, and "Preview Camera" is not offered. Today `onCamera` in `CallBar.vue` still
@@ -268,6 +272,9 @@ asking for it to be built.
 | 8 | Row 6b, when the owner says so | 4 |
 
 Slice 5 waits for the link previews branch because both change `MessageItem.vue`.
+
+Plans, written and not started: slice 1 in `docs/superpowers/plans/2026-12-27-channel-unread-client.md`, slice 3 in
+`docs/superpowers/plans/2026-12-27-phone-four-tabs.md`.
 
 Each slice is checked at 360, 390 and 430 wide in both themes, with reduced motion, with the keyboard open,
 and on a real Android phone before release. No slice changes the desktop layout except 0 and 1, which fix
