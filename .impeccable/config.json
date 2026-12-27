@@ -37,6 +37,15 @@
         "value": "cubic-bezier(.34, 1.2, .64, 1)",
         "createdAt": "2026-12-06T14:49:05.372Z",
         "reason": "Owner-approved member-list drawer curve (card N-07, pass-2 verdict 'use the new', recorded in H:/projects/skycord-ux-review/feedback-log.md); a 1% overshoot on a drawer, chosen on a working preview"
+      },
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "src/components/phone/__tests__/phonePagesSource.test.ts"
+        ],
+        "createdAt": "2026-12-27T18:57:05.796Z",
+        "reason": "Claude: the match is a regular expression in a test, not an image; the real <img> in PhoneVoiceTab.vue has a source and a fallback"
       }
     ]
   }
