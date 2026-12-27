@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   mosaicLayout, previewText, isGifOnly, klipyGifLinks,
   formatBytes, fileTypeLabel, splitName, fileIconFor,
+  OLD_GIFS_UNTIL, loadsGifDirectly, filePreviewFor,
 } from '../attachments'
 import { toClientMessage } from '@/composables/useMessageAdapter'
 
@@ -114,5 +115,42 @@ describe('toClientMessage', () => {
     expect(toClientMessage({ ...wire, attachments: [att] }).attachments).toEqual([att])
     expect(toClientMessage(wire).attachments).toBeUndefined()
     expect(toClientMessage({ ...wire, attachments: [] }).attachments).toBeUndefined()
+  })
+})
+
+describe('loadsGifDirectly', () => {
+  const before = OLD_GIFS_UNTIL - 1
+  it('always loads a KLIPY GIF', () => {
+    expect(loadsGifDirectly('https://static.klipy.com/a.gif', OLD_GIFS_UNTIL + 1)).toBe(true)
+    expect(loadsGifDirectly(' https://klipy.com/a.gif?x=1 ', Date.now() + 1e12)).toBe(true)
+  })
+
+  it('loads another lone GIF link only from a message older than previews', () => {
+    expect(OLD_GIFS_UNTIL).toBe(Date.UTC(2026, 11, 27))
+    for (const link of ['https://a.example/a.gif', 'http://static.klipy.com/a.gif',
+      'https://klipy.com.evil.example/a.gif', 'https://klipy.com@evil.example/a.gif']) {
+      expect(loadsGifDirectly(link, before)).toBe(true)
+      expect(loadsGifDirectly(link, OLD_GIFS_UNTIL)).toBe(false)
+    }
+  })
+
+  it('never loads from longer text', () => {
+    expect(loadsGifDirectly('look https://static.klipy.com/a.gif', before)).toBe(false)
+    expect(loadsGifDirectly('https://a.example/a.png', before)).toBe(false)
+  })
+})
+
+describe('filePreviewFor', () => {
+  it('knows text, audio and PDF', () => {
+    for (const ext of ('txt md log csv tsv json js ts jsx tsx vue css scss html xml yml yaml toml ini cfg conf env '
+      + 'py go rs java kt c cpp h hpp cs sh bat ps1 sql lua srt vtt diff patch').split(' ')) {
+      expect(filePreviewFor(`a.${ext}`), ext).toBe('text')
+    }
+    for (const ext of 'mp3 wav ogg oga opus flac m4a aac'.split(' ')) expect(filePreviewFor(`A.${ext.toUpperCase()}`), ext).toBe('audio')
+    expect(filePreviewFor('rules.pdf')).toBe('pdf')
+  })
+
+  it('has nothing for the rest', () => {
+    for (const name of ['a.svg', 'a.zip', 'a.docx', 'noending', '.txt', 'a.pdf.exe']) expect(filePreviewFor(name), name).toBeNull()
   })
 })

@@ -28,6 +28,25 @@ export const mosaicLayout = (count: number): { shown: number; extra: number; tem
 const GIF_URL_RE = /^https?:\/\/\S+\.gif(\?\S*)?$/i
 export const isGifOnly = (content: string): boolean => GIF_URL_RE.test(content.trim())
 
+/** GIF links in messages from before this moment keep loading from their own
+ *  site, so old GIFs do not disappear. No newer message can. */
+export const OLD_GIFS_UNTIL = Date.UTC(2026, 11, 27)
+
+const isKlipy = (content: string): boolean => {
+  try {
+    const u = new URL(content.trim())
+    const host = u.hostname.toLowerCase()
+    return u.protocol === 'https:' && (host === 'klipy.com' || host.endsWith('.klipy.com'))
+  } catch { return false }
+}
+
+/**
+ * Whether the message row may load a lone GIF link straight from its site,
+ * which tells that site who is reading. The GIF picker's own links may.
+ */
+export const loadsGifDirectly = (content: string, sentAt: number): boolean =>
+  isGifOnly(content) && (isKlipy(content) || sentAt < OLD_GIFS_UNTIL)
+
 const URL_RE = /https?:\/\/[^\s<>"']+/gi
 /** Sentence punctuation after a link is not part of it (the server's rule too). */
 const trimUrl = (u: string) => u.replace(/[).,!?:;]+$/, '')
@@ -100,6 +119,20 @@ export const splitName = (name: string): { stem: string; ext: string } => {
 }
 
 const extOf = (name: string): string => splitName(name).ext.slice(1).toLowerCase()
+
+export type FilePreview = 'text' | 'audio' | 'pdf' | null
+
+/** The server's list for the first lines of a file, less svg. */
+const TEXT_PREVIEW = new Set(('txt md log csv tsv json js ts jsx tsx vue css scss html xml yml yaml toml ini cfg conf env '
+  + 'py go rs java kt c cpp h hpp cs sh bat ps1 sql lua srt vtt diff patch').split(' '))
+
+/** What can be shown of an uploaded file besides its card. */
+export const filePreviewFor = (name: string): FilePreview => {
+  const ext = extOf(name)
+  if (ext === 'pdf') return 'pdf'
+  if (FAMILIES.audio.includes(ext)) return 'audio'
+  return TEXT_PREVIEW.has(ext) ? 'text' : null
+}
 
 /** Binary units, one decimal from KB up: "900 B", "2.4 MB". */
 export const formatBytes = (n: number): string => {
