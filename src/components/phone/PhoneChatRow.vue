@@ -254,6 +254,10 @@ const onMenu = (e: MouseEvent) => {
 }
 /* The dot's holes show the surface under it. */
 .pr-dot { position: absolute; right: -1px; bottom: -1px; width: 13px; height: 13px; border-radius: 50%; border: 2.5px solid var(--bg-raised); background: var(--bg-raised); }
+/* The open row and a pressed one have a veil over the fill; the ring takes it too. */
+.pc-main.active .pr-dot { border-color: transparent; background-image: linear-gradient(var(--hover), var(--hover)); }
+.pc-main:active .pr-dot { border-color: transparent; background-image: linear-gradient(var(--press-veil), var(--press-veil)); }
+.pc-main.active:active .pr-dot { background-image: linear-gradient(var(--press-veil), var(--press-veil)), linear-gradient(var(--hover), var(--hover)); }
 .pc-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
 .pc-top { display: flex; align-items: center; gap: 4px; }

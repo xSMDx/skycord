@@ -88,6 +88,13 @@ describe('the face', () => {
     expect(face()).toMatch(/<span v-else class="pc-grp">\s*<Avatar still v-if="props\.src"[^>]*\/>\s*<UsersRound v-else :size="22" :stroke-width="2\.25" \/>/)
   })
 
+  // A veil lies over the open row and a pressed one; a ring in the plain fill would show.
+  it('rings the dot in the row’s fill under the same veil', () => {
+    expect(rule('.pc-main.active .pr-dot')).toMatch(/border-color: transparent; background-image: linear-gradient\(var\(--hover\), var\(--hover\)\)/)
+    expect(rule('.pc-main:active .pr-dot')).toMatch(/border-color: transparent; background-image: linear-gradient\(var\(--press-veil\), var\(--press-veil\)\)/)
+    expect(rule('.pc-main.active:active .pr-dot')).toMatch(/linear-gradient\(var\(--press-veil\), var\(--press-veil\)\), linear-gradient\(var\(--hover\), var\(--hover\)\)/)
+  })
+
   it('keeps the sizes it had', () => {
     expect(rule('.pc-face')).toMatch(/width: 48px; height: 48px/)
     expect(rule('.pc-grp')).toMatch(/width: 48px; height: 48px; border-radius: 50%/)
