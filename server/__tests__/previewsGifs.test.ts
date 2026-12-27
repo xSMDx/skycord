@@ -214,3 +214,17 @@ describe('a GIF refused for one member\'s picture share', () => {
     }
   })
 })
+
+describe('a link that names a picture', () => {
+  it('asks for the picture before a page about it', async () => {
+    for (const name of ['a.gif', 'b.WebP', 'c.jpeg', 'd.png']) {
+      const { calls } = await run(`https://pics.example/${name}?x=1`, {})
+      expect(calls[0].req.accept).toMatch(/^image\/\*,/)
+    }
+    // One that only mentions the word is a page like any other.
+    for (const path of ['', 'gif', 'a.gif/about', 'a.html?f=b.gif']) {
+      const { calls } = await run(`https://pics.example/${path}`, {})
+      expect(calls[0].req.accept).toMatch(/^text\/html/)
+    }
+  })
+})

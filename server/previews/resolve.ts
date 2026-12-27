@@ -44,6 +44,11 @@ const FILE_TYPE = /^(?:audio|text|application|binary)\//
 /** The type is the other server's to write, so only a plain, short one is kept. */
 const PLAIN_TYPE = /^[\w.+-]{1,60}\/[\w.+-]{1,80}$/
 
+const PAGE_FIRST = 'text/html,application/xhtml+xml,image/*;q=0.9,video/*;q=0.8,*/*;q=0.5'
+/** Picture sites answer a link to a picture with a page about it when a page is asked for first. */
+const PICTURE_FIRST = 'image/*,text/html;q=0.8,*/*;q=0.5'
+const PICTURE_NAME = /\.(?:gif|webp|png|jpe?g|avif)$/i
+
 const KNOWN = [
   'youtube.com', 'youtu.be', 'ytimg.com', 'steampowered.com', 's.team',
   'steamcommunity.com', 'steamstatic.com', 'steamusercontent.com', 'tenor.com', 'giphy.com',
@@ -106,7 +111,7 @@ const resolver = (deps: ResolveDeps) => {
     deps.fetch(url, { accept, rule, deadline, ...(allowHost ? { allowHost } : {}) })
 
   const read = (url: string): Promise<FetchOutcome> =>
-    get(url, 'text/html,application/xhtml+xml,image/*;q=0.9,video/*;q=0.8,*/*;q=0.5', type =>
+    get(url, PICTURE_NAME.test(new URL(url).pathname) ? PICTURE_FIRST : PAGE_FIRST, type =>
       isHtml(type) ? PAGE
         : type.startsWith('image/') ? LINKED_PICTURE
           : type.startsWith('video/') || FILE_TYPE.test(type) ? FIRST_BYTES
