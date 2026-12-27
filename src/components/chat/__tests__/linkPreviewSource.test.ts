@@ -181,8 +181,19 @@ describe('a message with previews', () => {
   // phone layout does not hold the place by itself.
   it('keeps what you read in place when a card above it comes or goes', () => {
     const l = scriptOf(list)
-    expect(l).toMatch(/if \(scrolled\) \{ held = reading\(\)/)
+    expect(l).toMatch(/if \(scrolled\) \{ hold\(reading\(\)\)/)
     expect(l).toMatch(/else if \(held && n\.scrollTop === seenTop\)/)
+  })
+
+  // Only a guard: nothing is laid out here. scripts/chat-scroll.e2e.mjs has the
+  // real checks (D9, D9c, N2).
+  it('knows that the loading line moves the rows, and notes the place an older page left you at', () => {
+    const l = scriptOf(list)
+    expect(l).toMatch(/const hold = [^\n]*held = spot; heldLine = lineHeight\(\)/)
+    expect(l).toMatch(/row\.offsetTop - held\.offset - \(lineHeight\(\) - heldLine\)/)
+    expect(l).toMatch(/goTo\(row\.offsetTop - spot\.offset\); hold\(spot\)/)
+    expect(l).not.toMatch(/held = (?!null|spot; heldLine)/)
+    expect(templateOf(list)).toMatch(/<div v-if="loadingOlder" ref="olderLine"/)
   })
 
   it('leaves a player its own corner', () => {

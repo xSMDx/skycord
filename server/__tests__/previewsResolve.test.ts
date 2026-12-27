@@ -343,3 +343,31 @@ describe('resolveLink: failures', () => {
     expect((await run('not a url', {})).result).toEqual({ state: 'nothing' })
   })
 })
+
+describe('resolveLink: YouTube out of reach', () => {
+  it.each<FetchFail>(['dns', 'unreachable', 'timeout', 'blocked'])('%s on a YouTube link says unreachable', async fail => {
+    expect((await run(WATCH, { [OEMBED]: { fail } })).result).toEqual({ state: 'failed', unreachable: true })
+  })
+
+  it.each<[number, string]>([[404, 'nothing'], [429, 'failed'], [500, 'failed']])('an answer of %d is not that', async (status, state) => {
+    expect((await run(WATCH, { [OEMBED]: { fail: 'status', status } })).result).toEqual({ state })
+  })
+
+  it('nor is a refusal to describe followed by a page out of reach', async () => {
+    const r = await run(WATCH, { [OEMBED]: { fail: 'status', status: 401 }, [WATCH]: { fail: 'timeout' } })
+    expect(r.urls()).toEqual([OEMBED, WATCH])
+    expect(r.result).toEqual({ state: 'failed' })
+  })
+
+  it.each<[FetchFail, string]>([['dns', 'failed'], ['unreachable', 'failed'], ['timeout', 'failed'], ['blocked', 'nothing']])(
+    'a link of another site that leads to YouTube never says it (%s)', async (fail, state) => {
+      const short = 'https://short.example/a'
+      const r = await run(short, { [short]: page('', { final: WATCH }), [OEMBED]: { fail } })
+      expect(r.urls()).toEqual([short, OEMBED])
+      expect(r.result).toEqual({ state })
+    })
+
+  it.each<FetchFail>(['dns', 'unreachable', 'timeout'])('Steam never says it (%s)', async fail => {
+    expect((await run(STORE, { [DETAILS]: { fail } })).result).toEqual({ state: 'failed' })
+  })
+})

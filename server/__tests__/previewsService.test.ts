@@ -4,6 +4,7 @@ import { connectDb, disconnectDb, resetDb } from './helpers'
 import { Message } from '../models/Message'
 import { onMessageSaved } from '../previews/hook'
 import { createPreviewService, removePreview, type ServiceDeps } from '../previews/service'
+import type { PosterAnswer } from '../previews/poster'
 import type { ResolveResult } from '../previews/resolve'
 import type { LinkPreview, ResolvedPreview } from '../previews/types'
 
@@ -531,5 +532,331 @@ describe('a card that is not to be remembered', () => {
     await service.idle()
     for (const msg of [a, b]) expect((await stored(msg._id)).previews.map(p => p.title)).toEqual(['bare'])
     expect(hand.resolve).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('when YouTube cannot be reached', () => {
+  const yt = (n: number | string) => `https://youtu.be/${String(n).padStart(11, 'v')}`
+  const OUT: ResolveResult = { state: 'failed', unreachable: true }
+  const MIN = 60_000
+  const answer = (title: string, picture: Buffer | null = null): PosterAnswer => ({ title, author: 'ch', picture })
+  type Poster = NonNullable<ServiceDeps['poster']>
+  type Answers = (PosterAnswer | null)[] | null
+
+  /** YouTube is out of reach, everything else answers. Every question is answered at once. */
+  const setup = (over: Partial<ServiceDeps> = {}) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const resolve = vi.fn(async (url: string): Promise<ResolveResult> => (url.includes('youtu') ? OUT : card(url)))
+    const ask = vi.fn<Poster['ask']>(async (msg, links) => links.map(l => answer(`${msg.authorId} ${l.videoId}`)))
+    const savePicture = vi.fn<Poster['savePicture']>(async () => ({ key: 'k', width: 1, height: 1 }))
+    return { ...start({ resolve, poster: { ask, savePicture }, ...over }), resolve, ask, savePicture }
+  }
+
+  /** A question that is answered by hand. */
+  const held = () => {
+    const replies: ((a: Answers) => void)[] = []
+    const ask = vi.fn<Poster['ask']>(() => new Promise<Answers>(done => { replies.push(done) }))
+    const savePicture = vi.fn<Poster['savePicture']>(async () => ({ key: 'k', width: 1, height: 1 }))
+    const asked = async () => { await vi.waitFor(() => expect(replies).toHaveLength(1)) }
+    return { poster: { ask, savePicture }, ask, savePicture, replies, asked }
+  }
+
+  it('asks once, with the message and the links in order, and writes the card', async () => {
+    const { service, sent, ask } = setup()
+    const author = new Types.ObjectId()
+    const msg = await post(`${yt('a')}?t=9 https://youtube.com/playlist?list=PLx`, author)
+    await service.idle()
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(ask.mock.calls[0][0]._id.toString()).toBe(msg._id.toString())
+    expect(ask.mock.calls[0][1]).toEqual([
+      { type: 'video', videoId: 'vvvvvvvvvva', listId: null, start: 9 },
+      { type: 'playlist', videoId: null, listId: 'PLx', start: 0 },
+    ])
+    const { previews, has } = await stored(msg._id)
+    expect(previews[0]).toMatchObject({
+      url: `${yt('a')}?t=9`, kind: 'youtube', title: `${author} vvvvvvvvvva`, author: 'ch', picture: null,
+      youtube: { start: 9, playable: true },
+    })
+    expect(previews[0].id).toMatch(/^[A-Za-z0-9_-]{11}$/)
+    expect(previews).toHaveLength(2)
+    expect(has).toContain('embed')
+    expect(sent.map(s => s.previews.length)).toEqual([2])
+  })
+
+  it('stores the answer’s picture in the name of the author', async () => {
+    const { service, savePicture, ask } = setup()
+    const body = Buffer.from('bytes')
+    ask.mockResolvedValueOnce([answer('t', body)])
+    const author = new Types.ObjectId()
+    const msg = await post(yt(1), author)
+    await service.idle()
+    expect(savePicture.mock.calls).toEqual([[body, author.toString()]])
+    expect((await stored(msg._id)).previews[0].picture).toEqual({ key: 'k', width: 1, height: 1 })
+  })
+
+  it.each<[string, ResolveResult]>([
+    ['found', card('t')], ['nothing', { state: 'nothing' }], ['a failure', { state: 'failed' }],
+  ])('asks nobody after %s', async (_, result) => {
+    const { service, ask, resolve } = setup()
+    resolve.mockResolvedValue(result)
+    await post(yt(1))
+    await service.idle()
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('does not keep the answer: each message asks its own author', async () => {
+    const { service, ask } = setup()
+    const one = new Types.ObjectId(), two = new Types.ObjectId()
+    const first = await post(yt(1), one)
+    await service.idle()
+    ask.mockResolvedValueOnce(null)
+    const second = await post(yt(1), two)
+    await service.idle()
+    expect((await stored(second._id)).previews).toEqual([])
+    const third = await post(yt(1), two)
+    await service.idle()
+    expect(ask).toHaveBeenCalledTimes(3)
+    expect((await stored(first._id)).previews[0].title).toContain(one.toString())
+    expect((await stored(third._id)).previews[0].title).toContain(two.toString())
+  })
+
+  it('remembers it for the whole site, longer after each failed try', async () => {
+    const { service, resolve, clock, ask } = setup()
+    let n = 0
+    const next = async () => { await post(yt(++n)); await service.idle() }
+    await next()
+    expect(resolve).toHaveBeenCalledTimes(1)
+    let tries = 1
+    for (const minutes of [5, 10, 20, 40, 60, 60]) {
+      clock.now += minutes * MIN - 1000
+      await next()
+      expect(resolve).toHaveBeenCalledTimes(tries)
+      clock.now += 2000
+      await next()
+      expect(resolve).toHaveBeenCalledTimes(++tries)
+    }
+    expect(ask).toHaveBeenCalledTimes(n)
+  })
+
+  it('counts links that fail together once', async () => {
+    const { service, resolve, clock } = setup()
+    await post([1, 2, 3, 4].map(yt).join(' '))
+    await service.idle()
+    expect(resolve).toHaveBeenCalledTimes(4)
+    clock.now += 5 * MIN + 1000
+    await post(yt(5))
+    await service.idle()
+    expect(resolve).toHaveBeenCalledTimes(5)
+  })
+
+  it.each<[string, ResolveResult]>([
+    ['found', card('t')], ['nothing', { state: 'nothing' }], ['a failure', { state: 'failed' }],
+  ])('ends it after %s, and starts at 5 minutes again', async (_, result) => {
+    const { service, resolve, clock } = setup()
+    let n = 0
+    const next = async () => { await post(yt(++n)); await service.idle() }
+    await next()
+    clock.now += 5 * MIN + 1000
+    resolve.mockResolvedValueOnce(result)
+    await next()
+    // Not marked any more: the next one is tried at once, and fails.
+    await next()
+    expect(resolve).toHaveBeenCalledTimes(3)
+    clock.now += 5 * MIN + 1000
+    await next()
+    expect(resolve).toHaveBeenCalledTimes(4)
+  })
+
+  it('a short link that got its card from YouTube ends it too', async () => {
+    const { service, resolve, ask } = setup()
+    await post(yt(1))
+    await service.idle()
+    expect(ask).toHaveBeenCalledTimes(1)
+    resolve.mockResolvedValueOnce(card('t', {
+      kind: 'youtube', youtube: { type: 'video', videoId: 'v', listId: null, start: 0, playable: true },
+    }))
+    await post(link(1))
+    await service.idle()
+    resolve.mockResolvedValueOnce(card('from the server'))
+    // The very link that failed: nothing about it was kept.
+    const again = await post(yt(1))
+    await service.idle()
+    expect(resolve).toHaveBeenCalledTimes(3)
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect((await stored(again._id)).previews[0].title).toBe('from the server')
+  })
+
+  it('any other card does not', async () => {
+    const { service, resolve } = setup()
+    await post(yt(1))
+    await service.idle()
+    await post(link(1))
+    await service.idle()
+    await post(yt(2))
+    await service.idle()
+    expect(resolve).toHaveBeenCalledTimes(2)
+  })
+
+  it('a link already waiting does not try on its own once the site is marked', async () => {
+    const waiting: ((r: ResolveResult) => void)[] = []
+    const resolve = vi.fn((_url: string) => new Promise<ResolveResult>(done => { waiting.push(done) }))
+    const { service, ask } = setup({ resolve })
+    await post([1, 2, 3, 4].map(n => link(n)).join(' '))
+    await vi.waitFor(() => expect(waiting).toHaveLength(4))
+    const late = await post(`${yt(1)} ${yt(2)}`)
+    await new Promise(r => setTimeout(r, 50))
+    // One place comes free and the first of the two takes it.
+    waiting[0](card('a'))
+    await vi.waitFor(() => expect(waiting).toHaveLength(5))
+    waiting[4](OUT)
+    waiting.slice(1, 4).forEach(done => done(card('a')))
+    await service.idle()
+    expect(resolve).toHaveBeenCalledTimes(5)
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect((await stored(late._id)).previews).toHaveLength(2)
+  })
+
+  it('leaves links of other sites alone', async () => {
+    const { service, resolve, ask } = setup()
+    await post(yt(1))
+    await service.idle()
+    const msg = await post(link(1))
+    await service.idle()
+    expect(resolve).toHaveBeenCalledWith(link(1), expect.any(String))
+    expect(urls((await stored(msg._id)).previews)).toEqual([link(1)])
+    expect(ask).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends the other cards first, and adds the answer without losing them', async () => {
+    const h = held()
+    const { service, sent } = setup({ poster: h.poster })
+    const msg = await post(`${link(1)} ${yt(1)} ${link(2)}`)
+    await h.asked()
+    expect(urls((await stored(msg._id)).previews)).toEqual([link(1), link(2)])
+    expect(sent.map(s => urls(s.previews))).toEqual([[link(1), link(2)]])
+    h.replies[0]([answer('v')])
+    await service.idle()
+    expect(urls((await stored(msg._id)).previews)).toEqual([link(1), yt(1), link(2)])
+    expect(sent.map(s => urls(s.previews))[1]).toEqual([link(1), yt(1), link(2)])
+  })
+
+  it('a card removed while waiting stays removed', async () => {
+    const h = held()
+    const { service, sent } = setup({ poster: h.poster })
+    const msg = await post(`${link(1)} ${yt(1)}`)
+    await h.asked()
+    await removePreview(msg._id.toString(), (await stored(msg._id)).previews[0].id)
+    h.replies[0]([answer('v')])
+    await service.idle()
+    expect(urls((await stored(msg._id)).previews)).toEqual([yt(1)])
+    expect(urls(sent.at(-1)!.previews)).toEqual([yt(1)])
+  })
+
+  it('keeps the card an edit kept', async () => {
+    const h = held()
+    const { service } = setup({ poster: h.poster })
+    const msg = await post(link(1))
+    await service.idle()
+    await edit(msg._id, `${yt(1)} ${link(1)}`)
+    await h.asked()
+    h.replies[0]([answer('v')])
+    await service.idle()
+    expect(urls((await stored(msg._id)).previews)).toEqual([yt(1), link(1)])
+  })
+
+  it.each<[string, (id: string) => Promise<unknown>]>([
+    ['the text changes without a hook', id => Message.updateOne({ _id: id }, { $set: { content: 'other' } }).exec()],
+    ['the message is deleted', id => Message.deleteOne({ _id: id }).exec()],
+  ])('writes and sends nothing when %s while waiting', async (_, change) => {
+    const h = held()
+    const { service, sent } = setup({ poster: h.poster })
+    const msg = await post(yt(1))
+    await h.asked()
+    await change(msg._id.toString())
+    h.replies[0]([answer('v', Buffer.from('b'))])
+    await service.idle()
+    expect((await Message.findById(msg._id))?.previews ?? []).toHaveLength(0)
+    expect(sent).toEqual([])
+  })
+
+  it('a newer save ends the wait: nothing is written, sent or stored', async () => {
+    const h = held()
+    const { service, sent } = setup({ poster: h.poster })
+    const msg = await post(yt(1))
+    await h.asked()
+    await edit(msg._id, 'words only')
+    await service.idle()
+    h.replies[0]([answer('v', Buffer.from('b'))])
+    await new Promise(r => setTimeout(r, 50))
+    expect(h.savePicture).not.toHaveBeenCalled()
+    expect((await stored(msg._id)).previews).toEqual([])
+    expect(sent.filter(s => s.previews.length)).toEqual([])
+  })
+
+  it('does not ask when the text changed before the first cards were written', async () => {
+    const resolve = vi.fn(async (url: string): Promise<ResolveResult> => {
+      await Message.updateMany({}, { $set: { content: 'other' } })
+      return url.includes('youtu') ? OUT : card(url)
+    })
+    const { service, ask } = setup({ resolve })
+    await post(`${link(1)} ${yt(1)}`)
+    await service.idle()
+    expect(resolve).toHaveBeenCalledTimes(2)
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('stays plain without a poster', async () => {
+    const { service, sent } = setup({ poster: undefined })
+    const msg = await post(yt(1))
+    await service.idle()
+    expect((await stored(msg._id)).previews).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  it('never asks for a link without Embed Links', async () => {
+    const { service, ask, resolve } = setup()
+    // A channel that does not exist: the author may not embed there.
+    await Message.create({
+      conversationId: new Types.ObjectId().toString(), kind: 'channel', authorId: new Types.ObjectId(),
+      authorName: 'n', content: yt(1),
+    })
+    await service.idle()
+    expect(resolve).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('asks about 20 links of one author a minute, the same link counted each time', async () => {
+    const { service, ask, clock } = setup()
+    const author = new Types.ObjectId()
+    for (let n = 0; n < 20; n++) { await post(yt(1), author); await service.idle() }
+    expect(ask).toHaveBeenCalledTimes(20)
+    const late = await post(yt(1), author)
+    await service.idle()
+    expect(ask).toHaveBeenCalledTimes(20)
+    expect((await stored(late._id)).previews).toEqual([])
+    await post(yt(1))
+    await service.idle()
+    expect(ask).toHaveBeenCalledTimes(21)
+    clock.now += 60_001
+    await post(yt(1), author)
+    await service.idle()
+    expect(ask).toHaveBeenCalledTimes(22)
+  })
+
+  it('says once an hour that posters’ apps are asked instead', async () => {
+    const { service, clock } = setup()
+    const warn = vi.mocked(console.warn)
+    await post(yt(1))
+    await service.idle()
+    clock.now += 6 * MIN
+    await post(yt(2))
+    await service.idle()
+    expect(warn.mock.calls.map(c => c.join(' '))).toEqual([
+      '[previews] could not reach YouTube; the app of whoever posts a link to it is asked instead.',
+    ])
+    clock.now += 60 * MIN
+    await post(yt(3))
+    await service.idle()
+    expect(warn).toHaveBeenCalledTimes(2)
   })
 })
