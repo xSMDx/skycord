@@ -97,8 +97,10 @@ describe('the look', () => {
     expect(rule('.ptb-tab[aria-current="page"] .ptb-label')).toMatch(/font-weight: 600/)
   })
 
-  it('puts the badge 4px above the icon box and 3px in from its right', () => {
-    expect(rule('.ptb-badge')).toMatch(/top: -4px; right: 3px/)
+  it('pins the badge at its left edge, so a long count grows away from the icon', () => {
+    const css = rule('.ptb-badge')
+    expect(css).toMatch(/top: -4px; left: 35px/)
+    expect(css).not.toMatch(/right:/)
   })
 
   it('draws voice green with white digits, from the app\'s own pair', () => {

@@ -111,7 +111,8 @@ onBeforeUnmount(() => { sizes?.disconnect(); sizes = null })
   padding-top: 6px;
 }
 .ptb-icon { position: relative; flex: none; display: flex; align-items: center; justify-content: center; width: 56px; height: 28px; }
-.ptb-badge { position: absolute; top: -4px; right: 3px; display: flex; }
+/* Pinned at the left, so "99+" grows away from the icon. */
+.ptb-badge { position: absolute; top: -4px; left: 35px; display: flex; }
 /* Voice counts people, not things to read: green. White on --green is under
    3 to 1, so it is the deeper green and its own ink (4.94 to 1, every theme). */
 .ptb-badge.voice { --badge-bg: var(--green-deep); --badge-ink: var(--text-on-green-deep); }
