@@ -1315,6 +1315,54 @@ describe('channel counts from the server', () => {
     expect(s.mentionChannels.value).toEqual({ new: 1 })
   })
 
+  it('a message landing while the list is on its way does not erase the earlier ones', async () => {
+    const send = held()
+    const loading = s.loadChannelCounts()
+    s.markUnread('x')
+    send(row('x', { unread: 7, mentions: 2 }))
+    await loading
+    expect(s.unreadChannels.value).toEqual({ x: 7 })
+    expect(s.mentionChannels.value).toEqual({ x: 2 })
+  })
+
+  it.each([
+    ['a server', () => s.removeServer('s')],
+    ['a channel', () => s.removeChannel('s', 'a')],
+  ])('%s removed while the list is on its way does not come back with it', async (_, remove) => {
+    const send = held()
+    const loading = s.loadChannelCounts()
+    s.markUnread('a', true)
+    remove()
+    send(row('a', { unread: 4, mentions: 1 }), row('z', { serverId: 'other', unread: 1 }))
+    await loading
+    expect(Object.keys(s.channelRows.value)).toEqual(['z'])
+    expect(s.unreadChannels.value).toEqual({ z: 1 })
+    expect(s.mentionChannels.value).toEqual({})
+    expect(s.serverUnread('s')).toBe(0)
+  })
+
+  it('a removed channel that is counted again counts only what arrived since', async () => {
+    const send = held()
+    const loading = s.loadChannelCounts()
+    s.removeChannel('s', 'a')
+    s.markUnread('a')
+    send(row('a', { unread: 4 }))
+    await loading
+    expect(s.unreadChannels.value).toEqual({ a: 1 })
+    expect(Object.keys(s.channelRows.value)).toEqual(['a'])
+  })
+
+  it('an older answer arriving does not stop the newer one hearing what is cleared', async () => {
+    const first = held(), second = held()
+    const a = s.loadChannelCounts(), b = s.loadChannelCounts()
+    first(row('a', { unread: 9 }))
+    await a
+    s.clearUnread('a')
+    second(row('a', { unread: 2 }))
+    await b
+    expect(s.unreadChannels.value).toEqual({})
+  })
+
   it('an answer that arrives after signing out is thrown away', async () => {
     const send = held()
     const loading = s.loadChannelCounts()

@@ -15,7 +15,7 @@ import type {
   WireMyAccess, WireVoiceRestriction,
 } from './useApi'
 import { useApi } from './useApi'
-import { mergeCounts, type ChannelRow } from './channelCounts'
+import { mergeCounts, standingRows, type ChannelRow, type Change } from './channelCounts'
 import { useServerRoles, resetServerRoles } from './serverRoles'
 import { colorForUsername } from './useAvatar'
 import { livePresence } from './usePresence'
@@ -77,8 +77,16 @@ const mentionChannels    = ref<Record<string, number>>({})
 const channelRows        = ref<Record<string, ChannelRow>>({})
 /** Bumped per request for that list, and at sign-out, so an old answer is dropped. */
 let countsSeq = 0
-/** Channels counted or cleared here while the list is on its way; null when none is. */
-let touched: Set<string> | null = null
+/**
+ * What happened here while the list is on its way, by channel id (server id for
+ * a removed server), oldest first; null when no list is out.
+ */
+let changed: Map<string, Change> | null = null
+/** Re-inserted rather than overwritten, so the latest change is also the last. */
+const noteChange = (id: string, what: Change) => {
+  changed?.delete(id)
+  changed?.set(id, what)
+}
 
 /**
  * Where you were last time you were in each server. Discord does this and it
@@ -324,7 +332,7 @@ export const resetServers = () => {
   channelRows.value        = {}
   // A list still on its way belongs to the account that is leaving.
   countsSeq++
-  touched = null
+  changed = null
   lastChannelIn.value      = {}
   // collapsedCategories IS cleared here, unlike a true per-device preference
   // (theme, font size). Its keys are `${serverId}:${categoryId}` —
@@ -375,6 +383,8 @@ export const useServers = () => {
     channels.forEach(c => forgetCounts(c.id))
     // A server that was never opened has only its rows.
     Object.values(channelRows.value).forEach(r => { if (r.serverId === sid) forgetCounts(r.id) })
+    // And a list still on its way may name channels not known here at all.
+    noteChange(sid, 'gone')
     // Its voice channels' folds too, for the same reason as the category keys.
     const folded = channels.filter(c => collapsedVoice.value[c.id])
     folded.forEach(c => { delete collapsedVoice.value[c.id] })
@@ -588,16 +598,19 @@ export const useServers = () => {
   const markUnread = (cid: string, mention = false) => {
     unreadChannels.value[cid] = (unreadChannels.value[cid] || 0) + 1
     if (mention) mentionChannels.value[cid] = (mentionChannels.value[cid] || 0) + 1
-    touched?.add(cid)
+    // Counted again after being read or removed: only what is here is true.
+    const was = changed?.get(cid)
+    noteChange(cid, was === 'cleared' || was === 'gone' ? 'cleared' : 'counted')
   }
   const clearUnread = (cid: string) => {
     delete unreadChannels.value[cid]
     delete mentionChannels.value[cid]
-    touched?.add(cid)
+    noteChange(cid, changed?.get(cid) === 'gone' ? 'gone' : 'cleared')
   }
   /** For a channel that is gone, or closed to you: its counts and its row. */
   const forgetCounts = (cid: string) => {
     clearUnread(cid)
+    noteChange(cid, 'gone')
     delete channelRows.value[cid]
   }
 
@@ -637,12 +650,13 @@ export const useServers = () => {
 
   /**
    * Fill the counts from the server. Messages keep arriving while it answers,
-   * so whatever was counted or cleared here in the meantime is left as it is.
-   * A failure changes nothing: counting carries on from what is in memory.
+   * so what was counted, read or removed here in the meantime is weighed against
+   * the answer (see mergeCounts). A failure changes nothing: counting carries
+   * on from what is in memory.
    */
   const loadChannelCounts = async () => {
     const seq = ++countsSeq
-    const since = touched = new Set<string>()
+    const since = changed = new Map<string, Change>()
     try {
       const { channels } = await api.getChannelList()
       // A newer request, or a sign-out, has made this answer worthless.
@@ -652,11 +666,11 @@ export const useServers = () => {
       )
       unreadChannels.value  = next.unread
       mentionChannels.value = next.mentions
-      channelRows.value     = Object.fromEntries(channels.map(r => [r.id, r]))
+      channelRows.value     = Object.fromEntries(standingRows(channels, since).map(r => [r.id, r]))
     } catch (err) {
       if (seq === countsSeq) console.warn('Could not load the channel counts', err)
     } finally {
-      if (seq === countsSeq) touched = null
+      if (seq === countsSeq) changed = null
     }
   }
 
