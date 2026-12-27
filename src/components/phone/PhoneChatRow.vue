@@ -17,6 +17,7 @@ import Avatar from '@/components/ui/Avatar.vue'
 import StatusDot from '@/components/ui/StatusDot.vue'
 import UnreadBadge from '@/components/ui/UnreadBadge.vue'
 import { createSpring, PALETTE } from '@/motion'
+import { statusLabel } from '@/composables/usePresence'
 import type { AvatarCrop } from '@/types'
 import { REST, claim, fingerSpeed, inDeadEdge, keepSide, rowFrom, rowName, settle, type Side } from '@/composables/rowSwipe'
 
@@ -31,7 +32,10 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ select: []; menu: [MouseEvent]; mute: []; pin: []; read: []; open: [boolean] }>()
 
-const label = computed(() => rowName(props))
+const label = computed(() => rowName({ ...props, presence: props.status && statusLabel(props.status) }))
+/** Nothing for the second line, as with a friend never written to: the name then stands alone, at the face's middle. */
+const bare = computed(() => !props.typing && !props.who && !props.line && !props.room && !props.inCall
+  && !props.pinned && !props.mentions && !props.unread)
 const can = () => ({ read: props.unread > 0, act: !props.server })
 
 /** The finger on the row, from the moment it lands. */
@@ -188,7 +192,7 @@ const onMenu = (e: MouseEvent) => {
           <BellOff v-if="props.muted" class="pc-bell" :size="14" />
           <span class="pc-time" :class="{ fresh: props.unread > 0 && !props.muted }">{{ props.time }}</span>
         </span>
-        <span class="pc-bottom">
+        <span v-if="!bare" class="pc-bottom">
           <span class="pc-line" :class="{ fresh: props.unread > 0 }">
             <template v-if="props.typing">typing<span class="pc-tdots"><span class="pc-tdot" /><span class="pc-tdot pc-t2" /><span class="pc-tdot pc-t3" /></span></template>
             <template v-else>{{ props.who }}{{ props.line }}</template>

@@ -207,6 +207,13 @@ describe('rowName: the row for a screen reader', () => {
     expect(rowName({ ...plain, server: true, unread: 1 })).toBe('Ana, server, 1 unread, see you, 14:05')
   })
 
+  it('says a person’s presence after the name, in the dot’s words in lower case', () => {
+    expect(rowName({ ...plain, presence: 'Online', unread: 2 })).toBe('Ana, online, 2 unread, see you, 14:05')
+    expect(rowName({ ...plain, presence: 'Do Not Disturb' })).toBe('Ana, do not disturb, see you, 14:05')
+    // A group or a server has none.
+    expect(rowName({ ...plain, presence: null })).toBe('Ana, see you, 14:05')
+  })
+
   it('says typing in place of the line', () => {
     expect(rowName({ ...plain, typing: true })).toBe('Ana, typing, 14:05')
   })

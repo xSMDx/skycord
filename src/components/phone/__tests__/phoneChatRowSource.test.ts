@@ -40,7 +40,8 @@ describe('the row and its names', () => {
   it('is a real button named by rowName, from everything it shows', () => {
     expect(mainButton()).toMatch(/<button\s+ref="main" type="button" class="pc-main"/)
     expect(mainButton()).toMatch(/:aria-label="label"/)
-    expect(script).toMatch(/const label = computed\(\(\) => rowName\(props\)\)/)
+    // A person's presence goes in by the dot's own word for it.
+    expect(script).toMatch(/const label = computed\(\(\) => rowName\(\{ \.\.\.props, presence: props\.status && statusLabel\(props\.status\) \}\)\)/)
     expect(mainButton()).toMatch(/:aria-current="props\.active \? 'true' : undefined"/)
   })
 
@@ -92,6 +93,16 @@ describe('the face', () => {
     expect(rule('.pc-grp')).toMatch(/width: 48px; height: 48px; border-radius: 50%/)
     expect(rule('.pr-dot')).toMatch(/right: -1px; bottom: -1px; width: 13px; height: 13px/)
     expect(rule('.pr-dot')).toMatch(/border: 2\.5px solid var\(--bg-raised\); background: var\(--bg-raised\)/)
+  })
+})
+
+describe('a chat with nothing in its second line', () => {
+  it('has no second line, so the name stands in the middle of the row', () => {
+    expect(script).toContain('const bare = computed(() => !props.typing && !props.who && !props.line && !props.room && !props.inCall')
+    expect(script).toContain('&& !props.pinned && !props.mentions && !props.unread)')
+    expect(mainButton()).toContain('<span v-if="!bare" class="pc-bottom">')
+    expect(rule('.pc-main')).toMatch(/align-items: center/)
+    expect(rule('.pc-main')).toMatch(/min-height: 66px/)
   })
 })
 

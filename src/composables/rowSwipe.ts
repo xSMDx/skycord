@@ -99,8 +99,11 @@ export const inDeadEdge = (x: number, left: number, right: number): boolean =>
 export const rowName = (r: {
   name: string; server: boolean; unread: number; mentions: number; muted: boolean; pinned: boolean
   typing: boolean; room: string | null; inCall: boolean; who: string; line: string; time: string
+  /** A person's presence, in the dot's words; null for a group and a server. */
+  presence?: string | null
 }): string => [
   r.name,
+  r.presence?.toLowerCase(),
   r.server && 'server',
   r.unread > 0 && `${r.unread > 99 ? '99+' : r.unread} unread`,
   r.mentions > 0 && 'mentioned',
