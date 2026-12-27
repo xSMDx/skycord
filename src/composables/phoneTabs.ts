@@ -79,12 +79,10 @@ export const keepPlaces = (before: readonly string[], rooms: VoiceRoomRow[]): Vo
   return [...busy, ...rooms.filter(r => !r.people.length)]
 }
 
-const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`
+export const peopleCount = (n: number): string => `${n} ${n === 1 ? 'person' : 'people'}`
 
 export const friendsName = (requests: number): string =>
   requests ? `Friends, ${requests} ${requests === 1 ? 'request' : 'requests'}` : 'Friends'
-
-export const roomSub = (serverName: string, count: number): string => `${serverName}, ${people(count)}`
 
 /** The faces on a room's card: all of up to eight, else seven and how many more. */
 export const roomFaces = <T>(all: readonly T[]): { shown: T[]; more: number } => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { tabBadges, tabName, voiceRooms, keepPlaces, friendsName, roomSub, roomFaces, firstName, type VoiceRoomRow } from '../phoneTabs'
+import { tabBadges, tabName, voiceRooms, keepPlaces, friendsName, peopleCount, roomFaces, firstName, type VoiceRoomRow } from '../phoneTabs'
 
 // phoneTabs → phoneRows → richText → useAppearance, which needs a browser.
 vi.mock('@/composables/useAppearance', () => ({ appearance: { emojiPack: 'native' } }))
@@ -142,9 +142,9 @@ describe('the words on the new screens', () => {
     expect(friendsName(120)).toBe('Friends, 120 requests')
   })
 
-  it('says whose room it is and how many are in it', () => {
-    expect(roomSub('Owls', 1)).toBe('Owls, 1 person')
-    expect(roomSub('Owls', 3)).toBe('Owls, 3 people')
+  it('says how many are in a room', () => {
+    expect(peopleCount(1)).toBe('1 person')
+    expect(peopleCount(3)).toBe('3 people')
   })
 
   it('shows eight faces, and past that seven and the rest as a number', () => {
