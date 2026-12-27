@@ -111,6 +111,7 @@ import { channelAbilities } from '@/composables/channelAbilities'
 import { buildMessageMenu } from '@/composables/contextMenus/messageMenu'
 import { removePreviewsOf } from '@/composables/removePreviews'
 import { receivePreviews } from '@/composables/linkPreviewSync'
+import { answerPreviewAsk } from '@/composables/previewAsk'
 import { followMove } from '@/composables/voiceMoveFollow'
 import { MEMBER_DRAG_TYPE, canMoveInto, memberDropTarget, memberDragIsStale } from '@/composables/memberDrop'
 import { useSelfAudio }      from '@/composables/useSelfAudio'
@@ -3648,6 +3649,7 @@ const setupSocket = () => {
   })
 
   socketOn('onPreviews', receivePreviews)
+  socketOn('onPreviewAsk', answerPreviewAsk)
   socketOn('onReacted', (p: any) => {
     const m = getMsgList().find(m => m.dbId === p.messageId)
     if (!m) return
