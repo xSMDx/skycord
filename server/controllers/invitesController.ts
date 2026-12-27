@@ -15,7 +15,7 @@ import { effectiveStatus } from '../state/presence'
 import { getIO } from '../sockets/chatSocket'
 import { requirePerm } from '../utils/access'
 import { loadRoomAccess } from '../utils/voiceAccess'
-import { markRead, serverBaseline } from '../utils/unread'
+import { joinedServer } from '../utils/unread'
 
 const DAY = 24 * 60 * 60 * 1000
 const expiryFor = (v: unknown): Date | null =>
@@ -210,8 +210,7 @@ export const joinViaInvite = async (req: Request, res: Response, next: NextFunct
           res.status(403).json({ message: BANNED_MESSAGE }); return
         }
         joined = true
-        // What was said before they came (or while they were gone) is not unread.
-        await markRead(userId, serverBaseline(server._id.toString()))
+        await joinedServer(userId, server._id.toString())
         // Atomic $inc, not read/modify/write: two different users joining
         // concurrently would otherwise both read uses=0 and both write 1,
         // under-counting by one.

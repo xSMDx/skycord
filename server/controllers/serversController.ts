@@ -15,7 +15,7 @@ import { resolveForChannel } from '../utils/resolveVoiceServer'
 import { evictFromVoice } from '../utils/voiceModeration'
 import { emptyVoiceChannels } from '../sockets/callAccess'
 import * as bans from '../utils/bans'
-import { markRead, serverBaseline } from '../utils/unread'
+import { joinedServer } from '../utils/unread'
 import { readReason, tellFromServer } from '../services/serverNotices'
 import {
   loadAccess, channelBits, categoryOverwriteMap, channelViewOf, hiddenByRules, has, requirePerm,
@@ -242,8 +242,7 @@ export const joinPublicServer = async (req: Request, res: Response, next: NextFu
       if (await undoJoinIfBanned(target, userId)) {
         res.status(403).json({ message: BANNED_MESSAGE }); return
       }
-      // What was said before they came (or while they were gone) is not unread.
-      await markRead(userId, serverBaseline(target._id.toString()))
+      await joinedServer(userId, target._id.toString())
     }
 
     const fresh = await Server.findById(sid)

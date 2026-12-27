@@ -130,6 +130,17 @@ export const channelLines = async (
   return new Map(channels.map(c => [c.id, readLine(marks, marks.get(serverBaseline(c.serverId)) ?? now, c.id)]))
 }
 
+/**
+ * Someone came into a server, perhaps not for the first time: what was said
+ * while they were out of it is not unread. This only moves a baseline that is
+ * already there. With none, the first list makes it, and drawing one here
+ * would count what they go on to read in an app that has no channel markers.
+ */
+export const joinedServer = async (userId: string, serverId: string): Promise<void> => {
+  await ReadMark.updateOne(
+    { user: new Types.ObjectId(userId), conversationId: serverBaseline(serverId) }, { $max: { readAt: new Date() } })
+}
+
 export interface UnreadAsk {
   conversationId: string
   kind: 'dm' | 'group' | 'channel'

@@ -128,6 +128,19 @@ describe('what counts as unread in a channel', () => {
     expect((await rowOf(a, cid)).unread).toBe(1)
   })
 
+  // An app that never asks for this list never marks a channel read either, so a
+  // line drawn at the join would hold everything they have read since as unread.
+  it('joining draws no line for someone whose app has never asked for the list', async () => {
+    const a = await register(), b = await register()
+    const { server, channels } = (await app().post('/servers').set(auth(b)).send({ name: 'S' })).body
+    const { code } = (await app().post(`/servers/${server.id}/invites`).set(auth(b)).send({})).body.invite
+    expect((await app().post(`/invites/${code}`).set(auth(a))).status).toBe(200)
+    await tick()
+    await put(textOf(channels).id, b, 'read in the old app')
+    await tick()
+    expect(await rowOf(a, textOf(channels).id)).not.toHaveProperty('unread')
+  })
+
   it('mentions counts a name, a role ping and @everyone, apart from plain unread', async () => {
     const { a, b, cid } = await world()
     await rows(a); await tick()
