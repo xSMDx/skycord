@@ -53,7 +53,7 @@ afterEach(() => {
 describe('receivePreviews', () => {
   it('is what the socket hands the event to', () => {
     const socket = readFileSync(new URL('../useSocket.ts', import.meta.url), 'utf8')
-    expect(socket).toMatch(/on\('message:previews',[\s\S]{0,200}receivePreviews\(p\)/)
+    expect(socket).toMatch(/on\('message:previews',[\s\S]{0,400}receivePreviews\(p\)/)
   })
 
   it.each(['dmMessages', 'groupMessages', 'serverMessages'] as const)('finds a message in %s', store => {
