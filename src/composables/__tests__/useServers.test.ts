@@ -297,12 +297,22 @@ describe('useServers', () => {
     expect(s.unreadChannels.value['c1']).toBeUndefined()
   })
 
-  it('opening a channel clears its unread count', () => {
+  // Landing on a channel or opening one is not reading it: only the view knows
+  // whether anyone can see it (a phone may still be showing the list).
+  it('choosing where to land does not mark it read', () => {
+    s.receiveDetail(wireServer('s1'), [wireChannel('c1', 's1', 'general', 'text', 0)])
+    s.markUnread('c1')
+    s.selectLanding('s1')
+    expect(s.activeChannelId.value).toBe('c1')
+    expect(s.unreadChannels.value['c1']).toBe(1)
+  })
+
+  it('opening a channel does not mark it read by itself', () => {
     s.receiveDetail(wireServer('s1'), [wireChannel('c1', 's1', 'general', 'text', 0)])
     s.activeServerId.value = 's1'
     s.markUnread('c1')
     s.openChannel('c1')
-    expect(s.unreadChannels.value['c1']).toBeUndefined()
+    expect(s.unreadChannels.value['c1']).toBe(1)
   })
 
   // ── viewed voice channel ───────────────────────────────────────────────
@@ -1393,6 +1403,18 @@ describe('channel counts from the server', () => {
     first(row('a', { unread: 9 }))
     await a
     expect(s.unreadChannels.value).toEqual({ a: 2 })
+  })
+
+  it('marking a server read clears its loaded channels and the ones only listed', async () => {
+    s.receiveDetail(wireServer('s'), [wireChannel('new', 's', 'general', 'text')])
+    answer(row('listed', { unread: 2, mentions: 1 }), row('quiet'), row('far', { serverId: 'other', unread: 7 }))
+    await s.loadChannelCounts()
+    s.markUnread('new', true)
+    // Every channel it knows comes back, so their alerts can be cleared too.
+    expect(s.clearServerUnread('s').sort()).toEqual(['listed', 'new', 'quiet'])
+    expect(s.unreadChannels.value).toEqual({ far: 7 })
+    expect(s.mentionChannels.value).toEqual({})
+    expect(s.serverUnread('s')).toBe(0)
   })
 
   it('a list that cannot be loaded changes nothing', async () => {

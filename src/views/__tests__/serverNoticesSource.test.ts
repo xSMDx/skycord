@@ -29,8 +29,8 @@ describe('when a server tells you something', () => {
     expect(on).toContain("good: n.kind === 'unban'")
   })
   it('counts as read only when you are really looking at it', () => {
-    expect(on).toMatch(/if \(appFocused\.value && view\.value === 'notices' && noticeServerId\.value === n\.serverId\) readNotices/)
-    expect(between('const openNotices', '\n}')).toMatch(/if \(appFocused\.value\) readNotices\(sid\)/)
+    expect(on).toMatch(/if \(inView\(\) && view\.value === 'notices' && noticeServerId\.value === n\.serverId\) readNotices/)
+    expect(between('const openNotices', '\n}')).toMatch(/if \(inView\(\)\) readNotices\(sid\)/)
   })
 })
 

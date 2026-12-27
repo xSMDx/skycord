@@ -1,5 +1,5 @@
 /**
- * Telling the server how far a DM or group chat has been read.
+ * Telling the server how far a DM, group chat or channel has been read.
  *
  * The unread count has to survive a reload, and a count held only in memory
  * cannot. The server keeps one marker per person per conversation; this moves
@@ -11,7 +11,7 @@
  * A failed request is dropped on purpose. The count on screen is already
  * right, and the next request moves the marker past everything anyway.
  */
-export type ReadKind = 'dm' | 'group'
+export type ReadKind = 'dm' | 'group' | 'channel'
 
 export interface ReadSync {
   now(kind: ReadKind, id: string): void

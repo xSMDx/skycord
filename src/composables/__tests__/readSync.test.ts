@@ -43,6 +43,21 @@ describe('createReadSync: telling the server what has been read', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
 
+  it('a channel is sent as a channel', () => {
+    const send = vi.fn(async () => {})
+    createReadSync(send).now('channel', 'c1')
+    expect(send).toHaveBeenCalledExactlyOnceWith('channel', 'c1')
+  })
+
+  it('now() takes over a pending soon() for a channel too', async () => {
+    const send = vi.fn(async () => {})
+    const sync = createReadSync(send, 600)
+    sync.soon('channel', 'c1')
+    sync.now('channel', 'c1')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(send).toHaveBeenCalledExactlyOnceWith('channel', 'c1')
+  })
+
   it('a failed request never throws into the caller (the marker just lags until the next one)', async () => {
     const send = vi.fn(async () => { throw new Error('offline') })
     const sync = createReadSync(send, 600)

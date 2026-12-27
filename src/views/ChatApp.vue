@@ -144,7 +144,8 @@ import {
 } from '@/composables/useNotifications'
 import { soundMessage, soundNotification, soundRemoved, soundBanLifted } from '@/composables/useSounds'
 import { homeUnread, countLabel, BADGE_CAP } from '@/composables/homeUnread'
-import { createReadSync } from '@/composables/readSync'
+import { createReadSync, type ReadKind } from '@/composables/readSync'
+import { conversationOnScreen } from '@/composables/onScreen'
 import { createSeenIds } from '@/composables/seenIds'
 import { notificationPrefs } from '@/composables/notificationPrefs'
 import { stripMarkers } from '@/utils/richText'
@@ -264,7 +265,7 @@ const {
   selectLanding, openChannel, upsertServer, removeServer, upsertChannel, removeChannel, markUnread, serverUnread,
   viewedVoiceId, viewVoiceChannel,
   upsertCategory, removeCategory, toggleCategory, toggleVoiceCollapsed,
-  clearUnread,
+  clearUnread, clearServerUnread, lastChannelIn,
   loadingServerDetail,
   upsertMember, removeMember,
   loadServers, loadServerDetail, loadServerMembers, openServer: enterServer, moveChannel,
@@ -2675,11 +2676,12 @@ const conversations = computed<Convo[]>(() => {
     (Number(isPinned(b.id)) - Number(isPinned(a.id))) || (b.ts - a.ts))
 })
 
-// ── Unread DMs and group chats ──────────────────────────────────────────────
-// The count on a DM or group row is only worth showing if it is still there
-// after a reload, so "read" is a marker the server keeps (readSync.ts) and the
-// counts come back with the two lists (loadFriends, loadMyGroups).
-const readSync = createReadSync((kind, id) => (kind === 'dm' ? api.markDMRead(id) : api.markGroupRead(id)))
+// ── Unread DMs, group chats and channels ────────────────────────────────────
+// A count is only worth showing if it is still there after a reload, so "read"
+// is a marker the server keeps (readSync.ts) and the counts come back with the
+// lists (loadFriends, loadMyGroups, loadChannelCounts).
+const readSync = createReadSync((kind, id) => (
+  kind === 'dm' ? api.markDMRead(id) : kind === 'group' ? api.markGroupRead(id) : api.markChannelRead(id)))
 /** One message, one sound and one count, however often the wire hands it over. */
 const firstSight = createSeenIds()
 /**
@@ -2692,11 +2694,17 @@ const readConversation = (kind: 'dm' | 'group', id: string): void => {
   if (row) row.unread = undefined
   readSync.now(kind, id)
 }
-/** Whether the chat is the one on screen with the window in front: nothing arriving there is news. */
-const lookingAt = (kind: 'dm' | 'group', id: string): boolean =>
-  appFocused.value && (kind === 'dm'
-    ? view.value === 'dm' && activeDM.value?.id === id
-    : view.value === 'group' && activeGroup.value?.id === id)
+/** The only way a channel becomes read, for the same reason. */
+const readChannel = (cid: string): void => {
+  clearUnread(cid)
+  clearAlert(cid)
+  readSync.now('channel', cid)
+}
+/** Whether that conversation is on screen with the window in front: nothing arriving there is news. */
+const lookingAt = (kind: ReadKind, id: string): boolean => {
+  const c = onScreen()
+  return appFocused.value && c?.kind === kind && c.id === id
+}
 
 /**
  * What the rail lists under the Skycord logo: the unread chats the sidebar
@@ -3024,7 +3032,6 @@ const openGroup = async (group: Group) => {
   // greeted you with the member list and an "Invite to Group DM" button
   // covering the messages you came to read.
   membersOpen.value = !isMobile.value
-  readConversation('group', group.id)
   await history.open({ kind: 'group', id: group.id })
 }
 
@@ -3367,14 +3374,7 @@ const setupSocket = () => {
     // 201 response. Either way, having the id means we have the message.
     if (payload._id && getChannelMessages(channelId).some(m => m.dbId === payload._id)) return
     if (!holdIfAway('channel', channelId)) pushChannelMessage(channelId, toClientMessage(payload, authUser.value?.id))
-    // The stage hides the text pane without touching activeChannelId (see
-    // `viewedVoiceId`'s declaration in useServers), so a channel sitting
-    // underneath the stage must NOT count as "looking" — otherwise messages
-    // arriving there while you watch the call are silently swallowed: no
-    // unread badge (guarded here) and no sound (ruleState's `open` applies
-    // the same `!voiceStageOpen`).
-    const looking = view.value === 'server' && activeChannelId.value === channelId && !voiceStageOpen.value && appFocused.value
-    if (!looking) markUnread(channelId)
+    const looking = lookingAt('channel', channelId)
     const event = (home: ReturnType<typeof channelHome>): Incoming => {
       const serverId = home?.srv.id ?? payload.serverId ?? ''
       return {
@@ -3390,7 +3390,11 @@ const setupSocket = () => {
     let home = channelHome(channelId)
     // For you at this channel's level: a mention, or anything in a channel
     // set to All Messages. That is what the badge counts.
-    const alerts = classify(event(home), ruleState()) !== null
+    const kind = classify(event(home), ruleState())
+    // Read as it lands, or counted: muted or not, with mentions kept apart too.
+    if (looking) readSync.soon('channel', channelId)
+    else markUnread(channelId, kind === 'mention')
+    const alerts = kind !== null
     if (!looking && alerts) noteAlert(channelId)
     void (async () => {
       // A server not opened this session has no channel list loaded. Fetch
@@ -3617,7 +3621,7 @@ const setupSocket = () => {
       type: 'server', noticeId: n.id, serverId: n.serverId, serverName: n.serverName,
       content: noticePreview(n), good: n.kind === 'unban',
     }, serverIconFor(n.serverName, n.serverIcon))
-    if (appFocused.value && view.value === 'notices' && noticeServerId.value === n.serverId) readNotices(n.serverId)
+    if (inView() && view.value === 'notices' && noticeServerId.value === n.serverId) readNotices(n.serverId)
   })
 
   // ── Live message updates from partner / group ──────────────────────────────
@@ -3671,12 +3675,13 @@ const openDM = async (dm: DM) => {
   activeDM.value = dm
   view.value = 'dm'
   mobileNav.openConversation()   // no-op on desktop; pushes the screen on a phone
-  readConversation('dm', dm.id)
   await history.open({ kind: 'dm', id: dm.id })
 }
 
 const openThread = computed(() =>
   view.value === 'notices' ? noticeThreads.value.find(t => t.serverId === noticeServerId.value) ?? null : null)
+/** The window in front, and on a phone the conversation pane showing: what is open there is being looked at. */
+const inView = (): boolean => appFocused.value && (!isMobile.value || mobileNav.onConversation.value)
 const readNotices = (sid: string): void => {
   if (markNoticesRead(sid)) api.markServerNoticesRead(sid).catch(e => console.warn('[notices] not marked read', e))
 }
@@ -3687,7 +3692,7 @@ const openNotices = (sid: string): void => {
   mobileNav.openConversation()   // no-op on desktop; pushes the screen on a phone
   // You can land here from a kick with the window in the background. Then it is
   // still news, and coming back to the window reads it, as it does a DM.
-  if (appFocused.value) readNotices(sid)
+  if (inView()) readNotices(sid)
 }
 /**
  * What servers have told you, fetched on every connect: at boot, and after a
@@ -3702,7 +3707,7 @@ const syncNotices = async (): Promise<void> => {
   const asked = noticeAccount()
   if (!applyFetchedNotices((await api.getServerNotices()).notices, asked)) return
   for (const t of noticeThreads.value) if (t.unread > 0) unhideConv(noticeConvId(t.serverId))
-  if (appFocused.value && openThread.value) readNotices(openThread.value.serverId)
+  if (inView() && openThread.value) readNotices(openThread.value.serverId)
   const doubtful = noticeThreads.value.filter(t => servers.value.some(s => s.id === t.serverId))
   if (!doubtful.length) return
   const mine = new Set((await api.getMyServers()).servers.map(s => s.id))
@@ -4143,7 +4148,9 @@ const serverMenuHandlers = () => ({
   // By the id the menu names: the rail's menu can be opened on a server
   // that is not the one open.
   markRead:      (sid: string) => {
-    for (const c of channelsByServer.value[sid] ?? []) { clearUnread(c.id); clearAlert(c.id) }
+    clearServerUnread(sid).forEach(clearAlert)
+    // Dropped quietly, like the other read requests (readSync.ts).
+    api.markServerRead(sid).catch(() => {})
   },
   invitePeople:  () => { showInvite.value = true },
   createChannel: () => { openCreateChannel(null) },
@@ -4173,18 +4180,16 @@ const serverSettingsFor = ref<string | null>(null)
 
 /** Right-click on a server's icon in the rail. */
 const openRailMenu = (e: MouseEvent, srv: Server) => {
-  const hasUnread = (channelsByServer.value[srv.id] ?? []).some(c => !!unreadChannels.value[c.id])
+  const hasUnread = serverUnread(srv.id) > 0
   openMenu(e, () => buildRailMenu(srv, serverMenuHandlers(), hasUnread))
 }
 
 const openServerMenu = (e: MouseEvent | KeyboardEvent) => {
   const s = activeServer.value
   if (!s) return
-  // Every channel of this server that currently carries a badge. Computed
-  // here rather than inside the menu builder because unread state belongs to
-  // the sidebar, not to the menu's shape.
-  const serverChannelIds = (channelsByServer.value[s.id] ?? []).map(c => c.id)
-  const hasUnread = serverChannelIds.some(id => !!unreadChannels.value[id])
+  // Computed here rather than inside the menu builder because unread state
+  // belongs to the sidebar, not to the menu's shape.
+  const hasUnread = serverUnread(s.id) > 0
 
   // Same handlers the sidebar-background menu uses — see serverMenuHandlers.
   const items = () => buildServerMenu(s, authUser.value?.id, serverMenuHandlers(), serverMenuAccess(s.id), hasUnread)
@@ -4378,7 +4383,7 @@ const openCategoryMenu = (e: MouseEvent, category: Category) => {
   const inIt = () => (channelsByServer.value[category.serverId] ?? []).filter(c => (c.category ?? null) === category.id)
   openMenu(e, () => buildCategoryMenu(category, canManageChannels.value, {
     ...notifyActions,
-    markRead: () => inIt().forEach(c => { clearUnread(c.id); clearAlert(c.id) }),
+    markRead: () => inIt().forEach(c => readChannel(c.id)),
     // The header's `+` and this row are the same action; both name the
     // category so the channel lands in the group the user pointed at.
     createChannel: (c) => openCreateChannel(c.id),
@@ -5320,6 +5325,9 @@ useDesktopTitleBar({
     if (p.view === 'server') {
       const srv = servers.value.find(x => x.id === p.serverId)
       if (!srv) return false
+      // Land on the channel asked for: the server's last one would be read,
+      // and kept as read, without anyone having looked at it.
+      if (p.channelId) lastChannelIn.value[srv.id] = p.channelId
       await openServer(srv)
       const ch = p.channelId ? channelsByServer.value[srv.id]?.find(c => c.id === p.channelId) : null
       if (ch) await selectChannel(ch)
@@ -5353,12 +5361,21 @@ function noticeMe() {
     username: authUser.value?.username ?? '',
   }
 }
-/** The conversation whose text is on screen — not one hidden under a call's stage. */
+/**
+ * The conversation whose text is on screen, by the one rule (onScreen.ts). The
+ * channel is one the open server really has: while another server loads,
+ * activeChannelId still names a channel of the last one.
+ */
 function onScreen(): ConvRef | null {
-  if (view.value === 'dm' && activeDM.value) return { kind: 'dm', id: activeDM.value.id }
-  if (view.value === 'group' && activeGroup.value) return { kind: 'group', id: activeGroup.value.id }
-  if (view.value === 'server' && activeChannelId.value && !voiceStageOpen.value) return { kind: 'channel', id: activeChannelId.value }
-  return null
+  return conversationOnScreen({
+    view: view.value,
+    isMobile: isMobile.value,
+    onConversation: mobileNav.onConversation.value,
+    voiceStageOpen: voiceStageOpen.value,
+    dmId: activeDM.value?.id ?? null,
+    groupId: activeGroup.value?.id ?? null,
+    channelId: activeChannel.value?.id ?? null,
+  })
 }
 const ruleState = (): RuleState => ({
   me: noticeMe(),
@@ -5443,6 +5460,8 @@ const openConversationRef = async (c: ConvRef): Promise<boolean> => {
   }
   const home = channelHome(c.id)
   if (!home) return false
+  // As in `go`: land there, not on the server's last channel.
+  lastChannelIn.value[home.srv.id] = home.ch.id
   await openServer(home.srv)
   await selectChannel(home.ch)
   // It refuses a locked channel and leaves another on screen. A reply from a
@@ -5453,7 +5472,7 @@ const openConversationRef = async (c: ConvRef): Promise<boolean> => {
 const markConversationRead = (c: ConvRef | null): void => {
   if (!c) return
   if (c.kind === 'dm' || c.kind === 'group') readConversation(c.kind, c.id)
-  else { clearUnread(c.id); clearAlert(c.id) }
+  else readChannel(c.id)
 }
 
 const stopNotices = onNoticeActivated(async a => {
@@ -5660,24 +5679,26 @@ watch(socketConnected, up => {
 })
 onBeforeUnmount(() => backgroundSocket.stop())
 
-// The conversation on screen, for the app to clear its notification and start
-// a fresh burst. Fires when the open conversation changes in front, and when the
-// app comes back to the front with one open — and, on a phone, when it is pushed
+// The conversation on screen while the window is in front. Looking is what reads
+// it, and this is the only place that reads by looking, so one opening is one
+// request. The app is told too, to clear its notification and start a fresh
+// burst. Fires when the open conversation changes in front, and when the app
+// comes back to the front with one open — and, on a phone, when it is pushed
 // over the list again, even if it is the same one. Keyed by a string so a
 // re-assigned but unchanged conversation says nothing.
-watch(
-  () => {
-    if (!appFocused.value || (isMobile.value && !mobileNav.onConversation.value)) return null
-    const c = onScreen()
-    return c ? `${c.kind}:${c.id}` : null
-  },
-  key => {
-    if (!key) return
-    const i = key.indexOf(':')
-    const kind = key.slice(0, i) as ConvRef['kind']
-    try { appBridge()?.seen?.({ kind, id: key.slice(i + 1) }) } catch { /* the app's to report */ }
-  },
-)
+const onScreenInFront = (): string | null => {
+  const c = appFocused.value ? onScreen() : null
+  return c ? `${c.kind}:${c.id}` : null
+}
+watch(onScreenInFront, key => {
+  if (!key) return
+  const i = key.indexOf(':')
+  const kind = key.slice(0, i) as ConvRef['kind']
+  const id = key.slice(i + 1)
+  if (kind === 'channel') readChannel(id)
+  else readConversation(kind, id)
+  try { appBridge()?.seen?.({ kind, id }) } catch { /* the app's to report */ }
+}, { immediate: true })
 
 // The badge and the tray dot: conversations holding something that would notify.
 // A chat you closed is on no list, so it is not counted here either.
@@ -5689,27 +5710,12 @@ watchEffect(() => setUnread(unreadCount(
 // The tray menu's Mute and Deafen, only while in a call.
 watchEffect(() => setCallTray({ inCall: voice.connected, muted: !!micOff.value, deafened: !!deafOff.value }))
 
-// Coming back to the window reads what is open: its messages arrived while
-// nobody was looking (see "Looking at a conversation" above).
+// A server's notices are not a conversation, so the watcher above does not see
+// them. Coming back to the window reads the ones left open: they arrived while
+// nobody was looking.
 watch(appFocused, inFront => {
-  if (!inFront) return
-  if (view.value === 'dm' && activeDM.value) {
-    readConversation('dm', activeDM.value.id)
-  } else if (view.value === 'group' && activeGroup.value) {
-    readConversation('group', activeGroup.value.id)
-  } else if (openThread.value) {
-    readNotices(openThread.value.serverId)
-  } else if (view.value === 'server' && activeChannelId.value && !voiceStageOpen.value) {
-    clearUnread(activeChannelId.value); clearAlert(activeChannelId.value)
-  }
+  if (inFront && inView() && openThread.value) readNotices(openThread.value.serverId)
 })
-
-// An alert is seen once its channel is the text on screen.
-watch(
-  () => (view.value === 'server' && !voiceStageOpen.value && appFocused.value ? activeChannelId.value : null),
-  cid => { if (cid) clearAlert(cid) },
-  { immediate: true },
-)
 
 // Calls: the desktop app's call window, or a notification in a browser. Only
 // while the window is not in front — in front, the in-app ring already shows.

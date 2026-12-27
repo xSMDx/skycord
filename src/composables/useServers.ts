@@ -607,6 +607,16 @@ export const useServers = () => {
     delete mentionChannels.value[cid]
     noteChange(cid, changed?.get(cid) === 'gone' ? 'gone' : 'cleared')
   }
+  /**
+   * Reading a whole server: every channel known here, loaded or only listed.
+   * Returns them, for the caller to clear their alerts too.
+   */
+  const clearServerUnread = (sid: string): string[] => {
+    const ids = new Set((channelsByServer.value[sid] ?? []).map(c => c.id))
+    for (const r of Object.values(channelRows.value)) if (r.serverId === sid) ids.add(r.id)
+    ids.forEach(clearUnread)
+    return [...ids]
+  }
   /** For a channel that is gone, or closed to you: its counts and its row. */
   const forgetCounts = (cid: string) => {
     clearUnread(cid)
@@ -624,11 +634,9 @@ export const useServers = () => {
       : list.find(c => c.type === 'text' && !c.locked)?.id ?? null
     activeChannelId.value = target
     // Entering a server — whether for the first time or by switching rails —
-    // always lands you on a text channel, never mid-voice-stage. Runs
-    // unconditionally, same as openChannel below: a no-op when there was
-    // nothing to clear costs nothing.
+    // always lands you on a text channel, never mid-voice-stage. Landing does
+    // not read it: on a phone the list may still be up, and only the view knows.
     viewedVoiceId.value = null
-    if (target) clearUnread(target)
   }
 
   const openChannel = (cid: string) => {
@@ -636,7 +644,6 @@ export const useServers = () => {
     // Opening a text channel means you are looking at text now, not voice.
     viewedVoiceId.value = null
     if (activeServerId.value) lastChannelIn.value[activeServerId.value] = cid
-    clearUnread(cid)
   }
 
   /**
@@ -1128,7 +1135,7 @@ export const useServers = () => {
     upsertServer, removeServer, receiveDetail, upsertChannel, removeChannel,
     upsertCategory, removeCategory, toggleCategory, toggleVoiceCollapsed,
     upsertMember, removeMember,
-    markUnread, clearUnread, serverUnread, selectLanding, openChannel, viewVoiceChannel,
+    markUnread, clearUnread, clearServerUnread, serverUnread, selectLanding, openChannel, viewVoiceChannel,
     canInChannel, isPrivateChannel, knowsPrivacy,
     loadingServerDetail,
     loadChannelCounts,
