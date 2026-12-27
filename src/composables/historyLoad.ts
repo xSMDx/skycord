@@ -61,6 +61,9 @@ export const createHistoryLoad = (d: HistoryLoadDeps) => {
   const newest = new Map<string, number>()
   /** Conversations with a load in flight. Reactive: the skeleton reads it. */
   const inFlight = reactive(new Set<string>())
+  /** Set by `stop`: the app that asked is gone, and the store may be the next account's. */
+  let stopped = false
+  const current = (key: string, mine: number) => !stopped && newest.get(key) === mine
 
   const isOnScreen = (c: Conv) => {
     const s = d.onScreen()
@@ -93,6 +96,7 @@ export const createHistoryLoad = (d: HistoryLoadDeps) => {
    * messages whatever was left behind: "Jump to present", a send.
    */
   const load = async (c: Conv, { latest = false } = {}): Promise<boolean> => {
+    if (stopped) return false
     const key = keyOf(c)
     const mine = ++counter
     newest.set(key, mine)
@@ -100,9 +104,9 @@ export const createHistoryLoad = (d: HistoryLoadDeps) => {
     if (latest) d.forgetSpot(c)
     let page: AroundPage | null = null
     let error: unknown = null
-    try { page = latest ? { ...await d.fetchNewest(c), hasNewer: false } : await fetchFor(c, () => newest.get(key) === mine) } catch (e) { error = e }
+    try { page = latest ? { ...await d.fetchNewest(c), hasNewer: false } : await fetchFor(c, () => current(key, mine)) } catch (e) { error = e }
 
-    if (newest.get(key) !== mine) return false
+    if (!current(key, mine)) return false
     newest.delete(key)
     inFlight.delete(key)
     // Always overwrite from the database. The newest page makes the window live;
@@ -123,8 +127,11 @@ export const createHistoryLoad = (d: HistoryLoadDeps) => {
    */
   const open = async (c: Conv): Promise<void> => {
     if (await load(c)) d.touch(c.kind, c.id)
-    d.evict(d.onScreen())
+    if (!stopped) d.evict(d.onScreen())
   }
 
-  return { loading, load, open }
+  /** For good: no load on its way, or asked for later, writes anything. */
+  const stop = () => { stopped = true }
+
+  return { loading, load, open, stop }
 }

@@ -5516,6 +5516,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   stopIdleWatch()
   socketDisconnect()
+  history.stop()
   // Server state lives at module scope, and this component unmounts exactly
   // once — on logout, when App.vue swaps in AuthPage without reloading the
   // page. Logging back in as someone else in the same tab would otherwise

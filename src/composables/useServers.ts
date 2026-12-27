@@ -50,6 +50,8 @@ const privateByServer = ref<Record<string, string[]>>({})
 const voiceRestrictionsByServer = ref<Record<string, WireVoiceRestriction[]>>({})
 /** Bumped per openServer call, so a superseded fetch's tail can bail. */
 let openSeq = 0
+/** Which account the store holds: a load asked for before `resetServers` writes nothing after it. */
+let account = 0
 const activeServerId     = ref<string | null>(null)
 const activeChannelId    = ref<string | null>(null)
 /**
@@ -314,6 +316,9 @@ const byCategoryPosition = (a: Category, b: Category) => (a.position ?? 0) - (b.
  * rendered the previous account's channels and messages.
  */
 export const resetServers = () => {
+  account++
+  // A server still opening lands nowhere.
+  openSeq++
   servers.value            = []
   channelsByServer.value   = {}
   categoriesByServer.value = {}
@@ -695,12 +700,16 @@ export const useServers = () => {
   }
 
   const loadServers = async () => {
+    const asked = account
     const { servers: list } = await api.getMyServers()
+    if (asked !== account) return
     list.forEach(upsertServer)
   }
 
   const loadServerMembers = async (sid: string) => {
+    const asked = account
     const { members } = await api.getServerMembers(sid)
+    if (asked !== account) return
     membersByServer.value[sid] = members.map(toClientMember)
   }
 
@@ -804,7 +813,9 @@ export const useServers = () => {
   }
 
   const loadServerDetail = async (sid: string) => {
+    const asked = account
     const { server, channels, categories, me, voiceRestrictions, privateChannels } = await api.getServerDetail(sid)
+    if (asked !== account) return
     receiveDetail(server, channels, categories, me, voiceRestrictions, privateChannels)
   }
 
