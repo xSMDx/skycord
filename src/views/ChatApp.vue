@@ -12,9 +12,10 @@ import { useAuth }                          from '@/composables/useAuth'
 import { useViewport }                      from '@/composables/useViewport'
 import { useMobileNav }                     from '@/composables/useMobileNav'
 import { useEdgeSwipe }                     from '@/composables/useEdgeSwipe'
-import { useMessages, type ConvKind }       from '@/composables/useMessages'
+import { useMessages, resetMessages, type ConvKind } from '@/composables/useMessages'
 import { createScrollMemory }               from '@/composables/scrollMemory'
 import { createHistoryLoad }                from '@/composables/historyLoad'
+import { typingIn }                         from '@/composables/dmTyping'
 import { useApi, type ApiUser, type PendingRequest, type WireChannel, type WireServer , type WireCategory, type HistoryCursor, type HistoryPage, type SearchScope } from '@/composables/useApi'
 import { avatarFor, colorForUsername } from '@/composables/useAvatar'
 import { useUpdates } from '@/composables/useUpdates'
@@ -33,7 +34,7 @@ import { toClientMessage } from '@/composables/useMessageAdapter'
 import { ownEcho } from '@/composables/ownEcho'
 import { statusLabel, setChosenStatus, chosenStatus, startIdleWatch, stopIdleWatch, applyPresence, livePresence, resetPresenceMap, type ChosenStatus } from '@/composables/usePresence'
 import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundSocket'
-import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
+import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, resetTyping, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { installWatcherCue } from '@/composables/watcherCue'
 import { useServers, resetServers, fallBackToInitials, serverIconFor } from '@/composables/useServers'
@@ -143,7 +144,7 @@ import { decide, chime, classify, unreadCount, serverOfNotice, everyoneMuteKey, 
 import { placeMuted, type LevelChoice } from '@/composables/notifyLevels'
 import {
   notify, ringFor, setUnread, setCallTray, onNoticeActivated, onCallAction, onTrayCommand,
-  alertedChannels, noteAlert, clearAlert, desktopDelivers, windowInFront,
+  alertedChannels, noteAlert, clearAlert, resetAlerts, desktopDelivers, windowInFront,
 } from '@/composables/useNotifications'
 import { soundMessage, soundNotification, soundRemoved, soundBanLifted } from '@/composables/useSounds'
 import { homeUnread, countLabel, BADGE_CAP } from '@/composables/homeUnread'
@@ -2777,12 +2778,11 @@ const composerRoles = computed(() => {
   ).map(r => ({ name: r.name, color: r.color }))
 })
 
-// Who's typing in the current DM (not self)
+// Who's typing in the current DM: the person it is with, or nobody
 const currentTypers = computed(() => {
   if (view.value !== 'dm' || !activeDM.value) return []
-  return Object.entries(typingUsers.value)
-    .filter(([uid]) => uid !== authUser.value?.id)
-    .map(([, v]) => v.username)
+  const name = typingIn(typingUsers.value, activeDM.value.id)
+  return name === null ? [] : [name]
 })
 
 // ── API loaders ────────────────────────────────────────────────────────────
@@ -5298,6 +5298,12 @@ onBeforeUnmount(() => {
   // Same reason: a second account on this device must not inherit the first
   // one's status dots while its own presence events are still arriving.
   resetPresenceMap()
+  // And what this one's chats left: the channels that alerted, who was typing,
+  // the messages themselves, and which chats are muted and pinned.
+  resetAlerts()
+  resetTyping()
+  resetMessages()
+  setAllConvPrefs({})
   if (_typingTimer) clearTimeout(_typingTimer)
   // A hover in flight when the component goes away — logging out with the
   // pointer resting on a rail server — would otherwise fire its timer into a

@@ -148,6 +148,13 @@ export const resetCalls = (): void => {
   streamWatchers.value   = {}
 }
 
+/** Nobody is typing to whoever signs in next. The timers too: one left running
+ *  would end the same person's typing early for them. */
+export const resetTyping = (): void => {
+  for (const t of Object.values(typingUsers.value)) clearTimeout(t.timer)
+  typingUsers.value = {}
+}
+
 /** One room's occupancy and state, as `call:state` and `call:snapshot` carry it. */
 interface CallStatePayload {
   room: string; userIds: string[]; serverId?: string
