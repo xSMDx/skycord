@@ -7,8 +7,8 @@
  * failed (`ready` is null then); a refused file has to be removed.
  *
  * Per conversation because people switch mid-upload: a photo added in one DM
- * must not ride along with a message sent in another. The trays live for the
- * page session.
+ * must not ride along with a message sent in another. The trays live until
+ * sign-out (`reset`): signing out does not reload the page.
  *
  * createAttachmentTray takes its side effects as arguments so the tests can
  * hold an upload open and look at every state; useAttachmentTray is the app's
@@ -56,6 +56,8 @@ export const createAttachmentTray = (deps: TrayDeps) => {
   const trays = reactive<Record<string, TrayItem[]>>({})
   const inFlight = new Map<string, AbortController>()
   let seq = 0
+  /** Items numbered up to here belonged to a session that is over. */
+  let gone = 0
 
   const listFor = (conv: string): TrayItem[] => (trays[conv] ??= [])
   const find = (conv: string, id: string) => trays[conv]?.find(i => i.id === id)
@@ -148,7 +150,24 @@ export const createAttachmentTray = (deps: TrayDeps) => {
     },
 
     restore(conv: string, items: TrayItem[]): void {
-      trays[conv] = [...items, ...(trays[conv] ?? [])]
+      // A send can fail after a sign-out; its files are not the next account's.
+      const mine = items.filter(i => Number(i.id.slice(1)) > gone)
+      if (mine.length) trays[conv] = [...mine, ...(trays[conv] ?? [])]
+    },
+
+    /**
+     * Signing out: stop what is going up and empty every tray. Nothing is sent
+     * to the server, which clears files that were never sent; the session that
+     * could ask is over.
+     */
+    reset(): void {
+      gone = seq
+      for (const ctrl of inFlight.values()) ctrl.abort()
+      inFlight.clear()
+      for (const conv of Object.keys(trays)) {
+        trays[conv].forEach(letGo)
+        delete trays[conv]
+      }
     },
   }
 }
@@ -170,6 +189,8 @@ export const useAttachmentTray = (): AttachmentTray => {
       const first = await uploadAttachment(file, accessToken.value, opts)
       if (first.ok || first.status !== 401 || opts.signal.aborted) return first
       if (!(await silentRefresh()) || !accessToken.value) return first
+      // Stopped while the session was renewed, which may now be somebody else's.
+      if (opts.signal.aborted) return first
       return uploadAttachment(file, accessToken.value, opts)
     },
     discard: key => api.discardAttachment(key).then(() => undefined),

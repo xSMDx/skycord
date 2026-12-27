@@ -5527,6 +5527,8 @@ onBeforeUnmount(() => {
   // page reload, so a call this account could see must not be inherited by the
   // next one to log in on this device.
   resetCalls()
+  // And the files waiting in the composer.
+  tray.reset()
   // Same reason: a second account on this device must not inherit the first
   // one's status dots while its own presence events are still arriving.
   resetPresenceMap()

@@ -5,9 +5,22 @@
  * The upload itself is faked: each call returns a promise the test settles,
  * so every in-between state (uploading, failed, cancelled) can be looked at.
  */
-import { describe, it, expect, beforeEach } from 'vitest'
-import { createAttachmentTray, type UploadResult } from '../useAttachmentTray'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createAttachmentTray, useAttachmentTray, type UploadResult } from '../useAttachmentTray'
 import type { Attachment } from '@/types'
+import chatApp from '@/views/ChatApp.vue?raw'
+
+// The app's own instance, for what only it does: the retry after a 401.
+const app = vi.hoisted(() => ({
+  uploads: [] as ((r: any) => void)[],
+  refreshed: [] as ((ok: boolean) => void)[],
+}))
+vi.mock('../attachmentUpload', () => ({ uploadAttachment: () => new Promise(r => { app.uploads.push(r) }) }))
+vi.mock('../useAuth', () => ({
+  useAuth: () => ({ accessToken: { value: 'token' } }),
+  silentRefresh: () => new Promise(r => { app.refreshed.push(r) }),
+}))
+vi.mock('../useApi', () => ({ useApi: () => ({ discardAttachment: async () => {} }) }))
 
 type Pending = { file: File; resolve: (r: UploadResult) => void; signal: AbortSignal; progress: (f: number) => void }
 
@@ -152,5 +165,76 @@ describe('the tray', () => {
 
     t.restore('dm:a', taken)
     expect(t.ready('dm:a')?.map(a => a.key)).toEqual(['key-one.png'])
+  })
+})
+
+// The tray outlives the app's view: signing out swaps it for the sign-in page
+// without a reload, and the next account opens the same chats.
+describe('signing out', () => {
+  it('stops what is going up, lets go of the previews, empties every chat and asks the server nothing', async () => {
+    const t = tray()
+    t.add('dm:a', [file('up.png', 10, 'image/png')], L)
+    t.add('group:g', [file('going.png', 10, 'image/png')], L)
+    pending[0].resolve(done('up.png')); await flush()
+    t.reset()
+    expect(t.items('dm:a')).toEqual([])
+    expect(t.items('group:g')).toEqual([])
+    expect(pending[1].signal.aborted).toBe(true)
+    expect(revoked.sort()).toEqual(['blob:going.png', 'blob:up.png'])
+    expect(discarded).toEqual([])
+  })
+
+  it('a late answer to a stopped upload puts nothing back', async () => {
+    const t = tray()
+    t.add('dm:a', [file('going.png', 10, 'image/png')], L)
+    t.reset()
+    pending[0].progress(0.9)
+    pending[0].resolve(done('going.png')); await flush()
+    expect(t.items('dm:a')).toEqual([])
+    expect(t.ready('dm:a')).toEqual([])
+    expect(discarded).toEqual([])
+  })
+
+  it('a send that fails afterwards does not give its files back', async () => {
+    const t = tray()
+    t.add('dm:a', [file('old.pdf')], L)
+    pending[0].resolve(done('old.pdf')); await flush()
+    const taken = t.take('dm:a')
+    t.reset()
+    t.restore('dm:a', taken)
+    expect(t.items('dm:a')).toEqual([])
+    // Nor beside what the next account has picked since.
+    t.add('dm:a', [file('new.pdf')], L)
+    t.restore('dm:a', taken)
+    expect(t.items('dm:a').map(i => i.name)).toEqual(['new.pdf'])
+  })
+
+  it('the tray works for the next account, and its failed send gets its files back', async () => {
+    const t = tray()
+    t.add('dm:a', [file('old.pdf')], L)
+    t.reset()
+    t.add('dm:a', [file('new.pdf')], L)
+    pending[1].resolve(done('new.pdf')); await flush()
+    const taken = t.take('dm:a')
+    t.restore('dm:a', taken)
+    expect(t.ready('dm:a')?.map(a => a.name)).toEqual(['new.pdf'])
+  })
+
+  it('an upload answered 401 before it is not sent again after the session is renewed', async () => {
+    const t = useAttachmentTray()
+    t.add('dm:a', [file('mine.pdf')], L)
+    app.uploads[0]({ ok: false, status: 401, message: 'Expired' }); await flush()
+    expect(app.refreshed).toHaveLength(1)
+    t.reset()
+    app.refreshed[0](true); await flush()
+    expect(app.uploads).toHaveLength(1)
+    expect(t.items('dm:a')).toEqual([])
+  })
+
+  // ChatApp cannot be mounted here, so this reads its source.
+  it('happens when the app is torn down', () => {
+    const at = chatApp.indexOf('  resetServers()\n')
+    const teardown = chatApp.slice(chatApp.lastIndexOf('onBeforeUnmount(', at), chatApp.indexOf('\n})', at))
+    expect(teardown).toContain('\n  tray.reset()\n')
   })
 })
