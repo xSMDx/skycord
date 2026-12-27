@@ -78,6 +78,16 @@ describe('reading', () => {
     expect(s.requests).toEqual(['/x?y=1'])
   })
 
+  it('reads an answer in chunks to its end', async () => {
+    const s = await serve((_q, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.write('a')
+      setTimeout(() => res.end('b'), 20)
+    })
+    const got = await get(s)
+    expect(got.ok && [got.body.toString(), got.length, got.complete]).toEqual(['ab', null, true])
+  })
+
   it('stops at the end of head', async () => {
     const s = await serve((_q, res) => html(res, `<head></HEAD>${'x'.repeat(5 * 1024 * 1024)}`))
     const got = await get(s)
@@ -85,7 +95,7 @@ describe('reading', () => {
     expect(got.ok && got.body.length).toBeLessThan(100_000)
   })
 
-  it.each([['</he', 'ad>'], ['<bo', 'dy>']])('stops when the end of head is split: %s + %s', async (a, b) => {
+  it.each([['</he', 'ad>'], ['<bo', 'dy>']])('stops when </head is split over two chunks (%s + %s)', async (a, b) => {
     const s = await serve((_q, res) => {
       res.writeHead(200, { 'content-type': 'text/html' })
       res.write(`<head>${a}`)
@@ -156,7 +166,7 @@ describe('refusing', () => {
     expect(await get(s, '/empty')).toEqual({ ok: false, reason: 'type' })
   })
 
-  it.each(['gzip', 'br', 'identity, gzip'])('refuses a compressed answer (%s)', async encoding => {
+  it.each(['gzip', 'br', 'identity, gzip'])('refuses a compressed answer: %s', async encoding => {
     const s = await serve((_q, res) => html(res, 'x', { 'content-encoding': encoding }))
     expect(await get(s)).toEqual({ ok: false, reason: 'encoding' })
   })
@@ -268,7 +278,7 @@ describe('redirects', () => {
     expect(s.requests).toEqual(['/4', '/3', '/2', '/1'])
   })
 
-  it('relative redirect, without its hash', async () => {
+  it('relative redirect', async () => {
     const s = await serve((q, res) => {
       if (q.url === '/a/b') redirect(res, '../c?d=1#e')
       else html(res, 'x')
@@ -326,7 +336,7 @@ describe('connecting', () => {
     ['::1', '127.0.0.1', false],
     [undefined, '1.2.3.4', false],
     ['nonsense', 'nonsense', false],
-  ])('sameAddress(%s, %s) is %s', (a, b, same) => {
+  ])('a socket that is not where it should be: sameAddress(%s, %s) is %s', (a, b, same) => {
     expect(sameAddress(a, b)).toBe(same)
   })
 

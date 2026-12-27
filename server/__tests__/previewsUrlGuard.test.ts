@@ -1,3 +1,7 @@
+/**
+ * The address rules of link previews, with a made-up resolver: no test here
+ * looks a name up or opens a connection.
+ */
 import { describe, it, expect, vi } from 'vitest'
 import { isIP } from 'net'
 import { networkInterfaces } from 'os'
