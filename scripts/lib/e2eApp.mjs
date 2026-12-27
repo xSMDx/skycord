@@ -140,10 +140,9 @@ export const connectAs = who => new Promise((resolve, reject) => {
 
 /** The number on a badge inside `at`, or 0 when there is none. "99+" stays text. */
 const badge = async at => {
-  const ub = at.locator('.ub')
-  if (!await ub.count()) return 0
-  const rolled = ub.locator('.sr-only')
-  const text = (await rolled.count() ? await rolled.first().textContent() : await ub.first().textContent())?.trim() ?? ''
+  // Read in one go: a badge on its way out may be gone between two questions.
+  const text = await at.locator('.ub').evaluateAll(([ub]) => ub ? (ub.querySelector('.sr-only') ?? ub).textContent.trim() : null)
+  if (text === null) return 0
   return /^\d+$/.test(text) ? Number(text) : text
 }
 /** Waits for a badge to say `want`, and stays to see that it does not change its mind. */
