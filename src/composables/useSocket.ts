@@ -3,6 +3,7 @@ import { onMusicState, onMusicError, type MusicChannelView } from './useMusic'
 import { io, Socket } from 'socket.io-client'
 import { useAuth, silentRefresh } from './useAuth'
 import { applyStreamWatchers, type StreamWatcherState } from './streamWatchers'
+import { sentFromHere } from './sentHere'
 
 /** The DM's real conversation id, matching the server's dmConvId: both user ids
  *  sorted and joined, so each side derives the same string. Used for "Copy
@@ -202,6 +203,7 @@ const _h: Record<string, CB<any>> = {
   onPinned:         ((_p: any) => {}) as CB<any>,
   onReacted:        ((_p: any) => {}) as CB<any>,
   onPreviews:       ((_p: any) => {}) as CB<any>,
+  onPreviewAsk:     ((p: any) => p.reply?.(null)) as CB<any>,
   onGroupCreated:   ((_p: any) => {}) as CB<any>,
   onGroupUpdated:   ((_p: any) => {}) as CB<any>,
   onGroupMessage:   ((_p: any) => {}) as CB<any>,
@@ -441,6 +443,7 @@ export const useSocket = () => {
     _socket.on('message:pinned',  (p: any) => _h.onPinned(p))
     _socket.on('message:reacted', (p: any) => _h.onReacted(p))
     _socket.on('message:previews', (p: any) => _h.onPreviews(p))
+    _socket.on('message:previews:ask', (ask: unknown, reply: unknown) => _h.onPreviewAsk({ ask, reply }))
 
     // Group events
     _socket.on('group:created', (p: any) => _h.onGroupCreated(p))
@@ -587,13 +590,13 @@ export const useSocket = () => {
     })
 
   const sendDMSocket     = (partnerId: string, content: string, authorName: string, authorAvatar: string, replyToIds: string[] = [], attachments: string[] = []) =>
-    call<{ ok: boolean; message?: any; error?: string }>('dm:send', { partnerId, content, authorName, authorAvatar, replyToIds, attachments })
+    sentFromHere(call<{ ok: boolean; message?: any; error?: string }>('dm:send', { partnerId, content, authorName, authorAvatar, replyToIds, attachments }))
 
   const sendReplySocket  = (partnerId: string, content: string, replyToIds: string[], authorName: string, authorAvatar: string, attachments: string[] = []) =>
-    call<{ ok: boolean; message?: any; error?: string }>('dm:reply', { partnerId, content, replyToIds, authorName, authorAvatar, attachments })
+    sentFromHere(call<{ ok: boolean; message?: any; error?: string }>('dm:reply', { partnerId, content, replyToIds, authorName, authorAvatar, attachments }))
 
   const sendEditSocket   = (messageId: string, content: string) =>
-    call<{ ok: boolean }>('message:edit', { messageId, content })
+    sentFromHere(call<{ ok: boolean }>('message:edit', { messageId, content }), messageId)
 
   const sendDeleteSocket = (messageId: string) =>
     call<{ ok: boolean }>('message:delete', { messageId })
@@ -610,9 +613,9 @@ export const useSocket = () => {
   const sendGroupSocket = (
     groupId: string, content: string, authorName: string, replyToIds: string[] = [], attachments: string[] = []
   ) =>
-    call<{ ok: boolean; message?: any; error?: string }>(
+    sentFromHere(call<{ ok: boolean; message?: any; error?: string }>(
       'group:send', { groupId, content, authorName, replyToIds, attachments }
-    )
+    ))
 
   const sendTypingStart  = (partnerId: string) => _socket?.emit('typing:start', { partnerId })
   const sendTypingStop   = (partnerId: string) => _socket?.emit('typing:stop',  { partnerId })

@@ -8,6 +8,7 @@ import type { LevelChoice } from './notifyLevels'
 import type { AttachmentSummary } from '@/types'
 import type { HistoryEntry } from './musicControl'
 import type { ServerNotice } from './serverNotices'
+import { sentFromHere } from './sentHere'
 
 /**
  * Turn a failed response into something a caller can actually branch on.
@@ -146,7 +147,7 @@ export const useApi = () => {
     get<HistoryPage>(`/messages/dm/${partnerId}${historyQuery(cursor)}`)
 
   const sendDMRest = (partnerId: string, content: string, authorName: string, authorAvatar: string, replyToIds: string[] = [], attachments: string[] = []) =>
-    post<{ message: ApiMessage }>(`/messages/dm/${partnerId}`, { content, authorName, authorAvatar, replyToIds, attachments })
+    sentFromHere(post<{ message: ApiMessage }>(`/messages/dm/${partnerId}`, { content, authorName, authorAvatar, replyToIds, attachments }))
 
   // An upload the composer's × threw away before sending. Uploading itself is
   // XHR, for progress — see attachmentUpload.ts.
@@ -168,7 +169,7 @@ export const useApi = () => {
     get<HistoryPage>(`/conversations/groups/${groupId}/messages${historyQuery(cursor)}`)
 
   const sendGroupRest = (groupId: string, content: string, authorName: string, replyToIds: string[] = [], attachments: string[] = []) =>
-    post<{ message: ApiMessage }>(`/conversations/groups/${groupId}/messages`, { content, authorName, replyToIds, attachments })
+    sentFromHere(post<{ message: ApiMessage }>(`/conversations/groups/${groupId}/messages`, { content, authorName, replyToIds, attachments }))
 
   const createGroupInvite = (groupId: string) =>
     post<{ code: string; expiresAt: string }>(`/conversations/groups/${groupId}/invites`)
@@ -272,9 +273,9 @@ export const useApi = () => {
   }
 
   const sendChannelRest = (sid: string, cid: string, content: string, replyToIds: string[] = [], attachments: string[] = []) =>
-    post<{ message: ApiMessage }>(
+    sentFromHere(post<{ message: ApiMessage }>(
       `/servers/${sid}/channels/${cid}/messages`, { content, replyToIds, attachments }
-    )
+    ))
 
   // `category` defaults to null rather than being left off the body: both mean
   // uncategorised to createChannel (`req.body.category ?? null`), so sending it
