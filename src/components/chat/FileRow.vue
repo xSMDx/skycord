@@ -18,13 +18,13 @@ const props = withDefaults(defineProps<{
   /** The words under the name: "PDF · 2.4 MB". */
   meta: string
   href: string
-  /** An absent boolean is false in Vue, so the usual case is spelled out. */
+  /** For an upload. Absent is false, as Vue reads it: the address then opens in a new tab. */
   download?: boolean
   /** The address of the sound, for a file that can be played here. */
   audio?: string | null
   /** Show the Open button, which emits `open`. */
   open?: boolean
-}>(), { download: true, audio: null, open: false })
+}>(), { audio: null, open: false })
 const emit = defineEmits<{ open: [] }>()
 
 const ICONS = { doc: FileText, sheet: FileSpreadsheet, archive: FileArchive, audio: FileAudio, code: FileCode, file: FileIcon }

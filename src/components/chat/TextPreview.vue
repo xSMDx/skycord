@@ -19,7 +19,7 @@ const binary = ref(false)
 const stop = new AbortController()
 onBeforeUnmount(() => stop.abort())
 
-const offered = computed(() => !binary.value && (!first.value || hasMoreText(first.value, props.size)))
+const offered = computed(() => !binary.value && props.size > 0 && (!first.value || hasMoreText(first.value, props.size)))
 const label = computed(() => (open.value ? 'Show less' : first.value ? 'Show more' : 'Show preview'))
 
 const load = async (): Promise<void> => {

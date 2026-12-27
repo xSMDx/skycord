@@ -18,8 +18,8 @@ describe('FileRow', () => {
   const s = scriptOf(row)
   const css = styleOf(row)
 
-  it('downloads by default, and opens a linked file in a new tab without it', () => {
-    expect(s).toMatch(/download:\s*true/)
+  it('downloads when asked to, and otherwise opens the file in a new tab', () => {
+    expect(s).not.toMatch(/download:\s*true/)
     expect(t).toMatch(/:target="download \? undefined : '_blank'"/)
     expect(t).toMatch(/:rel="download \? undefined : 'noopener noreferrer'"/)
   })
@@ -62,6 +62,10 @@ describe('TextPreview', () => {
   it('asks for the first 100 KB only, and only when pressed', () => {
     expect(s).toMatch(/Range:\s*`bytes=0-\$\{PREVIEW_LIMIT - 1\}`/)
     expect(s).not.toMatch(/onMounted/)
+  })
+
+  it('offers nothing for an empty file, which the server cannot give a part of', () => {
+    expect(s).toMatch(/props\.size > 0 &&/)
   })
 
   it('cleans both the lines sent with the message and the longer text', () => {
