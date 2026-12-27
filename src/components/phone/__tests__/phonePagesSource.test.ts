@@ -78,6 +78,7 @@ describe('the Chats header', () => {
   })
 
   it('leaves the connection strip to the parent', () => {
+    expect(chats.template).toContain('<PhoneTabHead')
     expect(chats.script + chats.template).not.toContain('ConnectionBanner')
   })
 })
@@ -132,7 +133,7 @@ describe('the You tab', () => {
     expect(you.rule('.pyt-value')).toMatch(/text-overflow: ellipsis/)
   })
 
-  it('resets the switch rows itself, for a WebView without :where', () => {
+  it('resets the switch rows itself, for a WebView that may not know :where', () => {
     expect(you.rule('.pyt-row')).toMatch(/border: 0/)
     expect(you.rule('.pyt-row')).toMatch(/background: none/)
     expect(you.rule('.pyt-row')).toMatch(/min-height: 50px/)

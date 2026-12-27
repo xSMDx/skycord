@@ -88,7 +88,7 @@ const emit = defineEmits<{ profile: [e: MouseEvent]; mic: []; sound: []; setting
 /* Clipped, so a row's press follows the corners. */
 .pyt-group { margin: 0 12px 14px; border-radius: var(--edge-xl); background: var(--bg-panel); overflow: hidden; }
 /* A whole reset: ToggleSwitch keeps its own inside :where(), which the Android
-   app's Chromium 86 does not know. */
+   app's Chromium 86 may not know. */
 .pyt-row {
   display: flex; align-items: center; gap: 14px;
   width: 100%; min-height: 50px; margin: 0; padding: 6px 14px; border: 0; border-radius: 0;
