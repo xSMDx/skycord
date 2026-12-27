@@ -64,6 +64,7 @@
   // On DM and Group, all optional:
   lastAuthorId?: string | null
   lastAuthorName?: string | null   // Group only
+  lastSystem?: boolean             // Group only: a call line, a rename, someone joining
   mentions?: number                // Group only
 
   // chatLine.ts — pure
@@ -103,25 +104,27 @@
   export const REST = -144          // two 72px buttons
   export const READ_AT = 60         // px to the right that mark it read
   export type Claim = 'undecided' | 'row' | 'scroll'
-  /** 10px decides. Sideways wins only when it is the larger, and to the right only when `canRead`. */
-  export const claim: (dx: number, dy: number, open: boolean, canRead: boolean) => Claim
+  /** 10px decides. Sideways wins only when it is the larger, and only in a direction this row offers. */
+  export interface RowCan { read: boolean; act: boolean }   // act: Mute and Pin are offered
+  export const claim: (dx: number, dy: number, open: boolean, can: RowCan) => Claim
   /** Where the row is drawn for a finger that would put it at x. */
-  export const rowAt: (x: number, canRead: boolean) => number
+  export const rowAt: (x: number, can: RowCan) => number
   /** Where it goes when let go at x with speed v px/s. */
-  export const settle: (x: number, v: number, canRead: boolean) => { to: 0 | -144; read: boolean }
+  export const settle: (x: number, v: number, can: RowCan) => { to: 0 | -144; read: boolean }
 
   // PhoneChatRow.vue
   props: {
     id: string; name: string; time: string; who: string; line: string
     unread: number; mentions: number; muted: boolean; pinned: boolean
     typing: boolean; room: string | null; inCall: boolean; active: boolean; open: boolean
+    actions: boolean   // false for a server's own messages: no Mute, no Pin, no swipe to the left
   }
   emits: { select: []; menu: [MouseEvent]; mute: []; pin: []; read: []; open: [boolean] }
   slots: { face }
   ```
   `open` says whether this row's buttons are uncovered. The parent holds which one is, so there is never more than one.
 
-- [ ] **Step 1: Write the failing tests** for `rowSwipe`: 9px decides nothing; 12 across and 8 down is the row's; 8 across and 12 down is a scroll; to the right with nothing unread on a closed row is not the row's; to the right on an open row closes it; past -144 it resists and never passes -220; let go at -80 at rest → open; at -40 at rest → closed; a flick left from -30 → open; at 61 with `canRead` → `read: true, to: 0`; at 61 without → closed and not read.
+- [ ] **Step 1: Write the failing tests** for `rowSwipe`: 9px decides nothing; 12 across and 8 down is the row's; 8 across and 12 down is a scroll; to the right with nothing unread on a closed row is not the row's; to the right on an open row closes it; past -144 it resists and never passes -220; let go at -80 at rest → open; at -40 at rest → closed; a flick left from -30 → open; at 61 when it can be read → `read: true, to: 0`; at 61 when it cannot → closed and not read; to the left on a row without actions is not the row's, and a flick left there → closed.
 - [ ] **Step 2: Write the failing source test:** the row is a real `<button>` with the name first in its accessible name, then what the marks say in words ("3 unread", "mentioned", "muted", "pinned", "in Lounge"); Mute, Pin and Read are buttons, `inert` while covered; `touch-action: pan-y` on the row; the drag ignores a mouse and a start in the outer 24px on either side; a finished drag swallows the click that follows it; every spring is `PALETTE`; a watcher on `open` closes the row when the parent says so.
 - [ ] **Step 3: Run** both → FAIL.
 - [ ] **Step 4: Implement** the look from the mock: 66px high, a 48px face, name 16/600 in `--text-strong`, time 12px, the line 14px in `--text-3` (`--text-1` when unread), one line each, cut with an ellipsis. Unread: the time in the accent colour. Muted: the name in `--text-2`, the count grey (`UnreadBadge` `muted`). Order on the right: room in green with a small speaker, a phone when there is a call in the chat, the pin (only when nothing is unread), `@` when mentioned, the count capped at 99. Typing replaces the line with "typing" and three dots, still under reduced motion. The moving part has an opaque background, so the buttons never shine through.
