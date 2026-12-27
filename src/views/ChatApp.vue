@@ -2849,12 +2849,12 @@ const mergeDMs = (incoming: DM[], asked?: {
       cur.name   = next.name
       cur.avatar = next.avatar
       cur.status = next.status
-      // A line that landed here while the list was on its way is newer than the list's.
-      if (!asked || cur.lastActiveAt === asked.activeAt.get(next.id)) {
-        // An empty line here (a friend row, or a call) is not taken, so its author
-        // is not either: the older text stays under the name of who wrote it.
-        if (next.lastMsg) copyLine(cur, next)
-        if (next.lastActiveAt) cur.lastActiveAt = next.lastActiveAt
+      // A friend row says nothing about a line. A line that landed here while the
+      // list was on its way is newer than the list's; otherwise the list's is taken
+      // whole, the empty one of a call too, so its time never sits on an older text.
+      if (asked && cur.lastActiveAt === asked.activeAt.get(next.id)) {
+        copyLine(cur, next)
+        cur.lastActiveAt = next.lastActiveAt
       }
     }
     // A friend row says nothing about counts, and must not clear one.
@@ -2912,7 +2912,8 @@ const loadFriends = async (quiet = false) => {
           avatar:   avatarFor(d.username, d.avatar),
           status:   d.status as any,
           lastMsg:  previewText({ content: d.lastMessage, summary: d.lastAttachments }),
-          lastAuthorId: d.lastAuthorId ?? null,
+          // A call line has a caller but no text: nobody said it.
+          lastAuthorId: d.lastMessage || d.lastAttachments ? d.lastAuthorId ?? null : null,
           lastActiveAt: d.lastMessageAt ? +new Date(d.lastMessageAt) : 0,
           unread:   d.unread && d.unread > 0 ? d.unread : undefined,
         })), asked)
@@ -2992,6 +2993,7 @@ const toGroup = (g: any): Group => ({
 const loadMyGroups = async () => {
   const count = chatReads.asked(groupsData.value)
   const before = groupsData.value.map(g => ({ id: g.id, lastMessageAt: g.lastMessageAt }))
+  const mentioned = chatReads.asked(groupsData.value.map(g => ({ id: g.id, unread: g.mentions })))
   const latest = groupsAnswer()
   try {
     const data = await getMyGroups()
@@ -3009,7 +3011,7 @@ const loadMyGroups = async () => {
       mentions: g.mentions,
     }))
     groupsData.value = mergeGroups(before, groupsData.value, listed,
-      (id, now, server) => lookingAt('group', id) ? 0 : count(id, now, server), count.readSince)
+      (id, now, server) => lookingAt('group', id) ? 0 : count(id, now, server), mentioned)
     // The open group's header reads its own copy of the row.
     const open = groupsData.value.find(g => g.id === activeGroup.value?.id)
     if (open) activeGroup.value = open

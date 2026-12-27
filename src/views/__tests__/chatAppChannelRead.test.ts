@@ -213,7 +213,7 @@ describe('catching up the chat list', () => {
     expect(noted).toBeGreaterThan(-1)
     expect(noted).toBeLessThan(body.indexOf('await getMyGroups()'))
     expect(body).toContain('\n    groupsData.value = mergeGroups(before, groupsData.value, listed,\n'
-      + "      (id, now, server) => lookingAt('group', id) ? 0 : count(id, now, server), count.readSince)\n")
+      + "      (id, now, server) => lookingAt('group', id) ? 0 : count(id, now, server), mentioned)\n")
   })
 
   it('tells the server about a count for the chat on screen, or a reload brings it back', () => {
@@ -227,9 +227,8 @@ describe('catching up the chat list', () => {
 
   it('keeps a line that landed while the list was on its way', () => {
     const merge = block('const mergeDMs = ')
-    expect(merge).toContain('\n      if (!asked || cur.lastActiveAt === asked.activeAt.get(next.id)) {\n')
-    expect(merge).toContain('\n        if (next.lastMsg) copyLine(cur, next)\n'
-      + '        if (next.lastActiveAt) cur.lastActiveAt = next.lastActiveAt\n      }\n')
+    expect(merge).toContain('\n      if (asked && cur.lastActiveAt === asked.activeAt.get(next.id)) {\n'
+      + '        copyLine(cur, next)\n        cur.lastActiveAt = next.lastActiveAt\n      }\n')
   })
 
   it('takes a group’s last line from the list, and keeps the open group’s header on its new row', () => {

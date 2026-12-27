@@ -13,8 +13,8 @@ export const mergeGroups = <R extends MergeRow>(
   /** The list's rows, with the server's counts. */
   answer: readonly R[],
   count: (id: string, now: number, server: number) => number,
-  /** Whether the group was read here after the list was asked for. */
-  readSince: (id: string) => boolean = () => false,
+  /** The same rule for how many mention you, weighed against the mentions when asked. */
+  mentioned: (id: string, now: number, server: number) => number = (_id, _now, server) => server,
 ): R[] => {
   const askedAt = new Map(asked.map(r => [r.id, r.lastMessageAt]))
   const here = new Map(now.map(r => [r.id, r]))
@@ -28,9 +28,8 @@ export const mergeGroups = <R extends MergeRow>(
     .map(r => {
       const old = here.get(r.id)
       const unread = count(r.id, old?.unread ?? 0, r.unread ?? 0)
-      // Once read here, the server's number is from before that. Otherwise the
-      // higher of the two, and either way only mentions that are still unread.
-      const mentions = readSince(r.id) ? old?.mentions ?? 0 : Math.max(old?.mentions ?? 0, r.mentions ?? 0)
+      // Only mentions that are still unread: none for the group being looked at.
+      const mentions = mentioned(r.id, old?.mentions ?? 0, r.mentions ?? 0)
       const row = { ...r, unread: unread || undefined, mentions: Math.min(mentions, unread) || undefined }
       // Something said here while the list was on its way is newer than its line.
       if (old?.lastMsg && old.lastMessageAt !== askedAt.get(r.id)) {

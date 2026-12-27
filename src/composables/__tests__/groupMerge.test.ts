@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { mergeGroups, type MergeRow } from '../groupMerge'
+import { createChatReads } from '../homeUnread'
 
 const row = (id: string, over: Partial<MergeRow> = {}): MergeRow => ({ id, lastMessageAt: 't0', ...over })
 /** The count rule is settleCount's; here the server's number stands. */
@@ -78,27 +79,49 @@ describe('mergeGroups: the group list loaded again over the rows that are there'
 })
 
 describe('mergeGroups: how many of the unread mention you', () => {
-  const merged = (here: Partial<MergeRow>, server: Partial<MergeRow>, count: number, readSince = false) => {
-    const there = [row('a', here)]
-    return mergeGroups(there, there, [row('a', server)], () => count, () => readSince)[0]!.mentions
+  /**
+   * The list asked for while the row showed `asked`; `here` as the answer arrives,
+   * with the counts weighed by the real rule, as the view hands them in.
+   */
+  const merged = (
+    asked: Partial<MergeRow>, here: Partial<MergeRow>, server: Partial<MergeRow>,
+    { read = false, looking = false } = {},
+  ) => {
+    const reads = createChatReads()
+    const count = reads.asked([row('a', asked)])
+    const mentioned = reads.asked([{ id: 'a', unread: asked.mentions }])
+    if (read) reads.read('a')
+    const [a] = mergeGroups([row('a')], [row('a', here)], [row('a', server)],
+      (id, now, n) => looking ? 0 : count(id, now, n), mentioned)
+    return a!.mentions
   }
 
-  it('takes the higher of what is here and what the server says', () => {
-    expect(merged({}, { mentions: 2 }, 5)).toBe(2)
-    expect(merged({ mentions: 3 }, { mentions: 1 }, 5)).toBe(3)
+  it('takes the server’s when nothing changed here since asking', () => {
+    const before = { unread: 3, mentions: 2 }
+    // Read on another device, and one ordinary message came after.
+    expect(merged(before, before, { unread: 1 })).toBeUndefined()
+    expect(merged({}, {}, { unread: 5, mentions: 2 })).toBe(2)
+  })
+
+  it('takes the higher when more came here', () => {
+    expect(merged({}, { unread: 1, mentions: 1 }, { unread: 4, mentions: 3 })).toBe(3)
+    expect(merged({}, { unread: 2, mentions: 2 }, { unread: 4, mentions: 1 })).toBe(2)
+  })
+
+  it('takes what is here when there are fewer than when asked', () => {
+    expect(merged({ unread: 3, mentions: 2 }, { unread: 1, mentions: 1 }, { unread: 4, mentions: 3 })).toBe(1)
+  })
+
+  it('takes what is here for a group read since asking', () => {
+    expect(merged({}, { unread: 1 }, { unread: 4, mentions: 3 }, { read: true })).toBeUndefined()
+    expect(merged({}, { unread: 2, mentions: 1 }, { unread: 4, mentions: 3 }, { read: true })).toBe(1)
   })
 
   it('never says more than the count', () => {
-    expect(merged({ mentions: 4 }, { mentions: 6 }, 2)).toBe(2)
+    expect(merged({}, {}, { unread: 2, mentions: 6 })).toBe(2)
   })
 
-  it('has none with nothing unread', () => {
-    expect(merged({ mentions: 1 }, { mentions: 1 }, 0)).toBeUndefined()
-    expect(merged({}, {}, 3)).toBeUndefined()
-  })
-
-  it('drops the server’s for a chat read here meanwhile, though something has landed since', () => {
-    expect(merged({}, { mentions: 3 }, 1, true)).toBeUndefined()
-    expect(merged({ mentions: 1 }, { mentions: 3 }, 2, true)).toBe(1)
+  it('has none for the group being looked at', () => {
+    expect(merged({}, {}, { unread: 4, mentions: 3 }, { looking: true })).toBeUndefined()
   })
 })

@@ -20,13 +20,20 @@ const count = (text: string, part: string): number => text.split(part).length - 
 
 describe('loading the lists keeps who wrote last', () => {
   it('the DM list takes the author', () => {
-    expect(between('api.getMyDMs()', '.catch(')).toContain('lastAuthorId: d.lastAuthorId ?? null,')
+    // A call line comes with its caller and no text: nobody said it.
+    expect(between('api.getMyDMs()', '.catch('))
+      .toContain('lastAuthorId: d.lastMessage || d.lastAttachments ? d.lastAuthorId ?? null : null,')
     expect(api).toMatch(/export interface ApiDM \{[\s\S]*?lastAuthorId\?: +string \| null/)
   })
 
-  it('a DM line is taken with its author or not at all', () => {
+  it('a DM answer’s line is taken whole, empty or not, and a friend row’s never', () => {
     const merge = between('const mergeDMs = ', 'const friendsAnswer')
-    expect(merge).toContain('if (next.lastMsg) copyLine(cur, next)')
+    expect(merge).toContain(`if (asked && cur.lastActiveAt === asked.activeAt.get(next.id)) {
+        copyLine(cur, next)
+        cur.lastActiveAt = next.lastActiveAt
+      }`)
+    expect(count(merge, 'copyLine(')).toBe(1)
+    expect(merge).not.toContain('next.lastMsg')
     expect(merge).not.toContain('cur.lastAuthorId')
   })
 
@@ -36,7 +43,11 @@ describe('loading the lists keeps who wrote last', () => {
     expect(load).toContain('lastAuthorName: g.lastAuthorName ?? null,')
     expect(load).toContain('lastSystem: g.lastSystem ?? null,')
     expect(load).toContain('mentions: g.mentions,')
-    expect(load).toContain('(id, now, server) => lookingAt(\'group\', id) ? 0 : count(id, now, server), count.readSince)')
+    // Weighed like the count, against the mentions as they were when asked.
+    const noted = load.indexOf('const mentioned = chatReads.asked(groupsData.value.map(g => ({ id: g.id, unread: g.mentions })))')
+    expect(noted).toBeGreaterThan(-1)
+    expect(noted).toBeLessThan(load.indexOf('await getMyGroups()'))
+    expect(load).toContain('(id, now, server) => lookingAt(\'group\', id) ? 0 : count(id, now, server), mentioned)')
   })
 
   it('toGroup carries none of them, so a group:updated cannot erase them', () => {

@@ -102,12 +102,4 @@ describe('createChatReads: the answer for a list, weighed per chat', () => {
     reads.read('a')
     expect(reads.asked([{ id: 'a' }])('a', 0, 5)).toBe(5)
   })
-
-  it('says which chats have been read since the asking', () => {
-    const reads = createChatReads()
-    reads.read('before')
-    const answer = reads.asked([])
-    reads.read('a')
-    expect([answer.readSince('a'), answer.readSince('before'), answer.readSince('other')]).toEqual([true, false, false])
-  })
 })
