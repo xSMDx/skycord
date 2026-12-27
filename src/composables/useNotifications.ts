@@ -60,3 +60,8 @@ export const onTrayCommand = (cb: (c: 'mute' | 'deafen') => void): (() => void) 
 export const alertedChannels = reactive(new Set<string>())
 export const noteAlert = (channelId: string): void => { alertedChannels.add(channelId) }
 export const clearAlert = (channelId: string): void => { alertedChannels.delete(channelId) }
+/**
+ * Signing out: the next account must not start with this one's alerts, and
+ * nobody else tells the tray, which keeps the last number it was given.
+ */
+export const resetAlerts = (): void => { alertedChannels.clear(); setUnread(0) }
