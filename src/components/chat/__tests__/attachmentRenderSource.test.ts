@@ -25,7 +25,9 @@ describe('a message with files and GIFs', () => {
   })
 
   it('plays a GIF-only message as a GIF, and previews KLIPY GIFs inside longer text', () => {
-    expect(t).toMatch(/<GifImage[^>]*v-if="isGifOnly\(msg\.content\)"/)
+    expect(t).toMatch(/<GifImage[^>]*v-if="directGif"/)
+    // Which lone links may load from their own site is loadsGifDirectly's rule.
+    expect(scriptOf(item)).toMatch(/const directGif = computed\([\s\S]{0,80}loadsGifDirectly\(/)
     expect(scriptOf(item)).toMatch(/klipyGifLinks\(/)
     expect(t).toMatch(/v-for="u in gifLinks"/)
   })

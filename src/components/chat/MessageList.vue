@@ -5,6 +5,7 @@ import { ChevronDown, CornerUpLeft, Pencil, Ellipsis } from 'lucide-vue-next'
 import { useSharedHighlight, shouldType, flipDeltas, closeUpSpring, springAnimate, tweenAnimate } from '@/motion'
 import { createScrollMemory, spotAt, type ScrollMemory, type Spot } from '@/composables/scrollMemory'
 import MessageItem    from './MessageItem.vue'
+import { useServers } from '@/composables/useServers'
 import TypingIndicator from './TypingIndicator.vue'
 import type { Message } from '@/types'
 
@@ -153,6 +154,10 @@ const askForOlder = () => {
 // its own placing says nothing about where you want to be.
 const memory = props.memory ?? createScrollMemory()
 const conversation = computed(() => props.conversation ?? '')
+
+// Who may take another's link preview off. The conversation is "channel:<id>".
+const { canInChannel } = useServers()
+const canModerate = computed(() => !!props.serverId && canInChannel(props.serverId, conversation.value.replace(/^channel:/, '') || null, 'ManageMessages'))
 
 /** The conversation whose rows are drawn and placed; null while one is arriving. */
 let placed: string | null = null
@@ -548,6 +553,7 @@ const cancelEdit = () => { editingId.value = null; editingText.value = '' }
           :serverId="serverId"
           :can-send="canSend"
           :can-react="canReact"
+          :can-moderate="canModerate"
           :typeIn="shouldType(row.msg, { settledIds, myId, channelVisible: pageVisible })"
           :class="{ 'msg-no-anim': !isNewMessage(row.msg.id) }"
           @react="(msgId,emoji) => emit('react',msgId,emoji)"

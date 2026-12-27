@@ -4,10 +4,11 @@ import { readFileSync, readdirSync, statSync } from 'fs'
 import { resolve, join, relative, sep } from 'path'
 
 // Height and width animation makes the browser redo layout every frame, which
-// noLayoutAnimation.test.ts bans in CSS. The owner approved exactly four
+// noLayoutAnimation.test.ts bans in CSS. The owner approved exactly five
 // places where the smoother glide is worth it (category fold N-06, member list
-// N-07, tab panels K-04, and the letter widths of a swapping status label S-01,
-// picked in pass 3). Those go through glideHeight / glideWidth, and this
+// N-07, tab panels K-04, the letter widths of a swapping status label S-01,
+// picked in pass 3, and the gap a removed link card leaves, the fourth named
+// exception in DESIGN.md, 2026-12-27). Those go through glideHeight / glideWidth, and this
 // test keeps the list from growing quietly: a new caller has to be added here,
 // next to its reason, and has to say why in a `layout glide:` comment.
 //
@@ -18,7 +19,7 @@ import { resolve, join, relative, sep } from 'path'
 // glideWidth. It is out of flow, so nothing around it moves, and it is named
 // here so the exception stays one.
 const SRC = resolve(__dirname, '../..')
-const ALLOWED = ['views/ChatApp.vue', 'components/ui/AnimatedTabs.vue', 'components/ui/SwapText.vue']
+const ALLOWED = ['views/ChatApp.vue', 'components/ui/AnimatedTabs.vue', 'components/ui/SwapText.vue', 'components/chat/LinkPreviews.vue']
 
 const filesUnder = (dir: string): string[] => readdirSync(dir).flatMap(name => {
   if (name === '__tests__' || name === 'node_modules') return []

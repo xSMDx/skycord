@@ -10,9 +10,9 @@ import { resolve, join, relative, sep } from 'path'
 // motion rules allow transform and opacity. This guard is what keeps the
 // fixed sites fixed: a transition naming a layout property fails here.
 //
-// Three height/width glides were approved after a review on working previews
-// (category fold, member list, tab panels). They run in JS through
-// glideHeight / glideWidth, never in CSS, and src/motion/__tests__/
+// Four height/width glides were approved by the owner (category fold, member
+// list, tab panels, and the gap a removed link card leaves). They run in JS
+// through glideHeight / glideWidth, never in CSS, and src/motion/__tests__/
 // glideAllowList.test.ts keeps that list closed.
 //
 // It reads transitions only — `transition` and `transition-property` — which

@@ -16,6 +16,8 @@ import { Play } from 'lucide-vue-next'
 import { motionAllowed, tapOnly, hasHover, freezeFrame, useTapToPlay } from '@/composables/useGifPlayback'
 
 const props = withDefaults(defineProps<{ src: string; alt?: string }>(), { alt: 'GIF' })
+/** The picture would not load. */
+const emit = defineEmits<{ error: [] }>()
 
 const still = computed(() => !motionAllowed || tapOnly.value)
 const poster = ref<string | null>(null)
@@ -34,7 +36,7 @@ const shown = computed(() => (playing.value ? props.src : poster.value!))
   <span class="gif" :class="{ paused: !playing }"
     @mouseenter="hasHover && (hovering = true)" @mouseleave="hovering = false"
     @click="still && !hasHover && play()">
-    <img :src="shown" :alt="alt" loading="lazy" draggable="false" />
+    <img :src="shown" :alt="alt" loading="lazy" draggable="false" @error="emit('error')" />
     <span v-if="!playing" class="play" aria-hidden="true"><Play :size="18" :stroke-width="2" /></span>
     <span class="chip" aria-hidden="true">GIF</span>
   </span>
