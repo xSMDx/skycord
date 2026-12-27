@@ -21,16 +21,20 @@
  *       screen moves none either
  *   S6  a server's own message has nothing on its left side
  *   T1  a tap opens the chat; a long press opens its menu and nothing else
+ *   N1  a row's spoken name says a person's presence
+ *   E1  a friend never written to has the name in the middle of the row
+ *   K1  an open row stays open when another chat moves above it
  *
  * And at 1280 wide:
  *
  *   D1  the list is the computer's, with no phone row in it
+ *   O1  a file picked and not sent is gone for whoever signs in next on the page
  *
  * What it needs and which settings it takes: scripts/lib/e2eApp.mjs.
  * Prints one line per check. Exits 0 when every check passed, 1 otherwise.
  */
 import {
-  api, badgeIs, befriend, check, COMPUTER, connectAs, drag, makeServer, PHONES, register, runE2E, serverCounts, sleep, waitFor,
+  api, badgeIs, befriend, check, COMPUTER, connectAs, drag, makeServer, PASSWORD, PHONES, register, runE2E, serverCounts, sleep, waitFor,
 } from './lib/e2eApp.mjs'
 
 const LONG_NAME = 'Maximiliana Featherstonehaugh-Cholmondeley'
@@ -75,6 +79,14 @@ runE2E('rows', async ({ open, signIn, shot, together }) => {
     await dm(F, me, 'see you **there**')
     await api(`/conversations/groups/${group.id}/messages`, { token: F.token, body: { content: `hi <@${me.name}>`, authorName: F.name } })
     await api(`/servers/${left.id}/members/${me.id}`, { token: F.token, method: 'DELETE' })
+    const spoken = await main(F.id).getAttribute('aria-label') ?? ''
+    say('N1: the spoken name says presence after the name', /^Fin Adler, (online|idle|do not disturb|offline), /.test(spoken), spoken)
+    /** How far the name's middle is from the face's, and the row's height. */
+    const middles = await row(crowd[11].id).evaluate(r => {
+      const mid = e => { const b = e.getBoundingClientRect(); return b.y + b.height / 2 }
+      return { off: Math.abs(mid(r.querySelector('.pc-name')) - mid(r.querySelector('.pc-face'))), height: Math.round(r.getBoundingClientRect().height) }
+    })
+    say('E1: a friend never written to has the name at the middle of the face', middles.off <= 1 && middles.height === 66, JSON.stringify(middles))
     say('L1: a chat with one person says what, without a name', await says(F.id, /see you there/) && !/Fin:/.test(await text(F.id)), await text(F.id))
     say('L1: a group says who, by first name', await says(group.id, /Fin: hi @/), await text(group.id))
     say('L3: a mention is marked', /mentioned/i.test(await main(group.id).getAttribute('aria-label') ?? await text(group.id)))
@@ -113,6 +125,13 @@ runE2E('rows', async ({ open, signIn, shot, together }) => {
 
     await swipe(L.id, -96)
     await rests(L.id, -144)
+    const place = () => page.locator('.pc-row').evaluateAll((rs, id) => rs.findIndex(r => r.dataset.chat === id), L.id)
+    const stood = await place()
+    await dm(crowd[0], me, 'just passing')
+    await waitFor(async () => await place() > stood, 6000)
+    say('K1: another chat moved above the open one', await place() > stood, `from ${stood} to ${await place()}`)
+    await sleep(600)
+    say('K1: and the row stays open', Math.abs(await shift(L.id) + 144) <= 1, `at ${await shift(L.id)}`)
     await button(L.id, 'Mute').tap()
     await sleep(600)
     await swipe(L.id, -96)
@@ -187,5 +206,31 @@ runE2E('rows', async ({ open, signIn, shot, together }) => {
     await shot(page, 'list', at.size)
   }
 
-  await Promise.all([together(PHONES, phone), together([COMPUTER], computer)])
+  // Signing out swaps the app for the sign-in page without a reload, so both accounts use one page.
+  const handover = async at => {
+    const [first, next] = await Promise.all([register('one', 'First Owner'), register('two', 'Next Owner')])
+    for (const p of [first, next]) await befriend(F, p)
+    await api('/conversations/groups', { token: F.token, body: { name: 'Shared', memberIds: [first.id, next.id] } })
+    const page = await signIn(await open(at), first)
+    const shared = () => page.locator('.dm-item', { hasText: 'Shared' }).click()
+    const tiles = page.locator('ul[aria-label="Files to send"] li')
+    await shared()
+    await page.locator('input[type="file"]').setInputFiles({ name: 'mine.txt', mimeType: 'text/plain', buffer: Buffer.from('not for you') })
+    await tiles.first().waitFor()
+    await sleep(1500)
+    await page.evaluate(() => { window.__samePage = true })
+    await page.locator('.btn-settings').first().click()
+    await page.locator('.sm-nav-item.danger').click()
+    await page.locator('#login-identifier').fill(next.email)
+    await page.locator('#login-password').fill(PASSWORD)
+    await page.locator('#login-password').press('Enter')
+    await shared()
+    await page.locator('input[type="file"]').waitFor({ state: 'attached' })
+    await sleep(1000)
+    check(`${at.size}  O1: the next account is on the same page`, await page.evaluate(() => window.__samePage === true))
+    const left = await tiles.count()
+    check(`${at.size}  O1: and finds no file of the last one's`, left === 0, `${left} tiles`)
+  }
+
+  await Promise.all([together(PHONES, phone), together([COMPUTER], computer), together([COMPUTER], handover)])
 })

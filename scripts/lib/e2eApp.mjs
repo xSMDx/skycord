@@ -25,7 +25,7 @@ const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 4511)
 const API = `http://127.0.0.1:${API_PORT}`
 const WEB = `http://localhost:${WEB_PORT}`
 const SHOTS = process.env.E2E_SHOTS || null
-const PASSWORD = 'E2ePass123!'
+export const PASSWORD = 'E2ePass123!'
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms))
 export const waitFor = async (fn, ms, every = 100) => {
