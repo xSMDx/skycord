@@ -58,6 +58,29 @@ describe('createReadSync: telling the server what has been read', () => {
     expect(send).toHaveBeenCalledExactlyOnceWith('channel', 'c1')
   })
 
+  it('flush() sends a waiting soon() at once, and only once', async () => {
+    const send = vi.fn(async () => {})
+    const sync = createReadSync(send, 600)
+    sync.soon('channel', 'c1')
+    sync.flush('channel', 'c1')
+    expect(send).toHaveBeenCalledExactlyOnceWith('channel', 'c1')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(send).toHaveBeenCalledTimes(1)
+    // What arrives next starts a new window.
+    sync.soon('channel', 'c1'); await vi.advanceTimersByTimeAsync(600)
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it('flush() does nothing when nothing is waiting, and leaves the others be', async () => {
+    const send = vi.fn(async () => {})
+    const sync = createReadSync(send, 600)
+    sync.soon('dm', 'a')
+    sync.flush('dm', 'b'); sync.flush('group', 'a')
+    expect(send).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(600)
+    expect(send).toHaveBeenCalledExactlyOnceWith('dm', 'a')
+  })
+
   it('a failed request never throws into the caller (the marker just lags until the next one)', async () => {
     const send = vi.fn(async () => { throw new Error('offline') })
     const sync = createReadSync(send, 600)

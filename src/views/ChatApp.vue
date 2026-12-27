@@ -791,6 +791,18 @@ const viewedVoiceChannel = computed<Channel | null>(() => {
 /** Is the call stage the whole chat column right now? */
 const voiceStageOpen = computed(() => !!viewedVoiceChannel.value)
 
+/**
+ * Raised while a call's stage is on its way. The server's text channel shows
+ * for a moment on the way past, and reading it then would mark it read unseen,
+ * so the stage counts as open already (onScreen). Not `viewedVoiceId`: that
+ * stays set after a call ends, and the channel under it would never be read.
+ */
+const stageComing = ref(0)
+const whileStageComes = async (work: () => Promise<unknown>): Promise<void> => {
+  stageComing.value++
+  try { await work() } finally { stageComing.value-- }
+}
+
 const currentCall = computed<{ id: string; kind: 'dm' | 'group' | 'channel'; name: string } | null>(() => {
   if (view.value === 'dm'    && activeDM.value)    return { id: activeDM.value.id,    kind: 'dm',    name: activeDM.value.name }
   if (view.value === 'group' && activeGroup.value) return { id: activeGroup.value.id, kind: 'group', name: groupDisplayName(activeGroup.value) }
@@ -830,7 +842,7 @@ const returnToCall = () => {
     // still be closed (you were reading a different channel), so re-assert it.
     if (activeServerId.value === vc.serverId && view.value === 'server') { showStage(); return }
     const srv = servers.value.find(s => s.id === vc.serverId)
-    if (srv) void openServer(srv).then(showStage)
+    if (srv) void whileStageComes(() => openServer(srv).then(showStage))
     return
   }
   // A group or a DM. The kind is not asked for first: `activeKind` is set only
@@ -1352,7 +1364,8 @@ const joinVoiceChannel = (ch: Channel) => {
   // of the bug selectChannel had. A no-op on desktop.
   mobileNav.openConversation()
   viewVoiceChannel(ch.id)
-  void vConnect(ch.id, 'channel', voiceChannelLabel(ch))
+  // Leaving the call before this one takes a moment, and no stage shows till then.
+  void whileStageComes(() => vConnect(ch.id, 'channel', voiceChannelLabel(ch)))
 }
 
 // ── The LIVE card (spec, Part 3A) ────────────────────────────────────────────
@@ -1900,8 +1913,9 @@ const joinFromMusic = async (channelId: string): Promise<void> => {
   // so from the Friends view you joined the call for real and then watched
   // a screen with no call on it. Same two-step as "return to call".
   const srv = servers.value.find(sv => sv.id === serverId)
-  if (srv && activeServerId.value !== serverId) await openServer(srv)
-  joinVoiceChannel(ch)
+  // The join is inside the hold: between the two the landing channel would be read.
+  if (srv && activeServerId.value !== serverId) await whileStageComes(async () => { await openServer(srv); joinVoiceChannel(ch) })
+  else joinVoiceChannel(ch)
 }
 
 /**
@@ -4149,8 +4163,8 @@ const serverMenuHandlers = () => ({
   // that is not the one open.
   markRead:      (sid: string) => {
     clearServerUnread(sid).forEach(clearAlert)
-    // Dropped quietly, like the other read requests (readSync.ts).
-    api.markServerRead(sid).catch(() => {})
+    // No later request marks a whole server again, so a failure leaves a trace.
+    api.markServerRead(sid).catch(e => console.warn('[servers] not marked read', e))
   },
   invitePeople:  () => { showInvite.value = true },
   createChannel: () => { openCreateChannel(null) },
@@ -4383,7 +4397,8 @@ const openCategoryMenu = (e: MouseEvent, category: Category) => {
   const inIt = () => (channelsByServer.value[category.serverId] ?? []).filter(c => (c.category ?? null) === category.id)
   openMenu(e, () => buildCategoryMenu(category, canManageChannels.value, {
     ...notifyActions,
-    markRead: () => inIt().forEach(c => readChannel(c.id)),
+    // Only what the server will take: it refuses voice and locked channels.
+    markRead: () => inIt().filter(c => c.type === 'text' && !c.locked).forEach(c => readChannel(c.id)),
     // The header's `+` and this row are the same action; both name the
     // category so the channel lands in the group the user pointed at.
     createChannel: (c) => openCreateChannel(c.id),
@@ -5371,7 +5386,7 @@ function onScreen(): ConvRef | null {
     view: view.value,
     isMobile: isMobile.value,
     onConversation: mobileNav.onConversation.value,
-    voiceStageOpen: voiceStageOpen.value,
+    voiceStageOpen: voiceStageOpen.value || stageComing.value > 0,
     dmId: activeDM.value?.id ?? null,
     groupId: activeGroup.value?.id ?? null,
     channelId: activeChannel.value?.id ?? null,
@@ -5690,11 +5705,16 @@ const onScreenInFront = (): string | null => {
   const c = appFocused.value ? onScreen() : null
   return c ? `${c.kind}:${c.id}` : null
 }
-watch(onScreenInFront, key => {
-  if (!key) return
+const refOf = (key: string) => {
   const i = key.indexOf(':')
-  const kind = key.slice(0, i) as ConvRef['kind']
-  const id = key.slice(i + 1)
+  return [key.slice(0, i) as ConvRef['kind'], key.slice(i + 1)] as const
+}
+watch(onScreenInFront, (key, left) => {
+  // A read still waiting for the one that left goes now: sent later, it would
+  // take in what arrived after you left.
+  if (left) readSync.flush(...refOf(left))
+  if (!key) return
+  const [kind, id] = refOf(key)
   if (kind === 'channel') readChannel(id)
   else readConversation(kind, id)
   try { appBridge()?.seen?.({ kind, id }) } catch { /* the app's to report */ }

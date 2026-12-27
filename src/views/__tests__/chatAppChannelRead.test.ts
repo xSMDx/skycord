@@ -10,16 +10,18 @@ import source from '../ChatApp.vue?raw'
  * to follow these few calls would test everything else.
  */
 
+const app = source.replace(/\r\n/g, '\n')
 /** A top-level declaration or statement, up to the first line that closes it. */
 const block = (start: string): string => {
-  const from = source.indexOf(start)
-  if (from === -1) return ''
-  const end = /\r?\n(\}\)?|\}, \{ immediate: true \}\))\r?\n/.exec(source.slice(from))
-  return source.slice(from, end ? from + end.index + end[0].length : undefined)
+  const from = app.indexOf(start)
+  // Nothing found must not pass for "does not contain".
+  if (from === -1) throw new Error(`not in ChatApp.vue: ${start}`)
+  const end = /\n(\}\)?|\}, \{ immediate: true \}\))\n/.exec(app.slice(from))
+  return app.slice(from, end ? from + end.index + end[0].length : undefined)
 }
 const count = (text: string, part: string): number => text.split(part).length - 1
 /** The source without comment lines, which may name a function without calling it. */
-const code = source.split('\n').filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
+const code = app.split('\n').filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
 
 describe('one rule for what is on screen', () => {
   it('onScreen asks conversationOnScreen, with the phone condition', () => {
@@ -35,9 +37,9 @@ describe('one rule for what is on screen', () => {
   })
 
   it('lookingAt and the channel message handler go through it', () => {
-    const lookingAt = /const lookingAt = [\s\S]*?\n\}/.exec(source)?.[0] ?? ''
-    expect(lookingAt).toContain('onScreen()')
-    expect(lookingAt).toContain('appFocused.value')
+    const lookingAt = block('const lookingAt = ')
+    expect(lookingAt).toContain('const c = onScreen()\n')
+    expect(lookingAt).toContain('\n  return appFocused.value && c?.kind === kind && c.id === id\n')
     expect(source).toContain("const looking = lookingAt('channel', channelId)")
   })
 
@@ -63,27 +65,35 @@ describe('the count of a channel', () => {
     expect(block('watch(appFocused, ')).not.toContain('readConversation')
     expect(block('const onScreenInFront = ')).toContain('appFocused.value ? onScreen()')
     const watcher = block('watch(onScreenInFront, ')
-    expect(watcher).toContain('readChannel(id)')
-    expect(watcher).toContain('readConversation(kind, id)')
+    expect(watcher).toContain("\n  if (kind === 'channel') readChannel(id)\n  else readConversation(kind, id)\n")
     expect(watcher).toContain('appBridge()?.seen?.(')
     expect(watcher).toContain('immediate: true')
   })
 
+  it('sends a read still waiting for the conversation that just left the screen', () => {
+    const watcher = block('watch(onScreenInFront, ')
+    expect(watcher).toContain('watch(onScreenInFront, (key, left) => {')
+    expect(watcher).toContain('\n  if (left) readSync.flush(...refOf(left))\n  if (!key) return\n')
+  })
+
   it('follows a message that lands on screen, and counts one that does not', () => {
     const handler = source.slice(source.indexOf("socketOn('onChannelMessage'"), source.indexOf("socketOn('onChannelCreated'"))
-    expect(handler).toContain("readSync.soon('channel', channelId)")
-    expect(handler).toContain("markUnread(channelId, kind === 'mention')")
+    expect(handler).toContain("\n    if (looking) readSync.soon('channel', channelId)\n    else markUnread(channelId, kind === 'mention')\n")
     expect(count(handler, 'classify(')).toBe(1)
   })
 })
 
 describe('server notices', () => {
   it('are read because they are open only while the conversation pane shows', () => {
-    expect(source).toContain('const inView = (): boolean => appFocused.value && (!isMobile.value || mobileNav.onConversation.value)')
-    expect(source).toContain("if (inView() && view.value === 'notices' && noticeServerId.value === n.serverId) readNotices(n.serverId)")
-    expect(source).toContain('if (inView()) readNotices(sid)')
-    expect(source).toContain('if (inView() && openThread.value) readNotices(openThread.value.serverId)')
-    expect(source).toContain('if (inFront && inView() && openThread.value) readNotices(openThread.value.serverId)')
+    expect(app).toContain('const inView = (): boolean => appFocused.value && (!isMobile.value || mobileNav.onConversation.value)\n')
+    // Every call, not a list of spellings: the ones chosen by hand (a menu row,
+    // a notification's "read") aside, each stands behind inView().
+    const byItself = code.split('\n').filter(l => l.includes('readNotices(')
+      && !l.includes('label:') && !l.includes("if (a.type === 'read') readNotices(fromServer)"))
+    expect(byItself.length).toBeGreaterThanOrEqual(4)
+    for (const line of byItself) {
+      expect(line).toMatch(/^\s*if \((?:[^|]*&& )?inView\(\)(?: &&[^|]*)?\) readNotices\(/)
+    }
   })
 })
 
@@ -91,7 +101,8 @@ describe('the server and category menus', () => {
   it('marks a whole server read on the server, rows and all', () => {
     const body = /markRead:\s+\(sid: string\) => \{[\s\S]*?\n  \},/.exec(source)?.[0] ?? ''
     expect(body).toContain('clearServerUnread(sid).forEach(clearAlert)')
-    expect(body).toContain('api.markServerRead(sid).catch(')
+    // No later request marks the whole server again, so a failure leaves a trace.
+    expect(body).toContain("api.markServerRead(sid).catch(e => console.warn('[servers] not marked read', e))")
   })
 
   it('offers it for a server that was never opened', () => {
@@ -99,8 +110,35 @@ describe('the server and category menus', () => {
     expect(block('const openServerMenu = ')).toContain('serverUnread(s.id) > 0')
   })
 
-  it('reads each channel of a category', () => {
-    expect(block('const openCategoryMenu = ')).toContain('markRead: () => inIt().forEach(c => readChannel(c.id))')
+  it('reads each channel of a category that the server will take: text, and open to you', () => {
+    expect(block('const openCategoryMenu = ')).toContain(
+      "markRead: () => inIt().filter(c => c.type === 'text' && !c.locked).forEach(c => readChannel(c.id)),\n")
+  })
+})
+
+describe('while a call’s stage is on its way', () => {
+  it('counts the stage as open, so the channel passed on the way is not read', () => {
+    expect(app).toContain('const stageComing = ref(0)\n')
+    expect(block('function onScreen()')).toContain('\n    voiceStageOpen: voiceStageOpen.value || stageComing.value > 0,\n')
+  })
+
+  it('lets go however the work ends: done, failed or given up early', () => {
+    expect(block('const whileStageComes = ')).toContain(
+      '\n  stageComing.value++\n  try { await work() } finally { stageComing.value-- }\n')
+  })
+
+  it('holds on the way back to a call in another server', () => {
+    expect(block('const returnToCall = ')).toContain('if (srv) void whileStageComes(() => openServer(srv).then(showStage))\n')
+  })
+
+  it('holds until a join that had to change server has begun', () => {
+    // The join is inside: the channel is read between the two otherwise.
+    expect(app).toContain('await whileStageComes(async () => { await openServer(srv); joinVoiceChannel(ch) })\n')
+  })
+
+  it('holds while a join leaves the call before it', () => {
+    expect(block('const joinVoiceChannel = ')).toContain(
+      "void whileStageComes(() => vConnect(ch.id, 'channel', voiceChannelLabel(ch)))\n")
   })
 })
 

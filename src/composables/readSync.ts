@@ -6,7 +6,8 @@
  * it. `now` is for the moment a conversation is opened or the window comes
  * back to it. `soon` is for messages that arrive while you are looking: they
  * are read as they land, so the marker follows them, but a burst is one
- * request, not one per message.
+ * request, not one per message. `flush` is for leaving: a `soon` still waiting
+ * goes at once, or it would also read what arrives after you left.
  *
  * A failed request is dropped on purpose. The count on screen is already
  * right, and the next request moves the marker past everything anyway.
@@ -16,6 +17,7 @@ export type ReadKind = 'dm' | 'group' | 'channel'
 export interface ReadSync {
   now(kind: ReadKind, id: string): void
   soon(kind: ReadKind, id: string): void
+  flush(kind: ReadKind, id: string): void
 }
 
 export const createReadSync = (
@@ -37,6 +39,9 @@ export const createReadSync = (
       const key = `${kind}:${id}`
       if (pending.has(key)) return
       pending.set(key, setTimeout(() => { pending.delete(key); fire(kind, id) }, wait))
+    },
+    flush(kind, id) {
+      if (pending.has(`${kind}:${id}`)) this.now(kind, id)
     },
   }
 }
