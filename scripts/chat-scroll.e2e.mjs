@@ -470,6 +470,14 @@ const main = async () => {
     })
 
     // ── Pictures that arrive late ───────────────────────────────────────────
+    /**
+     * Scrolls up to the first GIFs and back down past them. A browser fetches a
+     * picture once it has been near the view, so these are on their way now, and
+     * arrive above the reader.
+     */
+    const readPastGifs = async p => { await scrollBy(p, -100_000); return scrollBy(p, 500) }
+    /** How far the view went down to stay on its message: the height that arrived above it. */
+    const grewAbove = (before, after) => (after.height - after.gap) - (before.height - before.gap)
     /** A fresh window, so nothing is cached, with every GIF held until it is let through. */
     const withHeldGifs = async (name, options, fn, prepare = async () => {}) => {
       const context = await browser.newContext(options)
@@ -482,9 +490,9 @@ const main = async () => {
       })
       const p = await signIn(context)
       const arrived = () => p.evaluate(() => [...document.querySelectorAll('.ml .gif img')].filter(i => i.naturalWidth === 320).length)
-      const letThrough = async () => {
+      const letThrough = async (count = 2) => {
         release()
-        await waitFor(async () => await arrived() >= 2, 10_000)
+        await waitFor(async () => await arrived() >= count, 10_000)
         return settle(p)
       }
       await section(name, () => fn(p, letThrough, arrived))
@@ -498,17 +506,19 @@ const main = async () => {
     })
     await withHeldGifs('late pictures above', { viewport: { width: 1280, height: 800 } }, async (p, letThrough, arrived) => {
       await open(chatRow(p, D.name))
-      const reading = await scrollBy(p, -500)
-      const v = await letThrough()
-      check('G2 pictures arriving do not move a reader who has scrolled up',
-        await arrived() >= 2 && v.height > reading.height && sameSpot(reading, v), `grew ${v.height - reading.height}, ${spotDetail(reading, v)}`)
+      const reading = await readPastGifs(p)
+      const v = await letThrough(5)
+      check('G2 pictures arriving above do not move a reader who has scrolled up',
+        await arrived() >= 5 && grewAbove(reading, v) > 400 && sameSpot(reading, v),
+        `${await arrived()} arrived, grew ${grewAbove(reading, v)} above, ${spotDetail(reading, v)}`)
     })
     await withHeldGifs('no anchoring', { viewport: { width: 1280, height: 800 } }, async (p, letThrough, arrived) => {
       await open(chatRow(p, D.name))
-      const reading = await scrollBy(p, -500)
-      const v = await letThrough()
+      const reading = await readPastGifs(p)
+      const v = await letThrough(5)
       check('N1 without the browser\'s help, pictures arriving above do not move the reader',
-        await arrived() >= 2 && v.height > reading.height && sameSpot(reading, v), `grew ${v.height - reading.height}, ${spotDetail(reading, v)}`)
+        await arrived() >= 5 && grewAbove(reading, v) > 400 && sameSpot(reading, v),
+        `${await arrived()} arrived, grew ${grewAbove(reading, v)} above, ${spotDetail(reading, v)}`)
       await open(chatRow(p, B.name))
       const o = await olderPage(p, B.id)
       check('N2 nor does an older page landing', o.landed && sameSpot(o.before, o.after), spotDetail(o.before, o.after))
