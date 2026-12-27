@@ -55,16 +55,20 @@ export const mergeCounts = (
 ): Counts => {
   const standing = standingRows(rows, changed)
   const dropped = new Set(rows.filter(r => !standing.includes(r)).map(r => r.id))
+  // A row still standing for a removed server was counted again since: you are
+  // back in, so it is as if read and then counted.
+  const back = new Set(standing.filter(r => changed.get(r.serverId) === 'gone').map(r => r.id))
+  const cleared = (id: string) => back.has(id) || changed.get(id) === 'cleared'
   const merge = (here: Record<string, number>, key: 'unread' | 'mentions') => {
     // Built from nothing, so a channel the list no longer names keeps no count.
     const next: Record<string, number> = {}
     for (const row of standing) {
       const n = row[key]
-      if (n && changed.get(row.id) !== 'cleared') next[row.id] = n
+      if (n && !cleared(row.id)) next[row.id] = n
     }
     for (const [id, what] of changed) {
       if (what === 'gone' || dropped.has(id) || !here[id]) continue
-      next[id] = what === 'counted' ? Math.max(here[id], next[id] ?? 0) : here[id]
+      next[id] = cleared(id) ? here[id] : Math.max(here[id], next[id] ?? 0)
     }
     return next
   }

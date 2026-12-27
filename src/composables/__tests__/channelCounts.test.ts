@@ -51,7 +51,7 @@ describe('mergeCounts', () => {
     const rows = [row('before', { unread: 2 }), row('unseen', { unread: 2 }), row('after', { unread: 2 })]
     const got = mergeCounts(counts({ before: 1, after: 1 }), rows,
       changed(['before', 'counted'], ['s', 'gone'], ['after', 'counted']))
-    expect(got.unread).toEqual({ after: 2 })
+    expect(got.unread).toEqual({ after: 1 })
   })
 
   it('mentions follow the same rules', () => {
