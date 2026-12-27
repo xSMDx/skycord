@@ -4,7 +4,7 @@ import LiquidButton from '@/components/ui/LiquidButton.vue'
 import { X } from 'lucide-vue-next'
 import ModalBase from './ModalBase.vue'
 import { useApi } from '@/composables/useApi'
-import { useServers } from '@/composables/useServers'
+import { useServers, sameAccount } from '@/composables/useServers'
 
 const emit = defineEmits<{ close: []; created: [serverId: string] }>()
 
@@ -31,8 +31,11 @@ const submit = async () => {
   if (!n || busy.value) return
   busy.value  = true
   error.value = ''
+  const still = sameAccount()
   try {
     const { server, channels, categories, me, voiceRestrictions, privateChannels } = await createServerApi(n)
+    // Only closing the dialog still folds it in; a sign-out does not.
+    if (!still()) return
     // Fold it into state here rather than refetching: the 201 is the same
     // detail GET /servers/:sid sends, so the caller can enter the server
     // without a second round trip. Every part of it is load-bearing —

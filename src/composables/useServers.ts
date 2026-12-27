@@ -356,6 +356,15 @@ export const resetServers = () => {
   writeCollapsedVoice(collapsedVoice.value)
 }
 
+/**
+ * For an answer folded in outside this file's loaders: remembers whose store
+ * it is now, and says later whether it still is.
+ */
+export const sameAccount = (): (() => boolean) => {
+  const asked = account
+  return () => asked === account
+}
+
 export const useServers = () => {
   const api = useApi()
 
@@ -988,7 +997,9 @@ export const useServers = () => {
     const before = channelsByServer.value[sid]
     if (!before) return
     const had = new Set(before.map(c => c.id))
+    const still = sameAccount()
     await loadServerDetail(sid)
+    if (!still()) return
     const now = new Set((channelsByServer.value[sid] ?? []).filter(c => !c.locked).map(c => c.id))
     const gone = (id: string | null): id is string => !!id && had.has(id) && !now.has(id)
     for (const id of had) if (gone(id)) forgetCounts(id)
