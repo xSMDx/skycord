@@ -7,8 +7,8 @@ server data every direction needs is built on this branch
 (`docs/superpowers/plans/2026-12-27-phone-chat-list-data.md`).
 **The owner's words:** "phone redesign take inspirations from telegram/whatsapp/discordmobile", and
 "get a design started on both of these then the back end".
-**Review page:** private to the owner. Every pick below can be changed there, and it shows each one
-moving.
+**Review page:** private to the owner. The direction and picks 1 to 9 can be changed there and tried on
+the mock. Picks 10 to 15 are shown in the mock but have no switch.
 
 ## Intent
 
@@ -135,8 +135,22 @@ is bright, with its last line, a mention mark and a count. A voice channel lists
 
 **Conversation.** Back with the count of other unread chats, name and presence, call and video. Bubbles or
 rows, day dividers, the New line, jump to newest with a count once scrolled away. Long press opens
-reactions first, then Reply, Copy, Edit, Forward, and More. The composer grows to five lines; with the
+reactions first, then Reply, Copy text and Pin, Edit and Delete on your own, and More. The composer grows to five lines; with the
 keyboard open the newest message stays in view, and the call bar folds into the header as time and mic.
+
+**Attachments.** The clip on the left of the composer opens a sheet: Photos and videos, Camera, File, with
+the server's limits said there (10 files, 25 MB each unless it is set otherwise). What was picked sits in a strip above the text, inside the
+same composer, and scrolls sideways; it never pushes the text field under the keyboard. Each item uploads
+at once, shows how far it is, and has a 44px button to cancel or remove it. One that failed gets a red edge and
+Try again; one that was refused can only be removed. Send waits until every item is up, as today.
+
+In a chat, photos and videos fill the bubble edge to edge, up to 75% of the width, with the time over the
+corner; in a channel they sit under the name. The mosaic for several (two side by side, three, 2×2, then a
+count) stays, and so does the box kept free from the picture's own size, so nothing jumps as it loads. Other
+files stay cards with name, size and download. Tapping a picture opens today's viewer; pulling it down
+closes it, and so does back. A video plays only when tapped. In a chat list the line says what was sent
+("Sent a photo") when there is no text. The swipe to reply and the long press work on a picture as on text.
+The mock shows the sheet, not pictures in a chat.
 
 **A call, everywhere.** Tap the bar for the call screen, pull that down to go back to where you were.
 
@@ -170,7 +184,7 @@ Springs are stiffness/damping from `src/motion/palette.json`.
 | Conversation | tap a row; back; edge swipe | x 100% → 0, the page under it moves -22% and dims 35% | page 260/30 | none (pick 15) | changes at once |
 | Sheet | tap, long press | y 100% → 0; pull down to close | sheet 315/21 | none | changes at once |
 | Sheet rows | sheet opens | x 8px → 0, 33ms apart, first eight | 300ms tween | 4px → 0 | shown at once |
-| Tab pill | tap a tab | one pill glides; the screen changes at once | highlight 500/40 | none | jumps |
+| Tab pill | tap a tab | one pill glides; the screen changes at once | tabs 300/30 | none | jumps |
 | Call bar | join, leave | y 100% → 0 | toast 280/24 | none | shown at once |
 | Notice with Undo | after an action | y 100% → 0 | toast 280/24 | none | shown at once |
 | Buttons | press | 1 → .97 at once, then back | press 550/30 | none | no scale |
