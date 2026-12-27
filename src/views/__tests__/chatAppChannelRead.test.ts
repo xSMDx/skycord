@@ -206,6 +206,14 @@ describe('catching up the chat list', () => {
       + '        row.lastMsg = old.lastMsg\n        row.lastMessageAt = old.lastMessageAt\n      }\n')
   })
 
+  it('keeps a group made while the list was on its way', () => {
+    const body = block('const loadMyGroups = ')
+    expect(body).toContain('\n    const listed = new Set(data.groups.map(g => g.id))\n'
+      + '    const made = groupsData.value.filter(g => !saidAt.has(g.id) && !listed.has(g.id))\n')
+    expect(body).toContain('\n    groupsData.value = [...made, ...data.groups.map(g => {\n')
+    expect(body).toContain('\n      return row\n    })]\n')
+  })
+
   it('takes a group’s last line from the list, and keeps the open group’s header on its new row', () => {
     const body = block('const loadMyGroups = ')
     expect(body).toContain(
@@ -221,6 +229,13 @@ describe('the badges of channels and servers', () => {
       '<UnreadBadge class="ri-badge-pos" :count="serverUnread(srv.id, channelMuted)" :cap="BADGE_CAP" ring="var(--bg-floor)" />')
     expect(app).toContain(
       '<UnreadBadge :count="shownUnread(ch)" :cap="BADGE_CAP" :label="`${countLabel(shownUnread(ch))} unread`" />')
+  })
+})
+
+describe('the server icon’s hover card', () => {
+  it('says "99+" as the badge does', () => {
+    expect(app).toContain(
+      '\n    sub: serverUnread(srv.id, channelMuted)\n      ? `${countLabel(serverUnread(srv.id, channelMuted))} unread`\n')
   })
 })
 

@@ -32,7 +32,7 @@ import SearchScreen       from '@/components/search/SearchScreen.vue'
 import { toClientMessage } from '@/composables/useMessageAdapter'
 import { ownEcho } from '@/composables/ownEcho'
 import { statusLabel, setChosenStatus, chosenStatus, startIdleWatch, stopIdleWatch, applyPresence, livePresence, resetPresenceMap, type ChosenStatus } from '@/composables/usePresence'
-import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundSocket'
+import { createBackgroundSocket, mergeCaughtUp, newestDbId, catchUpFrom, type CatchUpSpot } from '@/composables/backgroundSocket'
 import { createConnectCatchUp, createLatestAnswer } from '@/composables/connectCatchUp'
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
@@ -1260,7 +1260,7 @@ const railPreview = computed(() => {
      * label that lies. These are the states we actually hold.
      */
     sub: serverUnread(srv.id, channelMuted)
-      ? `${serverUnread(srv.id, channelMuted)} unread`
+      ? `${countLabel(serverUnread(srv.id, channelMuted))} unread`
       : liveVoiceChannel.value?.serverId === srv.id
         ? 'You are in voice'
         : (summary || null),
@@ -2987,10 +2987,13 @@ const loadMyGroups = async () => {
     if (unmounted || !latest()) return
     const had = new Map(groupsData.value.map(g => [g.id, g]))
     const seen: string[] = []
+    // Made while the list was on its way, so not in it: not one that was left.
+    const listed = new Set(data.groups.map(g => g.id))
+    const made = groupsData.value.filter(g => !saidAt.has(g.id) && !listed.has(g.id))
     // The count and the last line are added here and not in toGroup: a
     // group:updated goes through toGroup too, and it carries neither, so it
     // must not be able to erase them.
-    groupsData.value = data.groups.map(g => {
+    groupsData.value = [...made, ...data.groups.map(g => {
       const old = had.get(g.id)
       const row: Group = { ...toGroup(g), lastMsg: previewText({ content: g.lastMessage, summary: g.lastAttachments }) }
       // Something said here while the list was on its way is newer than its line.
@@ -3003,7 +3006,7 @@ const loadMyGroups = async () => {
       if (unread) row.unread = unread
       if (looking && g.unread) seen.push(row.id)
       return row
-    })
+    })]
     // The open group's header reads its own copy of the row.
     const open = groupsData.value.find(g => g.id === activeGroup.value?.id)
     if (open) activeGroup.value = open
@@ -3066,13 +3069,13 @@ const loadNewerMessages = async () => {
 }
 
 /**
- * After the page's connection was let go in the background and is back: pull in
- * what a conversation missed, merged into what is already on screen
+ * After the connection was lost, or let go in the background, and is back: pull
+ * in what a conversation missed, merged into what is already on screen
  * (mergeCaughtUp keeps the order). Gentler than jumpToPresent — no skeleton, no
  * jump to the bottom for someone reading up the page.
  *
- * `anchor` is the newest message the page had BEFORE the new socket came up:
- * read after, it could be one that arrived live in the meantime, and everything
+ * `anchor` is catchUpFrom's answer, taken before anything can arrive over the
+ * new socket: read after, it could be a message that came live, and everything
  * between would be skipped. Pages are capped so a very long absence cannot loop;
  * a window left short of the end stays non-live and offers "Jump to present".
  */
@@ -3838,6 +3841,24 @@ const connectCatchUp = createConnectCatchUp({
 })
 watch(socketConnected, on => { if (on) connectCatchUp.connected() }, { immediate: true })
 onBeforeUnmount(connectCatchUp.stop)
+// The open conversation is topped up too, without the lists' wait: somebody is
+// looking at it. Where it stands is noted as the connection drops, whatever
+// dropped it, a rest of the page's own included.
+/** Set from a drop to the next connect. `was`: the conversation open then, if its window reached the present. */
+let pendingCatchUp: { was: CatchUpSpot | null } | null = null
+watch(socketConnected, up => {
+  const c = activeConv.value
+  // A window back in history pages for itself and has its own "Jump to present".
+  const open = c && windowOf(c.kind, c.id).live ? c : null
+  if (!up) {
+    pendingCatchUp = { was: open && { ...open, anchor: newestDbId(getMsgList()) } }
+    return
+  }
+  const lost = pendingCatchUp
+  pendingCatchUp = null
+  if (!lost || !open) return
+  void catchUpConversation(open, catchUpFrom(getMsgList(), open, lost.was, authUser.value?.id))
+}, { flush: 'sync' })
 
 // ── Context menus ───────────────────────────────────────────────────────────
 // One handler set feeds every surface that shows a person, so the menu can't
@@ -5742,9 +5763,8 @@ onBeforeUnmount(() => { stopOpenFromApp?.(); stopJoinFromApp?.(); if (joiningTim
 // rest, whatever they report.
 //
 // A deliberate rest does not touch the connection strip (useSocket.rest), so
-// coming back shows no "Reconnecting…". Nothing replays what the socket missed,
-// so the open conversation is topped up once the new socket is up.
-let pendingCatchUp: { c: { kind: ConvKind; id: string }; anchor: string | undefined } | null = null
+// coming back shows no "Reconnecting…". What the socket missed is made up on the
+// next connect, as after any lost connection (see "Catching up").
 
 // What the page believes about calls is only as fresh as the socket that told
 // it. `call:state` says what changed, and the server's catch-up on connect skips
@@ -5773,12 +5793,6 @@ const backgroundSocket = createBackgroundSocket({
   platform: appBridge()?.platform,
   rest: socketRest,
   wake: () => {
-    // Remember where the open conversation stood before anything new can arrive.
-    // A window back in history pages for itself and has its own "Jump to present".
-    const c = activeConv.value
-    if (c && windowOf(c.kind, c.id).live) {
-      pendingCatchUp = { c, anchor: [...getMsgList()].reverse().find(m => m.dbId)?.dbId }
-    }
     // Never in a call of mine: the socket does not rest in one (shouldRestSocket),
     // so this only guards a call begun in the meantime, whose state is live and
     // not the page's to forget.
@@ -5791,12 +5805,6 @@ const socketNeededForCall = computed(() => voice.connected || voice.connecting |
 // Synchronously: an answer from the notification must have its socket back
 // before the join's first emit, not a tick later.
 watch([backgrounded, socketNeededForCall], ([bg, inCall]) => backgroundSocket.sync(bg, inCall), { flush: 'sync' })
-watch(socketConnected, up => {
-  if (!up || !pendingCatchUp) return
-  const { c, anchor } = pendingCatchUp
-  pendingCatchUp = null
-  void catchUpConversation(c, anchor)
-})
 onBeforeUnmount(() => backgroundSocket.stop())
 
 // The conversation on screen while the window is in front. Looking is what reads

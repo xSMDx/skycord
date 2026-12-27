@@ -63,10 +63,34 @@ export const createBackgroundSocket = (opts: {
   }
 }
 
+/** A conversation as it stood when the connection dropped, and its newest message then. */
+export interface CatchUpSpot { kind: string; id: string; anchor: string | undefined }
+
+/** The newest message the server has, of those not written by `notBy`. */
+export const newestDbId = (
+  have: readonly { dbId?: string; authorId?: string }[], notBy?: string,
+): string | undefined =>
+  [...have].reverse().find(m => m.dbId && (!notBy || m.authorId !== notBy))?.dbId
+
+/**
+ * The message to ask from after a lost connection, for the conversation open on
+ * the connect. The one that was open at the drop goes from where it stood then.
+ * One opened since has no such note, and goes from its newest message that is
+ * not mine: mine, sent over HTTP with the socket down, would hide what others
+ * wrote before it.
+ */
+export const catchUpFrom = (
+  have: readonly { dbId?: string; authorId?: string }[],
+  open: { kind: string; id: string },
+  was: CatchUpSpot | null,
+  myId: string | undefined,
+): string | undefined =>
+  was && was.kind === open.kind && was.id === open.id ? was.anchor : newestDbId(have, myId)
+
 /**
  * What the open conversation missed while the connection was away, merged into
  * what is on screen. Nothing replays it on reconnect, so the page asks for the
- * messages after its newest one and slots them in here.
+ * messages after the one catchUpFrom gives and slots them in here.
  *
  * Keyed on `dbId` (a message that came live meanwhile is not repeated) and put
  * in order by time rather than just appended: a live message can reach the new
