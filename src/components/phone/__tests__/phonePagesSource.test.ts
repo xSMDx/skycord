@@ -148,7 +148,9 @@ describe('the Voice tab', () => {
   })
 
   it('holds the rooms where they were while it is up', () => {
-    expect(voice.script).toMatch(/watch\(\(\) => props\.rooms,[\s\S]*?keepPlaces\(order, rooms\)[\s\S]*?\{ immediate: true \}\)/)
+    // One holder for as long as the tab is up: made inside the watch it would forget.
+    expect(voice.script).toMatch(/^const hold = roomHolder\(\)$/m)
+    expect(voice.script).toContain('watch(() => [props.rooms, props.loading] as const, ([rooms, loading]) => { shown.value = hold(rooms, loading) }, { immediate: true })')
     expect(voice.template).not.toContain('props.rooms.filter')
   })
 

@@ -69,14 +69,25 @@ export const voiceRooms = <C extends { id: string; name: string; type: string }>
 }
 
 /**
- * So that rooms do not move under a finger: a room that was busy keeps its
- * place among the busy ones, one that filled up goes to the end of them, and
- * the rest stay as `rooms` has them. `before` is the busy rooms as last drawn.
+ * So that rooms do not move under a finger while the Voice tab is up: each
+ * keeps its place, and one that is new, or goes from busy to quiet or back,
+ * joins the end of its group. Feed it each change and draw what it returns.
+ * While loading with nothing drawn it returns nothing and takes nothing in, so
+ * the first draw is sorted whole however the servers arrived.
  */
-export const keepPlaces = (before: readonly string[], rooms: VoiceRoomRow[]): VoiceRoomRow[] => {
-  const place = (r: VoiceRoomRow) => { const at = before.indexOf(r.id); return at < 0 ? before.length : at }
-  const busy = rooms.filter(r => r.people.length).sort((a, b) => place(a) - place(b))
-  return [...busy, ...rooms.filter(r => !r.people.length)]
+export const roomHolder = () => {
+  let drawn: { id: string; busy: boolean }[] = []
+  return (rooms: VoiceRoomRow[], loading: boolean): VoiceRoomRow[] => {
+    if (loading && !drawn.length) return []
+    const held = (busy: boolean) => {
+      const was = new Map(drawn.filter(d => d.busy === busy).map((d, at) => [d.id, at]))
+      const place = (r: VoiceRoomRow) => was.get(r.id) ?? was.size
+      return rooms.filter(r => !!r.people.length === busy).sort((a, b) => place(a) - place(b))
+    }
+    const rows = [...held(true), ...held(false)]
+    drawn = rows.map(r => ({ id: r.id, busy: !!r.people.length }))
+    return rows
+  }
 }
 
 export const peopleCount = (n: number): string => `${n} ${n === 1 ? 'person' : 'people'}`

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { tabBadges, tabName, voiceRooms, keepPlaces, friendsName, peopleCount, roomFaces, firstName, type VoiceRoomRow } from '../phoneTabs'
+import { tabBadges, tabName, voiceRooms, friendsName, peopleCount, roomFaces, firstName, type VoiceRoomRow } from '../phoneTabs'
 
 // phoneTabs → phoneRows → richText → useAppearance, which needs a browser.
 vi.mock('@/composables/useAppearance', () => ({ appearance: { emojiPack: 'native' } }))
@@ -105,32 +105,6 @@ describe('the rooms of the Voice tab', () => {
     const got = rooms({ s1: [voice('a', { locked: true }), voice('b')] }, { a: ['1', '2'], b: ['3'] })
     expect(ids(got)).toEqual(['b', 'a'])
     expect(got[1]).toMatchObject({ locked: true, people: [] })
-  })
-})
-
-describe('rooms hold their place under a finger', () => {
-  const row = (id: string, n: number): VoiceRoomRow => ({
-    id, name: id, serverId: 's', serverName: 'S', locked: false, people: Array.from({ length: n }, (_, i) => person(id + i)),
-  })
-
-  it('is the order given when nothing was drawn before', () => {
-    expect(ids(keepPlaces([], [row('a', 2), row('b', 1), row('c', 0)]))).toEqual(['a', 'b', 'c'])
-  })
-
-  it('keeps a room in its place when the numbers change', () => {
-    expect(ids(keepPlaces(['a', 'b'], [row('b', 5), row('a', 1)]))).toEqual(['a', 'b'])
-  })
-
-  it('puts a room that filled up at the end of the busy ones', () => {
-    expect(ids(keepPlaces(['a', 'b'], [row('n', 9), row('a', 1), row('b', 1), row('q', 0)]))).toEqual(['a', 'b', 'n', 'q'])
-  })
-
-  it('sends a room that emptied to the quiet ones, in their own order', () => {
-    expect(ids(keepPlaces(['a', 'b'], [row('b', 1), row('p', 0), row('a', 0), row('q', 0)]))).toEqual(['b', 'p', 'a', 'q'])
-  })
-
-  it('forgets a room that is gone', () => {
-    expect(ids(keepPlaces(['gone', 'a'], [row('a', 1)]))).toEqual(['a'])
   })
 })
 

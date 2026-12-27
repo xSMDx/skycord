@@ -6,7 +6,7 @@
  * Join joins.
  *
  * Rooms do not move under a finger: while the tab is up each keeps its place
- * (keepPlaces). Mount it anew each time it is opened to have them sorted anew.
+ * (roomHolder). Mount it anew each time it is opened to have them sorted anew.
  */
 import { computed, shallowRef, watch } from 'vue'
 import { Lock, Volume2 } from 'lucide-vue-next'
@@ -15,18 +15,14 @@ import Avatar from '@/components/ui/Avatar.vue'
 import Skeleton from '@/components/ui/Skeleton.vue'
 import { defaultAvatar } from '@/composables/useAvatar'
 import { isAnimated } from '@/composables/useCrop'
-import { firstName, keepPlaces, peopleCount, roomFaces, type VoiceRoomPerson, type VoiceRoomRow } from '@/composables/phoneTabs'
+import { firstName, peopleCount, roomHolder, roomFaces, type VoiceRoomPerson, type VoiceRoomRow } from '@/composables/phoneTabs'
 
 const props = defineProps<{ rooms: VoiceRoomRow[]; loading: boolean; liveId: string | null; selfId: string }>()
 const emit = defineEmits<{ join: [id: string]; people: [id: string]; return: []; invite: [] }>()
 
-/** The busy rooms as last drawn. */
-let order: string[] = []
+const hold = roomHolder()
 const shown = shallowRef<VoiceRoomRow[]>([])
-watch(() => props.rooms, rooms => {
-  shown.value = keepPlaces(order, rooms)
-  order = shown.value.filter(r => r.people.length).map(r => r.id)
-}, { immediate: true })
+watch(() => [props.rooms, props.loading] as const, ([rooms, loading]) => { shown.value = hold(rooms, loading) }, { immediate: true })
 
 const cards = computed(() => shown.value.filter(r => r.people.length).map(r => ({ room: r, ...roomFaces(r.people) })))
 const quiet = computed(() => shown.value.filter(r => !r.people.length))
