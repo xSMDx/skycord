@@ -107,6 +107,9 @@ const v6Public = (canonical: string): boolean => {
   return true
 }
 
+/** The first 64 bits of a canonical IPv6 address: the network it sits in. */
+const network = (canonical: string): string => canonical.split(':').slice(0, 4).join(':')
+
 const machineAddresses = (): Set<string> =>
   new Set(Object.values(networkInterfaces()).flatMap(list => (list ?? []).map(i => i.address)))
 
@@ -116,7 +119,13 @@ export const addressBlocked = (address: string, own: ReadonlySet<string> = machi
   if (canonical === null || !isIP(address)) return 'not an IP address'
   if (!(isIPv4(canonical) ? v4Public(canonical) : v6Public(canonical))) return 'not a public address'
   // A public address of this machine still reaches whatever it listens on.
-  for (const mine of own) if (canonicalAddress(mine) === canonical) return 'an address of this machine'
+  const mine = [...own].map(canonicalAddress)
+  if (mine.includes(canonical)) return 'an address of this machine'
+  // Other devices at home have public IPv6 addresses too, and the router often
+  // lets the devices of one home talk freely, so the whole /64 is refused.
+  if (!isIPv4(canonical) && mine.some(m => m !== null && !isIPv4(m) && network(m) === network(canonical))) {
+    return 'in the network of this machine'
+  }
   return null
 }
 

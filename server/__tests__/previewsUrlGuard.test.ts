@@ -123,3 +123,41 @@ describe('approve', () => {
     expect(got).toEqual({ ok: false, reason: 'blocked' })
   })
 })
+
+describe("this machine's own IPv6 network", () => {
+  const own: ReadonlySet<string> = new Set(['2a00:1450:4001:2::10'])
+  const why = 'in the network of this machine'
+
+  it.each([
+    '2a00:1450:4001:2::11',
+    '2a00:1450:4001:0002:0000:0000:0000:0011',
+    '2A00:1450:4001:2:FFFF:FFFF:FFFF:FFFF',
+    '2a00:1450:4001:2::',
+  ])('blocks the neighbour %s', address => {
+    expect(addressBlocked(address, own)).toBe(why)
+  })
+
+  it('allows the next /64, one bit away', () => {
+    expect(addressBlocked('2a00:1450:4001:3::10', own)).toBeNull()
+  })
+
+  it('gives the own address itself its own reason, also beside another one of its network', () => {
+    expect(addressBlocked('2a00:1450:4001:2::10', own)).toBe('an address of this machine')
+    const two = new Set(['2a00:1450:4001:2::99', '2a00:1450:4001:2::10'])
+    expect(addressBlocked('2a00:1450:4001:2::10', two)).toBe('an address of this machine')
+  })
+
+  it('reads an own address that carries a zone', () => {
+    expect(addressBlocked('2a00:1450:4001:2::11', new Set(['2a00:1450:4001:2::10%12']))).toBe(why)
+  })
+
+  it.each([['1.2.3.4'], ['fe80::1'], ['fe80::1%eth0'], ['::1'], ['::ffff:1.2.3.4'], ['garbage']])(
+    'still allows an ordinary address when the machine has only %s', mine => {
+      expect(addressBlocked('2606:4700::1111', new Set([mine]))).toBeNull()
+    })
+
+  it('blocks a name that points into it', async () => {
+    const resolve = async () => [{ address: '2a00:1450:4001:2::11', family: 6 }]
+    expect(await approve('http://a.example/', { resolve, own })).toEqual({ ok: false, reason: 'blocked' })
+  })
+})
