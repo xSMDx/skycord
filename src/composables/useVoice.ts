@@ -144,6 +144,7 @@ let liveWhenAllowed = false
 let pttBound = false
 let statsTimer: ReturnType<typeof setInterval> | null = null
 let connectSeq = 0   // bumped per connect() attempt; lets a superseded join bail out
+let callChoice = 0   // bumped each time a call is chosen or hung up; see claimCall
 let retryTimer: ReturnType<typeof setTimeout> | null = null
 let failTimer: ReturnType<typeof setTimeout> | null = null
 // The media server the CURRENT call asked for, remembered across retries and
@@ -1456,11 +1457,28 @@ const { getVoiceToken, moveVoiceCall } = useApi()
 const { accessToken, user: authUser } = useAuth()
 
 /**
+ * For a join that has to load something before it can connect, such as a room
+ * in a server that is not open yet. Take the claim when the join is asked for,
+ * and look at it again before connecting: it is no longer wanted once another
+ * call was chosen, or the current one hung up, in the meantime. Without it the
+ * slow join lands last and takes over, with the microphone on.
+ *
+ * Not connectSeq: a call coming back after a drop bumps that too, and nobody
+ * chose anything then.
+ */
+const claimCall = (): (() => boolean) => {
+  const mine = ++callChoice
+  return () => mine === callChoice
+}
+
+/**
  * @param voiceServerId Preferred media server for a DM or group call — the
  * caller's own default, or whatever they picked in the call bar. Ignored for
  * a channel call, where the channel and its guild decide for everyone.
  */
 const connect = async (convId: string, kind: 'dm' | 'group' | 'channel', name: string, voiceServerId?: string | null) => {
+    // First, so that choosing the call you are already in counts as well.
+    callChoice++
     // Already in — or already joining — this exact call: no-op. Guarding the
     // join window (connectingConvId, since activeConvId isn't set until success)
     // is what stops a second click/accept during the ~1s join from spinning up a
@@ -1855,4 +1873,9 @@ watch(callServerMoved, m => {
 const signedInAs = () => (accessToken.value ? authUser.value?.id ?? null : null)
 watch(signedInAs, (_now, before) => { if (before) void leave() }, { flush: 'sync' })
 
-export const useVoice = () => ({ voice, voiceRoomName, connect, leave, leaveQuietly, toggleMute, toggleDeafen, applyOutput, switchVoiceServer, pttPress, pttRelease })
+// Hanging up is a choice. The leaves in this file are not (a failed join's hold
+// running out, a sign-out, one call making way for the next), and use leave()
+// itself; nor is leaving quietly, after a kick or a ban the server has told you of.
+const hangUp = () => { callChoice++; return leave() }
+
+export const useVoice = () => ({ voice, voiceRoomName, claimCall, connect, leave: hangUp, leaveQuietly, toggleMute, toggleDeafen, applyOutput, switchVoiceServer, pttPress, pttRelease })
