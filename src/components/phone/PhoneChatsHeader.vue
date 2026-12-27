@@ -49,7 +49,7 @@ const emit = defineEmits<{ friends: []; newMessage: []; search: [] }>()
 .pch-find {
   display: flex; align-items: center; gap: 10px;
   min-height: 44px; margin: 0 12px 8px; padding: 0 14px; border: 0; border-radius: var(--edge-xl);
-  background: var(--bg-input); color: var(--text-3);
+  background: var(--bg-panel); color: var(--text-3);
   font: inherit; font-size: 15px; text-align: left;
   -webkit-tap-highlight-color: transparent;
 }
