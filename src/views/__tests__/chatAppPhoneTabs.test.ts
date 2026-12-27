@@ -99,7 +99,7 @@ describe('the bar', () => {
   })
 
   it('has its room kept free under the list, the safe area counted once', () => {
-    expect(style).toContain('.shell.mobile.has-tabs{--tabs-h:calc(60px + env(safe-area-inset-bottom, 0px))}')
+    expect(style).toContain('.shell.mobile.has-tabs{--tabs-h:var(--tabbar-h, calc(60px + env(safe-area-inset-bottom, 0px)))}')
     expect(style).toContain('.shell.mobile .rail,\n.shell.mobile .sidebar{bottom:var(--tabs-h)}')
     expect(style).toContain('.shell.mobile.has-tabs .rail{padding-bottom:10px}')
     // A phone has no user panel.
@@ -120,7 +120,7 @@ describe('the bar', () => {
   })
 
   it('is not covered by a toast', () => {
-    expect(toastStack).toContain('bottom: calc(84px + env(safe-area-inset-bottom, 0px));')
+    expect(toastStack).toContain('bottom: calc(var(--tabbar-h, calc(60px + env(safe-area-inset-bottom, 0px))) + 24px);')
   })
 })
 

@@ -9,6 +9,9 @@
  * its own, outside the part that the press scales, so that a tap cannot make it
  * measure a shrunken box.
  *
+ * It is 60px high, more where a large text size makes its labels taller, and
+ * says which as --tabbar-h for what stands on it.
+ *
  * Longhands in here: the Android app's Chromium 86 WebView knows neither
  * `inset` nor `translate`.
  */
@@ -39,14 +42,21 @@ const slot = () => nav.value?.querySelector<HTMLElement>('.ptb-tab[aria-current=
 const place = () => { const at = slot(); if (at) pill.jump(at) }
 watch(() => props.tab, () => { const at = slot(); if (at) pill.to(at) }, { flush: 'post' })
 
+const tell = () => {
+  const tall = nav.value?.offsetHeight ?? 0
+  // 0 is a bar put away for the keyboard: it keeps the height it had.
+  if (tall) document.documentElement.style.setProperty('--tabbar-h', `${tall}px`)
+}
+
 // A new width moves every column. A bar that was hidden reports 0 and then its
 // width again, which covers a tab changed meanwhile.
 let width = 0
 let sizes: ResizeObserver | null = null
 onMounted(() => {
-  void nextTick(place)
+  void nextTick(() => { tell(); place() })
   if (typeof ResizeObserver === 'undefined') return
   sizes = new ResizeObserver(() => {
+    tell()
     const now = nav.value?.offsetWidth ?? 0
     if (now === width) return
     width = now
@@ -54,7 +64,11 @@ onMounted(() => {
   })
   sizes.observe(nav.value!)
 })
-onBeforeUnmount(() => { sizes?.disconnect(); sizes = null })
+onBeforeUnmount(() => {
+  sizes?.disconnect()
+  sizes = null
+  document.documentElement.style.removeProperty('--tabbar-h')
+})
 </script>
 
 <template>
@@ -85,7 +99,7 @@ onBeforeUnmount(() => { sizes?.disconnect(); sizes = null })
   --hl-radius: var(--edge-pill);
   position: relative; box-sizing: border-box; flex-shrink: 0;
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  height: calc(60px + env(safe-area-inset-bottom, 0px));
+  min-height: calc(60px + env(safe-area-inset-bottom, 0px));
   padding-bottom: env(safe-area-inset-bottom, 0px);
   background: var(--bg-floor);
   border-top: 1px solid var(--divider);
@@ -93,6 +107,7 @@ onBeforeUnmount(() => { sizes?.disconnect(); sizes = null })
 }
 
 .ptb-tab {
+  display: flex; flex-direction: column;
   position: relative; min-width: 0; padding: 0; border: 0; border-radius: 0;
   background: none; color: var(--text-3); font: inherit; cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -104,11 +119,13 @@ onBeforeUnmount(() => { sizes?.disconnect(); sizes = null })
 /* Where the pill goes: exactly behind the icon box. */
 .ptb-slot { position: absolute; top: 6px; left: 50%; margin-left: -28px; width: 56px; height: 28px; }
 
-/* Fills the button, so a press anywhere on it lands here. */
+/* Fills the button, so a press anywhere on it lands here. In the flow, so
+   that a taller label makes a taller bar: 59px and the line above are 60. */
 .ptb-press {
-  position: absolute; z-index: 1; top: 0; right: 0; bottom: 0; left: 0;
+  position: relative; z-index: 1; flex: 1; box-sizing: border-box;
+  width: 100%; min-width: 0; min-height: 59px;
   display: flex; flex-direction: column; align-items: center; gap: 3px;
-  padding-top: 6px;
+  padding: 6px 0 4px;
 }
 .ptb-icon { position: relative; flex: none; display: flex; align-items: center; justify-content: center; width: 56px; height: 28px; }
 /* Pinned at the left, so "99+" grows away from the icon. */

@@ -76,10 +76,21 @@ describe('the look', () => {
   it('is 60px and the safe area under it, four equal columns, a line on top', () => {
     const css = rule('.ptb')
     expect(css).toMatch(/grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/)
-    expect(css).toMatch(/height: calc\(60px \+ env\(safe-area-inset-bottom, 0px\)\)/)
+    expect(css).toMatch(/min-height: calc\(60px \+ env\(safe-area-inset-bottom, 0px\)\)/)
+    expect(css).not.toMatch(/(^|[;\s])height:/)
     expect(css).toMatch(/padding-bottom: env\(safe-area-inset-bottom, 0px\)/)
     expect(css).toMatch(/background: var\(--bg-floor\)/)
     expect(css).toMatch(/border-top: 1px solid var\(--divider\)/)
+  })
+
+  it('grows with its labels, which the press holds in the flow', () => {
+    expect(rule('.ptb-press')).toMatch(/position: relative/)
+    expect(rule('.ptb-press')).toMatch(/min-height: 59px/)
+  })
+
+  it('says how tall it really is, for what stands on it', () => {
+    expect(script).toMatch(/setProperty\('--tabbar-h', `\$\{[^}]*offsetHeight[^}]*\}px`\)|setProperty\('--tabbar-h', `\$\{tall\}px`\)/)
+    expect(script).toMatch(/onBeforeUnmount\([\s\S]*?removeProperty\('--tabbar-h'\)/)
   })
 
   it('keeps each label on one line, clipped', () => {

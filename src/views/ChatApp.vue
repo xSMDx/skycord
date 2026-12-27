@@ -8487,10 +8487,11 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 
 /* ── The four tabs ─────────────────────────────────────────────────────
    Under the list: --tabs-h is the room they take at its foot, none while the
-   keyboard is up. The bar carries the bottom inset then, so the rail and the
+   keyboard is up. The bar measures itself (--tabbar-h), as large text makes
+   it taller, and carries the bottom inset then, so the rail and the
    user panel drop theirs. It travels and dims as the list does. */
 .shell.mobile{--tabs-h:0px}
-.shell.mobile.has-tabs{--tabs-h:calc(60px + env(safe-area-inset-bottom, 0px))}
+.shell.mobile.has-tabs{--tabs-h:var(--tabbar-h, calc(60px + env(safe-area-inset-bottom, 0px)))}
 .shell.mobile .rail,
 .shell.mobile .sidebar{bottom:var(--tabs-h)}
 .shell.mobile.has-tabs .rail{padding-bottom:10px}
