@@ -141,6 +141,25 @@ describe('what counts as unread in a channel', () => {
     expect(await rowOf(a, textOf(channels).id)).not.toHaveProperty('unread')
   })
 
+  // Their own marker for the channel is older than the server's line: the later one has to win.
+  it.each(['marking the server read', 'leaving and coming back'])('%s covers a channel they had already read once', async how => {
+    const { a, b, sid, cid } = await world()
+    await rows(a)
+    expect((await app().put(`/conversations/channels/${cid}/read`).set(auth(a))).status).toBe(200)
+    await tick()
+    await put(cid, b, 'after they read it')
+    expect((await rowOf(a, cid)).unread).toBe(1)
+    await tick()
+    if (how === 'marking the server read') {
+      expect((await app().put(`/conversations/servers/${sid}/read`).set(auth(a))).status).toBe(200)
+    } else {
+      const { code } = (await app().post(`/servers/${sid}/invites`).set(auth(b)).send({})).body.invite
+      expect((await app().delete(`/servers/${sid}/members/${a.id}`).set(auth(a))).status).toBe(200)
+      expect((await app().post(`/invites/${code}`).set(auth(a))).status).toBe(200)
+    }
+    expect(await rowOf(a, cid)).not.toHaveProperty('unread')
+  })
+
   it('mentions counts a name, a role ping and @everyone, apart from plain unread', async () => {
     const { a, b, cid } = await world()
     await rows(a); await tick()
