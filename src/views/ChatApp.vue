@@ -32,7 +32,8 @@ import SearchScreen       from '@/components/search/SearchScreen.vue'
 import { toClientMessage } from '@/composables/useMessageAdapter'
 import { ownEcho } from '@/composables/ownEcho'
 import { statusLabel, setChosenStatus, chosenStatus, startIdleWatch, stopIdleWatch, applyPresence, livePresence, resetPresenceMap, type ChosenStatus } from '@/composables/usePresence'
-import { createBackgroundSocket, mergeCaughtUp, newestDbId, catchUpFrom, type CatchUpSpot } from '@/composables/backgroundSocket'
+import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundSocket'
+import { catchUp, catchUpAnchors } from '@/composables/catchUp'
 import { createConnectCatchUp, createLatestAnswer } from '@/composables/connectCatchUp'
 import { mergeGroups } from '@/composables/groupMerge'
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
@@ -3065,27 +3066,22 @@ const loadNewerMessages = async () => {
  * (mergeCaughtUp keeps the order). Gentler than jumpToPresent — no skeleton, no
  * jump to the bottom for someone reading up the page.
  *
- * `anchor` is catchUpFrom's answer, taken before anything can arrive over the
- * new socket: read after, it could be a message that came live, and everything
- * between would be skipped. Pages are capped so a very long absence cannot loop;
- * a window left short of the end stays non-live and offers "Jump to present".
+ * `anchors` is catchUpAnchors' answer, taken before anything can arrive over
+ * the new socket: read after, it could be a message that came live, and
+ * everything between would be skipped.
  */
-const CATCH_UP_PAGES = 20
-const catchUpConversation = async (c: { kind: ConvKind; id: string }, anchor: string | undefined) => {
-  try {
-    if (!anchor) { if (sameConv(c)) await jumpToPresent(); return }   // nothing to anchor on: load it as if opened
-    for (let i = 0; i < CATCH_UP_PAGES && anchor; i++) {
-      const page = await fetchHistory(c, { after: anchor })
-      if (!sameConv(c)) return
-      const got = toClient(page)
-      // The list is read again here: a message may have come over the new socket meanwhile.
-      setWindow(c.kind, c.id, mergeCaughtUp(getMsgList(), got),
-        { hasOlder: windowOf(c.kind, c.id).hasOlder, hasNewer: page.hasNewer })
-      if (!page.hasNewer) return
-      anchor = got[got.length - 1]?.dbId
-    }
-  } catch (e) { console.error('[catchUpConversation]', e) }
-}
+const catchUpConversation = (c: { kind: ConvKind; id: string }, anchors: readonly string[]) => catchUp(anchors, {
+  onScreen: () => !unmounted && sameConv(c),
+  loading: () => history.loading.value,
+  fetchAfter: async after => {
+    const page = await fetchHistory(c, { after })
+    return { messages: toClient(page), hasNewer: !!page.hasNewer }
+  },
+  // The list is read again here: a message may have come over the new socket meanwhile.
+  merge: page => setWindow(c.kind, c.id, mergeCaughtUp(getMsgList(), page.messages),
+    { hasOlder: windowOf(c.kind, c.id).hasOlder, hasNewer: page.hasNewer }),
+  jumpToPresent,
+})
 
 /** Back to the newest messages: reload the conversation, whatever spot was left in it. */
 const jumpToPresent = async () => {
@@ -3835,22 +3831,16 @@ const connectCatchUp = createConnectCatchUp({
 watch(socketConnected, on => { if (on) connectCatchUp.connected() }, { immediate: true })
 onBeforeUnmount(connectCatchUp.stop)
 // The open conversation is topped up too, without the lists' wait: somebody is
-// looking at it. Where it stands is noted as the connection drops, whatever
-// dropped it, a rest of the page's own included.
-/** Set from a drop to the next connect. `was`: the conversation open then, if its window reached the present. */
-let pendingCatchUp: { was: CatchUpSpot | null } | null = null
+// looking at it. The drop can be any, a rest of the page's own included.
+let lostConnection = false
 watch(socketConnected, up => {
+  if (!up) { lostConnection = true; return }
+  if (!lostConnection) return
+  lostConnection = false
   const c = activeConv.value
   // A window back in history pages for itself and has its own "Jump to present".
-  const open = c && windowOf(c.kind, c.id).live ? c : null
-  if (!up) {
-    pendingCatchUp = { was: open && { ...open, anchor: newestDbId(getMsgList()) } }
-    return
-  }
-  const lost = pendingCatchUp
-  pendingCatchUp = null
-  if (!lost || !open) return
-  void catchUpConversation(open, catchUpFrom(getMsgList(), open, lost.was, authUser.value?.id))
+  if (!c || !windowOf(c.kind, c.id).live) return
+  void catchUpConversation(c, catchUpAnchors(getMsgList(), authUser.value?.id))
 }, { flush: 'sync' })
 
 // ── Context menus ───────────────────────────────────────────────────────────

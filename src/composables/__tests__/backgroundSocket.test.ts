@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { BACKGROUND_GRACE_MS, catchUpFrom, createBackgroundSocket, mergeCaughtUp, newestDbId, shouldRestSocket } from '../backgroundSocket'
+import { BACKGROUND_GRACE_MS, createBackgroundSocket, mergeCaughtUp, shouldRestSocket } from '../backgroundSocket'
 
 describe('when the page lets its own connection go', () => {
   it('is only on Android, in the background, with no call', () => {
@@ -163,35 +163,5 @@ describe('topping up a conversation after the connection was away', () => {
     const have = [m('a', 1)]
     expect(mergeCaughtUp(have, [m('a', 1)])).toBe(have)
     expect(mergeCaughtUp(have, [])).toBe(have)
-  })
-})
-
-describe('where to top a conversation up from', () => {
-  const m = (dbId: string | undefined, authorId = 'them') => ({ dbId, authorId })
-  const dm = { kind: 'dm', id: 'a' }
-
-  it('newestDbId skips what has not reached the server', () => {
-    expect(newestDbId([m('1'), m('2'), m(undefined)])).toBe('2')
-    expect(newestDbId([m(undefined)])).toBeUndefined()
-  })
-
-  it('is where the conversation stood at the drop, if it is still the open one', () => {
-    // What has been added since, by either side, must not move it.
-    const have = [m('1'), m('2', 'me'), m('3')]
-    expect(catchUpFrom(have, dm, { ...dm, anchor: '1' }, 'me')).toBe('1')
-    // Nothing to anchor on then is nothing to anchor on now.
-    expect(catchUpFrom(have, dm, { ...dm, anchor: undefined }, 'me')).toBeUndefined()
-  })
-
-  it('for one opened since, is its newest message that is not mine', () => {
-    // Mine, sent over HTTP with the socket down, would hide what came before it.
-    const have = [m('1'), m('2'), m('3', 'me'), m(undefined, 'me')]
-    expect(catchUpFrom(have, dm, { kind: 'dm', id: 'other', anchor: '9' }, 'me')).toBe('2')
-    expect(catchUpFrom(have, dm, { kind: 'group', id: 'a', anchor: '9' }, 'me')).toBe('2')
-    expect(catchUpFrom(have, dm, null, 'me')).toBe('2')
-  })
-
-  it('has nothing to give when all of it is mine', () => {
-    expect(catchUpFrom([m('1', 'me')], dm, null, 'me')).toBeUndefined()
   })
 })
