@@ -79,6 +79,42 @@ describe('sniff', () => {
     expect(sniff(Buffer.concat([PNG_SIG, be32(13), Buffer.from('IHDR')]))).toEqual({ kind: 'image', mime: 'image/png', width: null, height: null }))
 })
 
+describe('sniff: audio', () => {
+  const sound = (mime: string) => ({ kind: 'file', mime, width: null, height: null })
+  const bytes = (...n: number[]) => Buffer.concat([Buffer.from(n), Buffer.alloc(16)])
+  const text = (s: string) => Buffer.from(s, 'latin1')
+  const wave = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVEfmt '), Buffer.alloc(16)])
+
+  it.each([
+    ['an ID3 tag', text('ID3\x04\x00\x00\x00\x00\x01\x00'), 'audio/mpeg'],
+    ['an MPEG-1 frame', bytes(0xff, 0xfb, 0x90, 0x00), 'audio/mpeg'],
+    ['an MPEG-2 frame', bytes(0xff, 0xf3, 0x84, 0x00), 'audio/mpeg'],
+    ['Ogg', text('OggS\x00\x02\x00\x00'), 'audio/ogg'],
+    ['FLAC', text('fLaC\x00\x00\x00\x22'), 'audio/flac'],
+    ['WAVE', wave, 'audio/wav'],
+    ['M4A', ftyp('M4A '), 'audio/mp4'],
+  ] as [string, Buffer, string][])('knows %s', (_, buf, mime) => {
+    expect(sniff(buf)).toEqual(sound(mime))
+  })
+
+  it('serves audio as a download all the same', () =>
+    expect(contentDisposition(sniff(ftyp('M4A ')).kind, 'a.m4a')).toMatch(/^attachment; /))
+
+  it.each([
+    ['text that starts like a tag', text('ID3,name,score\n')],
+    ['text that starts OggS', text('OggS and then words')],
+    ['text that starts fLaC', text('fLaC is a codec')],
+    ['a frame of another layer', bytes(0xff, 0xff, 0x90, 0x00)],
+    ['a reserved version', bytes(0xff, 0xeb, 0x90, 0x00)],
+    ['a bad bitrate', bytes(0xff, 0xfb, 0xf0, 0x00)],
+    ['a reserved sample rate', bytes(0xff, 0xfb, 0x9c, 0x00)],
+    ['a UTF-16 byte order mark', bytes(0xff, 0xfe, 0x61, 0x00)],
+    ['two bytes of a frame', Buffer.from([0xff, 0xfb])],
+  ] as [string, Buffer][])('does not call %s audio', (_, buf) => {
+    expect(sniff(buf)).toEqual(FILE)
+  })
+})
+
 describe('cleanFileName', () => {
   it('strips directories, either slash', () => {
     expect(cleanFileName('../../etc/passwd')).toBe('passwd')

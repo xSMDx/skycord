@@ -81,6 +81,7 @@ const AttachmentSubSchema = new Schema<EmbeddedAttachment>(
     kind:   { type: String, enum: ['image', 'video', 'file'], required: true },
     width:  { type: Number, default: null },
     height: { type: Number, default: null },
+    snippet: { type: String, default: null },
   },
   { _id: false },
 )

@@ -15,6 +15,7 @@ import { Attachment } from '../models/Attachment'
 import { sniff, cleanFileName, contentDisposition } from '../utils/attachmentSniff'
 import { clamConfigFromEnv, scanBuffer } from '../utils/clamav'
 import { attachmentStore, toWire } from '../utils/attachmentStore'
+import { textSnippet } from '../utils/textSnippet'
 
 const megabytes = (n: number) => Math.round(n / (1024 * 1024))
 const tooBig = (res: Response) =>
@@ -81,6 +82,7 @@ export const uploadAttachment = async (req: Request, res: Response, next: NextFu
         key: randomBytes(16).toString('base64url'),
         ownerId, name, size: buf.length,
         mime: found.mime, kind: found.kind, width: found.width, height: found.height,
+        snippet: found.kind === 'file' ? textSnippet(buf, name) : null,
         store,
       })
       res.status(201).json({ attachment: toWire(doc) })
