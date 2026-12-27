@@ -100,10 +100,16 @@ describe('in no server', () => {
 
 describe('the You tab', () => {
   it('opens the profile from the face and from the Status row', () => {
-    expect(you.button('pyt-me')).toMatch(/@click="emit\('profile'\)"/)
-    expect(you.button('pyt-status')).toMatch(/@click="emit\('profile'\)"/)
+    expect(you.button('pyt-me')).toContain("emit('profile'")
+    expect(you.button('pyt-status')).toContain("emit('profile'")
     expect(you.rule('.pyt-face')).toMatch(/width: 64px; height: 64px/)
     expect(you.template).toMatch(/<StatusDot[^>]*:status="props\.status"/)
+  })
+
+  // The app's profile popout hangs off the element that was tapped.
+  it('hands the tap on, for the profile to open from', () => {
+    expect(you.script).toMatch(/profile: \[e: MouseEvent\]/)
+    for (const cls of ['pyt-me', 'pyt-status']) expect(you.button(cls)).toContain("@click=\"emit('profile', $event)\"")
   })
 
   it('has the two switches, which say what they hold', () => {

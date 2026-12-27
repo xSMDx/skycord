@@ -16,14 +16,14 @@ const props = defineProps<{
   name: string; tag: string; avatar: string; crop?: AvatarCrop | null; status: string
   micOn: boolean; soundOn: boolean; music: boolean
 }>()
-const emit = defineEmits<{ profile: []; mic: []; sound: []; settings: []; music: [] }>()
+const emit = defineEmits<{ profile: [e: MouseEvent]; mic: []; sound: []; settings: []; music: [] }>()
 </script>
 
 <template>
   <section class="pyt">
     <PhoneTabHead title="You" />
     <div class="pyt-body">
-      <button type="button" class="pyt-me" @click="emit('profile')">
+      <button type="button" class="pyt-me" @click="emit('profile', $event)">
         <span class="pyt-face">
           <Avatar still :src="props.avatar" :alt="props.name" :crop="props.crop" />
           <StatusDot class="pyt-dot" :status="props.status" />
@@ -35,7 +35,7 @@ const emit = defineEmits<{ profile: []; mic: []; sound: []; settings: []; music:
       </button>
 
       <div class="pyt-group">
-        <button type="button" class="pyt-row pyt-status" @click="emit('profile')">
+        <button type="button" class="pyt-row pyt-status" @click="emit('profile', $event)">
           <Smile class="pyt-ic" :size="20" aria-hidden="true" />
           <span class="pyt-grow">Status</span>
           <span class="pyt-value"><SwapText :text="statusLabel(props.status)" /></span>
