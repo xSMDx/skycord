@@ -77,7 +77,7 @@ These were shown in the mock but never asked one by one. The plan follows them u
 
 - [ ] **Step 1: Write the failing tests.** Navigation: starts on `chats`; `openConversation()` keeps the tab and `backToList()` returns to it; `openConversation('servers')` changes it; `selectTab` while a conversation is up takes it down. Back: `to-chats` when `onOtherTab` and nothing is above it; a conversation comes first (`to-list`); on another tab in a call → `to-chats`; on Chats in a call → `stay-in-call`; on Chats → `none`.
 - [ ] **Step 2: Run** `npx vitest run src/composables/__tests__/useMobileNav.test.ts src/composables/__tests__/androidBack.test.ts` → FAIL.
-- [ ] **Step 3: Implement.** In ChatApp pass `onOtherTab: isMobile.value && mobileNav.tab.value !== 'chats'` and answer `to-chats` with `selectTab('chats')`. Update the numbered comment at the top of `androidBack.ts`. **Step 4: Run** → PASS.
+- [ ] **Step 3: Implement.** Signing out, or a session that ends by itself, puts the phone back on the Chats list: the module outlives the view, so ChatApp's teardown calls `selectTab('chats')` next to the other resets (`signOutLeftovers.test.ts` lists them). In ChatApp pass `onOtherTab: isMobile.value && mobileNav.tab.value !== 'chats'` and answer `to-chats` with `selectTab('chats')`. Update the numbered comment at the top of `androidBack.ts`. **Step 4: Run** → PASS.
 - [ ] **Step 5: Commit** `Give the phone's navigation four tabs`.
 
 ### Task 2: The bar
