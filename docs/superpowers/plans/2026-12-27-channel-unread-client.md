@@ -73,8 +73,12 @@ A category can be muted. For a server that is not loaded, the client only has th
     lastAuthorId: string | null; lastAuthorName: string | null
   }
   export interface Counts { unread: Record<string, number>; mentions: Record<string, number> }
-  /** `touched` = channels counted or cleared here since the list was asked for: theirs stay as they are. */
-  export const mergeCounts: (now: Counts, rows: readonly ChannelRow[], touched: ReadonlySet<string>) => Counts
+  /**
+   * Changed while building: a channel only counted here since the list was asked for takes the higher of
+   * the two counts; one cleared here (also when counted again after) keeps what is here; one that is gone
+   * gets nothing. A plain set lost the earlier count of any channel a message landed in meanwhile.
+   */
+  export const mergeCounts: (now: Counts, rows: readonly ChannelRow[], since: ReadonlyMap<string, 'counted' | 'cleared' | 'gone'>) => Counts
 
   // useApi
   getChannelList(): Promise<{ channels: ChannelRow[] }>
