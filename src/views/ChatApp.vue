@@ -1697,7 +1697,8 @@ const toggleSelfPopout = (e: MouseEvent) =>
 const setPresence = async (status: string, minutes?: number) => {
   profilePopout.value = null
   const s = status as ChosenStatus
-  if (await setChosenStatus(s, minutes)) { if (authUser.value) updateUser({ ...authUser.value, status: s } as any); return }
+  if (await setChosenStatus(s, minutes)) { if (!unmounted && authUser.value) updateUser({ ...authUser.value, status: s } as any); return }
+  if (unmounted) return
   // The HTTP fallback has no duration support — a timed pick made while the
   // socket is down degrades to the plain status, which is the honest option:
   // a deadline nothing acknowledged would drift from what the picker showed.
@@ -1895,6 +1896,7 @@ const joinFromMusic = async (channelId: string): Promise<void> => {
   let ch = find()
   if (!ch) {
     try { await loadServerDetail(serverId) } catch { /* reported below */ }
+    if (unmounted) return
     ch = find()
   }
   if (!ch) { showToast('That channel could not be opened.'); return }
@@ -1906,6 +1908,7 @@ const joinFromMusic = async (channelId: string): Promise<void> => {
   // a screen with no call on it. Same two-step as "return to call".
   const srv = servers.value.find(sv => sv.id === serverId)
   if (srv && activeServerId.value !== serverId) await openServer(srv)
+  if (unmounted) return
   joinVoiceChannel(ch)
 }
 
@@ -2511,6 +2514,7 @@ const onChannelDrop = async (e: DragEvent, category: string | null) => {
      * server would rightly refuse it as stale.
      */
     if (movedCategory) await moveChannel(sid, cid, category)
+    if (unmounted) return
 
     // No insertion point means the drop landed on the group's empty space
     // rather than on a row. A cross-category move already appends, so there is
@@ -3003,7 +3007,7 @@ const catchUpConversation = async (c: { kind: ConvKind; id: string }, anchor: st
     if (!anchor) { if (sameConv(c)) await jumpToPresent(); return }   // nothing to anchor on: load it as if opened
     for (let i = 0; i < CATCH_UP_PAGES && anchor; i++) {
       const page = await fetchHistory(c, { after: anchor })
-      if (!sameConv(c)) return
+      if (unmounted || !sameConv(c)) return
       const got = toClient(page)
       // The list is read again here: a message may have come over the new socket meanwhile.
       setWindow(c.kind, c.id, mergeCaughtUp(getMsgList(), got),
@@ -3172,6 +3176,7 @@ const doLeaveServer = (sid: string) => {
     action: async () => {
       try {
         await api.leaveServerApi(sid, authUser.value?.id || '')
+        if (unmounted) return
         // onServerMemberLeft (server:memberLeft) only syncs the member count
         // for everyone else's departure — it doesn't remove the server from
         // your own sidebar or navigate you away when it's YOUR membership
@@ -3406,6 +3411,7 @@ const setupSocket = () => {
       // where it is and a click can open it.
       if (!home && alerts && payload.serverId) {
         try { await loadServerDetail(payload.serverId) } catch { /* named generically below */ }
+        if (unmounted) return
         home = channelHome(channelId)
       }
       consider(event(home), payload.authorAvatar || avatarFor(payload.authorName ?? ''))
@@ -3714,7 +3720,9 @@ const syncNotices = async (): Promise<void> => {
   if (appFocused.value && openThread.value) readNotices(openThread.value.serverId)
   const doubtful = noticeThreads.value.filter(t => servers.value.some(s => s.id === t.serverId))
   if (!doubtful.length) return
-  const mine = new Set((await api.getMyServers()).servers.map(s => s.id))
+  const list = (await api.getMyServers()).servers
+  if (asked !== noticeAccount()) return
+  const mine = new Set(list.map(s => s.id))
   for (const t of doubtful) {
     if (mine.has(t.serverId)) continue
     const wasHere = view.value === 'server' && activeServerId.value === t.serverId
@@ -3742,7 +3750,7 @@ const userMenuHandlers = {
   // on whatever DM is currently open.
   startCall: async (u: MenuUser) => {
     await userMenuHandlers.openDM(u)
-    if (!callActiveHere.value) await toggleCall()
+    if (!unmounted && !callActiveHere.value) await toggleCall()
   },
   copyId: (id: string) => {
     navigator.clipboard.writeText(id)
@@ -3912,6 +3920,7 @@ const moderateVoice = async (
   if (!sid) return
   try {
     const res = await api.setMemberVoiceApi(sid, target.id, change)
+    if (unmounted) return
     applyVoiceRestriction(sid, target.id, res.mute, res.deafen)
     const what = change.mute !== undefined ? 'muted' : 'deafened'
     const on = change.mute ?? change.deafen
@@ -4285,7 +4294,7 @@ const doMoveChannel = async (ch: MenuChannel, categoryId: string | null) => {
     // Folded in here rather than waiting for the `channel:updated` echo, same
     // as submitRenameChannel — the echo is harmless because upsertChannel
     // updates in place by id.
-    upsertChannel(channel)
+    if (!unmounted) upsertChannel(channel)
   } catch (e: any) {
     console.error('[doMoveChannel]', e)
     // Surface the server's own message — this is how "That category does not
@@ -4330,7 +4339,7 @@ const submitRenameChannel = async () => {
     // Fold it in here rather than waiting for the channel:updated echo, same
     // reasoning as CreateChannelModal — the echo is harmless since
     // upsertChannel updates in place by id.
-    upsertChannel(channel)
+    if (!unmounted) upsertChannel(channel)
     // Only close the dialog that's still on screen — the user may have
     // dismissed this one and opened rename on a different channel while the
     // PATCH was in flight (same closure-outliving-the-view hazard
@@ -4428,7 +4437,7 @@ const submitCreateCategory = async () => {
     // Fold it in here rather than waiting for the category:created echo, same
     // reasoning as the channel paths — the echo is harmless since
     // upsertCategory updates in place by id.
-    upsertCategory(category)
+    if (!unmounted) upsertCategory(category)
     if (createCategoryServer.value === sid) createCategoryServer.value = null
   } catch (e: any) {
     // The server's own message is what carries the category cap
@@ -4586,6 +4595,7 @@ const joinFromDiscover = async (srv: WireServer) => {
     // loadServers is what every other join path uses, and it keeps the rail's
     // ordering and unread state consistent with the backend.
     await loadServers()
+    if (unmounted) return
     // Drop it from the directory immediately — it is in the rail now, and the
     // endpoint would exclude it on the next fetch anyway.
     discoverServers.value = discoverServers.value.filter(s => s.id !== srv.id)
@@ -4618,6 +4628,7 @@ const openServer = async (srv: Server) => {
     // channel list the first time, and picks the landing channel.
     await enterServer(srv.id)
   } catch (e) {
+    if (unmounted) return
     console.error('[openServer]', e)
     showToast('Could not open that server')
     // enterServer already set activeServerId before the throw, but never
@@ -4629,6 +4640,7 @@ const openServer = async (srv: Server) => {
     openFriends()
     return
   }
+  if (unmounted) return
   // Members follow the same fetch-once-per-server rule as channels/categories
   // above, but a failure here degrades quietly (empty panel, logged) rather
   // than bouncing the user back to Friends — same treatment as
@@ -4708,6 +4720,7 @@ const onDrop = (e: DragEvent) => {
 }
 
 const doSend = async () => {
+  if (unmounted) return
   const text = newMessage.value.trim()
   const conv = convKey.value
   // Null while a file is still going up or cannot go; the composer holds
@@ -4721,6 +4734,7 @@ const doSend = async () => {
   // you are back in history — so go there first, then send.
   const here = activeConv.value
   if (here && !windowOf(here.kind, here.id).live) await jumpToPresent()
+  if (unmounted) return
 
   const name   = authUser.value?.displayName || authUser.value?.username || 'You'
   const userId = authUser.value?.id || 'me'
@@ -4747,12 +4761,14 @@ const doSend = async () => {
     if (dm) { dm.lastMsg = previewText({ content: text, attachments: ready }); dm.lastActiveAt = Date.now() }
 
     await nextTick(); msgListRef.value?.scrollToBottom()
+    if (unmounted) return
 
     try {
       if (socketConnected.value) {
         const ack = replyIds.length
           ? await sendReplySocket(activeDM.value.id, text, replyIds, name, myAvatar.value, keys)
           : await sendDMSocket(activeDM.value.id, text, name, myAvatar.value, [], keys)
+        if (unmounted) return
         if (!ack.ok) throw new Error(ack.error)
         // Stamp dbId + resolved reply previews so socket ops work + pills show authors
         if (ack.message?._id) {
@@ -4764,11 +4780,13 @@ const doSend = async () => {
         // Stamp from the 201 as the socket branch does from its ack, so the
         // echo the server now sends back to our own sockets finds it and stops.
         const res = await sendDMRest(activeDM.value.id, text, name, myAvatar.value, replyIds, keys)
+        if (unmounted) return
         const msgs = getDMMessages(activeDM.value.id)
         const m = msgs.find(m => m.id === optimistic.id)
         if (m && res.message?._id) { (m as any).dbId = res.message._id; if (res.message.replyTo) m.replyTo = res.message.replyTo as any }
       }
     } catch (e) {
+      if (unmounted) return
       console.error('[doSend]', e)
       const msgs = getDMMessages(activeDM.value.id)
       const m = msgs.find(m => m.id === optimistic.id)
@@ -4797,10 +4815,12 @@ const doSend = async () => {
     if (gEntry) { gEntry.lastMsg = previewText({ content: text, attachments: ready }); gEntry.lastMessageAt = new Date().toISOString() }
 
     await nextTick(); msgListRef.value?.scrollToBottom()
+    if (unmounted) return
 
     try {
       if (socketConnected.value) {
         const ack = await sendGroupSocket(activeGroup.value.id, text, name, replyIds, keys)
+        if (unmounted) return
         if (!ack.ok) throw new Error(ack.error)
         if (ack.message?._id) {
           const msgs = getGroupMsgs(activeGroup.value.id)
@@ -4810,11 +4830,13 @@ const doSend = async () => {
       } else {
         // Socket down — persist over REST so the message survives a reload.
         const res = await sendGroupRest(activeGroup.value.id, text, name, replyIds, keys)
+        if (unmounted) return
         const msgs = getGroupMsgs(activeGroup.value.id)
         const m = msgs.find(m => m.id === optimistic.id)
         if (m && res.message?._id) { (m as any).dbId = res.message._id; if (res.message.replyTo) m.replyTo = res.message.replyTo as any }
       }
     } catch (e) {
+      if (unmounted) return
       console.error('[doSend group]', e)
       const msgs = getGroupMsgs(activeGroup.value.id)
       const m = msgs.find(m => m.id === optimistic.id)
@@ -4847,6 +4869,7 @@ const doSend = async () => {
       // send must not lock the composer.
       if (!slowmodeExempt.value) noteSlowmode(cid, slowmodeSeconds.value)
     } catch (e: any) {
+      if (unmounted) return
       newMessage.value = text     // give the text back rather than losing it
       replyTargets.value = replies // ...and the reply targets it was attached to
       tray.restore(conv, taken)    // ...and the files, which were never claimed
@@ -5277,6 +5300,7 @@ onMounted(async () => {
 
   await loadFriends()
   await loadMyGroups()
+  if (unmounted) return
   booted.value = true
 
   document.addEventListener('keydown', onKey)
@@ -5341,7 +5365,7 @@ useDesktopTitleBar({
       if (!srv) return false
       await openServer(srv)
       const ch = p.channelId ? channelsByServer.value[srv.id]?.find(c => c.id === p.channelId) : null
-      if (ch) await selectChannel(ch)
+      if (ch && !unmounted) await selectChannel(ch)
       return true
     }
     if (p.view === 'dm') {
@@ -5450,6 +5474,7 @@ function channelHome(cid: string) {
 
 /** Open any conversation a notice names — the same moves as clicking it in the sidebar. */
 const openConversationRef = async (c: ConvRef): Promise<boolean> => {
+  if (unmounted) return false
   if (c.kind === 'dm') {
     const dm = dmsData.value.find(d => d.id === c.id)
     if (!dm) return false
@@ -5463,6 +5488,7 @@ const openConversationRef = async (c: ConvRef): Promise<boolean> => {
   const home = channelHome(c.id)
   if (!home) return false
   await openServer(home.srv)
+  if (unmounted) return false
   await selectChannel(home.ch)
   // It refuses a locked channel and leaves another on screen. A reply from a
   // notification must not be sent there.
@@ -5546,7 +5572,7 @@ const openFromApp = async (c: ConvRef, opts: { quiet?: boolean } = {}): Promise<
   const opened = await openConversationRef(c)
   // A locked channel is still there, and has said why it did not open.
   const locked = c.kind === 'channel' && !!channelHome(c.id)?.ch.locked
-  if (!opened && !opts.quiet && !locked) showToast(CONVERSATION_GONE)
+  if (!opened && !opts.quiet && !locked && !unmounted) showToast(CONVERSATION_GONE)
   return opened
 }
 const stopOpenFromApp = appBridge()?.onOpenConversation?.(c => { void openFromApp(c) })

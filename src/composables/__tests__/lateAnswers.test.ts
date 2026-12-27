@@ -5,6 +5,9 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import chatApp from '@/views/ChatApp.vue?raw'
+import inviteCard from '@/components/chat/ServerInviteCard.vue?raw'
+import createServer from '@/components/modals/CreateServerModal.vue?raw'
+import musicPage from '@/components/settings/server/MusicPage.vue?raw'
 import { createHistoryLoad, type HistoryLoadDeps, type NewestPage } from '../historyLoad'
 
 // The stores read it as they are loaded, and node has none.
@@ -20,7 +23,7 @@ vi.mock('../useSocket', async () => {
   return { activeCalls: ref({}), voiceRoomServers: ref({}) }
 })
 
-const { useServers, resetServers } = await import('../useServers')
+const { useServers, resetServers, sameAccount } = await import('../useServers')
 const { useServerRoles, rolesByServer } = await import('../serverRoles')
 
 const settle = () => new Promise<void>(r => setTimeout(r, 0))
@@ -69,6 +72,19 @@ describe('a server store answered after sign-out', () => {
     await late(() => s.openServer('s1'), detail)
     expect(s.activeServerId.value).toBeNull()
     expect(s.activeChannelId.value).toBeNull()
+  })
+
+  it('leaves the unread counts of the next account alone after an access change', async () => {
+    const s = useServers()
+    const first = s.loadServerDetail('s1')
+    waiting[0].resolve(detail)
+    await first
+    const refreshed = s.refreshServerAccess('s1')
+    resetServers()
+    s.markUnread('c1')
+    waiting[1].resolve(detail)
+    await refreshed
+    expect(s.unreadChannels.value).toEqual({ c1: 1 })
   })
 
   it('still takes what is asked for afterwards', async () => {
@@ -135,5 +151,35 @@ describe('history answered after sign-out', () => {
     const at = chatApp.indexOf('  resetServers()\n')
     const teardown = chatApp.slice(chatApp.lastIndexOf('onBeforeUnmount(', at), chatApp.indexOf('\n})', at))
     expect(teardown).toContain('\n  history.stop()\n')
+  })
+})
+
+describe('an answer a component folds in itself', () => {
+  it('can ask whether the account it asked for is still the one', () => {
+    const still = sameAccount()
+    expect(still()).toBe(true)
+    resetServers()
+    expect(still()).toBe(false)
+    expect(sameAccount()()).toBe(true)
+  })
+
+  // The components cannot be mounted here, so these read their source.
+  it.each([
+    ['a joined invite', inviteCard, 'const still = sameAccount()\n    const res = await joinServerInvite(props.code)\n    if (!still()) return\n'],
+    ['a created server', createServer, 'const still = sameAccount()\n  try {\n'],
+    ['a created server, before it is folded in', createServer, 'if (!still()) return\n    // Fold it into state'],
+    ['a saved music setting', musicPage, 'if (mine !== ticket || !still()) return\n    error.value = \'\'\n    upsertServer(res.server)'],
+  ])('asks: %s', (_, source, guarded) => { expect(source.replace(/\r/g, '')).toContain(guarded) })
+
+  it('a server created by a dialog that was only closed is still folded in', () => {
+    const fold = createServer.indexOf('    receiveDetail(server,')
+    expect(fold).toBeGreaterThan(-1)
+    expect(fold).toBeLessThan(createServer.indexOf('if (gone) return'))
+  })
+
+  // The page sends what is waiting as it is torn down, after the reset: asked
+  // then, the account would already be the next one.
+  it('the music page remembers the account it was opened for', () => {
+    expect(musicPage.replace(/\r/g, '')).toMatch(/^const still = sameAccount\(\)$/m)
   })
 })
