@@ -156,33 +156,55 @@ describe('the one open row', () => {
     expect(tapWhileOpen('outside')).toEqual({ close: true, swallow: false })
   })
 
-  const chats = [
-    { id: 'a', muted: false, unread: 0 },
-    { id: 'b', muted: false, unread: 2 },
-  ]
-  const after = (openId: string | null, next: typeof chats) => movedOn(rowStand('b', chats), rowStand(openId, next))
+  /** A chat as the list holds it beside its row. */
+  const chat = (id: string, over: { muted?: boolean; unread?: number; at?: number } = {}) => ({
+    c: { kind: 'dm', id, dm: { lastActiveAt: over.at ?? 100 } } as PhoneChat,
+    row: { muted: over.muted ?? false, unread: over.unread ?? 2 },
+  })
+  const chats = [chat('a', { unread: 0 }), chat('b')]
+  const stand = (openId: string | null, list: typeof chats) => rowStand(openId, () => list)
+  const after = (openId: string | null, next: typeof chats) => movedOn(stand('b', chats), stand(openId, next))
 
   it('stays while nothing happens to its chat', () => {
-    expect(after('b', chats.map(c => ({ ...c })))).toBe(false)
-    expect(after('b', [{ ...chats[0], unread: 7, muted: true }, chats[1]])).toBe(false)
+    expect(after('b', [chat('a', { unread: 0 }), chat('b')])).toBe(false)
+    expect(after('b', [chat('a', { unread: 7, muted: true, at: 900 }), chat('b')])).toBe(false)
   })
 
-  it('closes when its chat moves, is muted, read or written to, or is gone', () => {
-    expect(after('b', [chats[1], chats[0]])).toBe(true)
-    expect(after('b', [chats[0], { ...chats[1], muted: true }])).toBe(true)
-    expect(after('b', [chats[0], { ...chats[1], unread: 0 }])).toBe(true)
-    expect(after('b', [chats[0], { ...chats[1], unread: 3 }])).toBe(true)
+  it('stays when another chat moves above it, or goes', () => {
+    expect(after('b', [chat('b'), chat('a', { unread: 0 })])).toBe(false)
+    expect(after('b', [chat('new'), ...chats])).toBe(false)
+    expect(after('b', [chat('b')])).toBe(false)
+  })
+
+  it('closes when its chat is muted, read or written to, or is gone', () => {
+    expect(after('b', [chats[0], chat('b', { muted: true })])).toBe(true)
+    expect(after('b', [chats[0], chat('b', { unread: 0 })])).toBe(true)
+    // Written to with the count unchanged: your own message from another device.
+    expect(after('b', [chats[0], chat('b', { at: 101 })])).toBe(true)
     expect(after('b', [chats[0]])).toBe(true)
   })
 
+  it('knows when each kind of chat was written to', () => {
+    const of = (c: PhoneChat) => rowStand(c.id, () => [{ c, row: { muted: false, unread: 0 } }]).stand
+    expect(of(dm({ lastActiveAt: 1 }))).not.toBe(of(dm({ lastActiveAt: 2 })))
+    expect(of(group({ lastMessageAt: '2026-01-01' }))).not.toBe(of(group({ lastMessageAt: '2026-01-02' })))
+    expect(of(server)).not.toBe(of({ ...server, thread: { ...(server as any).thread, ts: 5 } } as PhoneChat))
+  })
+
+  it('reads nothing of the list while no row is open', () => {
+    const list = vi.fn(() => chats)
+    expect(rowStand(null, list)).toEqual({ id: null, stand: null })
+    expect(list).not.toHaveBeenCalled()
+  })
+
   it('a row that asks to open for a chat already gone does not', () => {
-    expect(movedOn(rowStand(null, chats), rowStand('gone', chats))).toBe(true)
+    expect(movedOn(stand(null, chats), stand('gone', chats))).toBe(true)
   })
 
   it('opening another row is not its chat changing', () => {
-    expect(movedOn(rowStand(null, chats), rowStand('b', chats))).toBe(false)
-    expect(movedOn(rowStand('b', chats), rowStand('a', chats))).toBe(false)
-    expect(movedOn(rowStand('b', chats), rowStand(null, chats))).toBe(false)
+    expect(movedOn(stand(null, chats), stand('b', chats))).toBe(false)
+    expect(movedOn(stand('b', chats), stand('a', chats))).toBe(false)
+    expect(movedOn(stand('b', chats), stand(null, chats))).toBe(false)
   })
 })
 

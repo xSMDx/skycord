@@ -95,13 +95,26 @@ export const nextOpen = (open: string | null, id: string, wants: boolean): strin
 export const tapWhileOpen = (where: 'row' | 'list' | 'outside'): { close: boolean; swallow: boolean } =>
   ({ close: where !== 'row', swallow: where === 'list' })
 
-/** How the open row's chat stands: its place in the list, muted, unread. Null once it has left the list. */
-export const rowStand = (openId: string | null, rows: readonly { id: string; muted: boolean; unread: number }[]) => {
-  const at = rows.findIndex(r => r.id === openId)
-  return { id: openId, stand: at < 0 ? null : `${at} ${rows[at].muted} ${rows[at].unread}` }
+/** When the chat was last written to. */
+const writtenAt = (c: PhoneChat): number | string =>
+  c.kind === 'dm' ? c.dm.lastActiveAt ?? 0 : c.kind === 'group' ? c.group.lastMessageAt : c.thread.ts
+
+/**
+ * How the open row's chat stands: muted, unread, last written to. Null once it
+ * has left the list. The list is asked for, so that with no row open it is not
+ * read and its changes wake nothing. Its place in the list is left out: another
+ * chat moving must not close the row, which is drawn by its chat's id.
+ */
+export const rowStand = (
+  openId: string | null,
+  list: () => readonly { c: PhoneChat; row: { muted: boolean; unread: number } }[],
+) => {
+  if (openId === null) return { id: null, stand: null }
+  const found = list().find(p => p.c.id === openId)
+  return { id: openId, stand: found ? `${found.row.muted} ${found.row.unread} ${writtenAt(found.c)}` : null }
 }
 
-/** Whether the open row's chat moved, was muted, read or written to, or went: a row left open would be on the wrong one. */
+/** Whether the open row's chat was muted, read or written to, or went: the buttons would act on what is no longer so. */
 export const movedOn = (before: ReturnType<typeof rowStand>, now: ReturnType<typeof rowStand>): boolean =>
   now.id !== null && (now.stand === null || (before.id === now.id && before.stand !== now.stand))
 

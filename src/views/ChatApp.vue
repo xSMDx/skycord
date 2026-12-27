@@ -4332,7 +4332,7 @@ const listenForRow = (on: boolean) => {
 watch(() => openRow.value !== null, listenForRow)
 onBeforeUnmount(() => listenForRow(false))
 watch([view, () => mobileNav.onConversation.value, isMobile], () => { openRow.value = null })
-watch(() => rowStand(openRow.value, phoneChats.value.map(p => p.row)), (now, before) => {
+watch(() => rowStand(openRow.value, () => phoneChats.value), (now, before) => {
   if (movedOn(before, now)) openRow.value = null
 })
 
@@ -7877,8 +7877,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   background:linear-gradient(135deg,var(--accent),#7b68ee);
   display:flex;align-items:center;justify-content:center;color: var(--text-strong);
 }
-
-/* A phone row's face fills its 48px; the dot is ringed in the row's own fill. */
 
 /* Group header avatar */
 .grp-header-av{
