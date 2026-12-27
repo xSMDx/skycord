@@ -2,7 +2,8 @@
  * One link in, one preview out. Every request for a link shares one deadline,
  * and the fetcher comes in as a parameter, so this file opens no connection of
  * its own. It never throws: the caller only learns found, nothing there, or
- * could not reach it (which is remembered for less long).
+ * could not reach it (which is remembered for less long), and of a YouTube link
+ * whether no connection to YouTube was possible at all.
  */
 
 import { sniff } from '../utils/attachmentSniff'
@@ -30,14 +31,15 @@ export interface ResolveDeps {
 export type ResolveResult =
   | { state: 'found'; preview: ResolvedPreview }
   | { state: 'nothing' }
-  | { state: 'failed' }
+  | { state: 'failed'; unreachable?: true }
 
 const LINK_MS = 10_000
 const MB = 1024 * 1024
 const PAGE: ReadRule = { maxBytes: 512 * 1024, over: 'cut', stopAtHeadEnd: true }
 const ANSWER: ReadRule = { maxBytes: 512 * 1024, over: 'fail' }
 const LINKED_PICTURE: ReadRule = { maxBytes: 8 * MB, over: 'fail' }
-const CARD_PICTURE: ReadRule = { maxBytes: 4 * MB, over: 'fail' }
+export const CARD_PICTURE_BYTES = 4 * MB
+const CARD_PICTURE: ReadRule = { maxBytes: CARD_PICTURE_BYTES, over: 'fail' }
 /** Enough to tell a video from a file; nothing more of either is wanted. */
 const FIRST_BYTES: ReadRule = { maxBytes: 64 * 1024, over: 'cut' }
 const FILE_TYPE = /^(?:audio|text|application|binary)\//
@@ -59,7 +61,7 @@ const isHtml = (type: string): boolean => type === 'text/html' || type === 'appl
 
 type Read = Extract<FetchOutcome, { ok: true }>
 type Failure = Extract<FetchOutcome, { ok: false }>
-type Miss = 'nothing' | 'failed'
+type Miss = 'nothing' | 'failed' | 'unreachable'
 /** A draft still needs its picture; a linked picture or video is already whole. */
 type Step = Draft | ResolvedPreview | Miss
 type Stored = { picture: PreviewPicture; body: Buffer }
@@ -67,6 +69,9 @@ type Stored = { picture: PreviewPicture; body: Buffer }
 /** Of a picture as stored: the type and length of its bytes, not what the other server said. */
 const pictureMedia = ({ picture, body }: Stored) =>
   ({ mime: sniff(body).mime, width: picture.width, height: picture.height, size: body.length })
+
+/** No connection at all. A network that blocks a site often answers its name with a private address. */
+const NO_CONNECTION: ReadonlySet<string> = new Set(['dns', 'unreachable', 'timeout', 'blocked'])
 
 const miss = ({ reason, status }: Failure): Miss => {
   if (reason === 'status') return status !== undefined && (status >= 500 || status === 429) ? 'failed' : 'nothing'
@@ -139,7 +144,9 @@ const resolver = (deps: ResolveDeps) => {
   const youtube = async (link: YouTubeLink, url: string, already?: Read): Promise<Step> => {
     const out = await ask(youtubeAnswerUrl(link))
     if (!out.ok) {
-      return out.status === 401 || out.status === 403 ? youtubeFromPage(link, url, already) : miss(out)
+      if (out.status === 401 || out.status === 403) return youtubeFromPage(link, url, already)
+      // Only for a link written as YouTube's: a short link's own server could be slow on purpose.
+      return !already && NO_CONNECTION.has(out.reason) ? 'unreachable' : miss(out)
     }
     return youtubeDraft(link, json(out.body)) ?? 'nothing'
   }
@@ -227,6 +234,7 @@ const resolver = (deps: ResolveDeps) => {
     if (allowHost && !allowHost(url.hostname) && !parseYouTube(url)) return { state: 'nothing' }
 
     const step = await (known(url) ?? other(url))
+    if (step === 'unreachable') return { state: 'failed', unreachable: true }
     if (typeof step === 'string') return { state: step }
     if (!('pictures' in step)) return { state: 'found', preview: step }
     // The picture addresses stop here: the app must never learn them.
