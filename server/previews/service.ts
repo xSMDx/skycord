@@ -180,7 +180,7 @@ export const removePreview = async (
 // ── Fetching ────────────────────────────────────────────────────────────────
 
 /** The cache, the shared fetches and the limits. Null: this link stays plain. */
-const lookups = ({ resolve, keepPicture }: ServiceDeps, now: () => number) => {
+const lookups = ({ resolve, keepPicture, poster }: ServiceDeps, now: () => number) => {
   // A Map keeps insertion order, so putting an entry back marks it as just used.
   const cache = new Map<string, { until: number; result: ResolveResult }>()
   const running = new Map<string, Promise<Answer>>()
@@ -202,11 +202,11 @@ const lookups = ({ resolve, keepPicture }: ServiceDeps, now: () => number) => {
   }
 
   /** Only the two known sites are named: a log of others would be a log of what members share. */
-  const complain = (url: URL): void => {
+  const complain = (url: URL, askingPosters = false): void => {
     const site = parseYouTube(url) ? 'YouTube' : parseSteam(url) ? 'Steam' : null
     if (!site || now() - (said.get(site) ?? -Infinity) < 60 * MINUTE) return
     said.set(site, now())
-    const then = site === 'YouTube' ? 'the app of whoever posts a link to it is asked instead' : 'links to it stay plain'
+    const then = askingPosters ? 'the app of whoever posts a link to it is asked instead' : 'links to it stay plain'
     console.warn(`[previews] could not reach ${site}; ${then}.`)
   }
 
@@ -270,7 +270,7 @@ const lookups = ({ resolve, keepPicture }: ServiceDeps, now: () => number) => {
     const fetch = fetchInTurn(url, author).then(result => {
       running.delete(key)
       // Not cached: the mark covers it, and each author is asked for themselves.
-      if (unreachable(result)) complain(new URL(url))
+      if (unreachable(result)) complain(new URL(url), poster !== undefined)
       else if (result.remember !== false) remember(key, url, result)
       return result
     })

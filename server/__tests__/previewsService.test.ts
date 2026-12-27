@@ -252,7 +252,7 @@ describe('the cache and the limits', () => {
     await service.idle()
     expect(warn.mock.calls.map(c => c.join(' ')).sort()).toEqual([
       '[previews] could not reach Steam; links to it stay plain.',
-      '[previews] could not reach YouTube; the app of whoever posts a link to it is asked instead.',
+      '[previews] could not reach YouTube; links to it stay plain.',
     ])
     clock.now += 3_600_001
     await post('https://youtu.be/ccccccccccc')
