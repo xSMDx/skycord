@@ -52,12 +52,17 @@ export const createChatReads = () => {
   let reads = 0
   return {
     read: (id: string): void => { readAt.set(id, ++reads) },
-    /** Call as a list is asked for; what it returns gives each row's count once the answer is in. */
+    /**
+     * Call as a list is asked for; what it returns gives each row's count once the
+     * answer is in, and says whether the row has been read since.
+     */
     asked: (rows: readonly { id: string; unread?: number }[]) => {
       const since = reads
       const had = new Map(rows.map(r => [r.id, r.unread ?? 0]))
-      return (id: string, now: number, server: number): number =>
-        (readAt.get(id) ?? 0) > since ? now : settleCount(had.get(id) ?? 0, now, server)
+      const readSince = (id: string): boolean => (readAt.get(id) ?? 0) > since
+      const count = (id: string, now: number, server: number): number =>
+        readSince(id) ? now : settleCount(had.get(id) ?? 0, now, server)
+      return Object.assign(count, { readSince })
     },
   }
 }

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import chatApp from '@/views/ChatApp.vue?raw'
+import lastLine from '@/composables/lastLine.ts?raw'
 import item from '../MessageItem.vue?raw'
 import tree from '@/components/modals/ReplyTreeModal.vue?raw'
 import pins from '@/components/modals/PinnedMessagesModal.vue?raw'
@@ -17,7 +18,10 @@ describe('one-line previews go through previewText', () => {
     expect(chatApp).not.toMatch(/lastMsg: payload\.content/)
     expect(chatApp).not.toMatch(/lastMsg:\s+d\.lastMessage \|\| ''/)
     expect(chatApp).toMatch(/previewText\(\{ content: d\.lastMessage, summary: d\.lastAttachments \}\)/)
-    expect((chatApp.match(/lastMsg = previewText\(|lastMsg: previewText\(/g) ?? []).length).toBeGreaterThanOrEqual(5)
+    // The two loaders ask it themselves; every later line is written by noteLast.
+    expect((chatApp.match(/lastMsg: +previewText\(/g) ?? []).length).toBe(2)
+    expect(lastLine).toMatch(/row\.lastMsg = previewText\(payload\)/)
+    expect(chatApp).not.toMatch(/\.lastMsg = /)
   })
 
   it('notifications', () => {

@@ -213,7 +213,7 @@ describe('catching up the chat list', () => {
     expect(noted).toBeGreaterThan(-1)
     expect(noted).toBeLessThan(body.indexOf('await getMyGroups()'))
     expect(body).toContain('\n    groupsData.value = mergeGroups(before, groupsData.value, listed,\n'
-      + "      (id, now, server) => lookingAt('group', id) ? 0 : count(id, now, server))\n")
+      + "      (id, now, server) => lookingAt('group', id) ? 0 : count(id, now, server), count.readSince)\n")
   })
 
   it('tells the server about a count for the chat on screen, or a reload brings it back', () => {
@@ -226,16 +226,16 @@ describe('catching up the chat list', () => {
   })
 
   it('keeps a line that landed while the list was on its way', () => {
-    expect(block('const mergeDMs = ')).toContain(
-      '\n      if (!asked || cur.lastActiveAt === asked.activeAt.get(next.id)) {\n'
-      + '        if (next.lastMsg) cur.lastMsg = next.lastMsg\n'
+    const merge = block('const mergeDMs = ')
+    expect(merge).toContain('\n      if (!asked || cur.lastActiveAt === asked.activeAt.get(next.id)) {\n')
+    expect(merge).toContain('\n        if (next.lastMsg) copyLine(cur, next)\n'
       + '        if (next.lastActiveAt) cur.lastActiveAt = next.lastActiveAt\n      }\n')
   })
 
   it('takes a group’s last line from the list, and keeps the open group’s header on its new row', () => {
     const body = block('const loadMyGroups = ')
     expect(body).toContain('\n    const listed: Group[] = data.groups.map(g => ({\n      ...toGroup(g),\n'
-      + '      lastMsg: previewText({ content: g.lastMessage, summary: g.lastAttachments }),\n      unread: g.unread,\n    }))\n')
+      + '      lastMsg: previewText({ content: g.lastMessage, summary: g.lastAttachments }),\n')
     expect(body).toContain('\n    const open = groupsData.value.find(g => g.id === activeGroup.value?.id)\n'
       + '    if (open) activeGroup.value = open\n')
   })

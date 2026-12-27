@@ -37,6 +37,7 @@ import { catchUp, catchUpAnchors } from '@/composables/catchUp'
 import { createCountAsker, readElsewhere } from '@/composables/countAsker'
 import { createConnectCatchUp, createLatestAnswer } from '@/composables/connectCatchUp'
 import { mergeGroups } from '@/composables/groupMerge'
+import { copyLine, noteLast } from '@/composables/lastLine'
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { installWatcherCue } from '@/composables/watcherCue'
@@ -140,7 +141,7 @@ import { formatChannelName } from '@/utils/channelName'
 // aborted ChatApp's update entirely, taking the sidebar and the incoming-call
 // modal down with it.
 import { convPref, isPinned, isMuted as isConvMuted, levelOf, hidesMuted, setAllConvPrefs, setConvPrefLocal, type ConvPref } from '@/composables/useConvPrefs'
-import { decide, chime, classify, unreadCount, serverOfNotice, everyoneMuteKey, callChats, createRateGate, inCallChat, type ConvRef, type Incoming, type RuleState } from '@/composables/notifyRules'
+import { decide, chime, classify, unreadCount, serverOfNotice, everyoneMuteKey, callChats, createRateGate, inCallChat, mentionsMe, type ConvRef, type Incoming, type RuleState } from '@/composables/notifyRules'
 import { placeMuted, type LevelChoice } from '@/composables/notifyLevels'
 import {
   notify, ringFor, setUnread, setCallTray, onNoticeActivated, onCallAction, onTrayCommand,
@@ -2721,6 +2722,7 @@ const firstSight = createSeenIds()
 const readConversation = (kind: 'dm' | 'group', id: string): void => {
   const row = kind === 'dm' ? dmsData.value.find(x => x.id === id) : groupsData.value.find(x => x.id === id)
   if (row) row.unread = undefined
+  if (row && 'lastMessageAt' in row) row.mentions = undefined
   chatReads.read(id)
   readSync.now(kind, id)
 }
@@ -2849,7 +2851,9 @@ const mergeDMs = (incoming: DM[], asked?: {
       cur.status = next.status
       // A line that landed here while the list was on its way is newer than the list's.
       if (!asked || cur.lastActiveAt === asked.activeAt.get(next.id)) {
-        if (next.lastMsg) cur.lastMsg = next.lastMsg
+        // An empty line here (a friend row, or a call) is not taken, so its author
+        // is not either: the older text stays under the name of who wrote it.
+        if (next.lastMsg) copyLine(cur, next)
         if (next.lastActiveAt) cur.lastActiveAt = next.lastActiveAt
       }
     }
@@ -2908,6 +2912,7 @@ const loadFriends = async (quiet = false) => {
           avatar:   avatarFor(d.username, d.avatar),
           status:   d.status as any,
           lastMsg:  previewText({ content: d.lastMessage, summary: d.lastAttachments }),
+          lastAuthorId: d.lastAuthorId ?? null,
           lastActiveAt: d.lastMessageAt ? +new Date(d.lastMessageAt) : 0,
           unread:   d.unread && d.unread > 0 ? d.unread : undefined,
         })), asked)
@@ -2991,16 +2996,20 @@ const loadMyGroups = async () => {
   try {
     const data = await getMyGroups()
     if (unmounted || !latest()) return
-    // The count and the last line are added here and not in toGroup: a
+    // The counts and the last line are added here and not in toGroup: a
     // group:updated goes through toGroup too, and it carries neither, so it
     // must not be able to erase them.
     const listed: Group[] = data.groups.map(g => ({
       ...toGroup(g),
       lastMsg: previewText({ content: g.lastMessage, summary: g.lastAttachments }),
+      lastAuthorId: g.lastAuthorId ?? null,
+      lastAuthorName: g.lastAuthorName ?? null,
+      lastSystem: g.lastSystem ?? null,
       unread: g.unread,
+      mentions: g.mentions,
     }))
     groupsData.value = mergeGroups(before, groupsData.value, listed,
-      (id, now, server) => lookingAt('group', id) ? 0 : count(id, now, server))
+      (id, now, server) => lookingAt('group', id) ? 0 : count(id, now, server), count.readSince)
     // The open group's header reads its own copy of the row.
     const open = groupsData.value.find(g => g.id === activeGroup.value?.id)
     if (open) activeGroup.value = open
@@ -3311,7 +3320,7 @@ const setupSocket = () => {
       // without feeding the "jump to present" count, which is for what others said.
       if (windowOf('dm', partnerId).live) pushDMMessage(partnerId, msg)
       const mine = dmsData.value.find(d => d.id === partnerId)
-      if (mine) { mine.lastMsg = previewText(payload); mine.lastActiveAt = Date.now() }
+      if (mine) noteLast(mine, payload)
       return
     }
 
@@ -3323,8 +3332,7 @@ const setupSocket = () => {
     if (!system) unhideOnNews(partnerId)
     const dm = dmsData.value.find(d => d.id === partnerId)
     if (dm) {
-      dm.lastMsg = previewText(payload)
-      dm.lastActiveAt = Date.now()
+      noteLast(dm, payload)
       if (!system) {
         // Away: it is news. Reading it as it lands: it is not, and the server's
         // marker follows it, or a reload would bring it back as unread.
@@ -3333,16 +3341,17 @@ const setupSocket = () => {
       }
     } else {
       // New person messaged us — add to DM list
-      dmsData.value.unshift({
+      const row: DM = {
         id:      partnerId,
         name:    payload.authorName,
         avatar:  payload.authorAvatar || avatarFor(payload.authorName),
         avatarCrop: payload.authorAvatarCrop ?? null,
         status:  'online' as any,
-        lastMsg: previewText(payload),
+        lastMsg: '',
         unread:  system ? undefined : 1,
-        lastActiveAt: Date.now(),
-      })
+      }
+      noteLast(row, payload)
+      dmsData.value.unshift(row)
     }
     if (!system) consider({
       type: 'dm', messageId: String(payload._id ?? payload.id ?? ''), partnerId,
@@ -3432,10 +3441,15 @@ const setupSocket = () => {
     if (!mine && !system) unhideOnNews(groupId)
     const g = groupsData.value.find(x => x.id === groupId)
     if (g) {
-      g.lastMsg = previewText(payload)
-      g.lastMessageAt = payload.createdAt || new Date().toISOString()
+      noteLast(g, payload)
       if (!mine && !system) {
-        if (!lookingAt('group', groupId)) g.unread = (g.unread || 0) + 1
+        if (!lookingAt('group', groupId)) {
+          g.unread = (g.unread || 0) + 1
+          // The message does not say whom it mentions, so read it as notifications
+          // do. Not @everyone: the server stores none in a group, and a reload would
+          // take it away again.
+          if (mentionsMe(payload.content, noticeMe())) g.mentions = (g.mentions || 0) + 1
+        }
         else { chatReads.read(groupId); readSync.soon('group', groupId) }
       }
     }
@@ -4880,7 +4894,7 @@ const doSend = async () => {
       ready,
     )
     const dm = dmsData.value.find(d => d.id === activeDM.value!.id)
-    if (dm) { dm.lastMsg = previewText({ content: text, attachments: ready }); dm.lastActiveAt = Date.now() }
+    if (dm) noteLast(dm, { content: text, attachments: ready, authorId: userId, authorName: name })
 
     await nextTick(); msgListRef.value?.scrollToBottom()
 
@@ -4930,7 +4944,7 @@ const doSend = async () => {
       ready,
     )
     const gEntry = groupsData.value.find(d => d.id === activeGroup.value!.id)
-    if (gEntry) { gEntry.lastMsg = previewText({ content: text, attachments: ready }); gEntry.lastMessageAt = new Date().toISOString() }
+    if (gEntry) noteLast(gEntry, { content: text, attachments: ready, authorId: userId, authorName: name })
 
     await nextTick(); msgListRef.value?.scrollToBottom()
 

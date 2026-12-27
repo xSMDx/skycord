@@ -60,4 +60,45 @@ describe('mergeGroups: the group list loaded again over the rows that are there'
     const [a] = mergeGroups([], [row('a')], [row('a', { lastMsg: 'first' })], servers)
     expect(a!.lastMsg).toBe('first')
   })
+
+  it('keeps the author of a line it keeps, whatever the answer’s line says', () => {
+    const [a] = mergeGroups(
+      [row('a')],
+      [row('a', { lastMsg: 'live', lastMessageAt: 't2', lastAuthorId: null, lastAuthorName: null, lastSystem: 'call' })],
+      [row('a', { lastMsg: 'older', lastMessageAt: 't1', lastAuthorId: 'u2', lastAuthorName: 'Ola', lastSystem: null })], servers)
+    expect([a!.lastMsg, a!.lastAuthorId, a!.lastAuthorName, a!.lastSystem]).toEqual(['live', null, null, 'call'])
+  })
+
+  it('takes the author with the answer’s line, null included', () => {
+    const there = [row('a', { lastMsg: 'before', lastAuthorId: 'u2', lastAuthorName: 'Ola', lastSystem: null })]
+    const [a] = mergeGroups(there, there,
+      [row('a', { lastMsg: 'Call ended', lastMessageAt: 't1', lastAuthorId: null, lastAuthorName: null, lastSystem: 'call' })], servers)
+    expect([a!.lastAuthorId, a!.lastAuthorName, a!.lastSystem]).toEqual([null, null, 'call'])
+  })
+})
+
+describe('mergeGroups: how many of the unread mention you', () => {
+  const merged = (here: Partial<MergeRow>, server: Partial<MergeRow>, count: number, readSince = false) => {
+    const there = [row('a', here)]
+    return mergeGroups(there, there, [row('a', server)], () => count, () => readSince)[0]!.mentions
+  }
+
+  it('takes the higher of what is here and what the server says', () => {
+    expect(merged({}, { mentions: 2 }, 5)).toBe(2)
+    expect(merged({ mentions: 3 }, { mentions: 1 }, 5)).toBe(3)
+  })
+
+  it('never says more than the count', () => {
+    expect(merged({ mentions: 4 }, { mentions: 6 }, 2)).toBe(2)
+  })
+
+  it('has none with nothing unread', () => {
+    expect(merged({ mentions: 1 }, { mentions: 1 }, 0)).toBeUndefined()
+    expect(merged({}, {}, 3)).toBeUndefined()
+  })
+
+  it('drops the server’s for a chat read here meanwhile, though something has landed since', () => {
+    expect(merged({}, { mentions: 3 }, 1, true)).toBeUndefined()
+    expect(merged({ mentions: 1 }, { mentions: 3 }, 2, true)).toBe(1)
+  })
 })

@@ -3,7 +3,9 @@
  * while it is on its way, so each row is weighed against how it stood when the
  * list was asked for. A plain function, so the rules can be tested alone.
  */
-export interface MergeRow { id: string; unread?: number; lastMsg?: string; lastMessageAt: string }
+import { copyLine, type LastLine } from './lastLine'
+
+export interface MergeRow extends LastLine { id: string; unread?: number; mentions?: number; lastMessageAt: string }
 
 export const mergeGroups = <R extends MergeRow>(
   asked: readonly Pick<MergeRow, 'id' | 'lastMessageAt'>[],
@@ -11,6 +13,8 @@ export const mergeGroups = <R extends MergeRow>(
   /** The list's rows, with the server's counts. */
   answer: readonly R[],
   count: (id: string, now: number, server: number) => number,
+  /** Whether the group was read here after the list was asked for. */
+  readSince: (id: string) => boolean = () => false,
 ): R[] => {
   const askedAt = new Map(asked.map(r => [r.id, r.lastMessageAt]))
   const here = new Map(now.map(r => [r.id, r]))
@@ -23,10 +27,14 @@ export const mergeGroups = <R extends MergeRow>(
     .filter(r => here.has(r.id) || !askedAt.has(r.id))
     .map(r => {
       const old = here.get(r.id)
-      const row = { ...r, unread: count(r.id, old?.unread ?? 0, r.unread ?? 0) || undefined }
+      const unread = count(r.id, old?.unread ?? 0, r.unread ?? 0)
+      // Once read here, the server's number is from before that. Otherwise the
+      // higher of the two, and either way only mentions that are still unread.
+      const mentions = readSince(r.id) ? old?.mentions ?? 0 : Math.max(old?.mentions ?? 0, r.mentions ?? 0)
+      const row = { ...r, unread: unread || undefined, mentions: Math.min(mentions, unread) || undefined }
       // Something said here while the list was on its way is newer than its line.
       if (old?.lastMsg && old.lastMessageAt !== askedAt.get(r.id)) {
-        row.lastMsg = old.lastMsg
+        copyLine(row, old)
         row.lastMessageAt = old.lastMessageAt
       }
       return row

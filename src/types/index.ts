@@ -76,6 +76,8 @@ export interface DM {
   avatarCrop?: AvatarCrop | null
   status:  Status
   lastMsg: string
+  /** Who wrote `lastMsg`; null for a call line. */
+  lastAuthorId?: string | null
   unread?: number
   lastActiveAt?: number
 }
@@ -109,7 +111,14 @@ export interface Group {
   members:       GroupMember[]
   lastMessageAt: string
   lastMsg?:      string
+  /** Who wrote `lastMsg`, and the name they had then; null for a system line. */
+  lastAuthorId?:   string | null
+  lastAuthorName?: string | null
+  /** Which kind of system line `lastMsg` is (a call, a rename, someone joining); null for a message. */
+  lastSystem?:     string | null
   unread?:       number
+  /** How many of the unread mention you. */
+  mentions?:     number
 }
  
 export interface Member {

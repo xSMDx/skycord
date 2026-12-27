@@ -159,7 +159,7 @@ export const useApi = () => {
     post<{ group: any }>('/conversations/groups', { memberIds, name })
 
   const getMyGroups = () =>
-    get<{ groups: any[] }>('/conversations/groups')
+    get<{ groups: ApiGroupRow[] }>('/conversations/groups')
 
   const getGroupMessages = (groupId: string, cursor: HistoryCursor = {}) =>
     get<HistoryPage>(`/conversations/groups/${groupId}/messages${historyQuery(cursor)}`)
@@ -803,8 +803,24 @@ export interface ApiDM {
   lastMessageAt: string
   /** What the last message carried when it was files alone; null otherwise. */
   lastAttachments?: AttachmentSummary | null
+  /** Who wrote the last message, or ended the call. Absent from an older server. */
+  lastAuthorId?: string | null
   /** Messages from them since you last read this chat (at most 100). Absent from an older server. */
   unread?: number
+}
+
+/** A group as the list sends it: the group, and what the list adds per person. */
+export interface ApiGroupRow {
+  [field: string]: any
+  lastMessage?:     string
+  lastAttachments?: AttachmentSummary | null
+  /** All four are absent from an older server. The first two are null for a system line. */
+  lastAuthorId?:    string | null
+  lastAuthorName?:  string | null
+  lastSystem?:      string | null
+  /** How many of the unread mention you. */
+  mentions?:        number
+  unread?:          number
 }
 
 /** One signed-in device on Settings → Devices. Note there is no sid: rows are
