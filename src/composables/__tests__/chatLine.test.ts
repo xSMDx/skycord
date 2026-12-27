@@ -123,10 +123,11 @@ describe('rowTime: when the last line was said', () => {
 
   // A list of two hundred chats asks two hundred times in a row.
   it('makes its formatters once for each "now", not for each row', () => {
+    const intl = Intl as any
     const Real = { time: Intl.DateTimeFormat, rel: Intl.RelativeTimeFormat }
     let made = 0
-    Intl.DateTimeFormat = class extends Real.time { constructor(...a: []) { super(...a); made++ } } as typeof Intl.DateTimeFormat
-    Intl.RelativeTimeFormat = class extends Real.rel { constructor(...a: []) { super(...a); made++ } } as typeof Intl.RelativeTimeFormat
+    intl.DateTimeFormat = class extends Real.time { constructor(...a: []) { super(...a); made++ } } as typeof Intl.DateTimeFormat
+    intl.RelativeTimeFormat = class extends Real.rel { constructor(...a: []) { super(...a); made++ } } as typeof Intl.RelativeTimeFormat
     try {
       const moments = [at(2026, 12, 27, 9, 0), at(2026, 12, 26), at(2026, 12, 23), at(2026, 12, 1), at(2025, 1, 1)]
       const later = now + 1234
@@ -138,8 +139,8 @@ describe('rowTime: when the last line was said', () => {
       // A minute on they are made again: the phone may have changed its zone.
       expect(made).toBeGreaterThan(first)
     } finally {
-      Intl.DateTimeFormat = Real.time
-      Intl.RelativeTimeFormat = Real.rel
+      intl.DateTimeFormat = Real.time
+      intl.RelativeTimeFormat = Real.rel
     }
   })
 })
