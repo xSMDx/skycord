@@ -43,8 +43,9 @@ const CFG = {
 const WEB = `http://localhost:${CFG.web}`
 /** More than two pages of history, so there is something older to load and to jump to. */
 const LONG = 131
-/** Never looked up: the browser is answered here. */
-const GIF_HOST = 'https://gifs.e2e.test'
+/** On the GIF picker's own site, whose links the app draws straight from there. Never
+ *  asked: the browser is answered here, and the server looks up no link to it. */
+const GIF_HOST = 'https://e2e.klipy.com'
 /** A 320×240 GIF. The screen size is what a page lays out, so one pixel of picture does. */
 const GIF = Buffer.from([
   0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x40, 0x01, 0xf0, 0x00, 0x80, 0x00, 0x00,
