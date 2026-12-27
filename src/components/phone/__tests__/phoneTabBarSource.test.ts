@@ -58,6 +58,8 @@ describe('the pill', () => {
 
   it('is in its place at once when the bar draws and when the width changes', () => {
     expect(script).toMatch(/pill\.jump\(/)
+    // ...and glides when the tab changes, measured after the new one is marked.
+    expect(script).toMatch(/watch\(\(\) => props\.tab, [\s\S]*?pill\.to\(at\)[\s\S]*?flush: 'post'/)
     expect(script).toMatch(/new ResizeObserver/)
     expect(script).toMatch(/onBeforeUnmount\([\s\S]*?disconnect\(\)/)
   })
