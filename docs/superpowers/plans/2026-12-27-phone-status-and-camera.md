@@ -27,6 +27,7 @@
 - Commit locally in small steps. Do not push, open a pull request, merge, tag or deploy.
 - The repo is public: nothing about where the live server is hosted, and no name of the private music provider.
 - Nothing released apps read may change: `phone` is an extra field, `status` keeps its four values.
+- Clients and servers of different versions meet after a release. An old client ignores the new field and shows the dot as today; a new client on an old server gets no field and shows the plain dot, never an error or a blank.
 - Nobody may learn from `phone` that an invisible person is there: it is sent only beside `status: 'online'`.
 - The Android app's background connection never counts as online, so it never counts as a phone either.
 - Look up livekit-client's current docs (Context7) before writing the camera code; the installed version is in `package.json`.
@@ -71,7 +72,7 @@
   // 'presence' event: { userId, status, phone?: true }; REST rows gain `phone?: true` beside `status`
   ```
 
-- [ ] **Step 1: Write the failing tests:** phone only → `phone: true`; phone and computer → no flag; computer leaves → a `presence` event with the flag; computer comes back → one without; two phones → flag; a background connection with `phone: true` → not online; invisible, idle and Do Not Disturb on a phone → no flag in the event or in any list; a handshake with a non-boolean → treated as no phone; a client that sends nothing → no flag. Each list endpoint that sends `status` sends `phone` beside it for a friend on a phone.
+- [ ] **Step 1: Write the failing tests:** phone only → `phone: true`; phone and computer → no flag; computer leaves → a `presence` event with the flag; computer comes back → one without; two phones → flag; a background connection with `phone: true` → not online; invisible, idle and Do Not Disturb on a phone → no flag in the event or in any list; a handshake with a non-boolean → treated as no phone; a client that sends nothing (an old one) → no flag for it, and the events it receives keep `userId` and `status` exactly as they are today. Each list endpoint that sends `status` sends `phone` beside it for a friend on a phone.
 - [ ] **Step 2: Run** with the environment block of `docs/superpowers/plans/2026-12-27-phone-chat-list-data.md` → FAIL.
 - [ ] **Step 3: Implement.** Announce when `onPhone` changes, not only on the first and last connection, and only then, so a third tab says nothing new. A reconnect of the same phone within the grace time announces nothing.
 - [ ] **Step 4: Run** the presence, friends, groups and servers tests and `npx tsc --noEmit -p tsconfig.server.json` → PASS. **Step 5: Commit** `Say when someone is online from a phone`.
@@ -94,7 +95,7 @@
   // StatusDot: prop `phone?: boolean`; its name becomes "Online on their phone"
   ```
 
-- [ ] **Step 1: Write the failing tests:** the phone shape only for `online`; a live event without the flag clears one from a list; the handshake carries `phone` from `isPhoneDevice()`, read again on every attempt; a sideways phone is still a phone; a touch laptop is not; each place that passes a `status` to `StatusDot` passes `phone` with it (source test over all of them).
+- [ ] **Step 1: Write the failing tests:** the phone shape only for `online`; an event or a row without `phone` (an old server) draws the plain dot; a live event without the flag clears one from a list; the handshake carries `phone` from `isPhoneDevice()`, read again on every attempt; a sideways phone is still a phone; a touch laptop is not; each place that passes a `status` to `StatusDot` passes `phone` with it (source test over all of them).
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** The phone is a rounded upright shape with its screen cut out by the same kind of mask, taller than the dot by a third, and keeps the dot's ring of background colour. **Step 4: Run** → PASS.
 - [ ] **Step 5: Look at it** at 9, 10 and 14px in every theme, enlarged, beside the four other shapes. The green must reach 3:1 against its surface.
 - [ ] **Step 6: Commit** `Show a phone for people online from one`.
@@ -124,5 +125,5 @@
 - Create: `scripts/phone-status-camera.e2e.mjs`
 
 - [ ] **Step 1: Write the script:** two accounts; one signs in at 390 wide with touch, then also at 1280; the other sees phone, dot, phone. In a call with two fake cameras at 320, 360 and 390: the row fits with five circles, measured; switching keeps the other side's video running, with no gap longer than the switch; double presses do nothing twice.
-- [ ] **Step 2: Run** → all `ok`, then the whole suite in parallel parts and both typechecks. **Step 3: Commit** `Check phone status and the camera switch end to end`.
+- [ ] **Step 2: Run** → all `ok`, then the whole suite in parallel parts and both typechecks. Update row 6b in `docs/ROADMAP.md` now that it is built. **Step 3: Commit** `Check phone status and the camera switch end to end`.
 - [ ] **Step 4: For the owner, on a real phone, since fake cameras prove little:** the front camera comes first; the switch turns it round; the other person's picture does not freeze for long; back to the front; the same with a headset on and with the call screen on its side.
