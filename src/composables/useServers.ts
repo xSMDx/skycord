@@ -49,6 +49,8 @@ const privateByServer = ref<Record<string, string[]>>({})
 const voiceRestrictionsByServer = ref<Record<string, WireVoiceRestriction[]>>({})
 /** Bumped per openServer call, so a superseded fetch's tail can bail. */
 let openSeq = 0
+/** Which account the store holds: a load asked for before `resetServers` writes nothing after it. */
+let account = 0
 const activeServerId     = ref<string | null>(null)
 const activeChannelId    = ref<string | null>(null)
 /**
@@ -294,6 +296,9 @@ const byCategoryPosition = (a: Category, b: Category) => (a.position ?? 0) - (b.
  * rendered the previous account's channels and messages.
  */
 export const resetServers = () => {
+  account++
+  // A server still opening lands nowhere.
+  openSeq++
   servers.value            = []
   channelsByServer.value   = {}
   categoriesByServer.value = {}
@@ -324,6 +329,15 @@ export const resetServers = () => {
   // inherit the last one's folds.
   collapsedVoice.value = {}
   writeCollapsedVoice(collapsedVoice.value)
+}
+
+/**
+ * For an answer folded in outside this file's loaders: remembers whose store
+ * it is now, and says later whether it still is.
+ */
+export const sameAccount = (): (() => boolean) => {
+  const asked = account
+  return () => asked === account
 }
 
 export const useServers = () => {
@@ -596,12 +610,16 @@ export const useServers = () => {
   // ── I/O ─────────────────────────────────────────────────────────────────
 
   const loadServers = async () => {
+    const asked = account
     const { servers: list } = await api.getMyServers()
+    if (asked !== account) return
     list.forEach(upsertServer)
   }
 
   const loadServerMembers = async (sid: string) => {
+    const asked = account
     const { members } = await api.getServerMembers(sid)
+    if (asked !== account) return
     membersByServer.value[sid] = members.map(toClientMember)
   }
 
@@ -705,7 +723,9 @@ export const useServers = () => {
   }
 
   const loadServerDetail = async (sid: string) => {
+    const asked = account
     const { server, channels, categories, me, voiceRestrictions, privateChannels } = await api.getServerDetail(sid)
+    if (asked !== account) return
     receiveDetail(server, channels, categories, me, voiceRestrictions, privateChannels)
   }
 
@@ -878,7 +898,9 @@ export const useServers = () => {
     const before = channelsByServer.value[sid]
     if (!before) return
     const had = new Set(before.map(c => c.id))
+    const still = sameAccount()
     await loadServerDetail(sid)
+    if (!still()) return
     const now = new Set((channelsByServer.value[sid] ?? []).filter(c => !c.locked).map(c => c.id))
     const gone = (id: string | null): id is string => !!id && had.has(id) && !now.has(id)
     for (const id of had) if (gone(id)) delete unreadChannels.value[id]

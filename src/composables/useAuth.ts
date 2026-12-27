@@ -210,7 +210,10 @@ export const useAuth = () => {
   }
  
   const updateUser = (updates: Partial<PublicUser>) => {
-    if (user.value) user.value = { ...user.value, ...updates }
+    if (!user.value) return
+    // An answer about somebody else: asked for before this account signed in.
+    if (updates.id && updates.id !== user.value.id) return
+    user.value = { ...user.value, ...updates }
   }
  
   const initialize = async () => {

@@ -261,3 +261,26 @@ describe('startup', () => {
     expect(a.accessToken.value).toBe('fresh')
   })
 })
+
+// ── Answers about somebody else ─────────────────────────────────────────────
+
+/** A status or profile save answered after another account signed in. */
+describe('an update that names another account is not merged', () => {
+  it('somebody else\'s answer changes nothing', async () => {
+    const a = await signIn()
+    a.updateUser({ id: 'u2', username: 'bob', status: 'dnd' })
+    expect(a.user.value).toEqual(ME)
+  })
+
+  it('the signed-in person\'s own answer is merged', async () => {
+    const a = await signIn()
+    a.updateUser({ id: 'u1', displayName: 'Ada L.' })
+    expect(a.user.value?.displayName).toBe('Ada L.')
+  })
+
+  it('as is a change that names nobody', async () => {
+    const a = await signIn()
+    a.updateUser({ bio: 'hi' })
+    expect(a.user.value?.bio).toBe('hi')
+  })
+})

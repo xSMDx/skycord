@@ -2,7 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { Volume2 } from 'lucide-vue-next'
 import { useApi } from '@/composables/useApi'
-import { useServers, serverIconFor, fallBackToInitials } from '@/composables/useServers'
+import { useServers, sameAccount, serverIconFor, fallBackToInitials } from '@/composables/useServers'
 import { inviteBanView, isBannedError, BANNED_TEXT } from '@/composables/inviteBan'
 
 const props = defineProps<{ code: string }>()
@@ -89,7 +89,9 @@ const join = async () => {
   joining.value = true
   errorMessage.value = ''
   try {
+    const still = sameAccount()
     const res = await joinServerInvite(props.code)
+    if (!still()) return
     // `joined: false` means "you were already a member" — still success, not
     // an error, so it gets the same "Joined" state as a fresh join.
     //

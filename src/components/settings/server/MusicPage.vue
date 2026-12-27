@@ -14,7 +14,7 @@ import { Minus, Plus, Info, TriangleAlert } from 'lucide-vue-next'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import RollingNumber from '@/components/ui/RollingNumber.vue'
 import { useApi, type WireServer, type WireMusicSettings } from '@/composables/useApi'
-import { useServers } from '@/composables/useServers'
+import { useServers, sameAccount } from '@/composables/useServers'
 import { musicSources, loadMusicSources } from '@/composables/useMusicLibrary'
 import { useSharedHighlight } from '@/motion'
 import {
@@ -30,6 +30,8 @@ const { upsertServer } = useServers()
 
 const form = reactive<WireMusicSettings>({ ...props.server.music })
 const error = ref('')
+// Asked here, not in `send`: closing the app sends too, after the stores were reset.
+const still = sameAccount()
 
 let ticket = 0
 
@@ -38,7 +40,7 @@ const send = async () => {
   const mine = ++ticket
   try {
     const res = await updateServerApi(props.serverId, musicPatchBody({ ...form }, {}))
-    if (mine !== ticket) return
+    if (mine !== ticket || !still()) return
     error.value = ''
     upsertServer(res.server)
   } catch (e: any) {
