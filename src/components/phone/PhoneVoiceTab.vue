@@ -117,7 +117,7 @@ const onFaceError = (e: Event, name: string) => {
 .pvt { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; background: var(--bg-raised); }
 .pvt-body { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px; }
 
-.pvt-room { margin: 0 12px 10px; padding: 10px 6px 10px 14px; border-radius: var(--edge-xl); background: var(--bg-panel); }
+.pvt-room { margin: 0 12px 10px; padding: 10px 6px 10px 14px; border: 1px solid var(--border); border-radius: var(--edge-xl); background: var(--bg-panel); }
 .pvt-top { display: flex; align-items: center; }
 .pvt-name, .pvt-quiet-name {
   flex: 1; min-width: 0; padding: 0; border: 0;

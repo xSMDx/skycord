@@ -246,6 +246,13 @@ describe('all of them', () => {
     }
   })
 
+  // --bg-panel is the page's own colour in some themes, so the edge is the box.
+  it('gives each box that stands on the page an edge', () => {
+    for (const [c, box] of [[chats, '.pch-find'], [voice, '.pvt-room'], [you, '.pyt-group']] as const) {
+      expect(c.rule(box)).toContain('border: 1px solid var(--border)')
+    }
+  })
+
   // The box they are mounted in ends above the tab bar (ChatApp's --tabs-h).
   it('scroll their own list, so the last row ends where their box does', () => {
     for (const [c, body] of [[none, '.pns-body'], [you, '.pyt-body'], [voice, '.pvt-body']] as const) {
