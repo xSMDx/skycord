@@ -1384,6 +1384,29 @@ describe('channel counts from the server', () => {
     expect(s.unreadChannels.value).toEqual({})
   })
 
+  it('a reading noted under an older request still stands when a newer one starts', async () => {
+    const first = held(), second = held()
+    const a = s.loadChannelCounts()
+    s.clearUnread('a')
+    const b = s.loadChannelCounts()
+    first(row('a', { unread: 9 }))
+    second(row('a', { unread: 9 }))
+    await Promise.all([a, b])
+    expect(s.unreadChannels.value).toEqual({})
+  })
+
+  it('a server rejoined before a newer request is not dropped by the older one’s notes', async () => {
+    const first = held(), second = held()
+    const a = s.loadChannelCounts()
+    s.removeServer('s')
+    const b = s.loadChannelCounts()
+    second(row('a', { unread: 2 }))
+    first()
+    await Promise.all([a, b])
+    expect(Object.keys(s.channelRows.value)).toEqual(['a'])
+    expect(s.unreadChannels.value).toEqual({ a: 2 })
+  })
+
   it('an answer that arrives after signing out is thrown away', async () => {
     const send = held()
     const loading = s.loadChannelCounts()

@@ -34,6 +34,7 @@ import { ownEcho } from '@/composables/ownEcho'
 import { statusLabel, setChosenStatus, chosenStatus, startIdleWatch, stopIdleWatch, applyPresence, livePresence, resetPresenceMap, type ChosenStatus } from '@/composables/usePresence'
 import { createBackgroundSocket, mergeCaughtUp, newestDbId, catchUpFrom, type CatchUpSpot } from '@/composables/backgroundSocket'
 import { createConnectCatchUp, createLatestAnswer } from '@/composables/connectCatchUp'
+import { mergeGroups } from '@/composables/groupMerge'
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { installWatcherCue } from '@/composables/watcherCue'
@@ -2172,7 +2173,8 @@ const detailsMembers = computed(() => {
 
 // Leaving the conversation must not strand you on the details of a chat you
 // are no longer in.
-watch([activeDM, activeGroup], () => { showDetails.value = false })
+// By id: a group's row is a new object every time the list is loaded again.
+watch([() => activeDM.value?.id, () => activeGroup.value?.id], () => { showDetails.value = false })
 
 // ── Computed ───────────────────────────────────────────────────────────────
 // groupedChannels / activeChannel / activeServer are all computeds off
@@ -2980,37 +2982,26 @@ const toGroup = (g: any): Group => ({
 
 const loadMyGroups = async () => {
   const count = chatReads.asked(groupsData.value)
-  const saidAt = new Map(groupsData.value.map(g => [g.id, g.lastMessageAt]))
+  const before = groupsData.value.map(g => ({ id: g.id, lastMessageAt: g.lastMessageAt }))
   const latest = groupsAnswer()
   try {
     const data = await getMyGroups()
     if (unmounted || !latest()) return
-    const had = new Map(groupsData.value.map(g => [g.id, g]))
-    const seen: string[] = []
-    // Made while the list was on its way, so not in it: not one that was left.
-    const listed = new Set(data.groups.map(g => g.id))
-    const made = groupsData.value.filter(g => !saidAt.has(g.id) && !listed.has(g.id))
     // The count and the last line are added here and not in toGroup: a
     // group:updated goes through toGroup too, and it carries neither, so it
     // must not be able to erase them.
-    groupsData.value = [...made, ...data.groups.map(g => {
-      const old = had.get(g.id)
-      const row: Group = { ...toGroup(g), lastMsg: previewText({ content: g.lastMessage, summary: g.lastAttachments }) }
-      // Something said here while the list was on its way is newer than its line.
-      if (old?.lastMsg && old.lastMessageAt !== saidAt.get(g.id)) {
-        row.lastMsg = old.lastMsg
-        row.lastMessageAt = old.lastMessageAt
-      }
-      const looking = lookingAt('group', g.id)
-      const unread = looking ? 0 : count(g.id, old?.unread ?? 0, g.unread ?? 0)
-      if (unread) row.unread = unread
-      if (looking && g.unread) seen.push(row.id)
-      return row
-    })]
+    const listed: Group[] = data.groups.map(g => ({
+      ...toGroup(g),
+      lastMsg: previewText({ content: g.lastMessage, summary: g.lastAttachments }),
+      unread: g.unread,
+    }))
+    groupsData.value = mergeGroups(before, groupsData.value, listed,
+      (id, now, server) => lookingAt('group', id) ? 0 : count(id, now, server))
     // The open group's header reads its own copy of the row.
     const open = groupsData.value.find(g => g.id === activeGroup.value?.id)
     if (open) activeGroup.value = open
-    for (const id of seen) readConversation('group', id)
+    // The server still counts what is on screen: tell it, or a reload brings the count back.
+    for (const g of data.groups) if (g.unread && lookingAt('group', g.id)) readConversation('group', g.id)
   } catch (e) { console.error('[loadMyGroups]', e) }
 }
 
@@ -3338,7 +3329,7 @@ const setupSocket = () => {
         // Away: it is news. Reading it as it lands: it is not, and the server's
         // marker follows it, or a reload would bring it back as unread.
         if (!lookingAt('dm', partnerId)) dm.unread = (dm.unread || 0) + 1
-        else readSync.soon('dm', partnerId)
+        else { chatReads.read(partnerId); readSync.soon('dm', partnerId) }
       }
     } else {
       // New person messaged us — add to DM list
@@ -3445,7 +3436,7 @@ const setupSocket = () => {
       g.lastMessageAt = payload.createdAt || new Date().toISOString()
       if (!mine && !system) {
         if (!lookingAt('group', groupId)) g.unread = (g.unread || 0) + 1
-        else readSync.soon('group', groupId)
+        else { chatReads.read(groupId); readSync.soon('group', groupId) }
       }
     }
     if (!system) consider({
@@ -3486,8 +3477,10 @@ const setupSocket = () => {
       void refreshChannelCounts()
     }
     // Read as it lands, or counted: muted or not, with mentions kept apart too.
-    if (looking) readSync.soon('channel', channelId)
-    else markUnread(channelId, kind === 'mention')
+    if (looking) {
+      clearUnread(channelId)
+      readSync.soon('channel', channelId)
+    } else markUnread(channelId, kind === 'mention')
     const alerts = kind !== null
     if (!looking && alerts) noteAlert(channelId)
     void (async () => {

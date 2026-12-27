@@ -663,7 +663,10 @@ export const useServers = () => {
    */
   const loadChannelCounts = async () => {
     const seq = ++countsSeq
-    const since = changed = new Map<string, Change>()
+    // An older request still out has heard things this answer may be too early
+    // for, so its notes carry over. Not what was removed: this request is sent
+    // after that, and you may be back in by then.
+    const since = changed = new Map<string, Change>([...changed ?? []].filter(([, what]) => what !== 'gone'))
     try {
       const { channels } = await api.getChannelList()
       // A newer request, or a sign-out, has made this answer worthless.

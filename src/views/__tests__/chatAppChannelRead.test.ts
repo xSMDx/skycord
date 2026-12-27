@@ -49,12 +49,12 @@ describe('one rule for what is on screen', () => {
 })
 
 describe('the count of a channel', () => {
-  it('is cleared only by readChannel, which tells the server', () => {
+  it('is cleared by readChannel, which tells the server, and by a message that lands on screen', () => {
     const body = block('const readChannel = ')
     expect(body).toContain('clearUnread(cid)')
     expect(body).toContain('clearAlert(cid)')
     expect(body).toContain("readSync.now('channel', cid)")
-    expect(count(code, 'clearUnread(')).toBe(1)
+    expect(count(code, 'clearUnread(')).toBe(2)
   })
 
   it('is read by looking in one place only', () => {
@@ -79,8 +79,23 @@ describe('the count of a channel', () => {
 
   it('follows a message that lands on screen, and counts one that does not', () => {
     const handler = source.slice(source.indexOf("socketOn('onChannelMessage'"), source.indexOf("socketOn('onChannelCreated'"))
-    expect(handler).toContain("\n    if (looking) readSync.soon('channel', channelId)\n    else markUnread(channelId, kind === 'mention')\n")
+    // Cleared as well as sent: a list of counts on its way has to hear of the reading.
+    expect(handler).toContain("\n    if (looking) {\n      clearUnread(channelId)\n      readSync.soon('channel', channelId)\n"
+      + "    } else markUnread(channelId, kind === 'mention')\n")
     expect(count(handler, 'classify(')).toBe(1)
+  })
+
+  it('notes a DM or group message read as it lands, so a list on its way hears of it', () => {
+    expect(app).toContain("else { chatReads.read(partnerId); readSync.soon('dm', partnerId) }\n")
+    expect(app).toContain("else { chatReads.read(groupId); readSync.soon('group', groupId) }\n")
+    // No reading by looking that goes unnoted.
+    expect(count(code, 'readSync.soon(')).toBe(3)
+  })
+
+  it('leaves a chat’s details open when its row is only loaded again', () => {
+    expect(app).toContain(
+      'watch([() => activeDM.value?.id, () => activeGroup.value?.id], () => { showDetails.value = false })\n')
+    expect(code).not.toContain('watch([activeDM, activeGroup]')
   })
 })
 
@@ -169,7 +184,7 @@ describe('catching up the chat list', () => {
     expect(noted).toBeLessThan(friends.indexOf('api.getMyDMs()'))
     const groups = block('const loadMyGroups = ')
     expect(groups).toContain('\n  const count = chatReads.asked(groupsData.value)\n'
-      + '  const saidAt = new Map(groupsData.value.map(g => [g.id, g.lastMessageAt]))\n')
+      + '  const before = groupsData.value.map(g => ({ id: g.id, lastMessageAt: g.lastMessageAt }))\n')
     expect(groups.indexOf('const count = ')).toBeLessThan(groups.indexOf('await getMyGroups()'))
   })
 
@@ -182,18 +197,22 @@ describe('catching up the chat list', () => {
     expect(count(code, '})), asked)')).toBe(1)
   })
 
-  it('settles a group’s count by the same rule, none for the one on screen', () => {
-    expect(block('const loadMyGroups = ')).toContain("\n      const looking = lookingAt('group', g.id)\n"
-      + '      const unread = looking ? 0 : count(g.id, old?.unread ?? 0, g.unread ?? 0)\n'
-      + '      if (unread) row.unread = unread\n')
+  it('merges the group list by mergeGroups, against the rows as they were asked for', () => {
+    const body = block('const loadMyGroups = ')
+    const noted = body.indexOf('\n  const before = groupsData.value.map(g => ({ id: g.id, lastMessageAt: g.lastMessageAt }))\n')
+    expect(noted).toBeGreaterThan(-1)
+    expect(noted).toBeLessThan(body.indexOf('await getMyGroups()'))
+    expect(body).toContain('\n    groupsData.value = mergeGroups(before, groupsData.value, listed,\n'
+      + "      (id, now, server) => lookingAt('group', id) ? 0 : count(id, now, server))\n")
   })
 
   it('tells the server about a count for the chat on screen, or a reload brings it back', () => {
     expect(block('const mergeDMs = ')).toContain("\n    if (looking && next.unread) readConversation('dm', next.id)\n")
     const groups = block('const loadMyGroups = ')
-    expect(groups).toContain('\n      if (looking && g.unread) seen.push(row.id)\n')
+    const reads = "\n    for (const g of data.groups) if (g.unread && lookingAt('group', g.id)) readConversation('group', g.id)\n"
+    expect(groups).toContain(reads)
     // After the rows are in: reading clears the row it finds.
-    expect(groups).toContain("\n    for (const id of seen) readConversation('group', id)\n")
+    expect(groups.indexOf(reads)).toBeGreaterThan(groups.indexOf('groupsData.value = mergeGroups('))
   })
 
   it('keeps a line that landed while the list was on its way', () => {
@@ -201,23 +220,12 @@ describe('catching up the chat list', () => {
       '\n      if (!asked || cur.lastActiveAt === asked.activeAt.get(next.id)) {\n'
       + '        if (next.lastMsg) cur.lastMsg = next.lastMsg\n'
       + '        if (next.lastActiveAt) cur.lastActiveAt = next.lastActiveAt\n      }\n')
-    expect(block('const loadMyGroups = ')).toContain(
-      '\n      if (old?.lastMsg && old.lastMessageAt !== saidAt.get(g.id)) {\n'
-      + '        row.lastMsg = old.lastMsg\n        row.lastMessageAt = old.lastMessageAt\n      }\n')
-  })
-
-  it('keeps a group made while the list was on its way', () => {
-    const body = block('const loadMyGroups = ')
-    expect(body).toContain('\n    const listed = new Set(data.groups.map(g => g.id))\n'
-      + '    const made = groupsData.value.filter(g => !saidAt.has(g.id) && !listed.has(g.id))\n')
-    expect(body).toContain('\n    groupsData.value = [...made, ...data.groups.map(g => {\n')
-    expect(body).toContain('\n      return row\n    })]\n')
   })
 
   it('takes a group’s last line from the list, and keeps the open group’s header on its new row', () => {
     const body = block('const loadMyGroups = ')
-    expect(body).toContain(
-      'const row: Group = { ...toGroup(g), lastMsg: previewText({ content: g.lastMessage, summary: g.lastAttachments }) }\n')
+    expect(body).toContain('\n    const listed: Group[] = data.groups.map(g => ({\n      ...toGroup(g),\n'
+      + '      lastMsg: previewText({ content: g.lastMessage, summary: g.lastAttachments }),\n      unread: g.unread,\n    }))\n')
     expect(body).toContain('\n    const open = groupsData.value.find(g => g.id === activeGroup.value?.id)\n'
       + '    if (open) activeGroup.value = open\n')
   })
