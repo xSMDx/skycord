@@ -186,7 +186,7 @@ describe('resolveLink: pages and files', () => {
     expect(r.calls[0].req.rule('application/xhtml+xml')).toEqual({ maxBytes: 524_288, over: 'cut', stopAtHeadEnd: true })
     expect(r.calls[0].req.rule('image/gif')).toEqual({ maxBytes: 8 * 1024 * 1024, over: 'fail' })
     expect(r.calls[0].req.rule('video/mp4')).toEqual({ maxBytes: 65_536, over: 'cut' })
-    expect(r.calls[0].req.rule('application/pdf')).toBeNull()
+    expect(r.calls[0].req.rule('font/woff2')).toBeNull()
   })
 
   it('names the site it ended on', async () => {

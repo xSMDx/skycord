@@ -6,6 +6,7 @@
  */
 
 import { sniff } from '../utils/attachmentSniff'
+import { linkedFile } from './files'
 import { gifTitle, isAnimated, isGifPage } from './gifs'
 import { decodeHtml, readMeta } from './pageMeta'
 import { parseSteam, steamAnswerUrl, steamDraft } from './steam'
@@ -37,7 +38,11 @@ const PAGE: ReadRule = { maxBytes: 512 * 1024, over: 'cut', stopAtHeadEnd: true 
 const ANSWER: ReadRule = { maxBytes: 512 * 1024, over: 'fail' }
 const LINKED_PICTURE: ReadRule = { maxBytes: 8 * MB, over: 'fail' }
 const CARD_PICTURE: ReadRule = { maxBytes: 4 * MB, over: 'fail' }
-const VIDEO_PROBE: ReadRule = { maxBytes: 64 * 1024, over: 'cut' }
+/** Enough to tell a video from a file; nothing more of either is wanted. */
+const FIRST_BYTES: ReadRule = { maxBytes: 64 * 1024, over: 'cut' }
+const FILE_TYPE = /^(?:audio|text|application|binary)\//
+/** The type is the other server's to write, so only a plain, short one is kept. */
+const PLAIN_TYPE = /^[\w.+-]{1,60}\/[\w.+-]{1,80}$/
 
 const KNOWN = [
   'youtube.com', 'youtu.be', 'ytimg.com', 'steampowered.com', 's.team',
@@ -104,7 +109,7 @@ const resolver = (deps: ResolveDeps) => {
     get(url, 'text/html,application/xhtml+xml,image/*;q=0.9,video/*;q=0.8,*/*;q=0.5', type =>
       isHtml(type) ? PAGE
         : type.startsWith('image/') ? LINKED_PICTURE
-          : type.startsWith('video/') ? VIDEO_PROBE
+          : type.startsWith('video/') || FILE_TYPE.test(type) ? FIRST_BYTES
             : null)
 
   const ask = (url: string) => get(url, 'application/json', type => (type === 'application/json' ? ANSWER : null))
@@ -167,9 +172,9 @@ const resolver = (deps: ResolveDeps) => {
     if (signInPage(final) && !signInPage(url)) return 'nothing'
     if (isHtml(out.type)) return pageDraft(out)
 
-    const file = final.pathname.slice(final.pathname.lastIndexOf('/') + 1)
-    let name = file
-    try { name = decodeURIComponent(file) } catch { /* shown as written */ }
+    const last = final.pathname.slice(final.pathname.lastIndexOf('/') + 1)
+    let name = last
+    try { name = decodeURIComponent(last) } catch { /* shown as written */ }
     const card = {
       site: hostName(final), title: cleanText(name, 200), description: null, author: null, adult: false,
     }
@@ -179,10 +184,21 @@ const resolver = (deps: ResolveDeps) => {
       const kind = isAnimated(out.body) ? 'gif' : 'image'
       return { ...card, kind, picture, media: pictureMedia({ picture, body: out.body }) }
     }
-    const found = sniff(out.body)
-    if (found.kind !== 'video') return 'nothing'
-    const media = { mime: found.mime, width: found.width, height: found.height, size: out.length }
-    return { ...card, kind: 'video', picture: null, media }
+    const file = linkedFile(url, final, out.type)
+    // Sound often comes in the same container as video.
+    const found = out.type.startsWith('audio/') || file?.audio ? null : sniff(out.body)
+    if (found?.kind === 'video') {
+      const media = { mime: found.mime, width: found.width, height: found.height, size: out.length }
+      return { ...card, kind: 'video', picture: null, media }
+    }
+    if (!file) return 'nothing'
+    const media = {
+      mime: PLAIN_TYPE.test(out.type) ? out.type : 'application/octet-stream',
+      width: null, height: null, size: out.length ?? (out.complete ? out.body.length : null),
+    }
+    // The name keeps its ending, and the site is the one in the message: what a click opens.
+    const kind = file.audio ? 'audio' : 'file'
+    return { ...card, kind, site: hostName(url), title: file.name, picture: null, media }
   }
 
   /** The first candidate that can be kept. A card never fails for its picture. */
