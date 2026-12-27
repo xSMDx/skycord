@@ -7,13 +7,17 @@
  */
 
 import { randomBytes } from 'crypto'
+import { config } from '../config/env'
 import { Message } from '../models/Message'
 import { keyedLock } from '../utils/keyedLock'
 import { allowsInChannel, messageAccessFor } from '../utils/messageAccess'
 import { classifyHas } from '../utils/searchFields'
-import type { SavedMessage } from './hook'
+import { sendPreviews } from './broadcast'
+import { onMessageSaved, type SavedMessage } from './hook'
 import { cacheKey, previewLinks } from './links'
-import type { ResolveResult } from './resolve'
+import { savePicture } from './pictures'
+import { resolveLink, type ResolveResult } from './resolve'
+import { fetchPublic } from './safeFetch'
 import { parseSteam } from './steam'
 import type { LinkPreview } from './types'
 import { parseYouTube } from './youtube'
@@ -315,4 +319,35 @@ export const createPreviewService = (deps: ServiceDeps): {
   }
 
   return { saved, idle }
+}
+
+// ── Starting ────────────────────────────────────────────────────────────────
+
+/** Links back to this instance get no card. An unreadable setting is skipped. */
+const hostsOfOurOwn = (): string[] => [config.cors.clientOrigin, config.email.appUrl].flatMap(address => {
+  try {
+    const { hostname } = new URL(address)
+    return hostname ? [hostname] : []
+  } catch {
+    return []
+  }
+})
+
+/**
+ * Wires the service to saved messages, once, at boot. With previews off a new
+ * message is not looked at; edits still are, so that the card of a link edited
+ * out leaves with it, and nothing is ever fetched.
+ */
+export const startPreviews = (): ReturnType<typeof createPreviewService> => {
+  const { mode, steamCountry } = config.previews
+  const resolve: ServiceDeps['resolve'] = async url => mode === 'off'
+    ? { state: 'nothing' }
+    : resolveLink(url, { fetch: fetchPublic, savePicture, steamCountry, knownOnly: mode === 'known' })
+  const service = createPreviewService({
+    resolve,
+    send: sendPreviews,
+    ownHosts: hostsOfOurOwn(),
+  })
+  onMessageSaved(mode === 'off' ? (msg, how) => { if (how === 'edit') service.saved(msg, how) } : service.saved)
+  return service
 }

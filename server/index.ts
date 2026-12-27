@@ -8,6 +8,7 @@ import { backfillSearchFields } from './utils/searchBackfill'
 import { readInstanceProfile, scanInstanceDir, instanceDir } from './utils/instanceProfile'
 import { sweepAttachments } from './services/attachments'
 import { sweepPictures } from './previews/pictures'
+import { startPreviews } from './previews/service'
 
 const start = async () => {
   try { config } catch (err) {
@@ -70,6 +71,8 @@ const start = async () => {
 
   initSocket(httpServer)
   console.log('✓ Socket.io ready')
+  // After the socket, which the cards are sent over.
+  startPreviews()
 
   /**
    * Bind to a single interface, loopback by default.
