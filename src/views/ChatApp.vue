@@ -5451,10 +5451,11 @@ onBeforeUnmount(() => {
   // one's status dots while its own presence events are still arriving.
   resetPresenceMap()
   // And what this one's chats left: the channels that alerted, who was typing,
-  // and the messages themselves.
+  // the messages themselves, and which chats are muted and pinned.
   resetAlerts()
   resetTyping()
   resetMessages()
+  setAllConvPrefs({})
   if (_typingTimer) clearTimeout(_typingTimer)
   // A hover in flight when the component goes away — logging out with the
   // pointer resting on a rail server — would otherwise fire its timer into a
