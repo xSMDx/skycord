@@ -342,6 +342,8 @@ const stopBackground = appBridge()?.onBackground?.(b => { backgrounded.value = !
 onBeforeUnmount(() => stopBackground?.())
 const pageAlerts = computed(() => alertsBelongToPage(appBridge()?.platform, backgrounded.value))
 const appFocused = computed(() => !backgrounded.value && (windowInFront.value ?? domFocused.value))
+/** The window in front, and on a phone the conversation pane showing: what is open there is being looked at. */
+const inView = (): boolean => appFocused.value && (!isMobile.value || mobileNav.onConversation.value)
 onMounted(() => {
   window.addEventListener('focus', syncFocus)
   window.addEventListener('blur', syncFocus)
@@ -365,9 +367,9 @@ const incomingCall = computed<{ room: string; kind: 'dm' | 'group'; convId: stri
     if (modalAckedRooms.value.has(room)) continue    // declined / seen in-chat / left
     if (engagedCallRooms.value.has(room)) continue   // already accepted/joined this call
     if (room === joiningFromApp.value) continue      // answered in the Android app, joining now
-    // Viewing it → the CallBar shows it. Only while the window is in front:
-    // an open chat in a hidden window is a call nobody would see.
-    if (room === openRoom && appFocused.value) continue
+    // Viewing it → the CallBar shows it. Only while it can be seen: an open chat
+    // in a hidden window, or behind a phone's list, is a call nobody would see.
+    if (room === openRoom && inView()) continue
     if (ids.includes(myId) || ids.length === 0) continue   // I'm in it, or it's empty
 
     if (room.startsWith('dm:')) {
@@ -1622,13 +1624,14 @@ const dismissCurrentCall = () => {
 // so leaving and re-entering the chat doesn't re-trigger the ring modal. Modal
 // only — the in-chat bar stays visible regardless.
 //
-// Only while the window is in front: the bar is "seen" only if someone can see
-// it. Acknowledging it in a window hidden in the tray swallowed the call — the
-// person whose chat happened to be open could never ring you. Coming back to
-// the window acknowledges it then, which also closes the call window.
-watch([currentCall, activeCalls, appFocused], () => {
+// Only while it is in view: the bar is "seen" only if someone can see it.
+// Acknowledging it in a window hidden in the tray swallowed the call — the
+// person whose chat happened to be open could never ring you — and so did the
+// chat you went back from on a phone. Coming back to the window, or opening the
+// chat again, acknowledges it then, which also closes the call window.
+watch([currentCall, activeCalls, inView], () => {
   const c = currentCall.value
-  if (!c || !appFocused.value) return
+  if (!c || !inView()) return
   const myId = authUser.value?.id || ''
   const room = voiceRoomName(c.kind, c.id, myId)
   const ids = activeCalls.value[room]
