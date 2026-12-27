@@ -2,7 +2,8 @@
 
 **Status:** the owner picked direction A, "By kind", on 2026-12-27 and asked for previews of common files
 and GIFs in the same update (section 12). The server side (sections 5 to 9) is built on the branch
-`link-previews`; the cards follow `docs/superpowers/plans/2026-12-27-link-previews-app.md`.
+`link-previews`; the cards follow `docs/superpowers/plans/2026-12-27-link-previews-app.md`. Section 13 came after
+the first release of it and follows `docs/superpowers/plans/2026-12-27-youtube-from-the-poster.md`.
 **Date:** 2026-12-27
 **Branch:** `link-previews`, from `334e55b` (v0.27.0)
 
