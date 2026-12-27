@@ -1,0 +1,324 @@
+#!/usr/bin/env node
+/**
+ * The phone's four tabs in the real app: each one opens, the edge swipe that
+ * goes back, the connection strip and the bar at large text.
+ *
+ * Four widths in Dark and Light, and one with reduced motion, at the same time:
+ *
+ *   T1  each tab opens and says where it is
+ *   T2  nothing scrolls sideways
+ *   T3  everything tappable in the bar and the heads is at least 44px
+ *   T4  the last row of each list scrolls clear of the bar
+ *   E1  a drag from the edge goes back, from a message, from between two
+ *       messages and from the header; a short slow one stays
+ *   E2  a drag up from the edge scrolls and goes nowhere
+ *   E3  a swipe the browser takes away settles on the conversation
+ *   E4  the row of picked files still scrolls sideways under a finger
+ *   S1  offline, the strip is under the head of each tab and covers nothing
+ *   S2  the same in a conversation, and with a status bar above
+ *   S3  "Back online" leaves without covering the head
+ *   B1  the bar is 60px, and the lists end where it starts
+ *   B2  at twice the text size it grows with its labels, and the badges leave
+ *       the icons to be seen
+ *
+ * Headless Chrome has a back swipe of its own, so the app is made the first
+ * entry in its history. The edge swipe is only the app's when it is installed,
+ * hence navigator.standalone.
+ *
+ * What it needs and which settings it takes: scripts/lib/e2eApp.mjs.
+ * Prints one line per check. Exits 0 when every check passed, 1 otherwise.
+ */
+import { api, befriend, breakable, check, makeServer, openTab, register, runE2E, sleep, waitFor } from './lib/e2eApp.mjs'
+
+const SIZES = [
+  ...[320, 360, 390, 430].flatMap(width => ['dark', 'light'].map(theme => ({ width, theme }))),
+  { width: 390, theme: 'dark', reducedMotion: 'reduce' },
+].map(({ width, theme, reducedMotion }) => ({
+  size: `${width} ${theme}${reducedMotion ? ' reduced' : ''}`, phone: true,
+  viewport: { width, height: width < 390 ? 640 : 844 }, light: theme === 'light', reducedMotion,
+}))
+
+const TABS = [
+  { name: 'Chats', head: '.sidebar .pch', title: '.sidebar .pth-title', body: '.sidebar .sb-body', row: '.pc-row' },
+  { name: 'Servers', head: '.sidebar .sb-header', title: '.sb-header-name', body: '.sidebar .sb-body', row: '.ch-item' },
+  { name: 'Voice', head: '.sidebar .pth', title: '.sidebar .pth-title', body: '.pvt-body', row: '.pvt-body > *' },
+  { name: 'You', head: '.sidebar .pth', title: '.sidebar .pth-title', body: '.pyt-body', row: '.pyt-body button' },
+]
+
+/** As Android's text size does: every text twice as big, its line with it. */
+const bigText = (page, factor = 2) => page.evaluate(factor => {
+  const all = [...document.querySelectorAll('body, body *')]
+  const was = all.map(e => { const s = getComputedStyle(e); return [parseFloat(s.fontSize), s.lineHeight] })
+  all.forEach((e, i) => {
+    e.style.setProperty('font-size', `${was[i][0] * factor}px`, 'important')
+    if (was[i][1].endsWith('px')) e.style.setProperty('line-height', `${parseFloat(was[i][1]) * factor}px`, 'important')
+  })
+}, factor)
+
+runE2E('tabs', async ({ open, signIn, shot, together }) => {
+  const F = await register('f', 'Fin Adler')
+  const crowd = await Promise.all(Array.from({ length: 12 }, (_, i) => register(`c${i}`, `Crowd ${i + 1}`)))
+  const dm = (from, to, content) => api(`/messages/dm/${to.id}`, { token: from.token, body: { content, authorName: from.name } })
+
+  const phone = async at => {
+    const { size } = at
+    const say = (name, ok, detail) => check(`${size}  ${name}`, ok, detail)
+    const me = await register(size.replace(/ /g, ''), `Me ${size}`)
+    for (const p of [F, ...crowd]) await befriend(p, me)
+    const server = await makeServer(F, `Studio ${size}`, [me], Array.from({ length: 16 }, (_, i) => `room-${i + 1}`))
+    for (const p of crowd) await dm(p, me, 'hello')
+    // Two writers in turn, so that the messages stand apart.
+    for (let i = 0; i < 24; i++) await (i % 2 ? dm(F, me, `their line ${i}`) : dm(me, F, `my line ${i}`))
+
+    const ctx = await open(at)
+    await ctx.addInitScript(() => Object.defineProperty(navigator, 'standalone', { get: () => true }))
+    const line = await breakable(ctx)
+    const page = await signIn(ctx, me)
+    const cdp = await ctx.newCDPSession(page)
+    await page.locator(`.pc-row[data-chat="${F.id}"]`).waitFor()
+    await cdp.send('Page.resetNavigationHistory')
+    await sleep(1200)
+
+    const box = sel => page.evaluate(sel => {
+      const e = [...document.querySelectorAll(sel)].find(e => e.getBoundingClientRect().width > 0)
+      const r = e?.getBoundingClientRect()
+      return r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height } : null
+    }, sel)
+    const sideways = () => page.evaluate(() => document.scrollingElement.scrollWidth > innerWidth
+      || [...document.querySelectorAll('.sb-body, .pvt-body, .pyt-body, .ml')].some(e => e.clientWidth && e.scrollWidth > e.clientWidth))
+    const small = () => page.evaluate(() => [...document.querySelectorAll('.ptb button, .sidebar .pth button, .sidebar .sb-header, .chat-header button')]
+      .map(e => [e, e.getBoundingClientRect()])
+      .filter(([, r]) => r.width > 0 && r.left >= 0 && r.right <= innerWidth && (r.height < 43.5 || r.width < 43.5))
+      .map(([e, r]) => `${e.className} ${Math.round(r.width)}x${Math.round(r.height)}`))
+    const goTab = async name => { await openTab(page, name); await sleep(900) }
+
+    // ── The tabs ──────────────────────────────────────────────────────────
+    for (const tab of TABS) {
+      await goTab(tab.name)
+      const where = await page.evaluate(t => ({
+        current: document.querySelector('.ptb-tab[aria-current="page"] .ptb-label')?.textContent.trim(),
+        title: document.querySelector(t)?.textContent.trim(),
+      }), tab.title)
+      say(`T1 ${tab.name}: opens and says where it is`, where.current === tab.name && where.title === (tab.name === 'Servers' ? server.name : tab.name), JSON.stringify(where))
+      say(`T2 ${tab.name}: nothing scrolls sideways`, !(await sideways()))
+      const tiny = await small()
+      say(`T3 ${tab.name}: bar and head targets are 44px`, tiny.length === 0, tiny.join(', '))
+      const last = await page.evaluate(({ body, row }) => {
+        const b = document.querySelector(body)
+        if (b) b.scrollTop = b.scrollHeight
+        const rows = [...document.querySelectorAll(row)].filter(e => e.getBoundingClientRect().height > 0)
+        const r = rows.at(-1)?.getBoundingClientRect()
+        const bar = document.querySelector('.ptb').getBoundingClientRect()
+        return r ? { row: Math.round(r.bottom), bar: Math.round(bar.top) } : null
+      }, tab)
+      say(`T4 ${tab.name}: the last row scrolls clear of the bar`, !!last && last.row <= last.bar, JSON.stringify(last))
+      await page.evaluate(body => { const b = document.querySelector(body); if (b) b.scrollTop = 0 }, tab.body)
+    }
+
+    // ── The edge swipe ────────────────────────────────────────────────────
+    await goTab('Chats')
+    const openChat = async () => {
+      if (await page.locator('.shell.m-chat').count()) return
+      await page.locator(`.pc-row[data-chat="${F.id}"] .pc-main`).tap()
+      await sleep(900)
+    }
+    /** A conversation that is surely in its place, after whatever went before. */
+    const fresh = async () => {
+      const stuck = await page.locator('.shell.m-drag').count()
+      if (stuck) { await page.reload(); await page.locator(`.pc-row[data-chat="${F.id}"]`).waitFor(); await sleep(800) }
+      await openChat()
+    }
+    const state = () => page.evaluate(() => ({
+      up: !!document.querySelector('.shell.m-chat'), drag: !!document.querySelector('.shell.m-drag'),
+      m: Number(document.querySelector('.shell').style.getPropertyValue('--m')),
+    }))
+    const finger = async (from, by, { ms = 240, steps = 12, end = 'touchEnd' } = {}) => {
+      const at = i => [{ x: Math.round(from.x + by.x * i / steps), y: Math.round(from.y + by.y * i / steps) }]
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) })
+      for (let i = 1; i <= steps; i++) { await sleep(ms / steps); await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i) }) }
+      await cdp.send('Input.dispatchTouchEvent', { type: end, touchPoints: [] })
+      await sleep(900)
+    }
+    await openChat()
+    /** Heights at the edge: on a message, between two, and on the header. */
+    const starts = () => page.evaluate(() => {
+      const list = document.querySelector('.chat .ml').getBoundingClientRect()
+      const head = document.querySelector('.chat-header').getBoundingClientRect()
+      const found = { header: head.top + head.height / 2 }
+      for (let y = list.top + 60; y < list.bottom - 60; y += 2) {
+        const hit = document.elementFromPoint(12, y)
+        const kind = hit.closest('.msg') ? 'message' : 'between'
+        found[kind] ??= y + 1
+      }
+      return found
+    })
+    const ys = await starts()
+    for (const kind of ['message', 'between', 'header']) {
+      await fresh()
+      if (ys[kind] === undefined) { say(`E1 from ${kind}: a place to start`, false, JSON.stringify(ys)); continue }
+      await finger({ x: 12, y: ys[kind] }, { x: 60, y: 0 }, { ms: 900 })
+      let s = await state()
+      say(`E1 from ${kind}: a short slow drag stays`, s.up && !s.drag && s.m === 1, JSON.stringify(s))
+      await fresh()
+      await finger({ x: 23, y: ys[kind] }, { x: size.startsWith('320') ? 240 : 280, y: 0 })
+      s = await state()
+      say(`E1 from ${kind}: a long drag goes back`, !s.up && !s.drag && s.m === 0, JSON.stringify(s))
+    }
+    await fresh()
+    const top = () => page.evaluate(() => document.querySelector('.chat .ml').scrollTop)
+    const before = await top()
+    await finger({ x: 12, y: at.viewport.height * 0.4 }, { x: 0, y: 220 })
+    const s2 = await state()
+    say('E2: a drag up from the edge scrolls and stays', Math.abs(await top() - before) > 60 && s2.up && s2.m === 1, `${before} to ${await top()} ${JSON.stringify(s2)}`)
+
+    await fresh()
+    await finger({ x: 12, y: at.viewport.height * 0.5 }, { x: 150, y: 0 }, { end: 'touchCancel' })
+    const s3 = await state()
+    say('E3: a swipe taken away settles on the conversation', s3.up && !s3.drag && s3.m === 1, JSON.stringify(s3))
+
+    await fresh()
+    await page.locator('.chat input[type="file"]').setInputFiles(Array.from({ length: 8 }, (_, i) => ({ name: `note-${i}.txt`, mimeType: 'text/plain', buffer: Buffer.from('a note') })))
+    const tray = page.locator('.chat .tray')
+    await tray.waitFor()
+    await sleep(900)
+    const t = await tray.boundingBox()
+    await finger({ x: t.x + t.width * 0.8, y: t.y + t.height / 2 }, { x: -160, y: 0 })
+    const moved = await tray.evaluate(e => e.scrollLeft)
+    say('E4: the row of picked files scrolls sideways', moved > 40 && (await state()).up, `${moved}`)
+    await page.locator('.m-back').filter({ visible: true }).first().tap()
+    await sleep(900)
+
+    // ── The strip ─────────────────────────────────────────────────────────
+    /** Where the strip is against a head and what is under it, on the screen showing. */
+    const strip = (head, body) => page.evaluate(({ head, body }) => {
+      const seen = sel => [...document.querySelectorAll(sel)].find(e => {
+        const r = e.getBoundingClientRect()
+        return r.width > 0 && r.height > 0 && r.left < innerWidth - 1 && r.right > 1 && getComputedStyle(e).visibility !== 'hidden'
+      })
+      // The strip of this screen: the one behind or beside it has its own.
+      const cb = seen(body.startsWith('.chat') ? '.chat .cb' : '.sidebar .cb'), h = seen(head), b = seen(body)
+      if (!cb || !h || !b) return { cb: !!cb, head: !!h, body: !!b }
+      const [c, hr, br] = [cb, h, b].map(e => e.getBoundingClientRect())
+      const inside = (el, x, y) => el.contains(document.elementFromPoint(x, y))
+      return {
+        under: c.top >= hr.bottom - 0.5, over: br.top >= c.bottom - 0.5,
+        seen: inside(cb, c.left + 6, c.top + c.height / 2), headSeen: inside(h, hr.left + hr.width / 2, hr.top + hr.height / 2),
+        list: br.height >= 200, at: [hr.bottom, c.top, c.bottom, br.top].map(Math.round),
+      }
+    }, { head, body })
+    const good = r => r.under && r.over && r.seen && r.headSeen && r.list
+    const up = () => waitFor(async () => (await page.locator('.sidebar .cb:visible').count()) > 0, 8000)
+
+    await line.cut()
+    await up()
+    await sleep(600)
+    for (const tab of TABS) {
+      await goTab(tab.name)
+      const r = await strip(tab.head, tab.body)
+      say(`S1 ${tab.name}: offline, the strip is between the head and the list`, good(r), JSON.stringify(r))
+      await shot(page, `strip-${tab.name}`, size)
+    }
+    await goTab('Chats')
+    // A browser that says it is offline gets the strip that offers to try again.
+    await page.evaluate(() => dispatchEvent(new Event('offline')))
+    await sleep(600)
+    const reach = await page.evaluate(() => {
+      const b = document.querySelector('.sidebar .cb-retry')
+      if (!b) return null
+      const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2
+      return [-21, 0, 21].map(d => document.elementFromPoint(x, y + d) === b)
+    })
+    say('S1: Try again can be hit over 44px', !!reach && reach.every(Boolean), JSON.stringify(reach))
+    await shot(page, 'strip-bad', size)
+    await openChat()
+    await shot(page, 'strip-bad-chat', size)
+    let r = await strip('.chat-header', '.chat .ml')
+    say('S2: in a conversation it is between the header and the messages', good(r), JSON.stringify(r))
+    await shot(page, 'strip-chat', size)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 30, topMax: 30 } })
+    await sleep(600)
+    r = await strip('.chat-header', '.chat .ml')
+    say('S2: the same under a status bar', good(r), JSON.stringify(r))
+    await shot(page, 'strip-chat-inset', size)
+    await page.locator('.m-back').filter({ visible: true }).first().tap()
+    await sleep(900)
+    for (const tab of TABS.slice(0, 2)) {
+      await goTab(tab.name)
+      r = await strip(tab.head, tab.body)
+      say(`S2 ${tab.name}: between the head and the list under a status bar`, good(r), JSON.stringify(r))
+      await shot(page, `strip-inset-${tab.name}`, size)
+    }
+    const head = await box('.sidebar .sb-header')
+    say('S2: the status bar is added to the server head, not taken out of it', Math.abs(head.height - 78) <= 1.5, `${head.height}`)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
+
+    await goTab('Chats')
+    // Watched frame by frame from "Back online" to gone. A line that was down
+    // for long has stopped trying, and waits to be asked.
+    line.restore()
+    const watching = page.evaluate(() => new Promise(done => {
+      const end = performance.now() + 100_000
+      let hit = 0, ok = false
+      const step = () => {
+        const cb = document.querySelector('.cb')
+        ok ||= !!cb?.classList.contains('ok')
+        const h = document.querySelector('.sidebar .pch')
+        const r = h.getBoundingClientRect()
+        for (const y of [r.top + 4, r.top + r.height / 2]) if (!h.contains(document.elementFromPoint(r.left + r.width / 2, y))) hit++
+        if ((ok && !cb) || performance.now() > end) done({ ok, gone: !cb, hit })
+        else requestAnimationFrame(step)
+      }
+      step()
+    }))
+    await page.locator('.sidebar .cb-retry').tap({ timeout: 2000 }).catch(() => {})
+    const covered = await watching
+    say('S3: "Back online" comes and goes without covering the head', covered.ok && covered.gone && covered.hit === 0, JSON.stringify(covered))
+
+    // ── The bar ───────────────────────────────────────────────────────────
+    for (const p of [F, crowd[0], crowd[1]]) await dm(p, me, 'news')
+    for (let i = 0; i < 3; i++) await api(`/servers/${server.id}/channels/${server.text['room-1']}/messages`, { token: F.token, body: { content: `n${i}`, authorName: F.name } })
+    await sleep(1500)
+    const bar = () => page.evaluate(() => {
+      const nav = document.querySelector('.ptb').getBoundingClientRect()
+      const side = document.querySelector('.shell .sidebar').getBoundingClientRect()
+      const labels = [...document.querySelectorAll('.ptb-label')]
+      const badges = [...document.querySelectorAll('.ptb-icon')].flatMap(i => {
+        const badge = i.querySelector('.ub'), icon = i.querySelector('svg').getBoundingClientRect()
+        if (!badge) return []
+        const b = badge.getBoundingClientRect()
+        const w = Math.max(0, Math.min(b.right, icon.right) - Math.max(b.left, icon.left))
+        const h = Math.max(0, Math.min(b.bottom, icon.bottom) - Math.max(b.top, icon.top))
+        return [{ text: badge.textContent.trim(), covers: Math.round(100 * w * h / (icon.width * icon.height)), off: b.left < 0 || b.right > innerWidth || b.top < nav.top - 6 }]
+      })
+      return {
+        height: Math.round(nav.height), listEnds: Math.round(side.bottom), barStarts: Math.round(nav.top),
+        cut: labels.filter(l => l.scrollWidth > l.clientWidth || l.scrollHeight > l.clientHeight + 1 || l.getBoundingClientRect().bottom > nav.bottom).map(l => l.textContent),
+        badges,
+      }
+    })
+    await goTab('Chats')
+    let b = await bar()
+    say('B1: the bar is 60px', b.height === 60, JSON.stringify(b))
+    say('B1: the list ends where the bar starts', Math.abs(b.listEnds - b.barStarts) <= 1, JSON.stringify(b))
+    const clear = (at, most) => at.badges.length >= 2 && at.badges.every(x => x.covers <= most && !x.off)
+    say('B1: a small count leaves the icons to be seen', b.badges.some(x => x.text.startsWith('3')) && clear(b, 35), JSON.stringify(b.badges))
+    await shot(page, 'bar-100', size)
+    // A hundred chats to make a real "99+" are too many to stage nine times, so
+    // the badges are handed the words.
+    await page.evaluate(() => document.querySelectorAll('.ptb .ub').forEach(u => { u.textContent = '99+' }))
+    b = await bar()
+    say('B1: 99+ leaves the icons to be seen', clear(b, 35), JSON.stringify(b.badges))
+    await shot(page, 'bar-100-99', size)
+    await bigText(page)
+    await sleep(700)
+    b = await bar()
+    say('B2: at 200% text no label is cut', b.cut.length === 0, JSON.stringify(b))
+    say('B2: the bar grew with its labels', b.height > 60, `${b.height}`)
+    say('B2: the list ends where the bar starts', Math.abs(b.listEnds - b.barStarts) <= 1, JSON.stringify(b))
+    say('B2: 99+ leaves the icons to be seen', clear(b, 45), JSON.stringify(b.badges))
+    await shot(page, 'bar-200', size)
+  }
+
+  // Three at a time: nine browsers on one dev server time each other out.
+  for (let i = 0; i < SIZES.length; i += 3) await together(SIZES.slice(i, i + 3), phone)
+})
