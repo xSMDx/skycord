@@ -13,6 +13,8 @@
  * Light (only one conversation kept in memory, so coming back fetches again)
  * and a phone. A third DM holds GIF links, which have no size until they
  * arrive; they are held back and then let through, without leaving the machine.
+ * The last windows have the browser's own scroll anchoring turned off, as in one
+ * that has none: there the list alone keeps the place.
  *
  * Needs MongoDB on 127.0.0.1:27017 (this uses its own database, which it
  * empties first) and playwright-core (PLAYWRIGHT_CORE=<path to the package>),
@@ -41,8 +43,8 @@ const CFG = {
   mongo: process.env.E2E_MONGO_URI ?? 'mongodb://127.0.0.1:27017/sykord_e2e_chatscroll',
 }
 const WEB = `http://localhost:${CFG.web}`
-/** More than two pages of history, so there is something older to load and to jump to. */
-const LONG = 131
+/** More than three pages of history, so there is something older to load and to jump to. */
+const LONG = 181
 /** On the GIF picker's own site, whose links the app draws straight from there. Never
  *  asked: the browser is answered here, and the server looks up no link to it. */
 const GIF_HOST = 'https://e2e.klipy.com'
@@ -167,6 +169,33 @@ const scrollBy = async (page, dy) => {
   await page.mouse.wheel(0, dy)
   return settle(page)
 }
+/**
+ * Scrolls to the top with the older page of the chat with `withId` held back, does
+ * `meanwhile`, then lets it land. Returns what was on screen just before and just after.
+ */
+const olderPage = async (page, withId, meanwhile = async () => {}) => {
+  let release
+  const held = new Promise(r => { release = r })
+  const older = new RegExp(`/messages/dm/${withId}\\?.*before=`)
+  await page.route(older, async route => { await held; await route.continue() })
+  await page.locator('.ml').hover()
+  await page.mouse.wheel(0, -100_000)
+  await sleep(800)
+  await meanwhile()
+  const before = await viewOf(page)
+  release()
+  const after = await settle(page)
+  await page.unroute(older)
+  return { before, after, landed: after.all.length > before.all.length }
+}
+/** A browser that does not keep the reader's place when something above it changes. */
+const withoutAnchoring = context => context.addInitScript(() => {
+  document.addEventListener('DOMContentLoaded', () => {
+    const style = document.createElement('style')
+    style.textContent = '.ml, .ml * { overflow-anchor: none !important }'
+    document.head.append(style)
+  })
+})
 /** The pointer on the newest message, as a mouse passing over the chat leaves it. */
 const pointAtFoot = async page => {
   await page.locator('.msg-list-inner .msg').last().hover()
@@ -325,30 +354,23 @@ const main = async () => {
 
     await section('older messages', async () => {
       await open(bo)
-      /**
-       * Scrolls to the top with the older page held back, does `meanwhile`, then
-       * lets it land. Returns what was on screen just before and just after.
-       */
-      const olderPage = async meanwhile => {
-        let release
-        const held = new Promise(r => { release = r })
-        const older = new RegExp(`/messages/dm/${B.id}\\?.*before=`)
-        await page.route(older, async route => { await held; await route.continue() })
-        await page.locator('.ml').hover()
-        await page.mouse.wheel(0, -100_000)
-        await sleep(800)
-        await meanwhile()
-        const before = await viewOf(page)
-        release()
-        const after = await settle(page)
-        await page.unroute(older)
-        return { before, after, landed: after.all.length > before.all.length }
-      }
-      let o = await olderPage(async () => {})
+      let o = await olderPage(page, B.id)
       check('D9 an older page landing leaves the reader on the same message',
         o.landed && sameSpot(o.before, o.after), spotDetail(o.before, o.after))
-      o = await olderPage(async () => { await page.mouse.wheel(0, 250); await sleep(500) })
+      o = await olderPage(page, B.id, async () => { await page.mouse.wheel(0, 250); await sleep(500) })
       check('D9b scrolling while an older page loads is not undone when it lands',
+        o.landed && sameSpot(o.before, o.after), spotDetail(o.before, o.after))
+
+      let waiting
+      o = await olderPage(page, B.id, async () => {
+        waiting = await viewOf(page)
+        longest += 1
+        await api(`/messages/dm/${A.id}`, { token: B.token, body: { content: line('b', longest) } })
+        await sleep(500)
+      })
+      check('D9c a message arriving while an older page loads does not move the reader',
+        o.before.all.length > waiting.all.length && sameSpot(waiting, o.before), spotDetail(waiting, o.before))
+      check('D9d nor does that page landing after it',
         o.landed && sameSpot(o.before, o.after), spotDetail(o.before, o.after))
 
       const far = await scrollBy(page, -600)
@@ -449,8 +471,9 @@ const main = async () => {
 
     // ── Pictures that arrive late ───────────────────────────────────────────
     /** A fresh window, so nothing is cached, with every GIF held until it is let through. */
-    const withHeldGifs = async (name, options, fn) => {
+    const withHeldGifs = async (name, options, fn, prepare = async () => {}) => {
       const context = await browser.newContext(options)
+      await prepare(context)
       let release
       const held = new Promise(r => { release = r })
       await context.route(`${GIF_HOST}/**`, async route => {
@@ -480,6 +503,16 @@ const main = async () => {
       check('G2 pictures arriving do not move a reader who has scrolled up',
         await arrived() >= 2 && v.height > reading.height && sameSpot(reading, v), `grew ${v.height - reading.height}, ${spotDetail(reading, v)}`)
     })
+    await withHeldGifs('no anchoring', { viewport: { width: 1280, height: 800 } }, async (p, letThrough, arrived) => {
+      await open(chatRow(p, D.name))
+      const reading = await scrollBy(p, -500)
+      const v = await letThrough()
+      check('N1 without the browser\'s help, pictures arriving above do not move the reader',
+        await arrived() >= 2 && v.height > reading.height && sameSpot(reading, v), `grew ${v.height - reading.height}, ${spotDetail(reading, v)}`)
+      await open(chatRow(p, B.name))
+      const o = await olderPage(p, B.id)
+      check('N2 nor does an older page landing', o.landed && sameSpot(o.before, o.after), spotDetail(o.before, o.after))
+    }, withoutAnchoring)
     await withHeldGifs('late pictures, phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async (p, letThrough, arrived) => {
       const before = await open(chatRow(p, D.name))
       const v = await letThrough()
