@@ -752,8 +752,10 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await ctx.close()
   }
 
-  // Three at a time: nine browsers on one dev server time each other out.
-  for (let i = 0; i < SIZES.length; i += 3) await together(SIZES.slice(i, i + 3), phone)
+  // Three sizes at a time: nine browsers on one dev server time each other out.
+  // The walks go alongside, in two lanes: the joining one is mostly waiting.
   const one = SIZES.find(s => s.size === '390 dark')
-  for (const some of [[joining, following, failing], [noRail, calling]]) await Promise.all(some.map(walk => together([one], walk)))
+  const lane = async walks => { for (const walk of walks) await together([one], walk) }
+  const sizes = async () => { for (let i = 0; i < SIZES.length; i += 3) await together(SIZES.slice(i, i + 3), phone) }
+  await Promise.all([sizes(), lane([joining]), lane([following, failing, noRail, calling])])
 })
