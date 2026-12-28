@@ -6604,7 +6604,8 @@ onBeforeUnmount(() => { connInRows.value = false })
     </AppContextMenu>
 
     <!-- Connection status. Mounted at app level rather than inside a pane so it
-         survives navigation and can't be covered by a modal. -->
+         survives navigation and can't be covered by a modal. On a phone the
+         rows under the heads draw it, and this one follows the connection. -->
     <ConnectionBanner />
     <!-- The way back into a minimised call on a touch phone. Beside the strip,
          at app level, for the same reasons: it is on every screen, and .app

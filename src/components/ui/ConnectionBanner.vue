@@ -18,7 +18,7 @@
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { Wifi, WifiOff, LoaderCircle } from 'lucide-vue-next'
 import { useSocket } from '@/composables/useSocket'
-import { connInRows, connNote } from '@/composables/useConnectionStrip'
+import { connInRows, connNote, noteFor } from '@/composables/useConnectionStrip'
 
 const props = defineProps<{ row?: boolean }>()
 
@@ -63,11 +63,8 @@ if (!props.row) {
     setOffset(el.value?.offsetHeight ?? 28)
   }, { immediate: true })
 
-  watch([visible, connState, justReconnected], () => {
-    connNote.value = !visible.value ? null
-      : justReconnected.value ? { tone: 'ok', text: 'Back online' }
-      : connState.value === 'connecting' ? { tone: 'wait', text: 'Reconnecting…' }
-      : { tone: 'bad', text: 'Can’t reach Skycord' }
+  watch([connState, justReconnected], () => {
+    connNote.value = noteFor(connState.value, justReconnected.value)
   }, { immediate: true })
 
   onBeforeUnmount(() => { setOffset(0); connNote.value = null })
@@ -100,7 +97,8 @@ if (!props.row) {
 button { background: none; border: none; cursor: pointer; color: inherit; font: inherit; }
 
 /* Pinned above everything, including modals — the connection being down is
-   more important than whatever is open, and it must not be coverable.
+   more important than whatever is open, and it must not be coverable. (A phone
+   has it in a row under the head instead, except over a full-screen surface.)
    Safe-area inset so it clears the notch when installed. */
 .cb {
   position: fixed; top: 0; left: 0; right: 0; z-index: 10000;

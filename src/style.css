@@ -191,7 +191,9 @@ button:disabled:active,
  * top edge sets `top: var(--conn-h, 0px)` in its own phone rule (SettingsModal,
  * ServerSettingsModal, SearchScreen) and drops its status-bar inset while the
  * strip is up, since --conn-h already includes it. A bottom sheet leaves the top
- * uncovered and needs nothing. */
+ * uncovered and needs nothing.
+ * A phone has the strip in a row under each head instead, and pins it here
+ * only while one of those overlays is up (fullScreenUp in ChatApp). */
 
 /* Soft blur (menus coming into focus, the dimmed room behind a dialog) is
    costly on old hardware. The Light performance level, or the Blur switch in
