@@ -31,6 +31,19 @@
  *   J4  and when a server’s notices are opened from their notification
  *   J5  so is the join of an invite into a voice room
  *   J6  two taps on Join in the sheet still join that room
+ *   J7  and an invite into a voice room, left alone, is joined
+ *
+ * And, each on an account of its own, what is behind the tabs:
+ *
+ *   V1  the view follows the tab whose list is up
+ *   V2  the listed server is deleted under each tab: the tab stays
+ *   V3  deleted while its channel is up, the screen slides off before it
+ *       shows another server
+ *   V4  a server that fails to open leaves the chat opened since
+ *   V5  and choosing Servers again tries again
+ *   V6  a list of servers that did not come is said, with Try again
+ *   V7  back to a voice call by its bar and away, Chats has its view
+ *   V8  a ring accepted puts its chat under Chats
  *
  * Headless Chrome has a back swipe of its own, so the app is made the first
  * entry in its history. The edge swipe is only the app's when it is installed,
@@ -39,7 +52,7 @@
  * What it needs and which settings it takes: scripts/lib/e2eApp.mjs.
  * Prints one line per check. Exits 0 when every check passed, 1 otherwise.
  */
-import { api, befriend, breakable, check, makeServer, openTab, register, runE2E, sleep, waitFor } from './lib/e2eApp.mjs'
+import { api, befriend, breakable, check, connectAs, makeServer, openTab, register, runE2E, sleep, waitFor } from './lib/e2eApp.mjs'
 
 const WEB = `http://localhost:${process.env.E2E_WEB_PORT ?? 4511}`
 
@@ -506,10 +519,241 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     const room = await page.locator('.pcs').textContent().catch(() => '')
     say('J6: two taps on Join in the sheet, and you are in that room',
       asked.slice(since).some(id => String(id).includes(h.room)) && room.includes(h.name), `asked for ${calls()}; ${room.slice(0, 60)}`)
+
+    const j = await (async () => {
+      const made = await makeServer(F, 'Juliet', [])
+      const { channels } = await api(`/servers/${made.id}`, { token: F.token })
+      return { ...made, name: 'Juliet', room: channels.find(x => x.type === 'voice').id }
+    })()
+    const second = await api(`/servers/${j.id}/invites`, { token: F.token, body: { expiry: '7d', channel: j.room } })
+    // Loaded anew, without the call to Hotel.
+    await page.reload()
+    await page.locator('.ptb').waitFor()
+    await sleep(1500)
+    await api(`/messages/dm/${me.id}`, { token: F.token, body: { content: `${WEB}/join/${second.invite.code}`, authorName: F.name } })
+    await page.locator(`.pc-row[data-chat="${F.id}"] .pc-main`).tap()
+    since = asked.length
+    await page.locator('.ic-btn', { hasText: 'Join Voice' }).last().tap()
+    await waitFor(async () => asked.length > since && await page.locator('.pcs').count(), 15_000)
+    const reached = await page.locator('.pcs').textContent().catch(() => '')
+    say('J7: the invite’s room is joined', String(asked.at(-1)).includes(j.room) && reached.includes('Juliet'), `asked for ${asked.slice(since)}; ${reached.slice(0, 60)}`)
+    await ctx.close()
+  }
+
+  // ── A phone's view under its tabs ────────────────────────────────────────
+  // Each of these has an account of its own, so that they can run side by side.
+  const walk = async (at, key) => {
+    const say = (name, ok, detail) => check(`${at.size}  ${name}`, ok, detail)
+    const me = await register(key, `Me ${key}`)
+    await befriend(F, me)
+    await api(`/messages/dm/${me.id}`, { token: F.token, body: { content: 'hello', authorName: F.name } })
+    /** A server of F's with me in it and a voice room. */
+    const server = async name => {
+      const made = await makeServer(F, `${key} ${name}`, [me])
+      const { channels } = await api(`/servers/${made.id}`, { token: F.token })
+      return { ...made, room: channels.find(x => x.type === 'voice').id }
+    }
+    const ctx = await open(at)
+    const enter = async () => {
+      const page = await signIn(ctx, me)
+      await page.locator('.ptb').waitFor()
+      return page
+    }
+    return { say, me, ctx, server, enter }
+  }
+  /** What the main column says it shows, also from under a list: that is the view. */
+  const viewed = page => page.evaluate(() => document.querySelector('.shell .chat-header, .shell .main-content .fh-title')?.textContent.trim() ?? '')
+  const where = page => page.evaluate(() => ({
+    tab: document.querySelector('.ptb-tab[aria-current="page"] .ptb-label')?.textContent.trim(),
+    up: !!document.querySelector('.shell.m-chat'),
+    server: document.querySelector('.sb-header-name')?.textContent.trim() ?? null,
+    channels: document.querySelectorAll('.sidebar .ch-item').length,
+  }))
+  const tabTo = async (page, name) => { await openTab(page, name); await sleep(900) }
+  const goBack = async page => { await page.locator('.m-back, .sn-back').filter({ visible: true }).first().tap(); await sleep(900) }
+  const icon = (page, s) => page.locator('.ri', { has: page.locator(`img[alt="${s.name}"]`) })
+  const channel = (page, name) => page.locator('.ch-item:not(.voice) .ch-open', { has: page.locator('.ch-name', { hasText: new RegExp(`^${name}$`) }) })
+  const openDM = async page => { await page.locator(`.pc-row[data-chat="${F.id}"] .pc-main`).tap(); await sleep(900) }
+  const J = JSON.stringify
+
+  const following = async at => {
+    const { say, ctx, server, enter } = await walk(at, 'follow')
+    const all = []
+    for (const n of ['one', 'two', 'three', 'four', 'five', 'six']) {
+      const made = await server(n)
+      // Its own name for the channel, so that the header says whose it is.
+      await api(`/servers/${made.id}/channels/${made.text.general}`, { token: F.token, method: 'PATCH', body: { name: `general-${n}` } })
+      all.push({ ...made, channel: `general-${n}` })
+    }
+    const by = name => all.find(s => s.name === name)
+    const page = await enter()
+    const del = s => api(`/servers/${s.id}`, { token: F.token, method: 'DELETE' })
+    /** The listed server, which is then taken away. */
+    let listed
+    await tabTo(page, 'Servers')
+    listed = by((await where(page)).server)
+    say('V1: Servers has its server in view', !!listed && (await viewed(page)).includes(listed?.channel), await viewed(page))
+    await tabTo(page, 'Chats')
+    say('V1: Chats has Friends in view', (await viewed(page)).startsWith('Friends'), await viewed(page))
+
+    for (const tab of ['Chats', 'Voice', 'You', 'Servers']) {
+      await tabTo(page, 'Servers')
+      listed = by((await where(page)).server)
+      await tabTo(page, tab)
+      await del(listed)
+      await sleep(1500)
+      const now = await where(page)
+      say(`V2 ${tab}: the listed server goes and the tab is kept`, now.tab === tab && !now.up, J(now))
+      await tabTo(page, 'Servers')
+      const s = await where(page)
+      say(`V2 ${tab}: Servers then lists another`, !!s.server && s.server !== listed.name && s.channels > 0, J(s))
+    }
+
+    // Deleted while its channel is up: the screen slides off before anything on it changes.
+    listed = by((await where(page)).server)
+    await channel(page, listed.channel).tap()
+    await sleep(1200)
+    await page.evaluate(() => {
+      window.__frames = []
+      const start = performance.now()
+      const step = () => {
+        window.__frames.push({
+          t: performance.now(),
+          up: !!document.querySelector('.shell.m-chat'),
+          head: document.querySelector('.shell .chat-header, .shell .main-content .fh-title')?.textContent.trim() ?? '',
+        })
+        if (performance.now() - start < 6000) requestAnimationFrame(step)
+      }
+      step()
+    })
+    await del(listed)
+    await sleep(2500)
+    const frames = await page.evaluate(() => window.__frames)
+    const popped = frames.findIndex(f => !f.up)
+    // The first time it names a channel of another server, against when it set off.
+    const other = frames.find(f => f.head.startsWith('general-') && f.head !== listed.channel)
+    const after = popped > 0 && other ? Math.round(other.t - frames[popped].t) : null
+    say('V3: the leaving screen does not change while it slides', popped > 0 && (after === null || after >= 300),
+      J({ after, to: other?.head, onTheWay: [...new Set(frames.slice(popped, popped + 15).map(f => f.head))] }))
+    const s = await where(page)
+    say('V3: and Servers then lists another', s.tab === 'Servers' && !s.up && !!s.server && s.channels > 0, J(s))
+    await ctx.close()
+  }
+
+  const failing = async at => {
+    const { say, ctx, server, enter } = await walk(at, 'fails')
+    const a = await server('a')
+    let refuse = true, held = [], holding = true
+    await ctx.route(url => url.pathname === `/servers/${a.id}`, async route => {
+      if (holding) await new Promise(done => held.push(done))
+      return refuse ? route.abort() : route.continue()
+    })
+    const page = await enter()
+    const release = () => { holding = false; held.splice(0).forEach(done => done()) }
+    await openTab(page, 'Servers')
+    await sleep(600)
+    await tabTo(page, 'Chats')
+    await openDM(page)
+    release()
+    await sleep(1500)
+    let now = await where(page)
+    say('V4: a server that fails to open leaves the chat opened since', now.up && (await viewed(page)).includes(F.name), J([now, await viewed(page)]))
+    if (now.up) await goBack(page)
+
+    await tabTo(page, 'Servers')
+    await sleep(600)
+    now = await where(page)
+    say('V5: it fails again from the tab, and nothing is pushed', !now.up && now.tab === 'Servers' && now.channels === 0, J(now))
+    refuse = false
+    // The tab already chosen.
+    await tabTo(page, 'Servers')
+    await sleep(900)
+    now = await where(page)
+    say('V5: tapping Servers again opens it', !now.up && now.channels > 0, J(now))
+    await ctx.close()
+  }
+
+  const noRail = async at => {
+    const { say, ctx, server, enter } = await walk(at, 'norail')
+    await server('a')
+    let refuse = true
+    await ctx.route(url => url.pathname === '/servers', route => (refuse && route.request().method() === 'GET' ? route.abort() : route.continue()))
+    const page = await enter()
+    await sleep(1500)
+    const text = () => page.evaluate(() => document.querySelector('.shell .sidebar.phone-wide')?.textContent.replace(/\s+/g, ' ').trim() ?? '')
+    const again = page.locator('.sidebar button', { hasText: 'Try again' })
+    for (const tab of ['Servers', 'Voice']) {
+      await tabTo(page, tab)
+      await sleep(600)
+      say(`V6 ${tab}: says the servers could not be loaded, with Try again`,
+        (await text()).includes('Could not load your servers') && await again.count() === 1, await text())
+      await shot(page, `no-rail-${tab}`, at.size)
+    }
+    if (await again.count()) { await again.tap(); await sleep(900) }
+    say('V6: a try that fails leaves it there', (await text()).includes('Could not load your servers'), await text())
+    refuse = false
+    if (await again.count()) { await again.tap(); await sleep(2000) }
+    say('V6 Voice: a try that works lists the rooms', await page.locator('.pvt-quiet:not(.pvt-wait), .pvt-room').count() > 0, await text())
+    await tabTo(page, 'Servers')
+    const now = await where(page)
+    say('V6 Servers: and the server is there', !!now.server && now.channels > 0, J(now))
+    await ctx.close()
+  }
+
+  const calling = async at => {
+    const { say, ctx, server, enter, me } = await walk(at, 'calls')
+    const a = await server('a')
+    await ctx.addInitScript(() => Object.defineProperty(navigator, 'standalone', { get: () => true }))
+    const page = await enter()
+    // A call that stays joining: its media server is let in and never answers.
+    await page.route('**/voice/token', route => {
+      const room = route.request().postDataJSON().conversationId
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ token: 't', url: 'wss://media.invalid', room, voiceServer: null }) })
+    })
+    await page.routeWebSocket(/media\.invalid/, () => {})
+    const minimise = async () => { await page.locator('.pcs-min').tap(); await sleep(900) }
+    await tabTo(page, 'Voice')
+    await page.locator(`.pvt-join[aria-label="Join General, ${a.name}"]`).tap()
+    await page.locator('.pcs').waitFor()
+    await minimise()
+    await tabTo(page, 'Chats')
+    await page.locator('.rtc').tap()
+    await page.locator('.pcs').waitFor()
+    await sleep(900)
+    await minimise()
+    let now = await where(page)
+    say('V7: back to a voice call by its bar and away again: Chats has Friends in view',
+      now.tab === 'Chats' && !now.up && (await viewed(page)).startsWith('Friends'), J([now, await viewed(page)]))
+    await page.locator('.rtc').tap()
+    await page.locator('.pcs').waitFor()
+    await sleep(900)
+    say('V7: and the bar still brings the call back, keeping the tab', (await where(page)).tab === 'Chats')
+    await minimise()
+
+    // A ring accepted: a chat opened for a call just started is found under Chats.
+    // Not while the other call is up: the page is loaded anew.
+    await page.reload()
+    await page.locator('.ptb').waitFor()
+    await sleep(1500)
+    const caller = await connectAs(F)
+    await tabTo(page, 'Servers')
+    await sleep(400)
+    caller.emit('call:join', { conversationId: me.id, kind: 'dm' })
+    await page.locator('.ic-card').waitFor()
+    await page.getByRole('button', { name: /^(Accept|Join|Answer)/ }).first().tap()
+    await page.locator('.pcs').waitFor()
+    await sleep(1500)
+    now = await where(page)
+    say('V8: a ring accepted on Servers puts its chat under Chats', now.tab === 'Chats' && now.up && (await viewed(page)).includes(F.name), J([now, await viewed(page)]))
+    await minimise()
+    if ((await where(page)).up) await goBack(page)
+    say('V8: and Back from it lands on the list of chats', await page.locator(`.pc-row[data-chat="${F.id}"]`).isVisible())
+    caller.disconnect()
     await ctx.close()
   }
 
   // Three at a time: nine browsers on one dev server time each other out.
   for (let i = 0; i < SIZES.length; i += 3) await together(SIZES.slice(i, i + 3), phone)
-  await together([SIZES.find(s => s.size === '390 dark')], joining)
+  const one = SIZES.find(s => s.size === '390 dark')
+  for (const some of [[joining, following, failing], [noRail, calling]]) await Promise.all(some.map(walk => together([one], walk)))
 })
