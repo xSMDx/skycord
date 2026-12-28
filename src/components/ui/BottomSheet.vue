@@ -182,7 +182,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
    sheet is taken away at once. And a leaving element is not patched again: what
    the drag wrote inline (the offset, `transition: none`, the scrim's opacity)
    stays on it, so the way out has to outrank that. */
-.sheet-leave-active { transition: visibility var(--dur-exit); pointer-events: none }
+.sheet-leave-active { transition: visibility var(--dur-exit) }
+/* The root still takes the tap, and does nothing with it, so that a second one
+   on Join cannot land on what lies under the sheet. */
+.sheet-leave-active :deep(*) { pointer-events: none !important }
 .sheet-leave-to { visibility: hidden }
 .sheet-enter-active .bs { transition: transform var(--dur-4) var(--ease-out) }
 .sheet-leave-active .bs { transition: transform var(--dur-exit) var(--ease-in) !important }

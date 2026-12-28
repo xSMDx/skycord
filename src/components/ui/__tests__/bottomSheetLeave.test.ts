@@ -17,7 +17,7 @@ const reduced = () => media('prefers-reduced-motion: reduce')
 
 describe('a sheet on its way out', () => {
   it('has a time of its own on the root, so Vue waits for it', () => {
-    expect(style).toContain('.sheet-leave-active { transition: visibility var(--dur-exit);')
+    expect(style).toContain('.sheet-leave-active { transition: visibility var(--dur-exit) }')
     expect(style).toContain('.sheet-leave-to { visibility: hidden }')
   })
 
@@ -35,7 +35,11 @@ describe('a sheet on its way out', () => {
     expect(reduced()).toContain('.sheet-enter-from .bs { transform: none; opacity: 0 }')
   })
 
-  it('takes no more taps', () => {
-    expect(style).toContain('.sheet-leave-active { transition: visibility var(--dur-exit); pointer-events: none }')
+  // Join lies over the tab bar: a second tap let through would land on a tab.
+  it('swallows taps: none reaches it, and none what is under it', () => {
+    expect(style).toContain('.sheet-leave-active { transition: visibility var(--dur-exit) }')
+    expect(style).toContain('.sheet-leave-active :deep(*) { pointer-events: none !important }')
+    // The root is what the tap lands on, so it must do nothing with it.
+    expect(source).toContain('<div v-if="open" class="bs-root">')
   })
 })
