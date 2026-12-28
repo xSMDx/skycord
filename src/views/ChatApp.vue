@@ -4898,7 +4898,8 @@ const followTab = (): void => {
   const to = viewFollows(mobileNav.tab.value, view.value, serverUp)
   if (to === 'friends') { view.value = 'friends'; activeDM.value = null; return }
   const srv = to === 'server' ? activeServer.value ?? servers.value[0] : null
-  if (srv) void openServer(srv)
+  if (srv && opening.has(srv.id)) view.value = 'server'
+  else if (srv) void openServer(srv)
   // None left to be on: a window widened from here must not draw an empty server.
   else if (to === 'server' && noServers.value) { view.value = 'friends'; activeDM.value = null }
 }
@@ -5103,6 +5104,8 @@ const joinFromDiscover = async (srv: WireServer) => {
 
 /** The server the last openServer could not open. */
 let failedOpen: string | null = null
+/** Servers whose channels are on their way. */
+const opening = new Set<string>()
 /** A server picked in the rail. */
 const pickServer = (srv: Server): void => {
   joins.drop()
@@ -5127,7 +5130,9 @@ const openServer = async (srv: Server) => {
   try {
     // enterServer is useServers' openServer: sets activeServerId, fetches the
     // channel list the first time, and picks the landing channel.
-    await enterServer(srv.id)
+    opening.add(srv.id)
+    try { await enterServer(srv.id) }
+    finally { opening.delete(srv.id) }
   } catch (e) {
     if (unmounted) return
     console.error('[openServer]', e)

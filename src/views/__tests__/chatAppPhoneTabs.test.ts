@@ -170,6 +170,10 @@ describe('the view follows the tab', () => {
     expect(follow()).toContain('viewFollows(mobileNav.tab.value, view.value, serverUp)')
     // A server whose channels never came is not up: choosing the tab tries again.
     expect(follow()).toContain('const serverUp = !!activeServer.value && !!channelsByServer.value[activeServer.value.id]')
+    // One on its way is waited for, not asked for again.
+    expect(follow()).toContain("if (srv && opening.has(srv.id)) view.value = 'server'\n  else if (srv) void openServer(srv)")
+    expect(between('const openServer = async (srv: Server) => {', 'const toServerList')).toContain('opening.add(srv.id)')
+    expect(between('const openServer = async (srv: Server) => {', 'const toServerList')).toContain('finally { opening.delete(srv.id) }')
     expect(follow()).toContain('activeServer.value ?? servers.value[0]')
     expect(follow()).not.toContain('openFriends')
     expect(follow()).not.toContain('openConversation')

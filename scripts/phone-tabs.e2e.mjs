@@ -643,8 +643,9 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
   const failing = async at => {
     const { say, ctx, server, enter } = await walk(at, 'fails')
     const a = await server('a')
-    let refuse = true, held = [], holding = true
+    let refuse = true, held = [], holding = true, opens = 0
     await ctx.route(url => url.pathname === `/servers/${a.id}`, async route => {
+      opens++
       if (holding) await new Promise(done => held.push(done))
       return refuse ? route.abort() : route.continue()
     })
@@ -665,8 +666,15 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     now = await where(page)
     say('V5: it fails again from the tab, and nothing is pushed', !now.up && now.tab === 'Servers' && now.channels === 0, J(now))
     refuse = false
-    // The tab already chosen.
+    holding = true
+    const before = opens
+    // The tab already chosen, and once more while the server is on its way.
     await tabTo(page, 'Servers')
+    await sleep(300)
+    await tabTo(page, 'Servers')
+    await sleep(600)
+    say('V5: a server already on its way is not asked for again', opens === before + 1, `asked ${opens - before} times`)
+    release()
     await sleep(900)
     now = await where(page)
     say('V5: tapping Servers again opens it', !now.up && now.channels > 0, J(now))
