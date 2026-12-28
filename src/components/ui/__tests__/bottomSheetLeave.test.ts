@@ -17,7 +17,7 @@ const reduced = () => media('prefers-reduced-motion: reduce')
 
 describe('a sheet on its way out', () => {
   it('has a time of its own on the root, so Vue waits for it', () => {
-    expect(style).toContain('.sheet-leave-active { transition: visibility var(--dur-exit) }')
+    expect(style).toContain('.sheet-leave-active { transition: visibility var(--dur-exit);')
     expect(style).toContain('.sheet-leave-to { visibility: hidden }')
   })
 
@@ -28,9 +28,14 @@ describe('a sheet on its way out', () => {
     expect(style).toContain('.sheet-leave-to .bs-scrim { opacity: 0 !important }')
   })
 
-  it('fades where it is with motion reduced, and the root waits for the fade', () => {
-    expect(reduced()).toContain('.sheet-leave-active { transition: visibility var(--dur-3) }')
-    expect(reduced()).toContain('.sheet-leave-active .bs { transition: opacity var(--dur-3) var(--ease-out) !important }')
-    expect(reduced()).not.toContain('transform: none !important')
+  it('goes at once with motion reduced: no fade that nobody could see', () => {
+    expect(reduced()).not.toContain('sheet-leave')
+    // The way in stays as it was.
+    expect(reduced()).toContain('.sheet-enter-active .bs { transition: opacity var(--dur-3) var(--ease-out) }')
+    expect(reduced()).toContain('.sheet-enter-from .bs { transform: none; opacity: 0 }')
+  })
+
+  it('takes no more taps', () => {
+    expect(style).toContain('.sheet-leave-active { transition: visibility var(--dur-exit); pointer-events: none }')
   })
 })

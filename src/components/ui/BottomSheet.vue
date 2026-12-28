@@ -182,7 +182,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
    sheet is taken away at once. And a leaving element is not patched again: what
    the drag wrote inline (the offset, `transition: none`, the scrim's opacity)
    stays on it, so the way out has to outrank that. */
-.sheet-leave-active { transition: visibility var(--dur-exit) }
+.sheet-leave-active { transition: visibility var(--dur-exit); pointer-events: none }
 .sheet-leave-to { visibility: hidden }
 .sheet-enter-active .bs { transition: transform var(--dur-4) var(--ease-out) }
 .sheet-leave-active .bs { transition: transform var(--dur-exit) var(--ease-in) !important }
@@ -197,12 +197,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   .sheet-leave-to .bs { transform: translate3d(0, 100%, 0) !important }
 }
 
-/* Reduced: it fades where it is, and the root waits for the longer fade. */
+/* Reduced: it goes at once. */
 @media (prefers-reduced-motion: reduce) {
-  .sheet-leave-active { transition: visibility var(--dur-3) }
   .sheet-enter-active .bs { transition: opacity var(--dur-3) var(--ease-out) }
-  .sheet-leave-active .bs { transition: opacity var(--dur-3) var(--ease-out) !important }
   .sheet-enter-from .bs { transform: none; opacity: 0 }
-  .sheet-leave-to .bs { opacity: 0 }
 }
 </style>
