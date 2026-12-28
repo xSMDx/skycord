@@ -329,7 +329,7 @@ describe('while a call’s stage is on its way', () => {
 
   it('holds until a join that had to change server has begun', () => {
     // The join is inside: the channel is read between the two otherwise.
-    expect(app).toContain('await whileStageComes(async () => { await openServer(srv); if (!unmounted) joinVoiceChannel(ch) })\n')
+    expect(app).toContain('await whileStageComes(async () => {\n      await openServer(srv)\n      if (unmounted || !stillWanted()) return\n      joinVoiceChannel(ch)\n    })\n')
   })
 
   it('holds while a join leaves the call before it', () => {
@@ -348,9 +348,10 @@ describe('while a call’s stage is on its way', () => {
 
   it('holds from an invite into a voice channel until its join has begun', () => {
     const joined = block('const handleServerJoined = ')
-    expect(joined).toContain('\n  const enter = async () => {\n    await onServerCreated(server.id)\n')
-    expect(joined).toContain('\n    if (ch) joinVoiceChannel(ch)\n  }\n')
-    expect(joined).toContain('\n  if (channel) await whileStageComes(enter)\n  else await enter()\n')
+    // The server alone holds nothing: its landing channel is where you are going.
+    expect(joined).toContain('\n  if (!channel) { await onServerCreated(server.id); return }\n')
+    expect(joined).toContain('\n  await whileStageComes(async () => {\n    await onServerCreated(server.id)\n')
+    expect(joined).toContain('\n    if (ch) joinVoiceChannel(ch)\n  })\n')
   })
 })
 

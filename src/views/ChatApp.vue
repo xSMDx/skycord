@@ -322,7 +322,7 @@ const {
   on: socketOn,
 } = useSocket()
 
-const { voice, connect: vConnect, leave: vLeave, leaveQuietly, voiceRoomName } = useVoice()
+const { voice, claimCall, connect: vConnect, leave: vLeave, leaveQuietly, voiceRoomName } = useVoice()
 const { media, toggleCamera } = useVoiceMedia()
 // While this page is in a call, the voice list must have it: see voiceSeat.ts.
 onBeforeUnmount(installVoiceSeatWatch())
@@ -1958,13 +1958,18 @@ const musicRoomChoices = computed(() => {
  * fetched per server when you open one — so a room in a server you have
  * not visited this session is visible and, without this, unclickable. It
  * silently did nothing, which is the worst version of that bug.
+ *
+ * Both waits can take a while on a slow line, so each asks whether this is
+ * still the call that was chosen last: another one may have been picked, and
+ * joined, since.
  */
 const joinRoom = async (serverId: string, channelId: string): Promise<void> => {
+  const stillWanted = claimCall()
   const find = () => (channelsByServer.value[serverId] ?? []).find(c => c.id === channelId)
   let ch = find()
   if (!ch) {
     try { await loadServerDetail(serverId) } catch { /* reported below */ }
-    if (unmounted) return
+    if (unmounted || !stillWanted()) return
     ch = find()
   }
   if (!ch) { showToast('That channel could not be opened.'); return }
@@ -1976,8 +1981,13 @@ const joinRoom = async (serverId: string, channelId: string): Promise<void> => {
   // a screen with no call on it. Same two-step as "return to call".
   const srv = servers.value.find(sv => sv.id === serverId)
   // The join is inside the hold: between the two the landing channel would be read.
-  if (srv && activeServerId.value !== serverId) await whileStageComes(async () => { await openServer(srv); if (!unmounted) joinVoiceChannel(ch) })
-  else joinVoiceChannel(ch)
+  if (srv && activeServerId.value !== serverId) {
+    await whileStageComes(async () => {
+      await openServer(srv)
+      if (unmounted || !stillWanted()) return
+      joinVoiceChannel(ch)
+    })
+  } else joinVoiceChannel(ch)
 }
 const joinFromMusic = async (channelId: string): Promise<void> => {
   const serverId = voiceRoomServers.value[`voice:${channelId}`]
@@ -3260,23 +3270,22 @@ const handleServerJoined = async (
   server: any, channel?: { id: string; name: string } | null,
 ) => {
   joinPromptCode.value = null   // close the direct-link modal, if that's how we got here
-  const enter = async () => {
+  if (!channel) { await onServerCreated(server.id); return }
+  const stillWanted = claimCall()
+  // Bound for a room, the text channel shown on the way in is only passed by.
+  await whileStageComes(async () => {
     await onServerCreated(server.id)
-    if (unmounted) return
+    if (unmounted || !stillWanted()) return
     // An invite to a voice channel does not merely deliver you to the server —
     // it delivers you to the room. Resolved against the freshly-cached channel
     // list rather than trusting the id blind: joinVoiceChannel needs the whole
     // Channel object, and the list has just been written by receiveDetail.
-    if (!channel) return
     const ch = channelsByServer.value[server.id]?.find(c => c.id === channel.id)
     // Gone between the preview and now, or somehow not in the payload. The join
     // itself succeeded, so this stays silent rather than throwing an error at
     // someone who did land where the link's primary promise said.
     if (ch) joinVoiceChannel(ch)
-  }
-  // Bound for a room, the text channel shown on the way in is only passed by.
-  if (channel) await whileStageComes(enter)
-  else await enter()
+  })
 }
 
 const doLeaveGroup = async (groupId: string) => {

@@ -75,7 +75,7 @@ describe('the servers loaded for their names', () => {
 describe('joining from Voice', () => {
   it('goes the way the music library goes, by one function', () => {
     const room = between('const joinRoom = async ', '\n}')
-    expect(room).toContain('await whileStageComes(async () => { await openServer(srv); if (!unmounted) joinVoiceChannel(ch) })')
+    expect(room).toContain('await whileStageComes(async () => {\n      await openServer(srv)\n      if (unmounted || !stillWanted()) return\n      joinVoiceChannel(ch)\n    })')
     expect(between('const joinFromMusic = ', '\n}')).toContain('await joinRoom(serverId, channelId)')
     expect(between('const joinFromVoice = ', '\n}')).toContain('void joinRoom(room.serverId, channelId)')
   })
