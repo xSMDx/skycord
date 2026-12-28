@@ -1,12 +1,15 @@
 <script setup lang="ts">
 /**
  * The Servers tab of someone in no server: an empty rail would be a dead end,
- * so it says what a server is and offers the three ways into one.
+ * so it says what a server is and offers the three ways into one. `failed`:
+ * whether you are in any is not known, so it says that instead.
  */
 import ConnectionBanner from '@/components/ui/ConnectionBanner.vue'
 import PhoneTabHead from '@/components/phone/PhoneTabHead.vue'
+import PhoneLoadFailed from '@/components/phone/PhoneLoadFailed.vue'
 
-const emit = defineEmits<{ create: []; join: []; explore: [] }>()
+const props = defineProps<{ failed?: boolean; retrying?: boolean }>()
+const emit = defineEmits<{ create: []; join: []; explore: []; retry: [] }>()
 </script>
 
 <template>
@@ -14,11 +17,14 @@ const emit = defineEmits<{ create: []; join: []; explore: [] }>()
     <PhoneTabHead title="Servers" />
     <ConnectionBanner row />
     <div class="pns-body">
+      <PhoneLoadFailed v-if="props.failed" :retrying="props.retrying" @retry="emit('retry')" />
+      <template v-else>
       <h3 class="pns-title">No servers yet</h3>
       <p class="pns-text">A server is a home for one group: text channels, voice rooms and the people in them.</p>
       <button v-press type="button" class="pns-btn pns-main" @click="emit('join')">Join with an invite</button>
       <button v-press type="button" class="pns-btn" @click="emit('create')">Create a server</button>
       <button v-press type="button" class="pns-btn" @click="emit('explore')">Explore public servers</button>
+      </template>
     </div>
   </section>
 </template>

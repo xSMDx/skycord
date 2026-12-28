@@ -34,6 +34,8 @@ const none = sfc('PhoneNoServers')
 const you = sfc('PhoneYouTab')
 const voice = sfc('PhoneVoiceTab')
 const sheet = sfc('PhoneRoomSheet')
+const join = sfc('PhoneRoomJoin')
+const lost = sfc('PhoneLoadFailed')
 
 describe('the head of a tab', () => {
   it('is a title and a place for buttons, at least 52px under the status bar', () => {
@@ -85,7 +87,7 @@ describe('the Chats header', () => {
 
 describe('in no server', () => {
   it('offers the three ways in, joining first and in the accent', () => {
-    expect(none.script).toMatch(/defineEmits<\{ create: \[\]; join: \[\]; explore: \[\] \}>/)
+    expect(none.script).toMatch(/defineEmits<\{ create: \[\]; join: \[\]; explore: \[\]; retry: \[\] \}>/)
     expect(none.buttons.map(b => [/emit\('(\w+)'\)/.exec(b)?.[1], />\s*([^<>]+?)\s*<\/button>/.exec(b)?.[1]])).toEqual([
       ['join', 'Join with an invite'], ['create', 'Create a server'], ['explore', 'Explore public servers'],
     ])
@@ -116,9 +118,9 @@ describe('the You tab', () => {
   it('has the two switches, which say what they hold', () => {
     const rows = [...you.template.matchAll(/<ToggleSwitch[\s\S]*?<\/ToggleSwitch>/g)].map(m => m[0])
     expect(rows).toHaveLength(2)
-    expect(rows[0]).toMatch(/:model-value="props\.micOn" @update:model-value="emit\('mic'\)"/)
+    expect(rows[0]).toMatch(/:model-value="micShown" :disabled="props\.serverMuted"[^>]*@update:model-value="emit\('mic'\)"/)
     expect(rows[0]).toContain('Join calls with my mic on')
-    expect(rows[1]).toMatch(/:model-value="props\.soundOn" @update:model-value="emit\('sound'\)"/)
+    expect(rows[1]).toMatch(/:model-value="soundShown" :disabled="props\.serverDeafened"[^>]*@update:model-value="emit\('sound'\)"/)
     expect(rows[1]).toContain('Sound on')
   })
 
@@ -128,9 +130,24 @@ describe('the You tab', () => {
     expect(you.buttons).toHaveLength(4)
   })
 
-  it('never squeezes the word Status under its value', () => {
-    expect(you.rule('.pyt-status .pyt-grow')).toMatch(/flex: 1 0 auto/)
-    expect(you.rule('.pyt-value')).toMatch(/text-overflow: ellipsis/)
+  it('wraps the status under the word Status when both do not fit, and cuts neither', () => {
+    expect(you.button('pyt-status')).toMatch(/<span class="pyt-grow pyt-both">\s*<span>Status<\/span>\s*<span class="pyt-value">/)
+    expect(you.rule('.pyt-both')).toMatch(/flex-wrap: wrap/)
+    expect(you.rule('.pyt-value')).not.toMatch(/ellipsis|nowrap/)
+  })
+
+  it('says why a switch is held off, and dims only the switch', () => {
+    expect(you.script).toContain('const micShown = computed(() => props.micOn && !props.serverMuted)')
+    expect(you.script).toContain('const soundShown = computed(() => props.soundOn && !props.serverDeafened)')
+    expect(you.template).toContain('<span v-if="props.serverMuted" class="pyt-why">A server has muted you</span>')
+    expect(you.template).toContain('<span v-if="props.serverDeafened" class="pyt-why">A server has deafened you</span>')
+    expect(you.rule('.pyt-why')).toMatch(/font-size: 13px[\s\S]*color: var\(--text-3\)/)
+    expect(you.rule('.pyt-row:disabled')).toMatch(/opacity: 1/)
+    expect(you.rule('.pyt-row:disabled :deep(.tsw-track)')).toMatch(/opacity: \.5/)
+  })
+
+  it('leaves the picture unnamed, since the button says the name', () => {
+    expect(you.template).toMatch(/<Avatar still :src="props\.avatar" alt="" /)
   })
 
   it('resets the switch rows itself, for a WebView that may not know :where', () => {
@@ -142,8 +159,8 @@ describe('the You tab', () => {
 
 describe('the Voice tab', () => {
   it('takes what it lists and marks you, and asks the parent for everything else', () => {
-    expect(voice.script).toMatch(/defineProps<\{ rooms: VoiceRoomRow\[\]; loading: boolean; liveId: string \| null; selfId: string; joiningId\?: string \| null \}>/)
-    expect(voice.script).toMatch(/defineEmits<\{ join: \[id: string\]; people: \[id: string\]; return: \[\]; invite: \[\] \}>/)
+    expect(voice.script).toMatch(/defineProps<\{ rooms: VoiceRoomRow\[\]; loading: boolean; liveId: string \| null; selfId: string; joiningId\?: string \| null; failed\?: boolean; retrying\?: boolean \}>/)
+    expect(voice.script).toMatch(/defineEmits<\{ join: \[id: string\]; people: \[id: string\]; return: \[\]; invite: \[\]; retry: \[\] \}>/)
     expect(voice.template).not.toContain('BottomSheet')
   })
 
@@ -159,27 +176,19 @@ describe('the Voice tab', () => {
       expect(voice.button(cls)).toMatch(/@click="emit\('people', r\.id\)"/)
       expect(voice.button(cls)).not.toContain("emit('join'")
     }
-    expect(voice.button('pvt-join')).toMatch(/@click="r\.id === props\.liveId \? emit\('return'\) : emit\('join', r\.id\)"/)
-    expect(voice.button('pvt-join')).toMatch(/v-press\b/)
-    expect(voice.button('pvt-join')).toContain(`<template v-if="r.id === props.liveId">Return</template><SwapText v-else :text="r.id === props.joiningId ? 'Joining' : 'Join'" />`)
-    expect(voice.rule('.pvt-join')).toMatch(/min-height: 44px/)
-  })
-
-  it('puts the press veil on the pill, not on the box around it', () => {
-    expect(voice.rule('.pvt-join:active')).toMatch(/box-shadow: none/)
-    expect(voice.rule('.pvt-join:active .pvt-pill')).toMatch(/var\(--press-veil\)/)
+    expect(voice.template).toContain('@join="emit(\'join\', r.id)" @return="emit(\'return\')"')
   })
 
   it('shows a locked room as a quiet one with a lock and no Join', () => {
     expect(voice.template).toMatch(/<div v-if="r\.locked" class="pvt-quiet-name pvt-locked">\s*<Lock\b/)
     expect(voice.template).toContain('(no access)')
-    expect(voice.template).toMatch(/<button[^>]*v-if="!r\.locked"[^>]*class="pvt-join q"/)
+    expect(voice.template).toMatch(/<PhoneRoomJoin\s+v-if="!r\.locked \|\| r\.id === props\.liveId" quiet/)
   })
 
   it('puts first names under the faces, and You for yourself', () => {
     expect(voice.script).toMatch(/roomFaces\(r\.people\)/)
     expect(voice.script).toMatch(/p\.id === props\.selfId \? 'You' : firstName\(p\.name\)/)
-    expect(voice.template).toContain('+{{ more }}')
+    expect(voice.template).toContain('<span aria-hidden="true">+{{ more }}</span><span class="sr-only">and {{ more }} more</span>')
   })
 
   it('cuts a long server name, never the number of people after it', () => {
@@ -200,9 +209,9 @@ describe('the Voice tab', () => {
 
   it('says Quiet rooms, shows rows while loading, and has words for none', () => {
     expect(voice.template).toContain('Quiet rooms')
-    expect(voice.template).toMatch(/v-if="props\.loading"/)
+    expect(voice.template).toMatch(/v-if="props\.loading && !props\.failed"/)
     expect(voice.template).toContain('<Skeleton')
-    expect(voice.template).toMatch(/v-if="!shown\.length && !props\.loading"/)
+    expect(voice.template).toMatch(/v-else-if="!shown\.length && !props\.loading"/)
     expect(voice.template).toContain('No rooms yet')
     expect(voice.template).toContain('Voice rooms from your servers show up here, with the people who are in them.')
     expect(voice.button('pvt-invite')).toMatch(/@click="emit\('invite'\)"[\s\S]*Join with an invite/)
@@ -227,8 +236,8 @@ describe('the sheet with who is inside', () => {
     expect(sheet.template).toContain('Nobody is here')
   })
 
-  it('has Join or Return across the width, and neither for a locked room', () => {
-    expect(sheet.button('prs-go')).toMatch(/v-if="!held\.room\.locked"/)
+  it('has Join or Return across the width, and no Join for a locked room', () => {
+    expect(sheet.button('prs-go')).toMatch(/v-if="!held\.room\.locked \|\| held\.live"/)
     expect(sheet.button('prs-go')).toMatch(/held\.live \? emit\('return'\) : emit\('join', held\.room\.id\)/)
     expect(sheet.button('prs-go')).toContain(`<template v-if="held.live">Return</template><SwapText v-else :text="held.joining ? 'Joining' : 'Join'" />`)
     expect(sheet.button('prs-go')).toMatch(/v-press\b/)
@@ -236,8 +245,38 @@ describe('the sheet with who is inside', () => {
   })
 })
 
+describe('the corners of the Voice tab and the sheet', () => {
+  it('makes each card’s room name a heading', () => {
+    expect(voice.template).toMatch(/<h3 class="pvt-heading">\s*<button type="button" class="pvt-name"[\s\S]*?<\/button>\s*<\/h3>/)
+  })
+
+  it('gives a quiet row 6px above and below, inside its name', () => {
+    expect(voice.rule('.pvt-quiet-name')).toMatch(/padding: 6px 0/)
+  })
+
+  it('says a room locked meanwhile is out of reach, not empty', () => {
+    expect(sheet.template).toContain("{{ held.room.locked ? 'You no longer have access to this room' : 'Nobody is here' }}")
+  })
+
+  it('wraps the room’s name in the sheet’s head', () => {
+    expect(sheet.rule('.prs-room')).toMatch(/overflow-wrap: anywhere/)
+    expect(sheet.rule('.prs-room')).not.toMatch(/nowrap|ellipsis/)
+  })
+})
+
+describe('servers that could not be loaded', () => {
+  it('are said so, with Try again, in place of the empty Servers and Voice', () => {
+    expect(lost.template).toContain('Could not load your servers')
+    expect(lost.button('plf-again')).toMatch(/v-press\b(?!=)[\s\S]*@click="emit\('retry'\)"[\s\S]*<SwapText :text="props\.retrying \? 'Trying again…' : 'Try again'" \/>/)
+    expect(lost.rule('.plf-again')).toMatch(/min-height: 46px/)
+    expect(none.template).toMatch(/<PhoneLoadFailed v-if="props\.failed" :retrying="props\.retrying" @retry="emit\('retry'\)" \/>\s*<template v-else>/)
+    expect(voice.template).toMatch(/<PhoneLoadFailed :retrying="props\.retrying" @retry="emit\('retry'\)" \/>/)
+    expect(voice.template).toContain('v-if="props.loading && !props.failed"')
+  })
+})
+
 describe('all of them', () => {
-  const all = { head, chats, none, you, voice, sheet }
+  const all = { head, chats, none, you, voice, sheet, join, lost }
 
   it('use nothing the Android app’s Chromium 86 does not know', () => {
     for (const [name, c] of Object.entries(all)) {
@@ -261,21 +300,38 @@ describe('all of them', () => {
   })
 })
 
-describe('the Join of a room being joined', () => {
-  const swap = `<SwapText v-else :text="`
-
-  it('says Joining on its pill, letter by letter, and to a screen reader with the room and server', () => {
-    const pills = voice.buttons.filter(b => /class="pvt-join[ "]/.test(b))
-    expect(pills).toHaveLength(2)
-    for (const b of pills) {
-      expect(b).toContain(`${swap}r.id === props.joiningId ? 'Joining' : 'Join'"`)
-      expect(b).toContain(':aria-label="label(r)"')
+describe('the Join or Return of a room in the Voice tab', () => {
+  it('is one component, on the card and on the quiet row', () => {
+    const uses = [...voice.template.matchAll(/<PhoneRoomJoin\b[\s\S]*?\/>/g)].map(m => m[0])
+    expect(uses).toHaveLength(2)
+    for (const u of uses) {
+      for (const part of [':live="r.id === props.liveId"', ':joining="r.id === props.joiningId"', ':name="r.name"', ':server="r.serverName"']) expect(u).toContain(part)
     }
-    expect(voice.script).toContain("r.id === props.liveId ? 'Return to' : r.id === props.joiningId ? 'Joining' : 'Join'")
-    expect(voice.script).toContain('`${verb} ${r.name}, ${r.serverName}`')
+    expect(uses[0]).not.toContain(' quiet')
+    expect(uses[1]).toContain(' quiet')
+    expect(voice.template).not.toMatch(/<button[^>]*class="pvt-join/)
+  })
+
+  it('returns for the room you are in and joins for any other', () => {
+    expect(join.script).toMatch(/defineProps<\{ live: boolean; joining: boolean; name: string; server: string; quiet\?: boolean \}>/)
+    expect(join.script).toMatch(/defineEmits<\{ join: \[\]; return: \[\] \}>/)
+    expect(join.button('pvt-join')).toContain(`@click="props.live ? emit('return') : emit('join')"`)
+  })
+
+  it('says Return, Join or Joining, and to a screen reader with the room and server', () => {
+    expect(join.button('pvt-join')).toContain(':aria-label="joinLabel(props, props.name, props.server)"')
+    expect(join.button('pvt-join')).toContain(`<template v-if="props.live">Return</template><SwapText v-else :text="props.joining ? 'Joining' : 'Join'" />`)
+  })
+
+  it('is 44px to hit and presses its pill, not the box around it', () => {
+    expect(join.button('pvt-join')).toMatch(/v-press\b(?!=)/)
+    expect(join.rule('.pvt-join')).toMatch(/min-height: 44px/)
+    expect(join.rule('.pvt-join:active')).toMatch(/box-shadow: none/)
+    expect(join.rule('.pvt-join:active .pvt-pill')).toMatch(/var\(--press-veil\)/)
   })
 
   it('says it in the sheet too, and keeps saying it while the sheet slides away', () => {
+    const swap = `<SwapText v-else :text="`
     expect(sheet.button('prs-go')).toContain(`${swap}held.joining ? 'Joining' : 'Join'"`)
     expect(sheet.button('prs-go')).toContain(":aria-label=\"held.live ? undefined : `${held.joining ? 'Joining' : 'Join'} ${held.room.name}, ${held.room.serverName}`\"")
     expect(sheet.script).toContain('held.value = { room: props.room, live: props.live, joining: props.joining }')

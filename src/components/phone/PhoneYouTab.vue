@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /**
  * The You tab: your face, name and status, the two sound switches, Settings and
- * Your music. It only draws what it is given and says what was tapped.
+ * Your music. It only draws what it is given and says what was tapped. A switch
+ * the server of your call holds off is off, cannot be tapped and says why.
  */
 import ConnectionBanner from '@/components/ui/ConnectionBanner.vue'
+import { computed } from 'vue'
 import { ChevronRight, Headphones, HeadphoneOff, Mic, MicOff, Music2, Settings, Smile } from 'lucide-vue-next'
 import PhoneTabHead from '@/components/phone/PhoneTabHead.vue'
 import Avatar from '@/components/ui/Avatar.vue'
@@ -16,8 +18,12 @@ import type { AvatarCrop } from '@/types'
 const props = defineProps<{
   name: string; tag: string; avatar: string; crop?: AvatarCrop | null; status: string
   micOn: boolean; soundOn: boolean; music: boolean
+  serverMuted?: boolean; serverDeafened?: boolean
 }>()
 const emit = defineEmits<{ profile: [e: MouseEvent]; mic: []; sound: []; settings: []; music: [] }>()
+
+const micShown = computed(() => props.micOn && !props.serverMuted)
+const soundShown = computed(() => props.soundOn && !props.serverDeafened)
 </script>
 
 <template>
@@ -27,7 +33,7 @@ const emit = defineEmits<{ profile: [e: MouseEvent]; mic: []; sound: []; setting
     <div class="pyt-body">
       <button type="button" class="pyt-me" @click="emit('profile', $event)">
         <span class="pyt-face">
-          <Avatar still :src="props.avatar" :alt="props.name" :crop="props.crop" />
+          <Avatar still :src="props.avatar" alt="" :crop="props.crop" />
           <StatusDot class="pyt-dot" :status="props.status" />
         </span>
         <span class="pyt-who">
@@ -39,17 +45,25 @@ const emit = defineEmits<{ profile: [e: MouseEvent]; mic: []; sound: []; setting
       <div class="pyt-group">
         <button type="button" class="pyt-row pyt-status" @click="emit('profile', $event)">
           <Smile class="pyt-ic" :size="20" aria-hidden="true" />
-          <span class="pyt-grow">Status</span>
-          <span class="pyt-value"><SwapText :text="statusLabel(props.status)" /></span>
+          <span class="pyt-grow pyt-both">
+            <span>Status</span>
+            <span class="pyt-value"><SwapText :text="statusLabel(props.status)" /></span>
+          </span>
           <ChevronRight class="pyt-chev" :size="18" aria-hidden="true" />
         </button>
-        <ToggleSwitch class="pyt-row" :model-value="props.micOn" @update:model-value="emit('mic')">
-          <component :is="props.micOn ? Mic : MicOff" class="pyt-ic" :size="20" aria-hidden="true" />
-          <span class="pyt-grow">Join calls with my mic on</span>
+        <ToggleSwitch class="pyt-row" :model-value="micShown" :disabled="props.serverMuted" @update:model-value="emit('mic')">
+          <component :is="micShown ? Mic : MicOff" class="pyt-ic" :size="20" aria-hidden="true" />
+          <span class="pyt-grow">
+            Join calls with my mic on
+            <span v-if="props.serverMuted" class="pyt-why">A server has muted you</span>
+          </span>
         </ToggleSwitch>
-        <ToggleSwitch class="pyt-row" :model-value="props.soundOn" @update:model-value="emit('sound')">
-          <component :is="props.soundOn ? Headphones : HeadphoneOff" class="pyt-ic" :size="20" aria-hidden="true" />
-          <span class="pyt-grow">Sound on</span>
+        <ToggleSwitch class="pyt-row" :model-value="soundShown" :disabled="props.serverDeafened" @update:model-value="emit('sound')">
+          <component :is="soundShown ? Headphones : HeadphoneOff" class="pyt-ic" :size="20" aria-hidden="true" />
+          <span class="pyt-grow">
+            Sound on
+            <span v-if="props.serverDeafened" class="pyt-why">A server has deafened you</span>
+          </span>
         </ToggleSwitch>
       </div>
 
@@ -104,8 +118,12 @@ const emit = defineEmits<{ profile: [e: MouseEvent]; mic: []; sound: []; setting
 .pyt-row:focus-visible, .pyt-me:focus-visible { outline-offset: -2px !important; }
 .pyt-ic { flex: none; color: var(--text-2); }
 .pyt-grow { flex: 1; min-width: 0; }
-/* At a large text size the value is cut, not the word. */
-.pyt-status .pyt-grow { flex: 1 0 auto; }
-.pyt-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--text-3); }
+/* At a large text size the value goes under the word instead of being cut. */
+.pyt-both { display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; }
+.pyt-value { min-width: 0; max-width: 100%; margin-left: auto; overflow-wrap: anywhere; font-size: 14px; color: var(--text-3); }
+.pyt-why { display: block; font-size: 13px; color: var(--text-3); }
+/* The switch's own dimming would take the reason with it. */
+.pyt-row:disabled { opacity: 1; cursor: default; }
+.pyt-row:disabled :deep(.tsw-track) { opacity: .5; }
 .pyt-chev { flex: none; color: var(--text-3); }
 </style>

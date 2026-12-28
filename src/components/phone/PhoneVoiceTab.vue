@@ -14,13 +14,14 @@ import { Lock, Volume2 } from 'lucide-vue-next'
 import PhoneTabHead from '@/components/phone/PhoneTabHead.vue'
 import Avatar from '@/components/ui/Avatar.vue'
 import Skeleton from '@/components/ui/Skeleton.vue'
-import SwapText from '@/components/ui/SwapText.vue'
+import PhoneRoomJoin from '@/components/phone/PhoneRoomJoin.vue'
+import PhoneLoadFailed from '@/components/phone/PhoneLoadFailed.vue'
 import { defaultAvatar } from '@/composables/useAvatar'
 import { isAnimated } from '@/composables/useCrop'
 import { firstName, peopleCount, roomHolder, roomFaces, type VoiceRoomPerson, type VoiceRoomRow } from '@/composables/phoneTabs'
 
-const props = defineProps<{ rooms: VoiceRoomRow[]; loading: boolean; liveId: string | null; selfId: string; joiningId?: string | null }>()
-const emit = defineEmits<{ join: [id: string]; people: [id: string]; return: []; invite: [] }>()
+const props = defineProps<{ rooms: VoiceRoomRow[]; loading: boolean; liveId: string | null; selfId: string; joiningId?: string | null; failed?: boolean; retrying?: boolean }>()
+const emit = defineEmits<{ join: [id: string]; people: [id: string]; return: []; invite: []; retry: [] }>()
 
 const hold = roomHolder()
 const shown = shallowRef<VoiceRoomRow[]>([])
@@ -29,10 +30,6 @@ watch(() => [props.rooms, props.loading] as const, ([rooms, loading]) => { shown
 const cards = computed(() => shown.value.filter(r => r.people.length).map(r => ({ room: r, ...roomFaces(r.people) })))
 const quiet = computed(() => shown.value.filter(r => !r.people.length))
 
-const label = (r: VoiceRoomRow) => {
-  const verb = r.id === props.liveId ? 'Return to' : r.id === props.joiningId ? 'Joining' : 'Join'
-  return `${verb} ${r.name}, ${r.serverName}`
-}
 const faceName = (p: VoiceRoomPerson) => p.id === props.selfId ? 'You' : firstName(p.name)
 /** A picture that moves or has a framing needs Avatar; the rest are plain images. */
 const framed = (p: VoiceRoomPerson) => !!p.crop || isAnimated(p.avatar)
@@ -48,8 +45,11 @@ const onFaceError = (e: Event, name: string) => {
   <section class="pvt">
     <PhoneTabHead title="Voice" />
     <ConnectionBanner row />
-    <div class="pvt-body" :aria-busy="props.loading">
-      <div v-if="!shown.length && !props.loading" class="pvt-none">
+    <div class="pvt-body" :aria-busy="props.loading && !props.failed">
+      <div v-if="props.failed && !shown.length" class="pvt-none">
+        <PhoneLoadFailed :retrying="props.retrying" @retry="emit('retry')" />
+      </div>
+      <div v-else-if="!shown.length && !props.loading" class="pvt-none">
         <h3 class="pvt-none-title">No rooms yet</h3>
         <p class="pvt-none-text">Voice rooms from your servers show up here, with the people who are in them.</p>
         <button v-press type="button" class="pvt-invite" @click="emit('invite')">Join with an invite</button>
@@ -57,15 +57,16 @@ const onFaceError = (e: Event, name: string) => {
 
       <article v-for="{ room: r, shown: faces, more } in cards" :key="r.id" class="pvt-room">
         <div class="pvt-top">
-          <button type="button" class="pvt-name" @click="emit('people', r.id)">
-            <span class="pvt-title">{{ r.name }}</span>
-            <span class="pvt-sub pvt-inside"><span class="pvt-server">{{ r.serverName }}</span><span class="pvt-count">, {{ peopleCount(r.people.length) }}</span></span>
-          </button>
-          <button
-            v-press type="button" class="pvt-join" :class="{ live: r.id === props.liveId }"
-            :aria-label="label(r)"
-            @click="r.id === props.liveId ? emit('return') : emit('join', r.id)"
-          ><span class="pvt-pill"><template v-if="r.id === props.liveId">Return</template><SwapText v-else :text="r.id === props.joiningId ? 'Joining' : 'Join'" /></span></button>
+          <h3 class="pvt-heading">
+            <button type="button" class="pvt-name" @click="emit('people', r.id)">
+              <span class="pvt-title">{{ r.name }}</span>
+              <span class="pvt-sub pvt-inside"><span class="pvt-server">{{ r.serverName }}</span><span class="pvt-count">, {{ peopleCount(r.people.length) }}</span></span>
+            </button>
+          </h3>
+          <PhoneRoomJoin
+            :live="r.id === props.liveId" :joining="r.id === props.joiningId" :name="r.name" :server="r.serverName"
+            @join="emit('join', r.id)" @return="emit('return')"
+          />
         </div>
         <ul class="pvt-faces">
           <li v-for="p in faces" :key="p.id" class="pvt-face">
@@ -75,7 +76,7 @@ const onFaceError = (e: Event, name: string) => {
             </span>
             <span class="pvt-first">{{ faceName(p) }}</span>
           </li>
-          <li v-if="more" class="pvt-face pvt-more">+{{ more }}</li>
+          <li v-if="more" class="pvt-face pvt-more"><span aria-hidden="true">+{{ more }}</span><span class="sr-only">and {{ more }} more</span></li>
         </ul>
       </article>
 
@@ -96,14 +97,15 @@ const onFaceError = (e: Event, name: string) => {
             <span class="pvt-sub">{{ r.serverName }}</span>
           </span>
         </button>
-        <button
-          v-if="!r.locked" v-press type="button" class="pvt-join q" :class="{ live: r.id === props.liveId }"
-          :aria-label="label(r)"
-          @click="r.id === props.liveId ? emit('return') : emit('join', r.id)"
-        ><span class="pvt-pill"><template v-if="r.id === props.liveId">Return</template><SwapText v-else :text="r.id === props.joiningId ? 'Joining' : 'Join'" /></span></button>
+        <!-- The room you are in keeps its way back, locked or not. -->
+        <PhoneRoomJoin
+          v-if="!r.locked || r.id === props.liveId" quiet
+          :live="r.id === props.liveId" :joining="r.id === props.joiningId" :name="r.name" :server="r.serverName"
+          @join="emit('join', r.id)" @return="emit('return')"
+        />
       </div>
 
-      <template v-if="props.loading">
+      <template v-if="props.loading && !props.failed">
         <span class="sr-only" role="status">Loading rooms</span>
         <div v-for="i in 4" :key="i" class="pvt-quiet pvt-wait" aria-hidden="true">
           <div class="pvt-quiet-name">
@@ -113,7 +115,7 @@ const onFaceError = (e: Event, name: string) => {
               <Skeleton :w="`${24 + (i * 23) % 26}%`" :h="11" />
             </span>
           </div>
-          <span class="pvt-join"><Skeleton class="pvt-wait-pill" :w="56" :h="32" /></span>
+          <span class="pvt-wait-join"><Skeleton class="pvt-wait-pill" :w="56" :h="32" /></span>
         </div>
       </template>
     </div>
@@ -131,7 +133,8 @@ const onFaceError = (e: Event, name: string) => {
   background: none; color: inherit; font: inherit; text-align: left;
   -webkit-tap-highlight-color: transparent;
 }
-.pvt-name { display: flex; flex-direction: column; justify-content: center; min-height: 46px; border-radius: var(--edge-lg); }
+.pvt-heading { flex: 1; min-width: 0; font: inherit; }
+.pvt-name { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 46px; border-radius: var(--edge-lg); }
 .pvt-title, .pvt-quiet-title, .pvt-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pvt-title { font-size: 16px; font-weight: 600; color: var(--text-strong); }
 .pvt-sub { font-size: 13px; color: var(--text-3); }
@@ -140,23 +143,8 @@ const onFaceError = (e: Event, name: string) => {
 .pvt-server { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pvt-count { flex: none; }
 
-/* 44px to hit, a 32px pill to see. The app's press veil fills the whole box,
-   which would flash a rectangle around the pill: it goes on the pill instead. */
-.pvt-join {
-  flex: none; display: flex; align-items: center; justify-content: center;
-  min-width: 44px; min-height: 44px; margin: 0; padding: 0 8px; border: 0;
-  background: none; color: inherit; font: inherit;
-  -webkit-tap-highlight-color: transparent;
-}
-.pvt-join:active { box-shadow: none; }
-.pvt-join:active .pvt-pill { box-shadow: inset 0 0 0 100vmax var(--press-veil); }
-.pvt-pill {
-  display: flex; align-items: center; justify-content: center;
-  min-height: 32px; padding: 0 14px; border-radius: var(--edge-pill);
-  background: var(--accent); color: var(--text-on-accent); font-size: 14px; font-weight: 600;
-}
-.pvt-join.q .pvt-pill { background: var(--active-bg); color: var(--text-1); }
-.pvt-join.live .pvt-pill { background: var(--active-bg); color: var(--green-text); }
+/* Where a room's button will be: as big as it, so nothing moves when it comes. */
+.pvt-wait-join { flex: none; display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 8px; }
 
 .pvt-faces { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 0; padding: 8px 8px 4px 0; list-style: none; }
 .pvt-face { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; color: var(--text-1); }
@@ -167,7 +155,8 @@ const onFaceError = (e: Event, name: string) => {
 
 .pvt-label { margin: 0; padding: 14px 16px 6px; font-family: inherit; font-size: 13px; font-weight: 600; color: var(--text-3); }
 .pvt-quiet { display: flex; align-items: center; min-height: 52px; padding: 0 6px 0 16px; }
-.pvt-quiet-name { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+/* The 6px are inside: at a normal text size the row stays as high as it was. */
+.pvt-quiet-name { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 0; }
 .pvt-quiet-name:focus-visible { outline-offset: -2px !important; }
 .pvt-ic { flex: none; color: var(--text-3); }
 .pvt-two { display: flex; flex-direction: column; min-width: 0; }

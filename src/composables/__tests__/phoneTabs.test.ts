@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { tabBadges, tabName, voiceRooms, friendsName, peopleCount, roomFaces, firstName, listShown, viewFollows, tabForView, type VoiceRoomRow } from '../phoneTabs'
+import { tabBadges, tabName, voiceRooms, friendsName, peopleCount, roomFaces, firstName, listShown, viewFollows, tabForView, joinLabel, serverBlocks, afterFailedOpen, type VoiceRoomRow } from '../phoneTabs'
 
 // phoneTabs → phoneRows → richText → useAppearance, which needs a browser.
 vi.mock('@/composables/useAppearance', () => ({ appearance: { emojiPack: 'native' } }))
@@ -173,5 +173,46 @@ describe('what the view becomes once a list is up', () => {
   it('names the tab a view belongs under, for a window made narrow', () => {
     expect([tabForView('server'), tabForView('discover')]).toEqual(['servers', 'servers'])
     expect((['friends', 'dm', 'group', 'notices'] as const).map(tabForView)).toEqual(['chats', 'chats', 'chats', 'chats'])
+  })
+})
+
+describe('what a Join or Return button is called', () => {
+  it('says the verb, the room and the server', () => {
+    expect(joinLabel({ live: false, joining: false }, 'General', 'Alpha')).toBe('Join General, Alpha')
+    expect(joinLabel({ live: false, joining: true }, 'General', 'Alpha')).toBe('Joining General, Alpha')
+    expect(joinLabel({ live: true, joining: false }, 'General', 'Alpha')).toBe('Return to General, Alpha')
+  })
+
+  it('says Return for the room you are in, whatever is waiting', () => {
+    expect(joinLabel({ live: true, joining: true }, 'General', 'Alpha')).toBe('Return to General, Alpha')
+  })
+})
+
+describe('what a server holds off in your call', () => {
+  const none = { mute: false, deafen: false }
+  it('is the microphone when muted, and both when deafened', () => {
+    expect(serverBlocks(true, none)).toEqual({ mic: false, sound: false })
+    expect(serverBlocks(true, { mute: true, deafen: false })).toEqual({ mic: true, sound: false })
+    expect(serverBlocks(true, { mute: false, deafen: true })).toEqual({ mic: true, sound: true })
+  })
+
+  it('is nothing outside a call, where the switches hold what you chose', () => {
+    expect(serverBlocks(false, { mute: true, deafen: true })).toEqual({ mic: false, sound: false })
+  })
+})
+
+describe('what a phone does about a server that did not open', () => {
+  it('empties it and pops what shows it while it is still on screen', () => {
+    expect(afterFailedOpen({ failed: 'a', selected: 'a', view: 'server' })).toEqual({ clear: true, pop: true })
+  })
+
+  it('leaves a chat opened since where it is', () => {
+    for (const view of ['dm', 'group', 'friends', 'notices', 'discover'] as const) {
+      expect(afterFailedOpen({ failed: 'a', selected: 'a', view })).toEqual({ clear: true, pop: false })
+    }
+  })
+
+  it('leaves another server opened since alone, its channel too', () => {
+    expect(afterFailedOpen({ failed: 'a', selected: 'b', view: 'server' })).toEqual({ clear: false, pop: false })
   })
 })

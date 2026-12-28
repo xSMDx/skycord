@@ -131,3 +131,26 @@ export const viewFollows = (tab: MobileTab, view: ViewName, serverUp: boolean): 
 
 /** The tab a view belongs under. */
 export const tabForView = (view: ViewName): MobileTab => (view === 'server' || view === 'discover' ? 'servers' : 'chats')
+
+/** What a screen reader is told a room's button does: "Join General, Alpha". */
+export const joinLabel = (state: { live: boolean; joining: boolean }, room: string, server: string): string =>
+  `${state.live ? 'Return to' : state.joining ? 'Joining' : 'Join'} ${room}, ${server}`
+
+/**
+ * What the server you are in a call on holds off. A deafened person cannot talk
+ * either. Outside a call the switches only hold what you chose.
+ */
+export const serverBlocks = (inCall: boolean, imposed: { mute: boolean; deafen: boolean }): { mic: boolean; sound: boolean } => ({
+  mic: inCall && (imposed.mute || imposed.deafen),
+  sound: inCall && imposed.deafen,
+})
+
+/**
+ * A phone, after a server did not open. The open may be old news: `clear`, it
+ * is still the server selected, so no channel is up; `pop`, it is also what is
+ * on screen, and not a chat or anything else opened meanwhile.
+ */
+export const afterFailedOpen = (s: { failed: string; selected: string | null; view: ViewName }): { clear: boolean; pop: boolean } => {
+  const clear = s.selected === s.failed
+  return { clear, pop: clear && s.view === 'server' }
+}

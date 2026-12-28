@@ -34,7 +34,7 @@ watch(() => [props.room, props.live, props.joining], () => {
     </template>
 
     <template v-if="held">
-      <p v-if="!held.room.people.length" class="prs-empty">Nobody is here</p>
+      <p v-if="!held.room.people.length" class="prs-empty">{{ held.room.locked ? 'You no longer have access to this room' : 'Nobody is here' }}</p>
       <ul v-else class="prs-list">
         <li v-for="p in held.room.people" :key="p.id">
           <button type="button" class="prs-person" @click="emit('person', p.id)">
@@ -45,7 +45,7 @@ watch(() => [props.room, props.live, props.joining], () => {
       </ul>
       <div class="prs-foot">
         <button
-          v-if="!held.room.locked" v-press type="button" class="prs-go" :class="{ live: held.live }"
+          v-if="!held.room.locked || held.live" v-press type="button" class="prs-go" :class="{ live: held.live }"
           :aria-label="held.live ? undefined : `${held.joining ? 'Joining' : 'Join'} ${held.room.name}, ${held.room.serverName}`"
           @click="held.live ? emit('return') : emit('join', held.room.id)"
         ><template v-if="held.live">Return</template><SwapText v-else :text="held.joining ? 'Joining' : 'Join'" /></button>
@@ -56,8 +56,8 @@ watch(() => [props.room, props.live, props.joining], () => {
 
 <style scoped>
 .prs-head { display: flex; flex-direction: column; min-width: 0; }
-.prs-room, .prs-server { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prs-server { font-size: 14px; font-weight: 400; color: var(--text-3); }
+.prs-room { overflow-wrap: anywhere; }
+.prs-server { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 400; color: var(--text-3); }
 
 .prs-empty { margin: 0; padding: 8px 4px 12px; color: var(--text-3); }
 .prs-list { margin: 0; padding: 0; list-style: none; }
