@@ -172,7 +172,7 @@ describe('ChatApp holds the one card', () => {
 
   it('Watch: in their call it brings the stage up and joins the stream; elsewhere it joins the channel and waits for the share', async () => {
     const app = await chat()
-    expect(app).toMatch(/if \(voice\.connected && voice\.activeConvId === t\.channelId\) \{ void goToStream\(t\.channelId, t\.o\.id\); return \}/)
+    expect(app).toMatch(/if \(voice\.connected && voice\.activeConvId === t\.channelId\) \{ joins\.drop\(\); void goToStream\(t\.channelId, t\.o\.id\); return \}/)
     expect(app).toMatch(/pendingWatch\.want\(t\.o\.id\)\s*\n\s*joinVoiceChannel\(ch\)/)
     expect(app).toMatch(/pendingWatch\.check\(media\.streamsAvailable\)/)
     expect(app).toMatch(/const goToStream[\s\S]*?viewVoiceChannel\(channelId\)[\s\S]*?joinStream\(id\)/)
