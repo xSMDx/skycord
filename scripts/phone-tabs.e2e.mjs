@@ -28,6 +28,9 @@
  *   J2  a call that ends by itself leaves a channel opened by a notification
  *       on screen
  *   J3  a join that waits is dropped when another tab is opened
+ *   J4  and when a server’s notices are opened from their notification
+ *   J5  so is the join of an invite into a voice room
+ *   J6  two taps on Join in the sheet still join that room
  *
  * Headless Chrome has a back swipe of its own, so the app is made the first
  * entry in its history. The edge swipe is only the app's when it is installed,
@@ -37,6 +40,8 @@
  * Prints one line per check. Exits 0 when every check passed, 1 otherwise.
  */
 import { api, befriend, breakable, check, makeServer, openTab, register, runE2E, sleep, waitFor } from './lib/e2eApp.mjs'
+
+const WEB = `http://localhost:${process.env.E2E_WEB_PORT ?? 4511}`
 
 const SIZES = [
   ...[320, 360, 390, 430].flatMap(width => ['dark', 'light'].map(theme => ({ width, theme }))),
@@ -343,8 +348,9 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     const say = (name, ok, detail) => check(`${at.size}  ${name}`, ok, detail)
     const me = await register('joins', 'Me Joins')
     await befriend(F, me)
-    const [a, b, c] = await Promise.all(['Alpha', 'Bravo', 'Charlie'].map(async name => {
-      const server = await makeServer(F, name, [me])
+    const [a, b, c, d, e, h, i] = await Promise.all(['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Hotel', 'India'].map(async name => {
+      // India is the one I am only invited to.
+      const server = await makeServer(F, name, name === 'India' ? [] : [me])
       const { channels } = await api(`/servers/${server.id}`, { token: F.token })
       return { ...server, name, room: channels.find(x => x.type === 'voice').id }
     }))
@@ -354,7 +360,15 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
       window.__app = {}
       window.skycordAndroid = { platform: 'android', changeInstance: () => {}, seen: () => {},
         onBack: () => () => {}, onOpenConversation: open => { window.__app.open = open; return () => {} } }
+      window.__notes = []
+      window.Notification = class {
+        static permission = 'granted'
+        constructor(title, options) { this.text = `${title} ${options?.body}`; window.__notes.push(this) }
+        close() {}
+      }
     })
+    const { invite } = await api(`/servers/${i.id}/invites`, { token: F.token, body: { expiry: '7d', channel: i.room } })
+    await api(`/messages/dm/${me.id}`, { token: F.token, body: { content: `${WEB}/join/${invite.code}`, authorName: F.name } })
     const page = await signIn(ctx, me)
     const asked = []
     await page.route('**/voice/token', route => {
@@ -369,7 +383,7 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
       return letGo
     }
     const join = (server, verb = 'Join') => page.locator(`.pvt-join[aria-label="${verb} General, ${server.name}"]`)
-    const calls = () => asked.map(id => [a, b, c].find(x => String(id).includes(x.room))?.name ?? id)
+    const calls = () => asked.map(id => [a, b, c, d, e, h, i].find(x => String(id).includes(x.room))?.name ?? id)
     // A refused call stays up for about ten seconds, on its screen or in the bar.
     const callOver = () => sleep(14_000)
     const onScreen = () => page.evaluate(() => ({
@@ -416,7 +430,10 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     const before = await onScreen()
     // It ends by itself: the media server drops it, and no more is given out.
     await page.unroute('**/voice/token')
-    await page.route('**/voice/token', route => route.fulfill({ status: 403, contentType: 'application/json', body: '{"message":"No calls here"}' }))
+    await page.route('**/voice/token', route => {
+      asked.push(route.request().postDataJSON().conversationId)
+      return route.fulfill({ status: 403, contentType: 'application/json', body: '{"message":"No calls here"}' })
+    })
     await media?.close()
     await waitFor(async () => !(await onScreen()).call, 60_000)
     await sleep(1500)
@@ -435,6 +452,60 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     letCharlieGo()
     await sleep(3000)
     say('J3: nothing is joined after another tab was opened', asked.length === had && !(await page.locator('.pcs').count()), `asked for ${calls()}`)
+
+    const quiet = async since => asked.length === since && !(await page.locator('.pcs, .rtc').count())
+    await openTab(page, 'Voice')
+    const letDeltaGo = await hold(d)
+    let since = asked.length
+    await join(d).tap()
+    await join(d, 'Joining').waitFor()
+    // Taken out of another server: its notice, and a tap on the notification,
+    // which only a window that is not in front is given.
+    await page.evaluate(() => { document.hasFocus = () => false })
+    await api(`/servers/${e.id}/members/${me.id}`, { token: F.token, method: 'DELETE' })
+    await waitFor(() => page.evaluate(() => window.__notes.some(n => n.text.includes('Echo'))), 10_000)
+    await page.evaluate(() => { delete document.hasFocus; window.__notes.find(n => n.text.includes('Echo')).onclick() })
+    await sleep(800)
+    letDeltaGo()
+    await sleep(3000)
+    const notice = await onScreen()
+    const shown = await page.locator('.sn').textContent({ timeout: 3000 }).catch(() => 'no notices view')
+    say('J4: no call, and the notice stays', await quiet(since) && notice.chat && shown.includes('Echo'), `asked for ${calls()}; ${shown.slice(0, 80)}`)
+    await shot(page, 'notice', at.size)
+
+    await page.locator('.sn-back').tap()
+    await sleep(900)
+    await openTab(page, 'Chats')
+    await page.locator(`.pc-row[data-chat="${F.id}"] .pc-main`).tap()
+    const letIndiaGo = await hold(i)
+    since = asked.length
+    await page.locator('.ic-btn', { hasText: 'Join Voice' }).tap()
+    await sleep(1500)
+    await openTab(page, 'Chats')
+    await sleep(500)
+    letIndiaGo()
+    await sleep(3000)
+    const joined = await page.evaluate(async () => !!document.querySelector('.ri img[alt="India"]'))
+    say('J5: the invite’s room is not joined after another tab was opened', await quiet(since) && joined, `joined ${joined}; asked for ${calls()}`)
+
+    await openTab(page, 'Voice')
+    await page.locator('.pvt-quiet-name', { hasText: h.name }).tap()
+    await page.locator('.prs-go').waitFor()
+    await sleep(700)
+    const letHotelGo = await hold(h)
+    since = asked.length
+    // Near its left end, where the Chats tab lies under it.
+    const go = await page.locator('.prs-go').boundingBox()
+    const tap = () => page.touchscreen.tap(go.x + 30, go.y + go.height / 2)
+    await tap()
+    await sleep(60)
+    await tap()
+    await sleep(1000)
+    letHotelGo()
+    await sleep(2500)
+    const room = await page.locator('.pcs').textContent().catch(() => '')
+    say('J6: two taps on Join in the sheet, and you are in that room',
+      asked.slice(since).some(id => String(id).includes(h.room)) && room.includes(h.name), `asked for ${calls()}; ${room.slice(0, 60)}`)
     await ctx.close()
   }
 
