@@ -21,6 +21,14 @@
  *   B2  at twice the text size it grows with its labels, and the badges leave
  *       the icons to be seen
  *
+ * And once, at 390 wide, joining from Voice:
+ *
+ *   J1  a room that waits for its server says Joining; a room picked meanwhile
+ *       is the one joined, and stays
+ *   J2  a call that ends by itself leaves a channel opened by a notification
+ *       on screen
+ *   J3  a join that waits is dropped when another tab is opened
+ *
  * Headless Chrome has a back swipe of its own, so the app is made the first
  * entry in its history. The edge swipe is only the app's when it is installed,
  * hence navigator.standalone.
@@ -328,6 +336,109 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await shot(page, 'bar-200', size)
   }
 
+  // ── Joining from Voice ──────────────────────────────────────────────────
+  // The call server is made to say no: a call shows that for a while and then
+  // ends by itself, with or without a media server running.
+  const joining = async at => {
+    const say = (name, ok, detail) => check(`${at.size}  ${name}`, ok, detail)
+    const me = await register('joins', 'Me Joins')
+    await befriend(F, me)
+    const [a, b, c] = await Promise.all(['Alpha', 'Bravo', 'Charlie'].map(async name => {
+      const server = await makeServer(F, name, [me])
+      const { channels } = await api(`/servers/${server.id}`, { token: F.token })
+      return { ...server, name, room: channels.find(x => x.type === 'voice').id }
+    }))
+    const ctx = await open(at)
+    // The Android app's bridge, for a tap on a notification.
+    await ctx.addInitScript(() => {
+      window.__app = {}
+      window.skycordAndroid = { platform: 'android', changeInstance: () => {}, seen: () => {},
+        onBack: () => () => {}, onOpenConversation: open => { window.__app.open = open; return () => {} } }
+    })
+    const page = await signIn(ctx, me)
+    const asked = []
+    await page.route('**/voice/token', route => {
+      asked.push(route.request().postDataJSON().conversationId)
+      return route.fulfill({ status: 403, contentType: 'application/json', body: '{"message":"No calls here"}' })
+    })
+    /** Keeps a server’s opening waiting, at its last request, until the returned function is called. */
+    const hold = async server => {
+      let letGo
+      const held = new Promise(done => { letGo = done })
+      await page.route(`**/channels/${server.text.general}/messages*`, async route => { await held; await route.continue() })
+      return letGo
+    }
+    const join = (server, verb = 'Join') => page.locator(`.pvt-join[aria-label="${verb} General, ${server.name}"]`)
+    const calls = () => asked.map(id => [a, b, c].find(x => String(id).includes(x.room))?.name ?? id)
+    // A refused call stays up for about ten seconds, on its screen or in the bar.
+    const callOver = () => sleep(14_000)
+    const onScreen = () => page.evaluate(() => ({
+      chat: !!document.querySelector('.shell.m-chat'),
+      call: !!document.querySelector('.rtc, .pcs'),
+      header: document.querySelector('.chat-header')?.textContent.trim() ?? '',
+    }))
+
+    await page.locator('.ptb').waitFor()
+    await openTab(page, 'Servers')
+    await page.locator('.ri', { has: page.locator(`img[alt="${b.name}"]`) }).tap()
+    await sleep(900)
+    await openTab(page, 'Voice')
+    await join(a).waitFor()
+
+    const letAlphaGo = await hold(a)
+    await join(a).tap()
+    const said = await join(a, 'Joining').waitFor({ timeout: 5000 }).then(() => true, () => false)
+    say('J1: the room that waits says Joining', said && (await join(a, 'Joining').textContent()).includes('Joining'))
+    await shot(page, 'joining', at.size)
+    if (said) await join(a, 'Joining').tap()
+    await join(b).tap()
+    await page.locator('.pcs').waitFor()
+    letAlphaGo()
+    await sleep(3000)
+    const title = await page.locator('.pcs').textContent().catch(() => '')
+    say('J1: the room picked meanwhile is the only one joined, and stays',
+      calls().join() === b.name && title.includes(b.name), `asked for ${calls()}; ${title.slice(0, 60)}`)
+
+    await callOver()
+    // A call that stays joining: its media server is let in and never answers.
+    await page.unroute('**/voice/token')
+    await page.route('**/voice/token', route => {
+      const room = route.request().postDataJSON().conversationId
+      asked.push(room)
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ token: 't', url: 'wss://media.invalid', room, voiceServer: null }) })
+    })
+    let media
+    await page.routeWebSocket(/media\.invalid/, ws => { media = ws })
+    await join(b).tap()
+    await page.locator('.pcs').waitFor()
+    await page.evaluate(ref => window.__app.open(ref), { kind: 'channel', id: b.text.general, serverId: b.id })
+    await sleep(1500)
+    const before = await onScreen()
+    // It ends by itself: the media server drops it, and no more is given out.
+    await page.unroute('**/voice/token')
+    await page.route('**/voice/token', route => route.fulfill({ status: 403, contentType: 'application/json', body: '{"message":"No calls here"}' }))
+    await media?.close()
+    await waitFor(async () => !(await onScreen()).call, 60_000)
+    await sleep(1500)
+    const after = await onScreen()
+    say('J2: the channel stays when the call ends by itself',
+      before.call && before.chat && !after.call && after.chat && after.header.includes('general'), JSON.stringify([before, after]))
+
+    await page.locator('.m-back').filter({ visible: true }).first().tap()
+    await sleep(900)
+    await openTab(page, 'Voice')
+    const letCharlieGo = await hold(c)
+    const had = asked.length
+    await join(c).tap()
+    await openTab(page, 'Chats')
+    await sleep(500)
+    letCharlieGo()
+    await sleep(3000)
+    say('J3: nothing is joined after another tab was opened', asked.length === had && !(await page.locator('.pcs').count()), `asked for ${calls()}`)
+    await ctx.close()
+  }
+
   // Three at a time: nine browsers on one dev server time each other out.
   for (let i = 0; i < SIZES.length; i += 3) await together(SIZES.slice(i, i + 3), phone)
+  await together([SIZES.find(s => s.size === '390 dark')], joining)
 })
