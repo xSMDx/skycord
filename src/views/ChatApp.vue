@@ -2840,6 +2840,7 @@ const homeUnreadView = computed(() => homeUnread(
   isConvMuted,
 ))
 const openHomeUnread = (u: { kind: 'dm' | 'group' | 'server'; id: string }): void => {
+  joins.drop()
   if (u.kind === 'server') { openNotices(serverOfConv(u.id)); return }
   if (u.kind === 'dm') { const dm = dmsData.value.find(d => d.id === u.id); if (dm) void openDM(dm) }
   else { const g = groupsData.value.find(x => x.id === u.id); if (g) void openGroup(g) }
@@ -3297,6 +3298,7 @@ const handleServerJoined = async (
   joinPromptCode.value = null   // close the direct-link modal, if that's how we got here
   if (!channel) { await onServerCreated(server.id); return }
   const stillWanted = claimCall()
+  const done = joins.begin(channel.id, stillWanted)
   // Bound for a room, the text channel shown on the way in is only passed by.
   await whileStageComes(async () => {
     await onServerCreated(server.id)
@@ -3310,7 +3312,7 @@ const handleServerJoined = async (
     // itself succeeded, so this stays silent rather than throwing an error at
     // someone who did land where the link's primary promise said.
     if (ch) joinVoiceChannel(ch)
-  })
+  }).finally(done)
 }
 
 const doLeaveGroup = async (groupId: string) => {
@@ -4446,6 +4448,7 @@ watch(() => rowStand(openRow.value, () => phoneChats.value), (now, before) => {
 })
 
 const openChat = (c: Convo) => {
+  joins.drop()
   openRow.value = null
   if (c.kind === 'dm') void openDM(c.dm)
   else if (c.kind === 'group') void openGroup(c.group)
@@ -5044,6 +5047,7 @@ const openDiscover = async () => {
 }
 
 const joinFromDiscover = async (srv: WireServer) => {
+  joins.drop()
   if (joiningServerId.value) return
   joiningServerId.value = srv.id
   try {
@@ -5145,7 +5149,6 @@ const toServerList = (): void => {
 }
 
 const onServerCreated = async (serverId: string) => {
-  joins.drop()
   // The modal already folded the new server and its two default channels
   // into state via receiveDetail, so enterServer finds them cached and
   // makes no second request. Members are not part of that payload, though —
@@ -5846,6 +5849,7 @@ useDesktopTitleBar({
   server: computed(() => (view.value === 'server' ? activeServer.value ?? null : null)),
   channel: computed(() => (view.value === 'server' ? activeChannel.value ?? null : null)),
   go: async (p) => {
+    joins.drop()
     if (p.view === 'friends') { openFriends(); return true }
     if (p.view === 'discover') { await openDiscover(); return true }
     if (p.view === 'notices') {
@@ -6023,6 +6027,7 @@ const stopNotices = onNoticeActivated(async a => {
   if (fromServer) {
     if (a.type === 'read') readNotices(fromServer)
     else if (noticeThreads.value.some(t => t.serverId === fromServer)) {
+      joins.drop()
       openNotices(fromServer)
       mobileNav.openConversation('chats')
     }
@@ -6385,7 +6390,7 @@ onBeforeUnmount(() => { connInRows.value = false })
       @toast="showToast"
     />
     <AddFriendModal   v-if="showAddFriend"     @close="showAddFriend = false" />
-    <CreateServerModal v-if="showCreateServer" @close="showCreateServer = false" @created="onServerCreated" />
+    <CreateServerModal v-if="showCreateServer" @close="showCreateServer = false" @created="joins.drop(); onServerCreated($event)" />
     <CreateChannelModal
       v-if="showCreateChannel && activeServer"
       :server-id="activeServer.id"
@@ -6856,9 +6861,9 @@ onBeforeUnmount(() => { connInRows.value = false })
                 v-else-if="c.kind === 'server'"
                 class="dm-item" :class="{ active: view==='notices' && noticeServerId===c.thread.serverId }"
                 role="button" tabindex="0"
-                @keydown.self.enter.prevent="openNotices(c.thread.serverId)"
-                @keydown.self.space.prevent="openNotices(c.thread.serverId)"
-                @click.stop="openNotices(c.thread.serverId)"
+                @keydown.self.enter.prevent="joins.drop(); openNotices(c.thread.serverId)"
+                @keydown.self.space.prevent="joins.drop(); openNotices(c.thread.serverId)"
+                @click.stop="joins.drop(); openNotices(c.thread.serverId)"
                 @contextmenu="openConversationMenu($event, c)"
               >
                 <div class="dm-av srv-av">

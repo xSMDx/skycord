@@ -137,11 +137,33 @@ describe('a join that waits for its server', () => {
     const invite = between('const handleServerJoined = async (', '\n}')
     expect(invite.indexOf('joins.drop()')).toBeGreaterThan(-1)
     expect(invite.indexOf('joins.drop()')).toBeLessThan(invite.indexOf('claimCall()'))
-    expect(between('const onServerCreated = async ', '\n}')).toContain('joins.drop()')
+    // Not in onServerCreated: the invite runs it inside its own wait.
+    expect(between('const onServerCreated = async ', '\n}')).not.toContain('joins.drop()')
+    expect(tag('CreateServerModal')).toContain('@created="joins.drop(); onServerCreated($event)"')
   })
 
-  it('is not ended by what the wait itself runs', () => {
-    for (const [from, to] of [['const openServer = async ', '\nconst '], ['const followTab = ', '\n}'], ['const returnToCall = ', '\n}'], ['const showPhoneCall = ', '\n}'], ['const whileStageComes', '\n}']])
+  it('is what an invite into a voice room is too, so that opening something ends it', () => {
+    const invite = between('const handleServerJoined = async (', '\n}')
+    expect(invite).toContain('const stillWanted = claimCall()\n  const done = joins.begin(channel.id, stillWanted)')
+    expect(invite).toContain('  }).finally(done)')
+  })
+
+  it('is ended where a server’s notices are opened by hand or from a notification', () => {
+    expect(starts('const openChat = ')).toContain('joins.drop()')
+    expect(starts('const openHomeUnread = ')).toContain('joins.drop()')
+    expect(starts('const joinFromDiscover = async ')).toContain('joins.drop()')
+    expect(between('  go: async (p) => {', 'openFriends()')).toContain('joins.drop()')
+    expect(between('const stopNotices = ', "mobileNav.openConversation('chats')")).toContain('joins.drop()\n      openNotices(fromServer)')
+    expect(count(template, '="joins.drop(); openNotices(c.thread.serverId)"')).toBe(3)
+    expect(count(template, '="openNotices(')).toBe(0)
+  })
+
+  it('is not ended when the server itself says to show its notices', () => {
+    expect(between('const openNotices = (sid: string): void => {', '\n}')).not.toContain('joins.')
+  })
+
+  it('has no drop of its own in what the wait itself runs', () => {
+    for (const [from, to] of [['const openServer = async ', '\nconst '], ['const followTab = ', '\n}'], ['const returnToCall = ', '\n}'], ['const showPhoneCall = ', '\n}'], ['const whileStageComes', '\n}'], ['const onServerCreated = async ', '\n}']])
       expect(between(from!, to!), from).not.toContain('joins.drop()')
   })
 })

@@ -148,7 +148,7 @@ describe('when the list of counts is asked for', () => {
     // An invite goes through onServerCreated: asking here too would void that request.
     expect(block('const handleServerJoined = ')).not.toContain('refreshChannelCounts')
     expect(block('const handleServerJoined = ')).toContain('await onServerCreated(server.id)')
-    expect(app).toContain('@created="onServerCreated"')
+    expect(app).toContain('@created="joins.drop(); onServerCreated($event)"')
   })
 
   it('is asked again for a channel that no server icon could count', () => {
@@ -351,7 +351,7 @@ describe('while a call’s stage is on its way', () => {
     // The server alone holds nothing: its landing channel is where you are going.
     expect(joined).toContain('\n  if (!channel) { await onServerCreated(server.id); return }\n')
     expect(joined).toContain('\n  await whileStageComes(async () => {\n    await onServerCreated(server.id)\n')
-    expect(joined).toContain('\n    if (ch) joinVoiceChannel(ch)\n  })\n')
+    expect(joined).toContain('\n    if (ch) joinVoiceChannel(ch)\n  }).finally(done)\n')
   })
 })
 
