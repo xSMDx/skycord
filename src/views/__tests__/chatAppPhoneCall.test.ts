@@ -93,7 +93,8 @@ describe('the return-to-call bar', () => {
 
   it('returns to the call and opens the screen when tapped', () => {
     const tag = openingTags('ReturnToCallBar')[0]
-    expect(tag).toContain('@open="showPhoneCall()"')
+    expect(tag).toContain('@open="backFromBar"')
+    expect(between('const backFromBar = () => {', '\n}')).toContain('showPhoneCall()')
   })
 
   it('names the call, says when someone talks, and times it from connectedAt', () => {

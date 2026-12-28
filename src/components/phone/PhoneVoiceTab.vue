@@ -14,11 +14,12 @@ import { Lock, Volume2 } from 'lucide-vue-next'
 import PhoneTabHead from '@/components/phone/PhoneTabHead.vue'
 import Avatar from '@/components/ui/Avatar.vue'
 import Skeleton from '@/components/ui/Skeleton.vue'
+import SwapText from '@/components/ui/SwapText.vue'
 import { defaultAvatar } from '@/composables/useAvatar'
 import { isAnimated } from '@/composables/useCrop'
 import { firstName, peopleCount, roomHolder, roomFaces, type VoiceRoomPerson, type VoiceRoomRow } from '@/composables/phoneTabs'
 
-const props = defineProps<{ rooms: VoiceRoomRow[]; loading: boolean; liveId: string | null; selfId: string }>()
+const props = defineProps<{ rooms: VoiceRoomRow[]; loading: boolean; liveId: string | null; selfId: string; joiningId?: string | null }>()
 const emit = defineEmits<{ join: [id: string]; people: [id: string]; return: []; invite: [] }>()
 
 const hold = roomHolder()
@@ -28,6 +29,10 @@ watch(() => [props.rooms, props.loading] as const, ([rooms, loading]) => { shown
 const cards = computed(() => shown.value.filter(r => r.people.length).map(r => ({ room: r, ...roomFaces(r.people) })))
 const quiet = computed(() => shown.value.filter(r => !r.people.length))
 
+const label = (r: VoiceRoomRow) => {
+  const verb = r.id === props.liveId ? 'Return to' : r.id === props.joiningId ? 'Joining' : 'Join'
+  return `${verb} ${r.name}, ${r.serverName}`
+}
 const faceName = (p: VoiceRoomPerson) => p.id === props.selfId ? 'You' : firstName(p.name)
 /** A picture that moves or has a framing needs Avatar; the rest are plain images. */
 const framed = (p: VoiceRoomPerson) => !!p.crop || isAnimated(p.avatar)
@@ -58,9 +63,9 @@ const onFaceError = (e: Event, name: string) => {
           </button>
           <button
             v-press type="button" class="pvt-join" :class="{ live: r.id === props.liveId }"
-            :aria-label="r.id === props.liveId ? `Return to ${r.name}, ${r.serverName}` : `Join ${r.name}, ${r.serverName}`"
+            :aria-label="label(r)"
             @click="r.id === props.liveId ? emit('return') : emit('join', r.id)"
-          ><span class="pvt-pill">{{ r.id === props.liveId ? 'Return' : 'Join' }}</span></button>
+          ><span class="pvt-pill"><template v-if="r.id === props.liveId">Return</template><SwapText v-else :text="r.id === props.joiningId ? 'Joining' : 'Join'" /></span></button>
         </div>
         <ul class="pvt-faces">
           <li v-for="p in faces" :key="p.id" class="pvt-face">
@@ -93,9 +98,9 @@ const onFaceError = (e: Event, name: string) => {
         </button>
         <button
           v-if="!r.locked" v-press type="button" class="pvt-join q" :class="{ live: r.id === props.liveId }"
-          :aria-label="r.id === props.liveId ? `Return to ${r.name}, ${r.serverName}` : `Join ${r.name}, ${r.serverName}`"
+          :aria-label="label(r)"
           @click="r.id === props.liveId ? emit('return') : emit('join', r.id)"
-        ><span class="pvt-pill">{{ r.id === props.liveId ? 'Return' : 'Join' }}</span></button>
+        ><span class="pvt-pill"><template v-if="r.id === props.liveId">Return</template><SwapText v-else :text="r.id === props.joiningId ? 'Joining' : 'Join'" /></span></button>
       </div>
 
       <template v-if="props.loading">

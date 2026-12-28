@@ -142,7 +142,7 @@ describe('the You tab', () => {
 
 describe('the Voice tab', () => {
   it('takes what it lists and marks you, and asks the parent for everything else', () => {
-    expect(voice.script).toMatch(/defineProps<\{ rooms: VoiceRoomRow\[\]; loading: boolean; liveId: string \| null; selfId: string \}>/)
+    expect(voice.script).toMatch(/defineProps<\{ rooms: VoiceRoomRow\[\]; loading: boolean; liveId: string \| null; selfId: string; joiningId\?: string \| null \}>/)
     expect(voice.script).toMatch(/defineEmits<\{ join: \[id: string\]; people: \[id: string\]; return: \[\]; invite: \[\] \}>/)
     expect(voice.template).not.toContain('BottomSheet')
   })
@@ -161,7 +161,7 @@ describe('the Voice tab', () => {
     }
     expect(voice.button('pvt-join')).toMatch(/@click="r\.id === props\.liveId \? emit\('return'\) : emit\('join', r\.id\)"/)
     expect(voice.button('pvt-join')).toMatch(/v-press\b/)
-    expect(voice.button('pvt-join')).toContain("r.id === props.liveId ? 'Return' : 'Join'")
+    expect(voice.button('pvt-join')).toContain(`<template v-if="r.id === props.liveId">Return</template><SwapText v-else :text="r.id === props.joiningId ? 'Joining' : 'Join'" />`)
     expect(voice.rule('.pvt-join')).toMatch(/min-height: 44px/)
   })
 
@@ -211,13 +211,13 @@ describe('the Voice tab', () => {
 
 describe('the sheet with who is inside', () => {
   it('fits what it holds and takes a room or nothing', () => {
-    expect(sheet.script).toMatch(/defineProps<\{ room: VoiceRoomRow \| null; live: boolean \}>/)
+    expect(sheet.script).toMatch(/defineProps<\{ room: VoiceRoomRow \| null; live: boolean; joining\?: boolean \}>/)
     expect(sheet.script).toMatch(/defineEmits<\{ close: \[\]; join: \[id: string\]; return: \[\]; person: \[id: string\] \}>/)
     expect(sheet.template).toMatch(/<BottomSheet :open="props\.room !== null"[^>]*height="fit"[^>]*@close="emit\('close'\)"/)
   })
 
   it('keeps the last room while it slides away, and follows the one it is given', () => {
-    expect(sheet.script).toMatch(/watch\(\(\) => \[props\.room, props\.live\][\s\S]*?if \(props\.room\) held\.value = \{ room: props\.room, live: props\.live \}[\s\S]*?\{ immediate: true \}\)/)
+    expect(sheet.script).toMatch(/watch\(\(\) => \[props\.room, props\.live, props\.joining\][\s\S]*?if \(props\.room\) held\.value = \{ room: props\.room, live: props\.live, joining: props\.joining \}[\s\S]*?\{ immediate: true \}\)/)
     expect(sheet.template).not.toContain('props.room.')
   })
 
@@ -230,7 +230,7 @@ describe('the sheet with who is inside', () => {
   it('has Join or Return across the width, and neither for a locked room', () => {
     expect(sheet.button('prs-go')).toMatch(/v-if="!held\.room\.locked"/)
     expect(sheet.button('prs-go')).toMatch(/held\.live \? emit\('return'\) : emit\('join', held\.room\.id\)/)
-    expect(sheet.button('prs-go')).toContain("held.live ? 'Return' : 'Join'")
+    expect(sheet.button('prs-go')).toContain(`<template v-if="held.live">Return</template><SwapText v-else :text="held.joining ? 'Joining' : 'Join'" />`)
     expect(sheet.button('prs-go')).toMatch(/v-press\b/)
     expect(sheet.rule('.prs-go')).toMatch(/width: 100%/)
   })
@@ -258,5 +258,26 @@ describe('all of them', () => {
     for (const [c, body] of [[none, '.pns-body'], [you, '.pyt-body'], [voice, '.pvt-body']] as const) {
       expect(c.rule(body)).toMatch(/flex: 1 1 0; min-height: 0; overflow-y: auto/)
     }
+  })
+})
+
+describe('the Join of a room being joined', () => {
+  const swap = `<SwapText v-else :text="`
+
+  it('says Joining on its pill, letter by letter, and to a screen reader with the room and server', () => {
+    const pills = voice.buttons.filter(b => /class="pvt-join[ "]/.test(b))
+    expect(pills).toHaveLength(2)
+    for (const b of pills) {
+      expect(b).toContain(`${swap}r.id === props.joiningId ? 'Joining' : 'Join'"`)
+      expect(b).toContain(':aria-label="label(r)"')
+    }
+    expect(voice.script).toContain("r.id === props.liveId ? 'Return to' : r.id === props.joiningId ? 'Joining' : 'Join'")
+    expect(voice.script).toContain('`${verb} ${r.name}, ${r.serverName}`')
+  })
+
+  it('says it in the sheet too, and keeps saying it while the sheet slides away', () => {
+    expect(sheet.button('prs-go')).toContain(`${swap}held.joining ? 'Joining' : 'Join'"`)
+    expect(sheet.button('prs-go')).toContain(":aria-label=\"held.live ? undefined : `${held.joining ? 'Joining' : 'Join'} ${held.room.name}, ${held.room.serverName}`\"")
+    expect(sheet.script).toContain('held.value = { room: props.room, live: props.live, joining: props.joining }')
   })
 })

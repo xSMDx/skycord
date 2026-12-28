@@ -75,7 +75,7 @@ describe('the servers loaded for their names', () => {
 describe('joining from Voice', () => {
   it('goes the way the music library goes, by one function', () => {
     const room = between('const joinRoom = async ', '\n}')
-    expect(room).toContain('await whileStageComes(async () => {\n      await openServer(srv)\n      if (unmounted || !stillWanted()) return\n      joinVoiceChannel(ch)\n    })')
+    expect(room).toContain('await whileStageComes(async () => {\n        await openServer(srv)\n        if (unmounted || !stillWanted()) return\n        // Looked up again: deleted or locked during the wait means no join.\n        const now = joinable(find(), failedOpen === serverId)\n        if (now) joinVoiceChannel(now)\n      })')
     expect(between('const joinFromMusic = ', '\n}')).toContain('await joinRoom(serverId, channelId)')
     expect(between('const joinFromVoice = ', '\n}')).toContain('void joinRoom(room.serverId, channelId)')
   })
@@ -87,10 +87,62 @@ describe('joining from Voice', () => {
   })
 
   it('lands on Voice when the call’s screen goes, not on the text channel under it', () => {
-    expect(between('const backToVoice = ', '\n}')).toContain("if (isMobile.value && mobileNav.tab.value === 'voice' && view.value === 'server') mobileNav.backToList()")
+    // Only with the call’s stage up: a channel opened meanwhile stays.
+    expect(between('const backToVoice = ', '\n}')).toContain("if (isMobile.value && mobileNav.tab.value === 'voice' && view.value === 'server' && viewedVoiceId.value) mobileNav.backToList()")
     expect(between('const onCallMinimize = ', '\n}')).toContain('backToVoice()\n  viewedVoiceId.value = null')
     // Not while another room is on its way: the old call is left first.
     expect(between('watch(callSurfaceUp, (up, was) =>', '\n})')).toContain('if (!up && !stageComing.value) backToVoice()')
+  })
+})
+
+describe('a join that waits for its server', () => {
+  const room = () => between('const joinRoom = async ', '\n}')
+  const starts = (fn: string) => between(fn, '\n}').split('\n')[1]!.trim()
+
+  it('takes a second tap on its room for nothing, and says which room it is', () => {
+    expect(room()).toContain('if (joins.isWaiting(channelId)) return\n  const stillWanted = claimCall()\n  const done = joins.begin(channelId, stillWanted)')
+    expect(room()).toContain('finally { done() }')
+    expect(tag('PhoneVoiceTab')).toContain(':joining-id="joins.roomId.value"')
+    expect(tag('PhoneRoomSheet')).toContain(':joining="sheetId !== null && sheetId === joins.roomId.value"')
+  })
+
+  it('looks the room up again, and knows a server that did not open', () => {
+    const open = between('const openServer = async ', '\nconst ')
+    expect(open).toContain('failedOpen = null')
+    expect(open.indexOf('failedOpen = srv.id')).toBeGreaterThan(open.indexOf('catch (e)'))
+    expect(open.indexOf('failedOpen = srv.id')).toBeLessThan(open.indexOf("showToast('Could not open that server')"))
+  })
+
+  it('stops saying so when another call takes over or the call is left', () => {
+    expect(app).toContain('watch([() => voice.connectingConvId, () => voice.activeConvId], () => joins.check())')
+  })
+
+  it('is ended where a tap or a notification opens something', () => {
+    for (const fn of ['const openDM = async ', 'const openGroup = async ', 'const openFriends = () ', 'const openDiscover = async ',
+      'const pickServer = ', 'const backToCall = ', 'const backFromBar = '])
+      expect(starts(fn), fn).toContain('joins.drop()')
+    expect(between('const selectChannel = async ', '\n}')).toContain('showToast(NO_ACCESS); return }\n  joins.drop()')
+    expect(between('const joinVoiceChannel = ', '\n}')).toContain('showToast(NO_ACCESS); return }\n  joins.drop()')
+    expect(between('const openFromApp = async ', '\n}')).toContain('joins.drop()')
+    expect(between('const openConversationRef = async ', '\n}')).toContain('if (unmounted) return false\n  joins.drop()')
+    expect(between('const returnFromVoice = ', '\n}')).toContain('joins.drop()')
+    expect(between('const showTab = ', '\n}')).toContain('if (t !== mobileNav.tab.value) joins.drop()')
+    expect(count(template, 'pickServer(srv)')).toBe(3)
+    expect(template).not.toContain('openServer(srv)')
+    expect(count(template, '@return-to-call="backToCall"')).toBe(2)
+    expect(template).toContain('@open="backFromBar"')
+  })
+
+  it('is ended before an invite takes its own claim, not after', () => {
+    const invite = between('const handleServerJoined = async (', '\n}')
+    expect(invite.indexOf('joins.drop()')).toBeGreaterThan(-1)
+    expect(invite.indexOf('joins.drop()')).toBeLessThan(invite.indexOf('claimCall()'))
+    expect(between('const onServerCreated = async ', '\n}')).toContain('joins.drop()')
+  })
+
+  it('is not ended by what the wait itself runs', () => {
+    for (const [from, to] of [['const openServer = async ', '\nconst '], ['const followTab = ', '\n}'], ['const returnToCall = ', '\n}'], ['const showPhoneCall = ', '\n}'], ['const whileStageComes', '\n}']])
+      expect(between(from!, to!), from).not.toContain('joins.drop()')
   })
 })
 

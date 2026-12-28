@@ -10,16 +10,17 @@
 import { shallowRef, watch } from 'vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import Avatar from '@/components/ui/Avatar.vue'
+import SwapText from '@/components/ui/SwapText.vue'
 import { defaultAvatar } from '@/composables/useAvatar'
 import type { VoiceRoomRow } from '@/composables/phoneTabs'
 
-const props = defineProps<{ room: VoiceRoomRow | null; live: boolean }>()
+const props = defineProps<{ room: VoiceRoomRow | null; live: boolean; joining?: boolean }>()
 const emit = defineEmits<{ close: []; join: [id: string]; return: []; person: [id: string] }>()
 
 // With `live`, or joining would turn Join into Return on the way out.
-const held = shallowRef<{ room: VoiceRoomRow; live: boolean } | null>(null)
-watch(() => [props.room, props.live], () => {
-  if (props.room) held.value = { room: props.room, live: props.live }
+const held = shallowRef<{ room: VoiceRoomRow; live: boolean; joining: boolean } | null>(null)
+watch(() => [props.room, props.live, props.joining], () => {
+  if (props.room) held.value = { room: props.room, live: props.live, joining: props.joining }
 }, { immediate: true })
 </script>
 
@@ -45,8 +46,9 @@ watch(() => [props.room, props.live], () => {
       <div class="prs-foot">
         <button
           v-if="!held.room.locked" v-press type="button" class="prs-go" :class="{ live: held.live }"
+          :aria-label="held.live ? undefined : `${held.joining ? 'Joining' : 'Join'} ${held.room.name}, ${held.room.serverName}`"
           @click="held.live ? emit('return') : emit('join', held.room.id)"
-        >{{ held.live ? 'Return' : 'Join' }}</button>
+        ><template v-if="held.live">Return</template><SwapText v-else :text="held.joining ? 'Joining' : 'Join'" /></button>
       </div>
     </template>
   </BottomSheet>

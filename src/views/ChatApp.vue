@@ -169,6 +169,7 @@ import PhoneVoiceTab from '@/components/phone/PhoneVoiceTab.vue'
 import PhoneYouTab from '@/components/phone/PhoneYouTab.vue'
 import PhoneRoomSheet from '@/components/phone/PhoneRoomSheet.vue'
 import JoinInviteModal from '@/components/modals/JoinInviteModal.vue'
+import { createJoinWait, joinable } from '@/composables/joinWait'
 import { createRoomNames } from '@/composables/roomNames'
 import PhoneChatsHeader from '@/components/phone/PhoneChatsHeader.vue'
 import PhoneNoServers from '@/components/phone/PhoneNoServers.vue'
@@ -326,6 +327,9 @@ const { voice, claimCall, connect: vConnect, leave: vLeave, leaveQuietly, voiceR
 const { media, toggleCamera } = useVoiceMedia()
 // While this page is in a call, the voice list must have it: see voiceSeat.ts.
 onBeforeUnmount(installVoiceSeatWatch())
+// A join that waits for its server: a tap elsewhere ends it (see joinRoom).
+const joins = createJoinWait(claimCall)
+watch([() => voice.connectingConvId, () => voice.activeConvId], () => joins.check())
 // Someone starting to watch your stream chimes for you: see watcherCue.ts.
 onBeforeUnmount(installWatcherCue())
 
@@ -521,6 +525,7 @@ const showSearchScreen  = ref(false)
 
 /** Every tap on a tab, and Back's way to Chats, go through this. */
 const showTab = (t: MobileTab): void => {
+  if (t !== mobileNav.tab.value) joins.drop()
   const covered = mobileNav.onConversation.value
   mobileNav.selectTab(t)
   // With a conversation on its way off, the view waits for it (see followTab).
@@ -893,6 +898,15 @@ const returnToCall = () => {
   if (target?.kind === 'group') openGroup(target.group)
   else if (target?.kind === 'dm') openDM(target.dm)
 }
+/** The computer's panel and the phone's bar: going back to the call is choosing it. */
+const backToCall = () => {
+  joins.drop()
+  returnToCall()
+}
+const backFromBar = () => {
+  joins.drop()
+  showPhoneCall()
+}
 // ── The phone call screen ───────────────────────────────────────────────────
 // On a touch phone (noPushToTalkKey: a small screen AND a finger — never the
 // width alone, so a narrow desktop window keeps the desktop call) a call you
@@ -959,9 +973,10 @@ const callSurfaceUp = computed(() => voice.connected || voice.connecting || call
 
 /**
  * From Voice, a call's screen goes away onto Voice, not onto the server's text
- * channel under it, which would then be read.
+ * channel under it, which would then be read. Only with the call's stage up:
+ * a channel opened meanwhile (a notification) stays.
  */
-const backToVoice = () => { if (isMobile.value && mobileNav.tab.value === 'voice' && view.value === 'server') mobileNav.backToList() }
+const backToVoice = () => { if (isMobile.value && mobileNav.tab.value === 'voice' && view.value === 'server' && viewedVoiceId.value) mobileNav.backToList() }
 const onCallMinimize = () => {
   backToVoice()
   viewedVoiceId.value = null
@@ -1417,6 +1432,7 @@ const railPreviewStyle = computed(() => ({
  */
 const joinVoiceChannel = (ch: Channel) => {
   if (ch.locked) { showToast(NO_ACCESS); return }
+  joins.drop()
   // As in selectChannel: the stage draws only in the server view.
   if (isMobile.value && ch.serverId === activeServerId.value) view.value = 'server'
   // The stage lives in the .chat pane, which on a phone is the pushed screen.
@@ -1964,30 +1980,36 @@ const musicRoomChoices = computed(() => {
  * joined, since.
  */
 const joinRoom = async (serverId: string, channelId: string): Promise<void> => {
+  if (joins.isWaiting(channelId)) return
   const stillWanted = claimCall()
-  const find = () => (channelsByServer.value[serverId] ?? []).find(c => c.id === channelId)
-  let ch = find()
-  if (!ch) {
-    try { await loadServerDetail(serverId) } catch { /* reported below */ }
-    if (unmounted || !stillWanted()) return
-    ch = find()
-  }
-  if (!ch) { showToast('That channel could not be opened.'); return }
-
-  musicModal.value = false
-  // Enter the server first when you are not already in it. joinVoiceChannel
-  // only points the stage at a channel and connects; it does not navigate,
-  // so from the Friends view you joined the call for real and then watched
-  // a screen with no call on it. Same two-step as "return to call".
-  const srv = servers.value.find(sv => sv.id === serverId)
-  // The join is inside the hold: between the two the landing channel would be read.
-  if (srv && activeServerId.value !== serverId) {
-    await whileStageComes(async () => {
-      await openServer(srv)
+  const done = joins.begin(channelId, stillWanted)
+  try {
+    const find = () => (channelsByServer.value[serverId] ?? []).find(c => c.id === channelId)
+    let ch = find()
+    if (!ch) {
+      try { await loadServerDetail(serverId) } catch { /* reported below */ }
       if (unmounted || !stillWanted()) return
-      joinVoiceChannel(ch)
-    })
-  } else joinVoiceChannel(ch)
+      ch = find()
+    }
+    if (!ch) { showToast('That channel could not be opened.'); return }
+
+    musicModal.value = false
+    // Enter the server first when you are not already in it. joinVoiceChannel
+    // only points the stage at a channel and connects; it does not navigate,
+    // so from the Friends view you joined the call for real and then watched
+    // a screen with no call on it. Same two-step as "return to call".
+    const srv = servers.value.find(sv => sv.id === serverId)
+    // The join is inside the hold: between the two the landing channel would be read.
+    if (srv && activeServerId.value !== serverId) {
+      await whileStageComes(async () => {
+        await openServer(srv)
+        if (unmounted || !stillWanted()) return
+        // Looked up again: deleted or locked during the wait means no join.
+        const now = joinable(find(), failedOpen === serverId)
+        if (now) joinVoiceChannel(now)
+      })
+    } else joinVoiceChannel(ch)
+  } finally { done() }
 }
 const joinFromMusic = async (channelId: string): Promise<void> => {
   const serverId = voiceRoomServers.value[`voice:${channelId}`]
@@ -3172,6 +3194,7 @@ const jumpToPresent = async () => {
 }
 
 const openGroup = async (group: Group) => {
+  joins.drop()
   if (!groupsData.value.find(g => g.id === group.id)) groupsData.value.unshift(group)
   activeGroup.value = group
   activeDM.value    = null
@@ -3197,6 +3220,7 @@ const NO_ACCESS = "You don't have access to that channel"
 const selectChannel = async (ch: Channel) => {
   if (ch.type !== 'text') return
   if (ch.locked) { showToast(NO_ACCESS); return }
+  joins.drop()
   // A phone's server list can be tapped before the view has followed it.
   if (isMobile.value) view.value = 'server'
   // Push to the conversation screen, same as openDM/openGroup/openFriends.
@@ -3269,6 +3293,7 @@ const handleGroupJoined = async (rawGroup: any) => {
 const handleServerJoined = async (
   server: any, channel?: { id: string; name: string } | null,
 ) => {
+  joins.drop()   // before this takes its own claim
   joinPromptCode.value = null   // close the direct-link modal, if that's how we got here
   if (!channel) { await onServerCreated(server.id); return }
   const stillWanted = claimCall()
@@ -3848,6 +3873,7 @@ const handleTyping = () => {
 
 // ── Navigation ─────────────────────────────────────────────────────────────
 const openDM = async (dm: DM) => {
+  joins.drop()
   // Make sure DM is in the list
   if (!dmsData.value.find(d => d.id === dm.id)) dmsData.value.unshift(dm)
   activeDM.value = dm
@@ -4833,6 +4859,7 @@ const openDMFromUser = (u: Record<string, any>) => {
 }
 
 const openFriends = () => {
+  joins.drop()
   view.value = 'friends'
   // On a phone the root screen is the conversation list, and Friends is
   // reached FROM it — so this pushes, exactly like opening a conversation.
@@ -4938,6 +4965,7 @@ const joinFromVoice = (channelId: string) => {
   if (room) void joinRoom(room.serverId, channelId)
 }
 const returnFromVoice = () => {
+  joins.drop()
   if (noPushToTalkKey.value) { showPhoneCall(); return }
   // A narrow window with a mouse has no call screen: the stage is the pushed one.
   returnToCall()
@@ -4998,6 +5026,7 @@ const discoverError   = ref('')
 const joiningServerId = ref<string | null>(null)
 
 const openDiscover = async () => {
+  joins.drop()
   view.value = 'discover'
   mobileNav.openConversation()
   activeDM.value = null
@@ -5040,7 +5069,15 @@ const joinFromDiscover = async (srv: WireServer) => {
   }
 }
 
+/** The server the last openServer could not open. */
+let failedOpen: string | null = null
+/** A server picked in the rail. */
+const pickServer = (srv: Server): void => {
+  joins.drop()
+  void openServer(srv)
+}
 const openServer = async (srv: Server) => {
+  failedOpen = null
   view.value = 'server'
   // A modal opened against the server you're leaving must not outlive it.
   // InviteServerModal is additionally keyed on activeServer.id (belt and
@@ -5062,6 +5099,7 @@ const openServer = async (srv: Server) => {
   } catch (e) {
     if (unmounted) return
     console.error('[openServer]', e)
+    failedOpen = srv.id
     showToast('Could not open that server')
     // enterServer already set activeServerId before the throw, but never
     // reached selectLanding — activeChannelId is left pointing at whatever
@@ -5107,6 +5145,7 @@ const toServerList = (): void => {
 }
 
 const onServerCreated = async (serverId: string) => {
+  joins.drop()
   // The modal already folded the new server and its two default channels
   // into state via receiveDetail, so enterServer finds them cached and
   // makes no second request. Members are not part of that payload, though —
@@ -5940,6 +5979,7 @@ function channelHome(cid: string) {
 /** Open any conversation a notice names — the same moves as clicking it in the sidebar. */
 const openConversationRef = async (c: ConvRef): Promise<boolean> => {
   if (unmounted) return false
+  joins.drop()
   if (c.kind === 'dm') {
     const dm = dmsData.value.find(d => d.id === c.id)
     if (!dm) return false
@@ -6037,6 +6077,7 @@ const CONVERSATION_GONE = 'That conversation is no longer here'
  */
 const openFromApp = async (c: ConvRef, opts: { quiet?: boolean } = {}): Promise<boolean> => {
   await whenBooted()
+  joins.drop()
   showSearchScreen.value = false   // a phone's search screen covers the conversation
   // On a phone Settings, the quick switcher, pins and profiles fill the screen:
   // a conversation opened beneath one changes nothing the person can see. Close
@@ -6625,7 +6666,7 @@ onBeforeUnmount(() => { connInRows.value = false })
       :talking="callTalking"
       :started-at="voice.connectedAt"
       :failure="callFailure"
-      @open="showPhoneCall()"
+      @open="backFromBar"
     />
     <!-- ══ SHELL ════════════════════════════════════════════════════════════ -->
     <!-- `--m` is the 0..1 pane position. The CSS below reads it, so a drag can
@@ -6705,13 +6746,13 @@ onBeforeUnmount(() => { connInRows.value = false })
           role="button" tabindex="0"
           :aria-label="railLabel(srv)"
           :aria-current="shownList==='server' && activeServerId===srv.id ? 'page' : undefined"
-          @keydown.self.enter.prevent="openServer(srv)"
-          @keydown.self.space.prevent="openServer(srv)"
+          @keydown.self.enter.prevent="pickServer(srv)"
+          @keydown.self.space.prevent="pickServer(srv)"
           @pointerenter="onRailHover($event, srv.id)"
           @pointerleave="railCard.leaveAnchor()"
           @pointerdown="railCard.close()"
           @contextmenu.prevent.stop="openRailMenu($event, srv)"
-          @click.stop="openServer(srv)">
+          @click.stop="pickServer(srv)">
           <div class="ri-pip" />
           <div class="ri-icon"><img :src="srv.img" :alt="srv.name" @error="fallBackToInitials($event, srv.name)" /></div>
           <!--
@@ -6866,7 +6907,7 @@ onBeforeUnmount(() => { connInRows.value = false })
              its screen share cannot work on a phone. -->
         <VoiceConnectedPanel
           v-if="!noPushToTalkKey"
-          @return-to-call="returnToCall"
+          @return-to-call="backToCall"
           @preview-camera="openCameraPreview('camera')"
           @open-debug="showRtcDebug = true"
           @toast="showToast"
@@ -7202,7 +7243,7 @@ onBeforeUnmount(() => { connInRows.value = false })
              its screen share cannot work on a phone. -->
         <VoiceConnectedPanel
           v-if="!noPushToTalkKey"
-          @return-to-call="returnToCall"
+          @return-to-call="backToCall"
           @preview-camera="openCameraPreview('camera')"
           @open-debug="showRtcDebug = true"
           @toast="showToast"
@@ -7240,7 +7281,7 @@ onBeforeUnmount(() => { connInRows.value = false })
       <!-- A phone's Voice and You tabs. -->
       <aside v-else-if="isMobile" class="sidebar phone-wide">
         <PhoneVoiceTab v-if="mobileNav.tab.value === 'voice'"
-          :rooms="voiceRows" :loading="voiceLoading" :live-id="liveRoomId" :self-id="authUser?.id || ''"
+          :rooms="voiceRows" :joining-id="joins.roomId.value" :loading="voiceLoading" :live-id="liveRoomId" :self-id="authUser?.id || ''"
           @join="joinFromVoice" @people="sheetId = $event" @return="returnFromVoice" @invite="showJoinInvite = true" />
         <PhoneYouTab v-else
           :name="authUser?.displayName || authUser?.username || 'You'" :tag="'#' + (authUser?.discriminator || '0000')"
@@ -7862,7 +7903,7 @@ onBeforeUnmount(() => { connInRows.value = false })
     </div>
     <!-- Once, for the whole app: its Escape listener, which Android's Back uses, is added as it opens. -->
     <PhoneRoomSheet
-      :room="sheetRoom" :live="sheetId === liveRoomId"
+      :room="sheetRoom" :live="sheetId === liveRoomId" :joining="sheetId !== null && sheetId === joins.roomId.value"
       @close="sheetId = null" @join="joinFromVoice" @return="sheetId = null; returnFromVoice()" @person="openRoomPerson"
     />
     <JoinInviteModal v-if="showJoinInvite" @close="showJoinInvite = false" @code="openInviteCode" />

@@ -329,7 +329,7 @@ describe('while a call’s stage is on its way', () => {
 
   it('holds until a join that had to change server has begun', () => {
     // The join is inside: the channel is read between the two otherwise.
-    expect(app).toContain('await whileStageComes(async () => {\n      await openServer(srv)\n      if (unmounted || !stillWanted()) return\n      joinVoiceChannel(ch)\n    })\n')
+    expect(app).toContain('await whileStageComes(async () => {\n        await openServer(srv)\n        if (unmounted || !stillWanted()) return\n        // Looked up again: deleted or locked during the wait means no join.\n        const now = joinable(find(), failedOpen === serverId)\n        if (now) joinVoiceChannel(now)\n      })\n')
   })
 
   it('holds while a join leaves the call before it', () => {
