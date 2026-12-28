@@ -17,7 +17,7 @@
  *   S1  offline, the strip is under the head of each tab and covers nothing
  *   S2  the same in a conversation, and with a status bar above
  *   S3  "Back online" leaves without covering the head
- *   B1  the bar is 60px, and the lists end where it starts
+ *   B1  the bar is 60px and the safe area, and the lists end where it starts
  *   B2  at twice the text size it grows with its labels, and the badges leave
  *       the icons to be seen
  *
@@ -303,6 +303,15 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     const clear = (at, most) => at.badges.length >= 2 && at.badges.every(x => x.covers <= most && !x.off)
     say('B1: a small count leaves the icons to be seen', b.badges.some(x => x.text.startsWith('3')) && clear(b, 35), JSON.stringify(b.badges))
     await shot(page, 'bar-100', size)
+    // A gesture bar under the screen, turning up after the bar was drawn.
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34, bottomMax: 34 } })
+    await sleep(700)
+    const over = await bar()
+    const room = await page.evaluate(() => [document.documentElement.style.getPropertyValue('--tabbar-h'), getComputedStyle(document.querySelector('.ts')).bottom])
+    say('B1: over a bottom inset the bar is 94px, the list ends on it and a toast stands 24px over it',
+      over.height === 94 && Math.abs(over.listEnds - over.barStarts) <= 1 && room[0] === '94px' && room[1] === '118px', JSON.stringify([over.height, over.listEnds, over.barStarts, room]))
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
+    await sleep(700)
     // A hundred chats to make a real "99+" are too many to stage nine times, so
     // the badges are handed the words.
     await page.evaluate(() => document.querySelectorAll('.ptb .ub').forEach(u => { u.textContent = '99+' }))

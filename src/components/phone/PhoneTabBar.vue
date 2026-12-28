@@ -62,7 +62,8 @@ onMounted(() => {
     width = now
     if (now) place()
   })
-  sizes.observe(nav.value!)
+  // The safe area is padding, which the content box never shows.
+  sizes.observe(nav.value!, { box: 'border-box' })
 })
 onBeforeUnmount(() => {
   sizes?.disconnect()

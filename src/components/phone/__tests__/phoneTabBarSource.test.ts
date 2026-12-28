@@ -93,6 +93,10 @@ describe('the look', () => {
     expect(script).toMatch(/onBeforeUnmount\([\s\S]*?removeProperty\('--tabbar-h'\)/)
   })
 
+  it('notices a change of its padding too, as the safe area is one', () => {
+    expect(script).toContain("sizes.observe(nav.value!, { box: 'border-box' })")
+  })
+
   it('keeps each label on one line, clipped', () => {
     const css = rule('.ptb-label')
     // Not squeezed by the column at a large text size.
