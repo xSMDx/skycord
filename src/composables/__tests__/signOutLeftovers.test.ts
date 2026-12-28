@@ -113,7 +113,7 @@ describe('what one account leaves behind for the next', () => {
     ['a status asked for over HTTP instead', 'status: s } as any); return }\n  if (unmounted) return\n'],
     ['the server check after a reconnect', 'const list = (await api.getMyServers()).servers\n  if (asked !== noticeAccount()) return\n'],
     ['a server that could not be opened', "} catch (e) {\n    if (unmounted) return\n    console.error('[openServer]', e)"],
-    ['a server that did open', 'openFriends()\n    return\n  }\n  if (unmounted) return\n'],
+    ['a server that did open', 'if (left.pop) mobileNav.backToList()\n    return\n  }\n  if (unmounted) return\n'],
     ['the view following a tab', 'if (unmounted || !isMobile.value || mobileNav.onConversation.value) return\n'],
     ['the stage of a call returned to', 'const showStage = () => { if (!unmounted) viewVoiceChannel(vc.id) }'],
     ['a server that was left', "await api.leaveServerApi(sid, authUser.value?.id || '')\n        if (unmounted) return\n"],

@@ -173,7 +173,8 @@ import { createJoinWait, joinable } from '@/composables/joinWait'
 import { createRoomNames } from '@/composables/roomNames'
 import PhoneChatsHeader from '@/components/phone/PhoneChatsHeader.vue'
 import PhoneNoServers from '@/components/phone/PhoneNoServers.vue'
-import { tabBadges, listShown, viewFollows, tabForView, voiceRooms, type VoiceRoomRow } from '@/composables/phoneTabs'
+import { tabBadges, listShown, viewFollows, tabForView, voiceRooms, serverBlocks, afterFailedOpen, type VoiceRoomRow } from '@/composables/phoneTabs'
+import { createPopWait } from '@/composables/popWait'
 import {
   phoneRow, roomsByPerson, nextOpen, tapWhileOpen, rowStand, movedOn, minuteClock, type RowContext,
 } from '@/composables/phoneRows'
@@ -747,6 +748,8 @@ const { muted: micOff, deafened: deafOff, toggleMute: onToggleMute, toggleDeafen
  * badge has to follow the call, not the view.
  */
 const myVoiceServerId = computed<string | null>(() => liveVoiceChannel.value?.serverId ?? null)
+/** The switches of the phone's You tab that the server of this call holds off. */
+const heldOff = computed(() => serverBlocks(voice.connected, voiceRestrictionOf(myVoiceServerId.value ?? '', authUser.value?.id ?? '')))
 
 const liveVoiceChannel = computed<Channel | null>(() => {
   // A join that has permanently failed (spent all its retries — a deleted
@@ -980,6 +983,8 @@ const backToVoice = () => { if (isMobile.value && mobileNav.tab.value === 'voice
 const onCallMinimize = () => {
   backToVoice()
   viewedVoiceId.value = null
+  // Going back to a call by its bar opens its server under whatever list is up.
+  followTab()
 }
 // Joining or connecting opens it; the call ending (left, or a failed join's
 // hold over) puts it away.
@@ -988,6 +993,7 @@ watch(callSurfaceUp, (up, was) => {
   if (!up) { phoneCallWanted = false; minimizePhoneCall() }
   // Not while another room is on its way: the call before it is left first.
   if (!up && !stageComing.value) backToVoice()
+  if (!up && !stageComing.value) followTab()
 })
 // Opening the voice channel you are in: its stage is the screen on a phone.
 watch(voiceStageOpen, open => { if (open && noPushToTalkKey.value) showPhoneCall() })
@@ -1599,7 +1605,7 @@ const onLiveWatch = () => {
   const t = liveTarget.value
   if (!t) return
   liveCard.close()
-  if (voice.connected && voice.activeConvId === t.channelId) { void goToStream(t.channelId, t.o.id); return }
+  if (voice.connected && voice.activeConvId === t.channelId) { joins.drop(); void goToStream(t.channelId, t.o.id); return }
   const ch = voiceChannelById(t.channelId)
   if (!ch) return
   pendingChannel = t.channelId
@@ -4887,7 +4893,9 @@ const leaveLostServer = (): void => {
 /** Nothing here pushes a screen or reads anything: a list is up. */
 const followTab = (): void => {
   if (unmounted || !isMobile.value || mobileNav.onConversation.value) return
-  const to = viewFollows(mobileNav.tab.value, view.value, !!activeServer.value)
+  // Without its channels a server did not open, and is opened again.
+  const serverUp = !!activeServer.value && !!channelsByServer.value[activeServer.value.id]
+  const to = viewFollows(mobileNav.tab.value, view.value, serverUp)
   if (to === 'friends') { view.value = 'friends'; activeDM.value = null; return }
   const srv = to === 'server' ? activeServer.value ?? servers.value[0] : null
   if (srv) void openServer(srv)
@@ -4896,15 +4904,15 @@ const followTab = (): void => {
 }
 /** The pop's length (--dur-4). Changing the view sooner changes what the leaving screen shows. */
 const POP_MS = 340
-let followTimer: ReturnType<typeof setTimeout> | undefined
-watch(() => mobileNav.onConversation.value, on => {
-  clearTimeout(followTimer)
-  if (!on) followTimer = setTimeout(followTab, POP_MS)
-})
-onBeforeUnmount(() => clearTimeout(followTimer))
+const pop = createPopWait(followTab, POP_MS)
+// At once, so that a server removed in the same breath finds the wait running.
+watch(() => mobileNav.onConversation.value, pop.changed, { flush: 'sync' })
+onBeforeUnmount(pop.stop)
 // The server under a phone's Servers tab has gone, or the first has arrived.
 watch([() => !!activeServer.value, () => servers.value.length], () => {
   if (!isMobile.value || mobileNav.tab.value !== 'servers' || activeServer.value) return
+  // A conversation on its way off: the pop's own wait follows.
+  if (pop.leaving()) return
   const first = servers.value[0]
   if (!mobileNav.onConversation.value) followTab()
   // Behind a message the list still has to be right: select one, leave the view.
@@ -4920,6 +4928,20 @@ watch(isMobile, phone => {
 /** Whether the rail's list has arrived: until then, none is not "no servers". */
 const serversLoaded = ref(false)
 const noServers = computed(() => serversLoaded.value && servers.value.length === 0)
+/** The list of servers was asked for and did not come. */
+const serversFailed = ref(false)
+const serversLost = computed(() => serversFailed.value && servers.value.length === 0)
+const loadRail = () => loadServers()
+  .then(() => { serversLoaded.value = true; serversFailed.value = false })
+  .catch(e => { console.warn('[servers] rail unavailable', e); serversFailed.value = true })
+const retryingServers = ref(false)
+const retryServers = async () => {
+  if (retryingServers.value) return
+  retryingServers.value = true
+  await loadRail()
+  if (unmounted) return
+  retryingServers.value = false
+}
 
 // ── The phone's Voice tab and the sheet of a room ──────────────────────────
 const voiceUp = computed(() => isMobile.value && mobileNav.tab.value === 'voice')
@@ -5110,10 +5132,16 @@ const openServer = async (srv: Server) => {
     // channel was active in the PREVIOUS server. Clear it and leave via
     // Friends rather than stranding the user on a server view with someone
     // else's channel selected underneath it.
-    activeChannelId.value = null
+    if (!isMobile.value) {
+      activeChannelId.value = null
+      openFriends()
+      return
+    }
     // A phone stays on its Servers tab with the message, and nothing is pushed.
-    if (isMobile.value) mobileNav.backToList()
-    else openFriends()
+    // The person may have opened something else meanwhile, which stays.
+    const left = afterFailedOpen({ failed: srv.id, selected: activeServerId.value, view: view.value })
+    if (left.clear) activeChannelId.value = null
+    if (left.pop) mobileNav.backToList()
     return
   }
   if (unmounted) return
@@ -5788,7 +5816,7 @@ onMounted(async () => {
   // The rail is the app's spine — an empty one reads as "you have no servers"
   // rather than "this failed", so a failure is worth a console warning even
   // though it must not block the rest of boot.
-  loadServers().then(() => { serversLoaded.value = true }).catch(e => console.warn('[servers] rail unavailable', e))
+  void loadRail()
 
   await loadFriends()
   await loadMyGroups()
@@ -6688,7 +6716,7 @@ onBeforeUnmount(() => { connInRows.value = false })
       <!-- Server Rail -->
       <!-- On a phone the rail belongs to the Servers tab alone, without the logo
            and the unread chats: those are the Chats tab. -->
-      <nav class="rail" v-show="!isMobile || (shownList === 'server' && !noServers)">
+      <nav class="rail" v-show="!isMobile || (shownList === 'server' && !noServers && !serversLost)">
         <!-- Home -->
         <div v-if="!isMobile" class="ri home" :class="{ active: homeActive }" v-tip:right="'Home'"
           role="button" tabindex="0" aria-label="Home"
@@ -6949,8 +6977,9 @@ onBeforeUnmount(() => { connInRows.value = false })
 
       <!-- Channel sidebar (server view) -->
       <!-- A phone's Servers tab with no server to show. -->
-      <aside v-else-if="isMobile && shownList==='server' && noServers" class="sidebar phone-wide">
-        <PhoneNoServers @create="showCreateServer = true" @explore="openDiscover" @join="showJoinInvite = true" />
+      <aside v-else-if="isMobile && shownList==='server' && (noServers || serversLost)" class="sidebar phone-wide">
+        <PhoneNoServers @create="showCreateServer = true" @explore="openDiscover" @join="showJoinInvite = true"
+          :failed="serversLost" :retrying="retryingServers" @retry="retryServers" />
       </aside>
 
       <!-- v-else-if, not a bare v-else: Discover has no sidebar of its own on a
@@ -7287,11 +7316,13 @@ onBeforeUnmount(() => { connInRows.value = false })
       <aside v-else-if="isMobile" class="sidebar phone-wide">
         <PhoneVoiceTab v-if="mobileNav.tab.value === 'voice'"
           :rooms="voiceRows" :joining-id="joins.roomId.value" :loading="voiceLoading" :live-id="liveRoomId" :self-id="authUser?.id || ''"
-          @join="joinFromVoice" @people="sheetId = $event" @return="returnFromVoice" @invite="showJoinInvite = true" />
+          @join="joinFromVoice" @people="sheetId = $event" @return="returnFromVoice" @invite="showJoinInvite = true"
+          :failed="serversLost" :retrying="retryingServers" @retry="retryServers" />
         <PhoneYouTab v-else
           :name="authUser?.displayName || authUser?.username || 'You'" :tag="'#' + (authUser?.discriminator || '0000')"
           :avatar="myAvatar" :crop="(authUser as any)?.avatarCrop" :status="chosenStatus"
           :mic-on="!micOff" :sound-on="!deafOff" :music="musicAvailable"
+          :server-muted="heldOff.mic" :server-deafened="heldOff.sound"
           @profile="toggleSelfPopout($event)" @mic="onToggleMute" @sound="onToggleDeafen"
           @settings="openSettings('account')" @music="musicModal = true" />
       </aside>

@@ -133,7 +133,7 @@ describe('the lists behind Chats and Servers', () => {
   })
 
   it('has the rail on a phone only under Servers, with no logo and no unread faces', () => {
-    expect(template).toContain('<nav class="rail" v-show="!isMobile || (shownList === \'server\' && !noServers)">')
+    expect(template).toContain('<nav class="rail" v-show="!isMobile || (shownList === \'server\' && !noServers && !serversLost)">')
     expect(template).toContain('<div v-if="!isMobile" class="ri home"')
     expect(template).toContain('@leave="onHomeUnreadLeave" v-if="!isMobile">')
     expect(template).toContain(':class="{ active: shownList===\'server\' && activeServerId===srv.id }"')
@@ -148,7 +148,7 @@ describe('the lists behind Chats and Servers', () => {
 
   it('says so when there are no servers, once the list of them has come', () => {
     expect(app).toContain('const noServers = computed(() => serversLoaded.value && servers.value.length === 0)')
-    expect(template).toContain('v-else-if="isMobile && shownList===\'server\' && noServers"')
+    expect(template).toContain('v-else-if="isMobile && shownList===\'server\' && (noServers || serversLost)"')
     expect(template).toContain('<PhoneNoServers @create="showCreateServer = true" @explore="openDiscover"')
   })
 
@@ -167,7 +167,9 @@ describe('the view follows the tab', () => {
 
   it('only with a list up on a phone, and never after sign-out', () => {
     expect(follow()).toContain('if (unmounted || !isMobile.value || mobileNav.onConversation.value) return')
-    expect(follow()).toContain('viewFollows(mobileNav.tab.value, view.value, !!activeServer.value)')
+    expect(follow()).toContain('viewFollows(mobileNav.tab.value, view.value, serverUp)')
+    // A server whose channels never came is not up: choosing the tab tries again.
+    expect(follow()).toContain('const serverUp = !!activeServer.value && !!channelsByServer.value[activeServer.value.id]')
     expect(follow()).toContain('activeServer.value ?? servers.value[0]')
     expect(follow()).not.toContain('openFriends')
     expect(follow()).not.toContain('openConversation')
@@ -178,9 +180,12 @@ describe('the view follows the tab', () => {
   })
 
   it('waits for the pop to end, and a new push takes the wait back', () => {
-    const wait = between('watch(() => mobileNav.onConversation.value, on => {\n  clearTimeout(followTimer)', '\n})')
-    expect(wait).toContain('if (!on) followTimer = setTimeout(followTab, POP_MS)')
-    expect(app).toContain('onBeforeUnmount(() => clearTimeout(followTimer))')
+    expect(app).toContain('const pop = createPopWait(followTab, POP_MS)')
+    // At once: whatever else hears of the same change must find the wait running.
+    expect(app).toContain("watch(() => mobileNav.onConversation.value, pop.changed, { flush: 'sync' })")
+    expect(app).toContain('onBeforeUnmount(pop.stop)')
+    // A server removed from under the leaving screen waits for it too.
+    expect(between('watch([() => !!activeServer.value, () => servers.value.length]', '\n})')).toContain('if (pop.leaving()) return')
   })
 
   it('is in order before something is opened from a list the view has not caught up with', () => {
@@ -221,7 +226,10 @@ describe('a server that goes away', () => {
 
   it('stays on the phone\'s Servers tab when it cannot be opened, with nothing pushed', () => {
     const open = between('const openServer = async ', '\nconst onServerCreated')
-    expect(open).toContain('if (isMobile.value) mobileNav.backToList()\n    else openFriends()\n    return\n')
+    expect(open).toContain('if (!isMobile.value) {\n      activeChannelId.value = null\n      openFriends()\n      return\n    }')
+    // A phone pops only what this open still has on screen.
+    expect(open).toContain('const left = afterFailedOpen({ failed: srv.id, selected: activeServerId.value, view: view.value })')
+    expect(open).toContain('if (left.clear) activeChannelId.value = null\n    if (left.pop) mobileNav.backToList()\n    return\n')
     expect(between('const openConversationRef = ', 'const markConversationRead')).toContain('if (isMobile.value && !channelsByServer.value[home.srv.id]) return false')
   })
 })
@@ -244,5 +252,47 @@ describe('what a list that is up leaves behind', () => {
 
   it('fills no chat row: none is open while the list is up', () => {
     expect(app).toContain("activeId: !mobileNav.onConversation.value ? null\n      : view.value === 'dm'")
+  })
+})
+
+describe('a list of servers that did not come', () => {
+  it('is said on Servers and Voice, with a way to try again', () => {
+    expect(app).toContain('const serversLost = computed(() => serversFailed.value && servers.value.length === 0)')
+    for (const name of ['PhoneNoServers', 'PhoneVoiceTab']) {
+      const tag = template.match(new RegExp(`<${name}\\b[\\s\\S]*?/>`))![0]
+      expect(tag).toContain(':failed="serversLost" :retrying="retryingServers" @retry="retryServers"')
+    }
+  })
+
+  it('is asked for the same way at the start and on another try, one at a time', () => {
+    const load = between('const loadRail = ', '\nconst retryServers')
+    expect(load).toContain('serversLoaded.value = true')
+    expect(load).toContain('serversFailed.value = true')
+    const retry = between('const retryServers = async ', '\n}')
+    expect(retry).toContain('if (retryingServers.value) return')
+    expect(retry).toContain('await loadRail()\n  if (unmounted) return')
+    expect(app).toContain('\n  void loadRail()\n')
+  })
+})
+
+describe('a call put away over a list', () => {
+  it('leaves that list its view, when the screen is minimised and when the call ends', () => {
+    expect(between('const onCallMinimize = ', '\n}')).toContain('followTab()')
+    expect(between('watch(callSurfaceUp, (up, was) =>', '\n})')).toContain('if (!up && !stageComing.value) followTab()')
+  })
+})
+
+describe('Watch on the card of the call you are in', () => {
+  it('ends a join that is waiting, as Return does', () => {
+    const watch = between('const onLiveWatch = () => {', '\n}')
+    expect(watch).toContain('if (voice.connected && voice.activeConvId === t.channelId) { joins.drop(); void goToStream(t.channelId, t.o.id); return }')
+    expect(between('const goToStream = async ', '\n}')).not.toContain('joins.drop')
+  })
+})
+
+describe('what a server holds off', () => {
+  it('reaches the You tab from the restriction in force in your call', () => {
+    expect(app).toContain('serverBlocks(voice.connected, voiceRestrictionOf(myVoiceServerId.value ?? \'\', authUser.value?.id ?? \'\'))')
+    expect(template.match(/<PhoneYouTab\b[\s\S]*?\/>/)![0]).toContain(':server-muted="heldOff.mic" :server-deafened="heldOff.sound"')
   })
 })
