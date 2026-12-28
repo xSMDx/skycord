@@ -54,6 +54,13 @@ export const createRoomNames = (d: {
       return !settled.value && (ids === null || ids.some(id => d.needs(id) && !failed.value.has(id)))
     },
     settle,
+    /** The list of servers has come after all: the skeleton rows are due again. */
+    again(): void {
+      if (stopped) return
+      settled.value = false
+      clearTimeout(timer)
+      timer = setTimeout(settle, PATIENCE_MS)
+    },
     stop(): void {
       stopped = true
       queue.length = 0

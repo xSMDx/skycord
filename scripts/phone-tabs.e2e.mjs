@@ -692,7 +692,16 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     if (await again.count()) { await again.tap(); await sleep(900) }
     say('V6: a try that fails leaves it there', (await text()).includes('Could not load your servers'), await text())
     refuse = false
-    if (await again.count()) { await again.tap(); await sleep(2000) }
+    // Later than the Voice tab waits for rooms, and with a server slow to open:
+    // it must not say there are no rooms while they are on their way.
+    await sleep(4000)
+    await ctx.route(url => /^\/servers\/[^/]+$/.test(url.pathname), async route => { await sleep(700); await route.continue() })
+    await page.evaluate(() => {
+      window.__none = false
+      new MutationObserver(() => { if (document.querySelector('.pvt-none-title')) window.__none = true }).observe(document.body, { childList: true, subtree: true })
+    })
+    if (await again.count()) { await again.tap(); await sleep(2500) }
+    say('V6 Voice: and never says there are none on the way', !(await page.evaluate(() => window.__none)))
     say('V6 Voice: a try that works lists the rooms', await page.locator('.pvt-quiet:not(.pvt-wait), .pvt-room').count() > 0, await text())
     await tabTo(page, 'Servers')
     const now = await where(page)

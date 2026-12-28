@@ -271,6 +271,8 @@ describe('a list of servers that did not come', () => {
     const retry = between('const retryServers = async ', '\n}')
     expect(retry).toContain('if (retryingServers.value) return')
     expect(retry).toContain('await loadRail()\n  if (unmounted) return')
+    // Before the list is in place: the Voice tab's patience may have run out on the failure.
+    expect(load).toContain('if (serversFailed.value) names.again()\n    serversLoaded.value = true')
     expect(app).toContain('\n  void loadRail()\n')
   })
 })

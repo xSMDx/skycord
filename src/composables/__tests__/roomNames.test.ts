@@ -122,6 +122,20 @@ describe('the skeleton rows of the Voice tab', () => {
     expect(w.names.waiting(null)).toBe(false)
   })
 
+  it('are due again when the list of servers comes after all, with the same patience', () => {
+    vi.useFakeTimers()
+    const w = world()
+    w.names.open()
+    vi.advanceTimersByTime(4000)
+    expect(w.names.waiting(ids(2))).toBe(false)
+    w.names.again()
+    expect(w.names.waiting(ids(2))).toBe(true)
+    vi.advanceTimersByTime(3999)
+    expect(w.names.waiting(ids(2))).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(w.names.waiting(ids(2))).toBe(false)
+  })
+
   it('leave no timer behind at sign-out', () => {
     vi.useFakeTimers()
     const w = world()

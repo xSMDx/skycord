@@ -4932,7 +4932,12 @@ const noServers = computed(() => serversLoaded.value && servers.value.length ===
 const serversFailed = ref(false)
 const serversLost = computed(() => serversFailed.value && servers.value.length === 0)
 const loadRail = () => loadServers()
-  .then(() => { serversLoaded.value = true; serversFailed.value = false })
+  .then(() => {
+    // After a failure the Voice tab is waiting for rooms anew.
+    if (serversFailed.value) names.again()
+    serversLoaded.value = true
+    serversFailed.value = false
+  })
   .catch(e => { console.warn('[servers] rail unavailable', e); serversFailed.value = true })
 const retryingServers = ref(false)
 const retryServers = async () => {
@@ -4965,7 +4970,8 @@ watch([voiceUp, () => servers.value.map(s => (voiceActivityByServer.value[s.id] 
   if (!was) names.open()
   names.want(servers.value.map(s => s.id))
 }, { immediate: true })
-const voiceLoading = computed(() => names.waiting(serversLoaded.value ? servers.value.map(s => s.id) : null))
+// Another try counts: its servers are drawn before it is over.
+const voiceLoading = computed(() => retryingServers.value || names.waiting(serversLoaded.value ? servers.value.map(s => s.id) : null))
 watch([voiceUp, voiceLoading], ([up, loading]) => { if (up && !loading) names.settle() })
 
 /** The room whose sheet is up. */

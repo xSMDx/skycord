@@ -57,7 +57,7 @@ describe('the screens behind Voice and You', () => {
 
 describe('the servers loaded for their names', () => {
   it('waits for the list of servers, and stops at sign-out', () => {
-    expect(app).toContain('const voiceLoading = computed(() => names.waiting(serversLoaded.value ? servers.value.map(s => s.id) : null))')
+    expect(app).toContain('const voiceLoading = computed(() => retryingServers.value || names.waiting(serversLoaded.value ? servers.value.map(s => s.id) : null))')
     expect(app).toContain('\nonBeforeUnmount(() => names.stop())\n')
   })
 
