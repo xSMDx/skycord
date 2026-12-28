@@ -83,7 +83,7 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 .efm-btn:disabled:hover { background: var(--accent); color: var(--text-on-accent); }
 
 @media (max-width: 768px) {
-  .efm-x { width: 44px; height: 44px; }
+  .efm-x { width: 44px; height: 44px; margin: -8px -8px 0 0; }
   .efm-btn { min-height: 44px; min-width: 44px; }
 }
 

@@ -7,7 +7,7 @@ const phone = phoneAt === -1 ? '' : style.slice(phoneAt, style.indexOf('\n}', ph
 
 describe('the small dialog on a phone', () => {
   it('gives close, Cancel and Done at least 44px', () => {
-    expect(phone).toContain('.efm-x { width: 44px; height: 44px; }')
+    expect(phone).toContain('.efm-x { width: 44px; height: 44px; margin: -8px -8px 0 0; }')
     expect(phone).toContain('.efm-btn { min-height: 44px; min-width: 44px; }')
   })
   it('keeps the computer’s sizes', () => {
