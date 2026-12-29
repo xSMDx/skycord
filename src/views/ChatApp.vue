@@ -172,6 +172,7 @@ import StatusDot from '@/components/ui/StatusDot.vue'
 import PhoneChatRow from '@/components/phone/PhoneChatRow.vue'
 import PhoneTabBar from '@/components/phone/PhoneTabBar.vue'
 import PhoneVoiceTab from '@/components/phone/PhoneVoiceTab.vue'
+import PhoneLiveNow from '@/components/phone/PhoneLiveNow.vue'
 import PhoneYouTab from '@/components/phone/PhoneYouTab.vue'
 import PhoneRoomSheet from '@/components/phone/PhoneRoomSheet.vue'
 import JoinInviteModal from '@/components/modals/JoinInviteModal.vue'
@@ -4995,8 +4996,10 @@ const retryServers = async () => {
 const voiceUp = computed(() => isMobile.value && mobileNav.tab.value === 'voice')
 /** Its list stays made once shown, as the chats' does (see homeMade). */
 const voiceMade = useKeptList(isMobile, () => voiceUp.value)
+/** The chats' tab is up, where Live now stands. */
+const chatsUp = computed(() => isMobile.value && mobileNav.tab.value === 'chats')
 /** Somebody is in a room there and no member list has come: their names and faces would be guesses. */
-const facesMissing = (sid: string): boolean => voiceUp.value && !!voiceActivityByServer.value[sid] && !membersByServer.value[sid]
+const facesMissing = (sid: string): boolean => (voiceUp.value || chatsUp.value) && !!voiceActivityByServer.value[sid] && !membersByServer.value[sid]
 const names = createRoomNames({
   needs: sid => !channelsByServer.value[sid] || facesMissing(sid),
   load: sid => Promise.all([
@@ -5015,15 +5018,21 @@ watch([voiceUp, () => servers.value.map(s => (voiceActivityByServer.value[s.id] 
   if (!was) names.open()
   names.want(servers.value.map(s => s.id))
 }, { immediate: true })
+// Live now, over the chats: it asks for the servers that have somebody in a
+// room, and no other.
+watch(() => (chatsUp.value ? servers.value.filter(s => voiceActivityByServer.value[s.id]).map(s => s.id).join() : ''),
+  ids => names.want(ids ? ids.split(',') : []), { immediate: true })
 /** The room whose sheet is up. */
 const sheetId = ref<string | null>(null)
-const voiceRows = computed<VoiceRoomRow[]>(() => !isMobile.value || !(voiceUp.value || sheetId.value) ? [] : voiceRooms({
+const rooms = (): VoiceRoomRow[] => voiceRooms({
   servers: servers.value,
   channelsByServer: channelsByServer.value,
   locked: c => !!c.locked,
   peopleIn: id => (voiceRoomOccupants.value[voiceRoomName('channel', id, authUser.value?.id || '')] ?? [])
     .map(o => ({ id: o.id, name: o.name, avatar: o.avatar, crop: o.avatarCrop })),
-}))
+})
+const voiceRows = computed<VoiceRoomRow[]>(() => !isMobile.value || !(voiceUp.value || sheetId.value) ? [] : rooms())
+const liveRows = computed<VoiceRoomRow[]>(() => (chatsUp.value ? rooms() : []))
 const roomServers = () => serversLoaded.value ? servers.value.map(s => s.id) : null
 // Another try counts: its servers are drawn before it is over. With no room
 // drawn it is loading until everything has answered, so none is not "no rooms".
@@ -5041,7 +5050,7 @@ watch([() => mobileNav.tab.value, () => mobileNav.onConversation.value, isMobile
 
 const joinFromVoice = (channelId: string) => {
   // Found before the sheet closes: without the tab up, the rows go with it.
-  const room = voiceRows.value.find(r => r.id === channelId)
+  const room = voiceRows.value.find(r => r.id === channelId) ?? liveRows.value.find(r => r.id === channelId)
   sheetId.value = null
   if (room) void joinRoom(room.serverId, channelId)
 }
@@ -6904,6 +6913,8 @@ onBeforeUnmount(() => { connInRows.value = false })
         <div class="sb-body" @scroll.passive="openRow = null"
           @dragover="onChannelDragOver($event, null)"
           @drop="onChannelDrop($event, null)">
+          <PhoneLiveNow v-if="isMobile" :away="!chatsUp" :rooms="liveRows" :live-id="liveRoomId" :joining-id="joins.roomId.value"
+            @join="joinFromVoice" @people="sheetId = $event" />
           <div class="sb-nav" v-if="!isMobile">
             <button class="sb-nav-item" :class="{ active: view==='friends' }" @click="openFriends">
               <Users :size="18" :stroke-width="1.5" /> Friends

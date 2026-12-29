@@ -36,7 +36,7 @@ describe('the screens behind Voice and You', () => {
   })
 
   it('takes the people of a room from the resolved occupants, never the speaking ones', () => {
-    const rows = between('const voiceRows = computed', '\n)')
+    const rows = between('const rooms = (): VoiceRoomRow[] => voiceRooms', '\n})')
     expect(rows).toContain('voiceRooms(')
     expect(rows).toContain("voiceRoomOccupants.value[voiceRoomName('channel', id, authUser.value?.id || '')]")
     expect(rows).not.toContain('voiceOccupants(')
