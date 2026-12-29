@@ -4399,8 +4399,11 @@ const personRooms = computed(() => roomsByPerson(voiceActivityByServer.value))
 /** The voice room a person is in, when it is one you can see and its server is loaded. */
 const roomOf = (userId: string): string | null => personRooms.value.get(userId) ?? null
 
-const phoneChats = computed(() => {
+const phoneChats = computed<{ c: Convo; row: ReturnType<typeof phoneRow> }[]>(was => {
   if (!isMobile.value) return []
+  // Hidden under another tab, the rows stay as drawn: loading forty servers' rooms
+  // must not work them out again each time.
+  if (shownList.value !== 'home') return was ?? []
   const ctx: RowContext = {
     me: authUser.value?.id ?? '', now: rowNow.value,
     // On a phone no chat is open while the list is up, though the view still names one.
@@ -6876,7 +6879,7 @@ onBeforeUnmount(() => { connInRows.value = false })
           <!-- Unified conversation list: 1:1 DMs and group DMs together -->
           <template v-if="isMobile">
             <PhoneChatRow
-              v-for="{ c, row } in phoneChats" :key="c.id"
+              v-for="{ c, row } in phoneChats" :key="c.id" v-memo="[c, row, openRow === c.id]"
               v-bind="row"
               :open="openRow === c.id" :data-overlay="openRow === c.id ? '' : undefined"
               @open="setRowOpen(c.id, $event)" @select="openChat(c)" @menu="openRowMenu($event, c)"

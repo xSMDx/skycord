@@ -48,3 +48,16 @@ describe('the kept lists', () => {
     expect(voice).toContain('if (old?.[2]) hold = roomHolder()')
   })
 })
+
+describe('what happens while the chats list is hidden', () => {
+  it('leaves its rows as they were drawn', () => {
+    const rows = app.slice(app.indexOf('const phoneChats = computed'), app.indexOf('/** The tab bar\'s counts.'))
+    expect(rows).toContain("if (shownList.value !== 'home') return was ?? []")
+    // Before anything else is read: what is read is what draws the list again.
+    expect(rows.indexOf("shownList.value !== 'home'")).toBeLessThan(rows.indexOf('authUser.value'))
+  })
+
+  it('and an unchanged row is not made again, so that drawing the view costs it nothing', () => {
+    expect(template).toContain('v-memo="[c, row, openRow === c.id]"')
+  })
+})
