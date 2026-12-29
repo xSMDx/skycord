@@ -45,6 +45,14 @@
  *   V7  back to a voice call by its bar and away, Chats has its view
  *   V8  a ring accepted puts its chat under Chats
  *   V9  leaving the server of your call shows no other one on the way
+ *   V10 the Servers tab falls back to a server that did not fail to open
+ *   O1-O5 what was opened from a tab, search or a notification goes back to it
+ *   B1-B3 Back: a sheet, a conversation, a tab, Chats, then out; not in a call
+ *   N   someone with no server and no friend can do something on every tab
+ *   K1-K4 Chats and Voice stay where they were, take in what arrived while
+ *       hidden, and Tab never lands in them
+ *   T1-T5 offline over Settings and a call, turned and widened, on the Servers
+ *       head when back, and signed out and in
  *
  * Headless Chrome has a back swipe of its own, so the app is made the first
  * entry in its history. The edge swipe is only the app's when it is installed,
@@ -53,7 +61,7 @@
  * What it needs and which settings it takes: scripts/lib/e2eApp.mjs.
  * Prints one line per check. Exits 0 when every check passed, 1 otherwise.
  */
-import { api, befriend, breakable, check, connectAs, makeServer, openTab, register, runE2E, sleep, waitFor } from './lib/e2eApp.mjs'
+import { api, befriend, breakable, check, connectAs, makeServer, openTab, register, runE2E, sleep, waitFor, PASSWORD } from './lib/e2eApp.mjs'
 
 const WEB = `http://localhost:${process.env.E2E_WEB_PORT ?? 4511}`
 
@@ -666,6 +674,13 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await sleep(600)
     now = await where(page)
     say('V5: it fails again from the tab, and nothing is pushed', !now.up && now.tab === 'Servers' && now.channels === 0, J(now))
+    const lost = page.locator('.sb-lost')
+    say('V5: and its list says so, with Try again', (await lost.textContent({ timeout: 3000 }).catch(() => '')).includes('Could not load this server'))
+    await shot(page, 'server-lost', at.size)
+    const asked = opens
+    await lost.getByRole('button', { name: 'Try again' }).tap()
+    await sleep(900)
+    say('V5: Try again asks again, and it stays said when that fails', opens === asked + 1 && await lost.count() === 1, `asked ${opens - asked} times`)
     // A follow that runs by itself, as after a window made wide and narrow again, does not try.
     const tried = opens
     await page.setViewportSize({ width: 1280, height: 800 })
@@ -687,6 +702,29 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await sleep(900)
     now = await where(page)
     say('V5: tapping Servers again opens it', !now.up && now.channels > 0, J(now))
+    await ctx.close()
+  }
+
+  // Server A is slow and fails late, B was opened meanwhile and is then deleted.
+  const fallback = async at => {
+    const { say, ctx, server, enter } = await walk(at, 'fallback')
+    const a = await server('a'), b = await server('b')
+    let fail
+    const held = new Promise(done => { fail = done })
+    let opens = 0
+    await ctx.route(url => url.pathname === `/servers/${a.id}`, async route => { opens++; if (opens === 1) { await held; return route.abort() } return route.continue() })
+    const page = await enter()
+    await tabTo(page, 'Servers')
+    await icon(page, b).tap()
+    await sleep(900)
+    fail()
+    await sleep(900)
+    let now = await where(page)
+    say('V10: A fails late and B stays', now.server === b.name && now.channels > 0, J(now))
+    await api(`/servers/${b.id}`, { token: F.token, method: 'DELETE' })
+    await sleep(2500)
+    now = await where(page)
+    say('V10: B deleted: the only server left, A, is opened', now.server === a.name && now.channels > 0, J([now, opens]))
     await ctx.close()
   }
 
@@ -832,10 +870,307 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await ctx.close()
   }
 
+  // ── Opened from where, and back ──────────────────────────────────────────
+  /** The Android app's bridge: Back is kept, and a tapped notification handed over as app-shim does, to whoever subscribes. */
+  const androidStub = ctx => ctx.addInitScript(() => {
+    window.skycordAndroid = { platform: 'android', changeInstance: () => {}, seen: () => {},
+      onBack: cb => { window.__back = cb; return () => {} },
+      onOpenConversation: open => { const ref = window.__tapped; window.__tapped = null; if (ref) open(ref); return () => {} } }
+  })
+  const pressBack = async page => { const used = await page.evaluate(() => window.__back()); await sleep(900); return used }
+  /** A call that stays joining: its media server is let in and never answers. */
+  const deafCalls = async page => {
+    await page.route('**/voice/token', route => {
+      const room = route.request().postDataJSON().conversationId
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ token: 't', url: 'wss://media.invalid', room, voiceServer: null }) })
+    })
+    await page.routeWebSocket(/media\.invalid/, () => {})
+  }
+
+  const origins = async at => {
+    const { say, ctx, server, enter, me } = await walk(at, 'origin')
+    const a = await server('a'), b = await server('b')
+    await androidStub(ctx)
+    const page = await enter()
+    await deafCalls(page)
+    const list = () => where(page)
+
+    await openDM(page)
+    await pressBack(page)
+    let now = await list()
+    say('O1: a chat from Chats goes back to Chats', now.tab === 'Chats' && !now.up, J(now))
+
+    await tabTo(page, 'Servers')
+    await icon(page, a).tap()
+    await sleep(900)
+    await channel(page, 'general').tap()
+    await sleep(900)
+    say('B1: Back takes a conversation to its list', await pressBack(page))
+    now = await list()
+    say('O2: a channel from Servers goes back to Servers', now.tab === 'Servers' && !now.up && now.server === a.name, J(now))
+    await pressBack(page)
+    now = await list()
+    say('B1: then another tab to Chats', now.tab === 'Chats' && !now.up, J(now))
+    say('B1: then lets go', await page.evaluate(() => window.__back()) === false)
+
+    await tabTo(page, 'Voice')
+    await page.locator('.pvt-quiet-name, .pvt-room .pvt-name').first().tap()
+    await page.locator('.prs-go').waitFor()
+    await sleep(700)
+    let used = await pressBack(page)
+    say('B2: Back closes the sheet of a room, on its tab', used && !(await page.locator('.prs-go').count()) && (await list()).tab === 'Voice', J([used, await list()]))
+
+    await page.locator('.pc-row').first().waitFor({ state: 'attached' })
+    await tabTo(page, 'Chats')
+    await page.locator('.pch-find').tap()
+    await page.locator('.qs-item', { hasText: F.name }).tap()
+    await sleep(900)
+    say('O3: the Chats search field opens a chat', (await list()).up && (await viewed(page)).includes(F.name), await viewed(page))
+    await pressBack(page)
+    now = await list()
+    say('O3: and Back from it is Chats', now.tab === 'Chats' && !now.up, J(now))
+
+    await tabTo(page, 'Voice')
+    await page.locator(`.pvt-join[aria-label="Join General, ${a.name}"]`).tap()
+    await page.locator('.pcs').waitFor()
+    await sleep(900)
+    used = await pressBack(page)
+    now = await list()
+    say('O4: a room’s screen from Voice goes back to Voice', used && !(await page.locator('.pcs').count()) && now.tab === 'Voice' && !now.up, J([used, now]))
+    await pressBack(page)
+    used = await page.evaluate(() => window.__back())
+    const why = await page.getByText('Leave the call first').waitFor({ timeout: 3000 }).then(() => true, () => false)
+    now = await list()
+    say('B3: in a call, Back stays on Chats and says why', used === true && why && now.tab === 'Chats' && !now.up, J([used, why, now]))
+    await ctx.close()
+
+    // The app closed, and opened by a tap on a notification.
+    const cold = await open(at)
+    await androidStub(cold)
+    await cold.addInitScript(ref => { window.__tapped = ref }, { kind: 'channel', id: b.text.general, serverId: b.id })
+    const fresh = await signIn(cold, me)
+    await fresh.locator('.shell.m-chat').waitFor()
+    await sleep(1500)
+    now = await where(fresh)
+    say('O5: a notification opens its channel', now.up && now.server === b.name, J(now))
+    used = await pressBack(fresh)
+    now = await where(fresh)
+    say('O5: Back is Servers with that server open', used && !now.up && now.tab === 'Servers' && now.server === b.name && now.channels > 0, J(now))
+    used = await pressBack(fresh)
+    now = await where(fresh)
+    say('O5: then Chats', used && !now.up && now.tab === 'Chats', J(now))
+    say('O5: and only then out of the app', await fresh.evaluate(() => window.__back()) === false)
+    await cold.close()
+  }
+
+  const newcomer = async at => {
+    const say = (name, ok, detail) => check(`${at.size}  ${name}`, ok, detail)
+    const me = await register('newcomer', 'Me Newcomer')
+    const ctx = await open(at)
+    const page = await signIn(ctx, me)
+    await page.locator('.ptb').waitFor()
+    await sleep(1500)
+    const shown = sel => page.locator(sel).filter({ visible: true }).first()
+    /** What a tap on `button` puts on screen; put away again afterwards. */
+    const opens = async (name, button, sel, words) => {
+      await button.tap()
+      const text = await shown(sel).textContent({ timeout: 4000 }).catch(() => '')
+      say(`N ${name}`, text.includes(words), J(text.replace(/\s+/g, ' ').slice(0, 80)))
+      await sleep(600)
+      if (await page.locator('.shell.m-chat').count()) await goBack(page)
+      else { await page.keyboard.press('Escape'); await sleep(900) }
+    }
+    await opens('Chats: Friends opens friends', shown('.pch-friends'), '.shell .main-content .fh-title', 'Friends')
+    await opens('Chats: New message opens', shown('.pch-new'), '[role="dialog"]', 'New Message')
+    await opens('Chats: the search field opens', shown('.pch-find'), '.qs-modal', 'PROTIP')
+    await tabTo(page, 'Servers')
+    await opens('Servers: Join with an invite opens', shown('.pns-btn:has-text("Join with an invite")'), '[role="dialog"]', 'nvite')
+    await opens('Servers: Create a server opens', shown('.pns-btn:has-text("Create a server")'), '.csm-modal', 'Create a server')
+    await opens('Servers: Explore opens Discover', shown('.pns-btn:has-text("Explore public servers")'), '.shell .main-content .fh-title', 'Discover')
+    await tabTo(page, 'Voice')
+    await opens('Voice: Join with an invite opens', shown('.pvt-invite'), '[role="dialog"]', 'nvite')
+    await ctx.close()
+  }
+
+  // ── Lists that stay made ─────────────────────────────────────────────────
+  const kept = async at => {
+    const { say, ctx, server, enter, me } = await walk(at, 'kept')
+    const many = await Promise.all(Array.from({ length: 16 }, (_, i) => register(`k${i}`, `Kept ${i + 1}`)))
+    for (const p of many) await befriend(p, me)
+    for (const p of many) await api(`/messages/dm/${me.id}`, { token: p.token, body: { content: 'old', authorName: p.name } })
+    const s = await server('a')
+    for (let i = 0; i < 20; i++) await api(`/servers/${s.id}/channels`, { token: F.token, body: { name: `room ${i}`, type: 'voice', category: null } })
+    const page = await enter()
+    await sleep(1500)
+    const chats = '.sidebar .pch ~ .sb-body', voice = '.pvt-body'
+    const scroll = (sel, to) => page.evaluate(([sel, to]) => { const e = document.querySelector(sel); if (to !== null) e.scrollTop = to; return Math.round(e.scrollTop) }, [sel, to])
+    const set = await scroll(chats, 300)
+    await tabTo(page, 'Servers')
+    await tabTo(page, 'Chats')
+    say('K1: Chats is where it was after another tab', set > 200 && await scroll(chats, null) === set, `${set} then ${await scroll(chats, null)}`)
+    await tabTo(page, 'Voice')
+    await page.locator('.pvt-quiet:not(.pvt-wait)').nth(15).waitFor()
+    const at2 = await scroll(voice, 250)
+    await tabTo(page, 'You')
+    await tabTo(page, 'Voice')
+    say('K2: Voice is where it was after another tab', at2 > 150 && await scroll(voice, null) === at2, `${at2} then ${await scroll(voice, null)}`)
+
+    await tabTo(page, 'Servers')
+    const late = many[0]
+    await api(`/messages/dm/${me.id}`, { token: late.token, body: { content: 'came while you were away', authorName: late.name } })
+    await sleep(1500)
+    await openTab(page, 'Chats')
+    await sleep(300)
+    const top = await page.evaluate(() => {
+      const r = [...document.querySelectorAll('.pc-row')].find(e => e.getClientRects().length)
+      return { chat: r.dataset.chat, text: r.textContent.replace(/\s+/g, ' '), badge: r.querySelector('.ub')?.textContent.trim() }
+    })
+    say('K3: a chat that got a message while the list was hidden is on top, with its badge',
+      top.chat === late.id && top.text.includes('came while you were away') && /1/.test(top.badge ?? ''), J(top))
+
+    await tabTo(page, 'Servers')
+    const lost = []
+    await page.locator('.ptb-tab[aria-current="page"]').focus()
+    for (const key of ['Shift+Tab', 'Tab']) for (let i = 0; i < 30; i++) {
+      await page.keyboard.press(key)
+      const hidden = await page.evaluate(() => {
+        const e = document.activeElement
+        return e && e !== document.body && !e.getClientRects().length ? e.className : null
+      })
+      const inList = await page.evaluate(() => !!document.activeElement?.closest('.pc-row, .pvt-body, .pch'))
+      if (hidden !== null || inList) lost.push(`${key} ${i}: ${hidden ?? 'in a hidden list'}`)
+    }
+    say('K4: Tab from the bar never lands in a hidden list', lost.length === 0, lost.slice(0, 4).join('; '))
+    await ctx.close()
+  }
+
+  // ── The strip over what covers the lists ─────────────────────────────────
+  const stripping = async at => {
+    const { say, ctx, server, me } = await walk(at, 'strips')
+    await server('a')
+    await ctx.addInitScript(() => Object.defineProperty(navigator, 'standalone', { get: () => true }))
+    const line = await breakable(ctx)
+    const page = await signIn(ctx, me)
+    await page.locator('.ptb').waitFor()
+    await deafCalls(page)
+    await sleep(1200)
+    /** Every strip that can be seen, and the top and foot of what `sel` names. */
+    const look = (sel = 'body') => page.evaluate(sel => {
+      const seen = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.right > 1 && r.left < innerWidth - 1 && getComputedStyle(e).visibility !== 'hidden' }
+      // The one on top at its own middle: a strip under a layer is not seen.
+      const strips = [...document.querySelectorAll('.cb')].filter(seen).filter(e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + 6, r.top + r.height / 2)) })
+      const of = [...document.querySelectorAll(sel)].find(seen)?.getBoundingClientRect()
+      return {
+        strips: strips.map(e => [Math.round(e.getBoundingClientRect().top), Math.round(e.getBoundingClientRect().bottom)]),
+        top: of ? Math.round(of.top) : null, foot: of ? Math.round(of.bottom) : null,
+        connH: document.documentElement.style.getPropertyValue('--conn-h'), tabbarH: document.documentElement.style.getPropertyValue('--tabbar-h'),
+      }
+    }, sel)
+    /** The top of a layer in every frame from the tap that closes it until it has gone. */
+    const leaving = async (sel, close) => {
+      await page.evaluate(sel => {
+        window.__tops = []
+        const end = performance.now() + 2500
+        const step = () => {
+          const e = document.querySelector(sel)
+          if (e && getComputedStyle(e).visibility !== 'hidden') window.__tops.push(Math.round(e.getBoundingClientRect().top))
+          if (performance.now() < end) requestAnimationFrame(step)
+        }
+        step()
+      }, sel)
+      await close()
+      await sleep(2700)
+      return page.evaluate(() => window.__tops)
+    }
+    const underHead = (r, head) => r.strips.length === 1 && Math.abs(r.strips[0][0] - head) <= 1
+    const atTop = (r) => r.strips.length === 1 && r.strips[0][0] <= 1 && r.top >= r.strips[0][1] - 1
+
+    await line.cut()
+    await waitFor(async () => (await look()).strips.length > 0, 10_000)
+    await sleep(600)
+    await tabTo(page, 'You')
+    await page.locator('.pyt-settings').tap()
+    await sleep(1200)
+    let r = await look('.sm-modal')
+    say('T1: offline, Settings starts under the strip at the top', atTop(r), J(r))
+    await shot(page, 'strip-settings', at.size)
+    let tops = await leaving('.sm-modal', () => page.locator('.sm-mhead-btn[aria-label="Close settings"]').filter({ visible: true }).first().tap())
+    say('T1: and does not jump up while it closes', tops.length > 2 && Math.min(...tops) >= r.top - 1, `from ${r.top}: ${[...new Set(tops)].slice(0, 12)}`)
+    r = await look('.sidebar .pth')
+    say('T1: closed, the strip is a row under the head again', underHead(r, r.foot), J(r))
+
+    await tabTo(page, 'Voice')
+    await page.locator('.pvt-join').first().tap()
+    await page.locator('.pcs').waitFor()
+    await sleep(1200)
+    r = await look('.pcs')
+    say('T2: with a call up, the strip is over the call screen', atTop(r), J(r))
+    await shot(page, 'strip-call', at.size)
+    tops = await leaving('.pcs', () => page.locator('.pcs-min').tap())
+    say('T2: the call screen does not jump up while it leaves', tops.length > 2 && Math.min(...tops) >= r.top - 1, `from ${r.top}: ${[...new Set(tops)].slice(0, 12)}`)
+    r = await look('.sidebar .pth')
+    const bar = await look('.rtc')
+    say('T2: then a row under the head, with the return bar above it', underHead(r, r.foot) && bar.foot !== null && bar.top <= 1 && r.top >= bar.foot - 1, J([r, bar]))
+    await shot(page, 'strip-return-bar', at.size)
+
+    for (const [name, size] of [['landscape', { width: 640, height: 360 }], ['portrait again', at.viewport], ['wider than a phone', { width: 1280, height: 800 }], ['a phone again', at.viewport]]) {
+      await page.setViewportSize(size)
+      await sleep(1500)
+      const wide = size.width > 768
+      r = await look(wide ? 'body' : '.sidebar .pth')
+      say(`T3 ${name}: one strip, in its place`, wide ? r.strips.length === 1 && r.strips[0][0] <= 1 : underHead(r, r.foot), J(r))
+      await shot(page, `strip-${name.replace(/ /g, '-')}`, at.size)
+    }
+
+    await tabTo(page, 'Servers')
+    line.restore()
+    const watching = page.evaluate(() => new Promise(done => {
+      const end = performance.now() + 100_000
+      let hit = 0, ok = false
+      const step = () => {
+        const cb = [...document.querySelectorAll('.sidebar .cb')].find(e => e.getClientRects().length)
+        ok ||= !!cb?.classList.contains('ok')
+        const h = document.querySelector('.sidebar .sb-header')
+        const r = h.getBoundingClientRect()
+        for (const y of [r.top + 4, r.top + r.height / 2]) if (!h.contains(document.elementFromPoint(r.left + r.width / 2, y))) hit++
+        if ((ok && !cb) || performance.now() > end) done({ ok, gone: !cb, hit })
+        else requestAnimationFrame(step)
+      }
+      step()
+    }))
+    await page.locator('.sidebar .cb-retry').filter({ visible: true }).tap({ timeout: 2000 }).catch(() => {})
+    const covered = await watching
+    say('T4: "Back online" leaves the Servers head uncovered', covered.ok && covered.gone && covered.hit === 0, J(covered))
+
+    await line.cut()
+    await waitFor(async () => (await look()).strips.length > 0, 10_000)
+    await tabTo(page, 'You')
+    await page.locator('.pyt-settings').tap()
+    await sleep(1200)
+    await page.getByText('Log Out', { exact: true }).filter({ visible: true }).first().tap()
+    await sleep(900)
+    const sure = page.locator('[role="dialog"] button', { hasText: /^(Log ?Out|Sign ?out)$/i }).filter({ visible: true })
+    if (await sure.count()) await sure.last().tap()
+    await page.locator('input[type="password"]').waitFor()
+    await sleep(1500)
+    r = await look()
+    say('T5: signed out while offline, no strip is left behind', r.strips.length === 0 && ['', '0px'].includes(r.connH) && ['', '0px'].includes(r.tabbarH), J(r))
+    line.restore()
+    await page.evaluate(async ({ email, password }) => {
+      await fetch('/auth/login', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier: email, password }) })
+    }, { email: me.email, password: PASSWORD })
+    await page.reload()
+    await page.locator('.ptb').waitFor()
+    await sleep(2000)
+    r = await look()
+    say('T5: and in again: no strip, and the bar’s height is kept free', r.strips.length === 0 && ['', '0px'].includes(r.connH) && r.tabbarH === '60px', J(r))
+    await ctx.close()
+  }
+
   // Three sizes at a time: nine browsers on one dev server time each other out.
   // The walks go alongside, in two lanes: the joining one is mostly waiting.
   const one = SIZES.find(s => s.size === '390 dark')
   const lane = async walks => { for (const walk of walks) await together([one], walk) }
   const sizes = async () => { for (let i = 0; i < SIZES.length; i += 3) await together(SIZES.slice(i, i + 3), phone) }
-  await Promise.all([sizes(), lane([joining]), lane([following, failing, noRail, calling, leaving])])
+  await Promise.all([sizes(), lane([joining]), lane([following, failing, fallback, noRail, calling, leaving, origins, newcomer, kept, stripping])])
 })
