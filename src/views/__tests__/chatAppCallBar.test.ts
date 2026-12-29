@@ -55,7 +55,9 @@ describe('the room kept free under it', () => {
   it('is the bar’s own height, only while it is the one standing in', () => {
     expect(app).toContain("const barRoom = computed(() => (barPlace.value === 'bar' ? barHeight.value : 0))")
     expect(template).toContain(":class=\"{ 'has-call-bar': barRoom > 0 }\"")
-    expect(template).toContain(":style=\"barRoom ? { '--call-bar-h': `${barRoom}px` } : undefined\"")
+    // The toasts are teleported to the body: the height goes on the root element.
+    expect(app).toContain("document.documentElement.style.setProperty('--call-bar-h', `${px}px`)")
+    expect(app).toContain("onBeforeUnmount(() => document.documentElement.style.removeProperty('--call-bar-h'))")
   })
 
   it('no longer steps the app down', () => {

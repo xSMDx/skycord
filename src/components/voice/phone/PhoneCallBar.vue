@@ -55,7 +55,8 @@ const snapshot = () => ({
   muted: props.muted, micLocked: props.micLocked, micReason: props.micReason, startedAt: props.startedAt,
 })
 const held = shallowRef(snapshot())
-watch(snapshot, () => { if (props.shown) held.value = snapshot() })
+// Read again as it comes back: what changed while the screen was up counts.
+watch(() => (props.shown ? snapshot() : null), now => { if (now) held.value = now })
 
 const present = computed(() => props.shown && !props.keyboard)
 

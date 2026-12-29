@@ -1039,6 +1039,12 @@ const barPeople = computed(() => voice.participants.filter(p => !p.local).map(p 
   const known = resolveVoiceUser(p.id)
   return { id: p.id, name: p.name, avatar: known.avatar, crop: known.avatarCrop }
 }))
+// On the root element, as --tabbar-h is: the toasts are teleported out of here.
+watch(barRoom, px => {
+  if (px) document.documentElement.style.setProperty('--call-bar-h', `${px}px`)
+  else document.documentElement.style.removeProperty('--call-bar-h')
+})
+onBeforeUnmount(() => document.documentElement.style.removeProperty('--call-bar-h'))
 const leaveFromBar = () => {
   joins.drop()
   void vLeave()
@@ -6388,7 +6394,7 @@ onBeforeUnmount(() => { connInRows.value = false })
 </script>
 
 <template>
-  <div class="app" :class="{ 'has-call-bar': barRoom > 0 }" :style="barRoom ? { '--call-bar-h': `${barRoom}px` } : undefined" @click="onClick">
+  <div class="app" :class="{ 'has-call-bar': barRoom > 0 }" @click="onClick">
 
     <!--
       Skip to the composer. It sits 42 tab stops into the page — the rail,

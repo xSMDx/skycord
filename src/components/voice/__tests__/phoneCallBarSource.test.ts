@@ -82,7 +82,9 @@ describe('leaving', () => {
   })
 
   it('keeps what it said while it goes', () => {
-    expect(code).toMatch(/if \(props\.shown\) held\.value = /)
+    // Watching whether it shows too: the screen’s own microphone button is read
+    // as the bar comes back.
+    expect(code).toContain('watch(() => (props.shown ? snapshot() : null), now => { if (now) held.value = now })')
   })
 })
 
