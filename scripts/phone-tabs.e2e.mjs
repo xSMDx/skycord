@@ -66,8 +66,8 @@ const SIZES = [
 }))
 
 const TABS = [
-  { name: 'Chats', head: '.sidebar .pch', title: '.sidebar .pth-title', body: '.sidebar .sb-body', row: '.pc-row' },
-  { name: 'Servers', head: '.sidebar .sb-header', title: '.sb-header-name', body: '.sidebar .sb-body', row: '.ch-item' },
+  { name: 'Chats', head: '.sidebar .pch', title: '.sidebar .pth-title', body: '.sidebar .pch ~ .sb-body', row: '.pc-row' },
+  { name: 'Servers', head: '.sidebar .sb-header', title: '.sb-header-name', body: '.sidebar .sb-header ~ .sb-body', row: '.ch-item' },
   { name: 'Voice', head: '.sidebar .pth', title: '.sidebar .pth-title', body: '.pvt-body', row: '.pvt-body > *' },
   { name: 'You', head: '.sidebar .pth', title: '.sidebar .pth-title', body: '.pyt-body', row: '.pyt-body button' },
 ]
@@ -307,7 +307,7 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await sleep(1500)
     const bar = () => page.evaluate(() => {
       const nav = document.querySelector('.ptb').getBoundingClientRect()
-      const side = document.querySelector('.shell .sidebar').getBoundingClientRect()
+      const side = [...document.querySelectorAll('.shell .sidebar')].find(e => e.getClientRects().length).getBoundingClientRect()
       const labels = [...document.querySelectorAll('.ptb-label')]
       const badges = [...document.querySelectorAll('.ptb-icon')].flatMap(i => {
         const badge = i.querySelector('.ub'), icon = i.querySelector('svg').getBoundingClientRect()
@@ -697,7 +697,7 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await ctx.route(url => url.pathname === '/servers', route => (refuse && route.request().method() === 'GET' ? route.abort() : route.continue()))
     const page = await enter()
     await sleep(1500)
-    const text = () => page.evaluate(() => document.querySelector('.shell .sidebar.phone-wide')?.textContent.replace(/\s+/g, ' ').trim() ?? '')
+    const text = () => page.evaluate(() => [...document.querySelectorAll('.shell .sidebar.phone-wide')].find(e => e.getClientRects().length)?.textContent.replace(/\s+/g, ' ').trim() ?? '')
     const again = page.locator('.sidebar button', { hasText: 'Try again' })
     for (const tab of ['Servers', 'Voice']) {
       await tabTo(page, tab)

@@ -27,7 +27,9 @@ describe('the strip’s place on a phone', () => {
     expect(source).toMatch(new RegExp(`<div v-else class="sb-search">[\\s\\S]{0,600}?</div>\\s*${row}`))
     expect(source).toMatch(new RegExp(`</div>\\s*${row}\\s*<div[^>]*class="sb-body`))
     expect(source.match(new RegExp(row, 'g'))!.length).toBe(5)
-    for (const page of [voice, you, none]) expect(clean(page)).toMatch(new RegExp(`<PhoneTabHead title="\\w+" />\\s*${row}`))
+    for (const page of [you, none]) expect(clean(page)).toMatch(new RegExp(`<PhoneTabHead title="\\w+" />\\s*${row}`))
+    // Voice's head and strip are not there while the tab is away (chatAppPhoneKept).
+    expect(clean(voice)).toMatch(/<PhoneTabHead v-if="!props\.away" title="Voice" \/>\s*<ConnectionBanner v-if="!props\.away" row \/>/)
     expect(clean(details)).toMatch(new RegExp(`</header>\\s*${row}`))
     expect(clean(notices)).toMatch(new RegExp(`</header>\\s*${row}`))
   })

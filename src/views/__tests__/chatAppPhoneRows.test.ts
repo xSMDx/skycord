@@ -66,7 +66,7 @@ describe('which list is drawn', () => {
   it('the times are written against a clock that runs on a phone only and stops with the view', () => {
     expect(script).toContain('const rowClock = minuteClock(() => { rowNow.value = Date.now() })')
     // And ticks when the app comes back to the front, not up to a minute later.
-    expect(script).toContain('watch([isMobile, appFocused], () => rowClock(isMobile.value), { immediate: true })')
+    expect(script).toContain("watch([isMobile, appFocused, shownList], () => rowClock(isMobile.value && shownList.value === 'home'), { immediate: true })")
     expect(script).toContain('onBeforeUnmount(() => rowClock(false))')
   })
 })

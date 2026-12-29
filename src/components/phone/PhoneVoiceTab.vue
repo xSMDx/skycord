@@ -6,7 +6,8 @@
  * Join joins.
  *
  * Rooms do not move under a finger: while the tab is up each keeps its place
- * (roomHolder). Mount it anew each time it is opened to have them sorted anew.
+ * (roomHolder). The tab stays made while another is up (`away`): it then holds
+ * its rooms and nothing else, and sorts them anew when it is shown again.
  */
 import ConnectionBanner from '@/components/ui/ConnectionBanner.vue'
 import { computed, shallowRef, watch } from 'vue'
@@ -20,12 +21,17 @@ import { defaultAvatar } from '@/composables/useAvatar'
 import { isAnimated } from '@/composables/useCrop'
 import { firstName, peopleCount, roomHolder, roomFaces, type VoiceRoomPerson, type VoiceRoomRow } from '@/composables/phoneTabs'
 
-const props = defineProps<{ rooms: VoiceRoomRow[]; loading: boolean; liveId: string | null; selfId: string; joiningId?: string | null; failed?: boolean; retrying?: boolean }>()
+const props = defineProps<{ rooms: VoiceRoomRow[]; loading: boolean; liveId: string | null; selfId: string; joiningId?: string | null; failed?: boolean; retrying?: boolean; away?: boolean }>()
 const emit = defineEmits<{ join: [id: string]; people: [id: string]; return: []; invite: []; retry: [] }>()
 
-const hold = roomHolder()
+let hold = roomHolder()
 const shown = shallowRef<VoiceRoomRow[]>([])
-watch(() => [props.rooms, props.loading] as const, ([rooms, loading]) => { shown.value = hold(rooms, loading) }, { immediate: true })
+watch(() => [props.rooms, props.loading, !!props.away] as const, ([rooms, loading, away], old) => {
+  if (away) return
+  // Shown again: as if opened for the first time.
+  if (old?.[2]) hold = roomHolder()
+  shown.value = hold(rooms, loading)
+}, { immediate: true })
 
 const cards = computed(() => shown.value.filter(r => r.people.length).map(r => ({ room: r, ...roomFaces(r.people) })))
 const quiet = computed(() => shown.value.filter(r => !r.people.length))
@@ -43,8 +49,8 @@ const onFaceError = (e: Event, name: string) => {
 
 <template>
   <section class="pvt">
-    <PhoneTabHead title="Voice" />
-    <ConnectionBanner row />
+    <PhoneTabHead v-if="!props.away" title="Voice" />
+    <ConnectionBanner v-if="!props.away" row />
     <div class="pvt-body" :aria-busy="props.loading && !props.failed">
       <div v-if="props.failed && !shown.length" class="pvt-none">
         <PhoneLoadFailed :retrying="props.retrying" @retry="emit('retry')" />

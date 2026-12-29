@@ -50,7 +50,7 @@ describe('the head of a tab', () => {
   it('is what every tab with a head uses', () => {
     expect(chats.template).toContain('<PhoneTabHead title="Chats"')
     expect(none.template).toContain('<PhoneTabHead title="Servers"')
-    expect(voice.template).toContain('<PhoneTabHead title="Voice"')
+    expect(voice.template).toContain('<PhoneTabHead v-if="!props.away" title="Voice"')
     expect(you.template).toContain('<PhoneTabHead title="You"')
   })
 })
@@ -161,15 +161,15 @@ describe('the You tab', () => {
 
 describe('the Voice tab', () => {
   it('takes what it lists and marks you, and asks the parent for everything else', () => {
-    expect(voice.script).toMatch(/defineProps<\{ rooms: VoiceRoomRow\[\]; loading: boolean; liveId: string \| null; selfId: string; joiningId\?: string \| null; failed\?: boolean; retrying\?: boolean \}>/)
+    expect(voice.script).toMatch(/defineProps<\{ rooms: VoiceRoomRow\[\]; loading: boolean; liveId: string \| null; selfId: string; joiningId\?: string \| null; failed\?: boolean; retrying\?: boolean; away\?: boolean \}>/)
     expect(voice.script).toMatch(/defineEmits<\{ join: \[id: string\]; people: \[id: string\]; return: \[\]; invite: \[\]; retry: \[\] \}>/)
     expect(voice.template).not.toContain('BottomSheet')
   })
 
   it('holds the rooms where they were while it is up', () => {
     // One holder for as long as the tab is up: made inside the watch it would forget.
-    expect(voice.script).toMatch(/^const hold = roomHolder\(\)$/m)
-    expect(voice.script).toContain('watch(() => [props.rooms, props.loading] as const, ([rooms, loading]) => { shown.value = hold(rooms, loading) }, { immediate: true })')
+    expect(voice.script).toMatch(/^let hold = roomHolder\(\)$/m)
+    expect(voice.script).toContain('shown.value = hold(rooms, loading)')
     expect(voice.template).not.toContain('props.rooms.filter')
   })
 

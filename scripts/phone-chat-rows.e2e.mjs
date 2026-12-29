@@ -152,7 +152,7 @@ runE2E('rows', async ({ open, signIn, shot, together }) => {
     say("S6: a server's own message does not swipe to the left", await rests(noticeId, 0) === 0)
 
     const from = await middle(group.id)
-    const list = page.locator('.sb-body')
+    const list = page.locator('.sidebar .pch ~ .sb-body')
     const top = () => list.evaluate(e => e.scrollTop)
     const before = await top()
     await drag(page, { x: from.x, y: 600 }, { x: 14, y: -260 }, { ms: 220 })

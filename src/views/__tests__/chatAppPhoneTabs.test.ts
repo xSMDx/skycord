@@ -127,7 +127,7 @@ describe('the bar', () => {
 describe('the lists behind Chats and Servers', () => {
   it('are chosen by listShown, which goes by the tab on a phone', () => {
     expect(app).toContain('const shownList = computed(() => listShown(isMobile.value, mobileNav.tab.value, view.value))')
-    expect(template).toContain('<aside v-if="shownList===\'home\'"')
+    expect(template).toContain('<aside v-if="homeMade" v-show="shownList===\'home\'"')
     expect(template).toContain('<aside v-else-if="shownList===\'server\'"')
     expect(template).not.toContain('<aside v-else-if="view===\'server\'"')
   })
@@ -148,7 +148,7 @@ describe('the lists behind Chats and Servers', () => {
 
   it('says so when there are no servers, once the list of them has come', () => {
     expect(app).toContain('const noServers = computed(() => serversLoaded.value && servers.value.length === 0)')
-    expect(template).toContain('v-else-if="isMobile && shownList===\'server\' && (noServers || serversLost)"')
+    expect(template).toContain('<aside v-if="isMobile && shownList===\'server\' && (noServers || serversLost)"')
     expect(template).toContain('<PhoneNoServers @create="showCreateServer = true" @explore="openDiscover"')
   })
 

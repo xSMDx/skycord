@@ -102,6 +102,7 @@ import MicFlyout            from '@/components/voice/MicFlyout.vue'
 import VoiceConnectedPanel   from '@/components/voice/VoiceConnectedPanel.vue'
 import ReturnToCallBar       from '@/components/voice/phone/ReturnToCallBar.vue'
 import { connInRows } from '@/composables/useConnectionStrip'
+import { useKeptList } from '@/composables/useKeptList'
 import { phoneCall, openPhoneCall, minimizePhoneCall, useCallKeepAwake, initSpeaker, callAudioActive } from '@/composables/phoneCall'
 import { joinProgress, failedCallId, callConversation } from '@/composables/callStatus'
 import { noPushToTalkKey }   from '@/composables/useVoiceSettings'
@@ -535,6 +536,9 @@ const showTab = (t: MobileTab, asked = true): void => {
 
 /** The list beside the conversation, or under it on a phone. */
 const shownList = computed(() => listShown(isMobile.value, mobileNav.tab.value, view.value))
+// A phone's Chats and Voice lists stay made once shown, and are only hidden. Hidden,
+// they hold their rows and no more, so that nothing else takes them for up.
+const homeMade = useKeptList(isMobile, () => shownList.value === 'home')
 
 // Android: the back button, offered to the page first (see androidBack.ts),
 // and the system bars in the theme's colour.
@@ -4388,7 +4392,7 @@ const openConversationMenu = (e: MouseEvent, c: any) => {
 /** What the rows' times are written against: "14:05" has to turn into "Yesterday". */
 const rowNow = ref(Date.now())
 const rowClock = minuteClock(() => { rowNow.value = Date.now() })
-watch([isMobile, appFocused], () => rowClock(isMobile.value), { immediate: true })
+watch([isMobile, appFocused, shownList], () => rowClock(isMobile.value && shownList.value === 'home'), { immediate: true })
 onBeforeUnmount(() => rowClock(false))
 
 const personRooms = computed(() => roomsByPerson(voiceActivityByServer.value))
@@ -4956,6 +4960,8 @@ const retryServers = async () => {
 
 // ── The phone's Voice tab and the sheet of a room ──────────────────────────
 const voiceUp = computed(() => isMobile.value && mobileNav.tab.value === 'voice')
+/** Its list stays made once shown, as the chats' does (see homeMade). */
+const voiceMade = useKeptList(isMobile, () => voiceUp.value)
 /** Somebody is in a room there and no member list has come: their names and faces would be guesses. */
 const facesMissing = (sid: string): boolean => voiceUp.value && !!voiceActivityByServer.value[sid] && !membersByServer.value[sid]
 const names = createRoomNames({
@@ -6841,16 +6847,18 @@ onBeforeUnmount(() => { connInRows.value = false })
       <!-- Friends / DM / Group sidebar -->
       <!-- Which list: see listShown. A phone's is the screen you swipe back to,
            whatever is on top of it. -->
-      <aside v-if="shownList==='home'" class="sidebar" :class="{ 'phone-wide': isMobile }">
-        <PhoneChatsHeader v-if="isMobile" :requests="pendingReqs.length"
-          @friends="openFriends" @new-message="showNewDM = true" @search="showQuickSwitcher = true" />
-        <div v-else class="sb-search">
-          <button class="sb-search-btn" @click.stop="showQuickSwitcher = true">
-            <Search :size="14" :stroke-width="1.5" />
-            <span>Find or start a conversation</span>
-          </button>
-        </div>
-        <ConnectionBanner row />
+      <aside v-if="homeMade" v-show="shownList==='home'" class="sidebar" :class="{ 'phone-wide': isMobile }">
+        <template v-if="shownList==='home'">
+          <PhoneChatsHeader v-if="isMobile" :requests="pendingReqs.length"
+            @friends="openFriends" @new-message="showNewDM = true" @search="showQuickSwitcher = true" />
+          <div v-else class="sb-search">
+            <button class="sb-search-btn" @click.stop="showQuickSwitcher = true">
+              <Search :size="14" :stroke-width="1.5" />
+              <span>Find or start a conversation</span>
+            </button>
+          </div>
+          <ConnectionBanner row />
+        </template>
         <div class="sb-body" @scroll.passive="openRow = null"
           @dragover="onChannelDragOver($event, null)"
           @drop="onChannelDrop($event, null)">
@@ -6948,19 +6956,21 @@ onBeforeUnmount(() => { connInRows.value = false })
             </template>
           </template>
         </div>
-        <!-- What is playing, above the voice strip: the music outlives the
-             modal, so something on screen has to say so. -->
-        <MiniPlayer @open="musicModal = true" />
-        <!-- Voice connected strip + user panel -->
-        <!-- Not on a touch phone: the return bar stands in for it there, and
-             its screen share cannot work on a phone. -->
-        <VoiceConnectedPanel
-          v-if="!noPushToTalkKey"
-          @return-to-call="backToCall"
-          @preview-camera="openCameraPreview('camera')"
-          @open-debug="showRtcDebug = true"
-          @toast="showToast"
-        />
+        <template v-if="shownList==='home'">
+          <!-- What is playing, above the voice strip: the music outlives the
+               modal, so something on screen has to say so. -->
+          <MiniPlayer @open="musicModal = true" />
+          <!-- Voice connected strip + user panel -->
+          <!-- Not on a touch phone: the return bar stands in for it there, and
+               its screen share cannot work on a phone. -->
+          <VoiceConnectedPanel
+            v-if="!noPushToTalkKey"
+            @return-to-call="backToCall"
+            @preview-camera="openCameraPreview('camera')"
+            @open-debug="showRtcDebug = true"
+            @toast="showToast"
+          />
+        </template>
         <div class="user-panel" v-if="!isMobile">
           <div class="up-left" @click.stop="toggleSelfPopout($event)">
             <div class="up-av"><div class="up-av-img"><Avatar :src="myAvatar" alt="me" :crop="(authUser as any)?.avatarCrop" /></div><StatusDot class="up-status-dot" :status="chosenStatus" v-tip="statusLabel(chosenStatus)" /></div>
@@ -6993,7 +7003,7 @@ onBeforeUnmount(() => { connInRows.value = false })
 
       <!-- Channel sidebar (server view) -->
       <!-- A phone's Servers tab with no server to show. -->
-      <aside v-else-if="isMobile && shownList==='server' && (noServers || serversLost)" class="sidebar phone-wide">
+      <aside v-if="isMobile && shownList==='server' && (noServers || serversLost)" class="sidebar phone-wide">
         <PhoneNoServers @create="showCreateServer = true" @explore="openDiscover" @join="showJoinInvite = true"
           :failed="serversLost" :retrying="retryingServers" @retry="retryServers" />
       </aside>
@@ -7329,12 +7339,14 @@ onBeforeUnmount(() => { connInRows.value = false })
       </aside>
 
       <!-- A phone's Voice and You tabs. -->
-      <aside v-else-if="isMobile" class="sidebar phone-wide">
-        <PhoneVoiceTab v-if="mobileNav.tab.value === 'voice'"
+      <aside v-if="voiceMade" v-show="voiceUp" class="sidebar phone-wide">
+        <PhoneVoiceTab :away="!voiceUp"
           :rooms="voiceRows" :joining-id="joins.roomId.value" :loading="voiceLoading" :live-id="liveRoomId" :self-id="authUser?.id || ''"
           @join="joinFromVoice" @people="sheetId = $event" @return="returnFromVoice" @invite="showJoinInvite = true"
           :failed="serversLost" :retrying="retryingServers" @retry="retryServers" />
-        <PhoneYouTab v-else
+      </aside>
+      <aside v-if="isMobile && mobileNav.tab.value === 'you'" class="sidebar phone-wide">
+        <PhoneYouTab
           :name="authUser?.displayName || authUser?.username || 'You'" :tag="'#' + (authUser?.discriminator || '0000')"
           :avatar="myAvatar" :crop="(authUser as any)?.avatarCrop" :status="chosenStatus"
           :mic-on="!micOff" :sound-on="!deafOff" :music="musicAvailable"

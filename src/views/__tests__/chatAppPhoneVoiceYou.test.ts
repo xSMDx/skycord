@@ -23,9 +23,9 @@ const tag = (name: string): string => {
 }
 
 describe('the screens behind Voice and You', () => {
-  it('are mounted under their tab, so Voice sorts anew each time it is opened', () => {
-    expect(tag('PhoneVoiceTab')).toContain('v-if="mobileNav.tab.value === \'voice\'"')
-    expect(tag('PhoneYouTab')).toContain('v-else')
+  it('tell Voice when it is away, so that it sorts anew each time it is opened', () => {
+    expect(tag('PhoneVoiceTab')).toContain(':away="!voiceUp"')
+    expect(template).toContain('<aside v-if="isMobile && mobileNav.tab.value === \'you\'"')
     expect(template).not.toContain('<PhoneTabHead')
   })
 
