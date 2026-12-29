@@ -21,9 +21,9 @@ const style = app.slice(app.indexOf('\n<style'))
 
 describe('choosing a tab', () => {
   it('goes through one function, and nothing else selects one but signing out', () => {
-    const show = between('\nconst showTab = (t: MobileTab): void => {', '\n}')
+    const show = between('\nconst showTab = (t: MobileTab, asked = true): void => {', '\n}')
     expect(show).toContain('mobileNav.selectTab(t)')
-    expect(show).toContain('if (!covered) followTab()')
+    expect(show).toContain('if (!covered) followTab(asked)')
     expect(count(app, 'mobileNav.selectTab(')).toBe(2)
     expect(app).toContain("\n  mobileNav.selectTab('chats')\n")
     expect(template).toContain('@select="showTab"')
@@ -163,15 +163,18 @@ describe('the lists behind Chats and Servers', () => {
 })
 
 describe('the view follows the tab', () => {
-  const follow = () => between('const followTab = (): void => {', '\n}')
+  const follow = () => between('const followTab = (asked = false): void => {', '\n}')
 
   it('only with a list up on a phone, and never after sign-out', () => {
-    expect(follow()).toContain('if (unmounted || !isMobile.value || mobileNav.onConversation.value) return')
+    // Nor while a conversation is still on its way off: a call may end in the slide.
+    expect(follow()).toContain('if (unmounted || !isMobile.value || mobileNav.onConversation.value || pop.leaving()) return')
     expect(follow()).toContain('viewFollows(mobileNav.tab.value, view.value, serverUp)')
     // A server whose channels never came is not up: choosing the tab tries again.
     expect(follow()).toContain('const serverUp = !!activeServer.value && !!channelsByServer.value[activeServer.value.id]')
     // One on its way is waited for, not asked for again.
-    expect(follow()).toContain("if (srv && opening.has(srv.id)) view.value = 'server'\n  else if (srv) void openServer(srv)")
+    expect(follow()).toContain("if (srv && (opening.has(srv.id) || srv.id === failedOpen)) view.value = 'server'\n  else if (srv) void openServer(srv)")
+    // Only a tap on Servers tries a failed one again, also one the slide has still to follow.
+    expect(follow()).toMatch(/if \(asked && mobileNav\.tab\.value === 'servers'\) failedOpen = null\n  if \(unmounted/)
     expect(between('const openServer = async (srv: Server) => {', 'const toServerList')).toContain('opening.add(srv.id)')
     expect(between('const openServer = async (srv: Server) => {', 'const toServerList')).toContain('finally { opening.delete(srv.id) }')
     expect(follow()).toContain('activeServer.value ?? servers.value[0]')
@@ -209,7 +212,7 @@ describe('a server that goes away', () => {
     const leave = between('const leaveLostServer = ', '\n}')
     expect(leave).toContain("if (!isMobile.value) { openFriends(); return }\n  if (view.value !== 'server') return\n")
     // Looking at it: its channel is up, or its list is. Under the other tabs the view lets go quietly.
-    expect(leave).toContain("if (mobileNav.onConversation.value || mobileNav.tab.value === 'servers') showTab('servers')\n  else view.value = 'friends'")
+    expect(leave).toContain("if (mobileNav.onConversation.value || mobileNav.tab.value === 'servers') showTab('servers', false)\n  else view.value = 'friends'")
     for (const [start, end] of [['const doLeaveServer = ', 'const doDeleteServer'], ["socketOn('onServerDeleted'", '})'], ["socketOn('onServerMemberLeft'", 'const openDM = ']]) {
       expect(between(start, end)).toContain('leaveLostServer()')
     }
@@ -251,7 +254,7 @@ describe('what ends on the list of a server', () => {
 
 describe('what a list that is up leaves behind', () => {
   it('parks the view on Friends when there is no server to open', () => {
-    expect(between('const followTab = (): void => {', '\n}')).toContain("else if (to === 'server' && noServers.value) { view.value = 'friends'; activeDM.value = null }")
+    expect(between('const followTab = (asked = false): void => {', '\n}')).toContain("else if (to === 'server' && noServers.value) { view.value = 'friends'; activeDM.value = null }")
   })
 
   it('fills no chat row: none is open while the list is up', () => {
@@ -276,7 +279,7 @@ describe('a list of servers that did not come', () => {
     expect(retry).toContain('if (retryingServers.value) return')
     expect(retry).toContain('await loadRail()\n  if (unmounted) return')
     // Before the list is in place: the Voice tab's patience may have run out on the failure.
-    expect(load).toContain('if (serversFailed.value) names.again()\n    serversLoaded.value = true')
+    expect(load).toContain('if (serversFailed.value) names.again(voiceUp.value)\n    serversLoaded.value = true')
     expect(app).toContain('\n  void loadRail()\n')
   })
 })
@@ -298,7 +301,9 @@ describe('Watch on the card of the call you are in', () => {
 
 describe('what a server holds off', () => {
   it('reaches the You tab from the restriction in force in your call', () => {
-    expect(app).toContain('serverBlocks(voice.connected, voiceRestrictionOf(myVoiceServerId.value ?? \'\', authUser.value?.id ?? \'\'))')
+    expect(app).toContain('serverBlocks(holdsCall(voice), voiceRestrictionOf(myVoiceServerId.value ?? \'\', authUser.value?.id ?? \'\'))')
     expect(template.match(/<PhoneYouTab\b[\s\S]*?\/>/)![0]).toContain(':server-muted="heldOff.mic" :server-deafened="heldOff.sound"')
+    // A rejoin is still the call: the hold is in force through it.
+    expect(app).toContain('const heldOff = computed(() => serverBlocks(holdsCall(voice), ')
   })
 })

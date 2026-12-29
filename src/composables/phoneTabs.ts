@@ -136,6 +136,10 @@ export const tabForView = (view: ViewName): MobileTab => (view === 'server' || v
 export const joinLabel = (state: { live: boolean; joining: boolean }, room: string, server: string): string =>
   `${state.live ? 'Return to' : state.joining ? 'Joining' : 'Join'} ${room}, ${server}`
 
+/** A call that is up, or being rejoined after a drop: its server's hold is in force. */
+export const holdsCall = (voice: { activeConvId: string | null; connectStage: string | null }): boolean =>
+  !!voice.activeConvId && voice.connectStage !== 'failed'
+
 /**
  * What the server you are in a call on holds off. A deafened person cannot talk
  * either. Outside a call the switches only hold what you chose.

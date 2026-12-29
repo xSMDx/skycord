@@ -18,6 +18,14 @@ describe('waiting for a conversation to have slid away', () => {
     expect(pop.leaving()).toBe(false)
   })
 
+  it('is over by the time it follows, so the follow is not held up by it', () => {
+    let during: boolean | undefined
+    const pop = createPopWait(() => { during = pop.leaving() }, 340)
+    pop.changed(false)
+    vi.advanceTimersByTime(340)
+    expect(during).toBe(false)
+  })
+
   it('is called off by a new conversation', () => {
     const follow = vi.fn()
     const pop = createPopWait(follow, 340)

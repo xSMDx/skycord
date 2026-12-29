@@ -44,6 +44,7 @@
  *   V6  a list of servers that did not come is said, with Try again
  *   V7  back to a voice call by its bar and away, Chats has its view
  *   V8  a ring accepted puts its chat under Chats
+ *   V9  leaving the server of your call shows no other one on the way
  *
  * Headless Chrome has a back swipe of its own, so the app is made the first
  * entry in its history. The edge swipe is only the app's when it is installed,
@@ -633,7 +634,7 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     // The first time it names a channel of another server, against when it set off.
     const other = frames.find(f => f.head.startsWith('general-') && f.head !== listed.channel)
     const after = popped > 0 && other ? Math.round(other.t - frames[popped].t) : null
-    say('V3: the leaving screen does not change while it slides', popped > 0 && (after === null || after >= 300),
+    say('V3: no other server shows while the screen slides away', popped > 0 && (after === null || after >= 300),
       J({ after, to: other?.head, onTheWay: [...new Set(frames.slice(popped, popped + 15).map(f => f.head))] }))
     const s = await where(page)
     say('V3: and Servers then lists another', s.tab === 'Servers' && !s.up && !!s.server && s.channels > 0, J(s))
@@ -665,6 +666,14 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await sleep(600)
     now = await where(page)
     say('V5: it fails again from the tab, and nothing is pushed', !now.up && now.tab === 'Servers' && now.channels === 0, J(now))
+    // A follow that runs by itself, as after a window made wide and narrow again, does not try.
+    const tried = opens
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await sleep(900)
+    await page.setViewportSize(at.viewport)
+    await sleep(900)
+    say('V5: nothing but a tap tries the failed server again', opens === tried, `asked ${opens - tried} times`)
+    await tabTo(page, 'Chats')
     refuse = false
     holding = true
     const before = opens
@@ -699,6 +708,8 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     }
     if (await again.count()) { await again.tap(); await sleep(900) }
     say('V6: a try that fails leaves it there', (await text()).includes('Could not load your servers'), await text())
+    const aloud = await page.locator('.plf [role="status"]').allTextContents()
+    say('V6: and is said aloud', aloud.join('').includes('Could not load your servers'), J(aloud))
     refuse = false
     // Later than the Voice tab waits for rooms, and with a server slow to open:
     // it must not say there are no rooms while they are on their way.
@@ -769,10 +780,62 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await ctx.close()
   }
 
+  // The server of the call you are in is left from elsewhere, with a channel of
+  // it up: the call ends while that screen is still sliding off.
+  const leaving = async at => {
+    const { say, ctx, server, enter, me } = await walk(at, 'leaves')
+    const made = []
+    for (const n of ['one', 'two']) {
+      const s = await server(n)
+      await api(`/servers/${s.id}/channels/${s.text.general}`, { token: F.token, method: 'PATCH', body: { name: `general-${n}` } })
+      made.push({ ...s, channel: `general-${n}` })
+    }
+    await ctx.addInitScript(() => Object.defineProperty(navigator, 'standalone', { get: () => true }))
+    const page = await enter()
+    await page.route('**/voice/token', route => {
+      const room = route.request().postDataJSON().conversationId
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ token: 't', url: 'wss://media.invalid', room, voiceServer: null }) })
+    })
+    await page.routeWebSocket(/media\.invalid/, () => {})
+    await tabTo(page, 'Servers')
+    const here = (await where(page)).server
+    const mine = made.find(s => s.name === here)
+    await page.locator('.ch-item.voice .ch-open').first().tap()
+    await page.locator('.pcs').waitFor()
+    await page.locator('.pcs-min').tap()
+    await sleep(900)
+    if (!(await where(page)).up) await channel(page, mine.channel).tap()
+    await sleep(1200)
+    await page.evaluate(() => {
+      window.__frames = []
+      const start = performance.now()
+      const step = () => {
+        window.__frames.push({
+          up: !!document.querySelector('.shell.m-chat'),
+          head: document.querySelector('.shell .chat-header, .shell .main-content .fh-title')?.textContent.trim() ?? '',
+          t: performance.now(),
+        })
+        if (performance.now() - start < 6000) requestAnimationFrame(step)
+      }
+      step()
+    })
+    await api(`/servers/${mine.id}/members/${me.id}`, { token: me.token, method: 'DELETE' })
+    await sleep(2500)
+    const frames = await page.evaluate(() => window.__frames)
+    const popped = frames.findIndex(f => !f.up)
+    const other = frames.find(f => f.head.startsWith('general-') && f.head !== mine.channel)
+    const after = popped > 0 && other ? Math.round(other.t - frames[popped].t) : null
+    say('V9: leaving the server of your call: no other server shows while the screen slides away',
+      popped > 0 && (after === null || after >= 300), J({ popped, after, to: other?.head }))
+    const s = await where(page)
+    say('V9: and Servers then lists the other', s.tab === 'Servers' && !s.up && !!s.server && s.server !== mine.name && s.channels > 0, J(s))
+    await ctx.close()
+  }
+
   // Three sizes at a time: nine browsers on one dev server time each other out.
   // The walks go alongside, in two lanes: the joining one is mostly waiting.
   const one = SIZES.find(s => s.size === '390 dark')
   const lane = async walks => { for (const walk of walks) await together([one], walk) }
   const sizes = async () => { for (let i = 0; i < SIZES.length; i += 3) await together(SIZES.slice(i, i + 3), phone) }
-  await Promise.all([sizes(), lane([joining]), lane([following, failing, noRail, calling])])
+  await Promise.all([sizes(), lane([joining]), lane([following, failing, noRail, calling, leaving])])
 })

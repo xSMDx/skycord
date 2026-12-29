@@ -54,12 +54,15 @@ export const createRoomNames = (d: {
       return !settled.value && (ids === null || ids.some(id => d.needs(id) && !failed.value.has(id)))
     },
     settle,
-    /** The list of servers has come after all: the skeleton rows are due again. */
-    again(): void {
+    /**
+     * The list of servers has come after all: the skeleton rows are due again.
+     * `up`: the Voice tab is; else the wait starts when it comes up.
+     */
+    again(up: boolean): void {
       if (stopped) return
       settled.value = false
       clearTimeout(timer)
-      timer = setTimeout(settle, PATIENCE_MS)
+      timer = up ? setTimeout(settle, PATIENCE_MS) : undefined
     },
     stop(): void {
       stopped = true

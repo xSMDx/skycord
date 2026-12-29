@@ -173,7 +173,7 @@ import { createJoinWait, joinable } from '@/composables/joinWait'
 import { createRoomNames } from '@/composables/roomNames'
 import PhoneChatsHeader from '@/components/phone/PhoneChatsHeader.vue'
 import PhoneNoServers from '@/components/phone/PhoneNoServers.vue'
-import { tabBadges, listShown, viewFollows, tabForView, voiceRooms, serverBlocks, afterFailedOpen, type VoiceRoomRow } from '@/composables/phoneTabs'
+import { tabBadges, listShown, viewFollows, tabForView, voiceRooms, serverBlocks, holdsCall, afterFailedOpen, type VoiceRoomRow } from '@/composables/phoneTabs'
 import { createPopWait } from '@/composables/popWait'
 import {
   phoneRow, roomsByPerson, nextOpen, tapWhileOpen, rowStand, movedOn, minuteClock, type RowContext,
@@ -525,12 +525,12 @@ const showSearchFilters = ref(false)
 const showSearchScreen  = ref(false)
 
 /** Every tap on a tab, and Back's way to Chats, go through this. */
-const showTab = (t: MobileTab): void => {
+const showTab = (t: MobileTab, asked = true): void => {
   if (t !== mobileNav.tab.value) joins.drop()
   const covered = mobileNav.onConversation.value
   mobileNav.selectTab(t)
   // With a conversation on its way off, the view waits for it (see followTab).
-  if (!covered) followTab()
+  if (!covered) followTab(asked)
 }
 
 /** The list beside the conversation, or under it on a phone. */
@@ -749,7 +749,7 @@ const { muted: micOff, deafened: deafOff, toggleMute: onToggleMute, toggleDeafen
  */
 const myVoiceServerId = computed<string | null>(() => liveVoiceChannel.value?.serverId ?? null)
 /** The switches of the phone's You tab that the server of this call holds off. */
-const heldOff = computed(() => serverBlocks(voice.connected, voiceRestrictionOf(myVoiceServerId.value ?? '', authUser.value?.id ?? '')))
+const heldOff = computed(() => serverBlocks(holdsCall(voice), voiceRestrictionOf(myVoiceServerId.value ?? '', authUser.value?.id ?? '')))
 
 const liveVoiceChannel = computed<Channel | null>(() => {
   // A join that has permanently failed (spent all its retries — a deleted
@@ -4882,7 +4882,7 @@ const openFriends = () => {
 const leaveLostServer = (): void => {
   if (!isMobile.value) { openFriends(); return }
   if (view.value !== 'server') return
-  if (mobileNav.onConversation.value || mobileNav.tab.value === 'servers') showTab('servers')
+  if (mobileNav.onConversation.value || mobileNav.tab.value === 'servers') showTab('servers', false)
   else view.value = 'friends'
 }
 
@@ -4890,15 +4890,20 @@ const leaveLostServer = (): void => {
 // Its lists are drawn by the tab alone; the view follows once one is up. Called
 // from showTab and from the way back, never from a watch on the view: that
 // changes while a notification is still opening its channel.
-/** Nothing here pushes a screen or reads anything: a list is up. */
-const followTab = (): void => {
-  if (unmounted || !isMobile.value || mobileNav.onConversation.value) return
+/**
+ * Nothing here pushes a screen or reads anything: a list is up. `asked`: by a
+ * tap. A follow that runs by itself does not try a failed server again.
+ */
+const followTab = (asked = false): void => {
+  // Also a tap the slide has still to follow.
+  if (asked && mobileNav.tab.value === 'servers') failedOpen = null
+  if (unmounted || !isMobile.value || mobileNav.onConversation.value || pop.leaving()) return
   // Without its channels a server did not open, and is opened again.
   const serverUp = !!activeServer.value && !!channelsByServer.value[activeServer.value.id]
   const to = viewFollows(mobileNav.tab.value, view.value, serverUp)
   if (to === 'friends') { view.value = 'friends'; activeDM.value = null; return }
   const srv = to === 'server' ? activeServer.value ?? servers.value[0] : null
-  if (srv && opening.has(srv.id)) view.value = 'server'
+  if (srv && (opening.has(srv.id) || srv.id === failedOpen)) view.value = 'server'
   else if (srv) void openServer(srv)
   // None left to be on: a window widened from here must not draw an empty server.
   else if (to === 'server' && noServers.value) { view.value = 'friends'; activeDM.value = null }
@@ -4935,7 +4940,7 @@ const serversLost = computed(() => serversFailed.value && servers.value.length =
 const loadRail = () => loadServers()
   .then(() => {
     // After a failure the Voice tab is waiting for rooms anew.
-    if (serversFailed.value) names.again()
+    if (serversFailed.value) names.again(voiceUp.value)
     serversLoaded.value = true
     serversFailed.value = false
   })

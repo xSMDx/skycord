@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { tabBadges, tabName, voiceRooms, friendsName, peopleCount, roomFaces, firstName, listShown, viewFollows, tabForView, joinLabel, serverBlocks, afterFailedOpen, type VoiceRoomRow } from '../phoneTabs'
+import { tabBadges, tabName, voiceRooms, friendsName, peopleCount, roomFaces, firstName, listShown, viewFollows, tabForView, joinLabel, serverBlocks, holdsCall, afterFailedOpen, type VoiceRoomRow } from '../phoneTabs'
 
 // phoneTabs → phoneRows → richText → useAppearance, which needs a browser.
 vi.mock('@/composables/useAppearance', () => ({ appearance: { emojiPack: 'native' } }))
@@ -214,5 +214,17 @@ describe('what a phone does about a server that did not open', () => {
 
   it('leaves another server opened since alone, its channel too', () => {
     expect(afterFailedOpen({ failed: 'a', selected: 'b', view: 'server' })).toEqual({ clear: false, pop: false })
+  })
+})
+
+describe('whether there is a call for a server to hold', () => {
+  it('is there while connected and through a rejoin', () => {
+    expect(holdsCall({ activeConvId: 'c', connectStage: 'connected' })).toBe(true)
+    expect(holdsCall({ activeConvId: 'c', connectStage: 'rtc-connecting' })).toBe(true)
+  })
+
+  it('is not there with no call, or one that has given up', () => {
+    expect(holdsCall({ activeConvId: null, connectStage: null })).toBe(false)
+    expect(holdsCall({ activeConvId: 'c', connectStage: 'failed' })).toBe(false)
   })
 })
