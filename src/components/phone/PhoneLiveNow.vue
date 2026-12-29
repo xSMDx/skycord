@@ -62,9 +62,9 @@ const cards = computed(() => shown.value.map(r => ({ room: r, faces: r.people.sl
   overflow-x: auto; overscroll-behavior-x: contain; touch-action: pan-x pan-y; scrollbar-width: none;
 }
 .pln-row::-webkit-scrollbar { display: none; }
-.pln-card { flex: none; display: flex; align-items: center; border-radius: 12px; background: var(--bg-panel); }
+.pln-card { flex: none; display: flex; align-items: center; border-radius: var(--edge-xl); background: var(--bg-panel); }
 .pln-who {
-  display: flex; align-items: center; gap: 10px; min-height: 52px; margin: 0; padding: 6px 4px 6px 12px; border: 0; border-radius: 12px;
+  display: flex; align-items: center; gap: 10px; min-height: 52px; margin: 0; padding: 6px 4px 6px 12px; border: 0; border-radius: var(--edge-xl);
   background: none; color: inherit; font: inherit; text-align: left;
   -webkit-tap-highlight-color: transparent;
 }

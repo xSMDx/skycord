@@ -42,7 +42,7 @@ describe('a card', () => {
   })
 
   it('looks as the mock: 12px corners, faces of 30px, the name 14/600 and the server 12px', () => {
-    expect(style).toMatch(/\.pln-card \{[^}]*border-radius: 12px/)
+    expect(style).toMatch(/\.pln-card \{[^}]*border-radius: var\(--edge-xl\)/)
     expect(style).toMatch(/\.pln-face \{[^}]*width: 30px; height: 30px/)
     expect(style).toMatch(/\.pln-name \{[^}]*font-size: 14px; font-weight: 600/)
     expect(style).toMatch(/\.pln-server \{[^}]*font-size: 12px/)
