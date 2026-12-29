@@ -18,7 +18,7 @@ const between = (start: string, end: string): string => {
 }
 
 describe('resting the socket in the background', () => {
-  const wiring = between('let pendingCatchUp', 'onBeforeUnmount(() => backgroundSocket.stop())')
+  const wiring = between('const backgroundSocket = ', 'onBeforeUnmount(() => backgroundSocket.stop())')
 
   it('is told the platform, so Windows and a browser never rest', () => {
     expect(wiring).toContain('platform: appBridge()?.platform')
@@ -36,15 +36,54 @@ describe('resting the socket in the background', () => {
   it('syncs on every change, synchronously, so an answer from the app has its socket for the first emit', () => {
     expect(wiring).toMatch(/watch\(\[backgrounded, socketNeededForCall\][\s\S]*flush: 'sync'/)
   })
+})
 
-  it('notes where the open conversation stood before the new socket exists', () => {
-    const wake = between('wake: () => {', 'socketConnect()')
-    expect(wake).toContain('pendingCatchUp = {')
+/**
+ * The open conversation after any lost connection, a rest or not: nothing
+ * replays what the socket missed.
+ */
+describe('topping up the open conversation', () => {
+  const app = source.replace(/\r\n/g, '\n')
+  const watcher = () => between('let lostConnection', "}, { flush: 'sync' })").replace(/\r\n/g, '\n')
+
+  it('notes only that there was a drop, so a first connect catches nothing up', () => {
+    expect(watcher()).toContain('\nwatch(socketConnected, up => {\n  if (!up) { lostConnection = true; return }\n'
+      + '  if (!lostConnection) return\n  lostConnection = false\n')
+    expect(app).toContain('\nlet lostConnection = false\n')
   })
 
-  it('tops the conversation up once the new socket is up, not before', () => {
-    expect(wiring).toMatch(/watch\(socketConnected, up => \{\s*if \(!up \|\| !pendingCatchUp\) return/)
-    expect(wiring).toContain('catchUpConversation(c, anchor)')
+  it('tops up the conversation on screen, if its window reaches the present, at once', () => {
+    expect(watcher()).toContain('\n  const c = activeConv.value\n'
+      + '  // A window back in history pages for itself and has its own "Jump to present".\n'
+      + '  if (!c || !windowOf(c.kind, c.id).live) return\n'
+      + '  void catchUpConversation(c, catchUpAnchors(getMsgList(), authUser.value?.id))\n')
+  })
+
+  it('works out where from inside the connect itself, before another message can land', () => {
+    // A queued watcher would also miss a drop that is over before it runs.
+    expect(app).toContain("catchUpAnchors(getMsgList(), authUser.value?.id))\n}, { flush: 'sync' })\n")
+  })
+
+  it('asks through catchUp: never after sign-out, and the list read again as it merges', () => {
+    const body = between('const catchUpConversation = ', 'const jumpToPresent = ').replace(/\r\n/g, '\n')
+    expect(body).toContain('catchUp(anchors, {\n  onScreen: () => !unmounted && sameConv(c),\n  loading: () => history.loading.value,\n')
+    expect(body).toContain('\n  has: id => getMsgList().some(m => m.dbId === id),\n'
+      + '  live: () => windowOf(c.kind, c.id).live,\n')
+    expect(body).toContain('const page = await fetchHistory(c, { after })')
+    expect(body).toContain('setWindow(c.kind, c.id, mergeCaughtUp(getMsgList(), page.messages),')
+    expect(body).toContain('\n  jumpToPresent,\n')
+  })
+
+  it('sits with the rest of what a connect asks for', () => {
+    const lists = app.indexOf('const connectCatchUp = ')
+    const open = app.indexOf('let lostConnection')
+    expect(lists).toBeGreaterThan(-1)
+    expect(open).toBeGreaterThan(lists)
+    expect(open - lists).toBeLessThan(1200)
+  })
+
+  it('leaves nothing for waking to remember: a rest drops the connection too', () => {
+    expect(between('wake: () => {', 'socketConnect()')).not.toMatch(/catchUp(Conversation|Anchors)|lostConnection/)
   })
 })
 

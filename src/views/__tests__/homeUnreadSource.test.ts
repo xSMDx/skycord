@@ -24,7 +24,7 @@ const handler = (name: string) => {
 }
 
 describe('the rail: where the unread chats sit', () => {
-  const rail = chatApp.slice(chatApp.indexOf('<nav class="rail">'), chatApp.indexOf('</nav>', chatApp.indexOf('<nav class="rail">')))
+  const rail = chatApp.slice(chatApp.indexOf('<nav class="rail"'), chatApp.indexOf('</nav>', chatApp.indexOf('<nav class="rail"')))
 
   it('puts them directly under the Home logo, above the divider and the servers', () => {
     const home = rail.indexOf('class="ri home"')
@@ -101,10 +101,9 @@ describe('unread survives a reload: the server holds the marker', () => {
     expect(chatApp).toMatch(/const readConversation = /)
     expect(chatApp).not.toMatch(/\b[dg]\.unread = undefined/)
     expect(fn('const readConversation')).toMatch(/readSync\.now\(/)
-    expect(fn('const openDM = async')).toMatch(/readConversation\('dm'/)
-    expect(fn('const openGroup = async')).toMatch(/readConversation\('group'/)
     expect(fn('const markConversationRead')).toMatch(/readConversation\(/)
-    expect(fn('watch(appFocused')).toMatch(/readConversation\(/)
+    // Opening one and coming back to the window both show it on screen.
+    expect(fn('watch(onScreenInFront')).toMatch(/readConversation\(/)
   })
 
   it('moves the marker for messages that arrive while you are reading them', () => {

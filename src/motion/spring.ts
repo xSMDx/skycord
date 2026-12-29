@@ -14,7 +14,8 @@ type Value = number | number[]
 type Schedule = (cb: (now: number) => void) => unknown
 
 export type SpringHandle = {
-  to(target: Value): Promise<void>
+  /** A velocity, in units per second (one per value), takes the place of the spring's own: a finger's throw. */
+  to(target: Value, velocity?: Value): Promise<void>
   jump(target: Value): void
   stop(): void
   readonly value: Value
@@ -71,9 +72,15 @@ export function createSpring(
   }
 
   return {
-    to(t) {
+    to(t, velocity) {
       target = ([] as number[]).concat(t)
       stopped = false
+      // Without one the spring keeps what it has. The frames run on scaled time,
+      // so the speed is scaled with it: on screen it stays the finger's.
+      if (velocity !== undefined) {
+        const { timeScale } = mode()
+        v = ([] as number[]).concat(velocity).map(n => n * timeScale)
+      }
       const done = new Promise<void>(r => waiters.push(r))
       if (mode().snap) { settle(); return done }
       if (!running) { running = true; last = performance.now(); schedule(frame) }

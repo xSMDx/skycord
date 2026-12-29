@@ -1,7 +1,7 @@
 import mongoose, { Document, Schema, Types } from 'mongoose'
 
 /**
- * How far one person has read one DM or group chat.
+ * How far one person has read one DM, group chat or server channel.
  *
  * One small document per person per conversation, written with a single atomic
  * $max (server/utils/unread.ts), so two devices, or two requests racing, can
@@ -10,10 +10,10 @@ import mongoose, { Document, Schema, Types } from 'mongoose'
  * in it would be lost to whichever save came last.
  *
  * `conversationId` is the Message's own: a DM is the two user ids sorted and
- * joined by `_`, a group is its id. The one reserved value, `*`, is the
- * person's baseline (see utils/unread.ts): everything older than it counts as
- * read, so a person who had years of history before read markers existed does
- * not see all of it as unread.
+ * joined by `_`, a group or a channel is its id. Two reserved forms are
+ * baselines (see utils/unread.ts), before which everything counts as read, so
+ * history from before read markers existed is not all unread: `*` for DMs and
+ * groups, and `s:<serverId>` for the channels of one server.
  */
 export interface IReadMark extends Document {
   _id:            Types.ObjectId

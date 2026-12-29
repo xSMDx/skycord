@@ -66,7 +66,7 @@ export const createBackgroundSocket = (opts: {
 /**
  * What the open conversation missed while the connection was away, merged into
  * what is on screen. Nothing replays it on reconnect, so the page asks for the
- * messages after its newest one and slots them in here.
+ * messages after one it already has (catchUp.ts) and slots them in here.
  *
  * Keyed on `dbId` (a message that came live meanwhile is not repeated) and put
  * in order by time rather than just appended: a live message can reach the new

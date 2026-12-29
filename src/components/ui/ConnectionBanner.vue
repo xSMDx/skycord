@@ -11,10 +11,16 @@
  * stop seeing — which then makes its absence just as invisible. So: silent when
  * healthy, visible when it isn't, and a brief confirmation on recovery so the
  * disappearance is explained rather than just happening.
+ *
+ * The app's own instance (no `row`) follows the connection. A phone puts a
+ * `row` under each head, which only draws what that one says.
  */
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { Wifi, WifiOff, LoaderCircle } from 'lucide-vue-next'
 import { useSocket } from '@/composables/useSocket'
+import { connInRows, connNote, noteFor } from '@/composables/useConnectionStrip'
+
+const props = defineProps<{ row?: boolean }>()
 
 const { connState, retry } = useSocket()
 
@@ -22,7 +28,7 @@ const { connState, retry } = useSocket()
 const justReconnected = ref(false)
 let recoverTimer: ReturnType<typeof setTimeout> | null = null
 
-watch(connState, (now, was) => {
+if (!props.row) watch(connState, (now, was) => {
   // Only celebrate an actual recovery — not the first connect on page load,
   // where there was nothing to recover from and a flash would be noise.
   if (now === 'connected' && (was === 'connecting' || was === 'offline')) {
@@ -49,35 +55,41 @@ const el = ref<HTMLElement | null>(null)
 const setOffset = (px: number) =>
   document.documentElement.style.setProperty('--conn-h', `${px}px`)
 
-watch(visible, async v => {
-  if (!v) { setOffset(0); return }
-  await nextTick()
-  setOffset(el.value?.offsetHeight ?? 28)
-}, { immediate: true })
+if (!props.row) {
+  watch([visible, connInRows], async ([v]) => {
+    // A row is in the flow: nothing at the top has to step down for it.
+    if (!v || connInRows.value) { setOffset(0); return }
+    await nextTick()
+    setOffset(el.value?.offsetHeight ?? 28)
+  }, { immediate: true })
 
-onBeforeUnmount(() => setOffset(0))
+  watch([connState, justReconnected], () => {
+    connNote.value = noteFor(connState.value, justReconnected.value)
+  }, { immediate: true })
 
-const view = computed(() => {
-  if (justReconnected.value) return { tone: 'ok'   as const, text: 'Back online' }
-  if (connState.value === 'connecting') return { tone: 'wait' as const, text: 'Reconnecting…' }
-  return { tone: 'bad' as const, text: 'Can’t reach Skycord' }
-})
+  onBeforeUnmount(() => { setOffset(0); connNote.value = null })
+}
 </script>
 
 <template>
-  <Transition name="cb">
-    <div v-if="visible" ref="el" class="cb" :class="view.tone" role="status" aria-live="polite">
-      <LoaderCircle v-if="view.tone === 'wait'" class="cb-ico cb-spin" :size="14" :stroke-width="2.25" />
-      <WifiOff      v-else-if="view.tone === 'bad'" class="cb-ico" :size="14" :stroke-width="2.25" />
-      <Wifi         v-else class="cb-ico" :size="14" :stroke-width="2.25" />
+  <!-- Not the one in use: gone at once, so the two are never up together. -->
+  <div v-if="row ? connInRows : !connInRows" class="cb-slot" :class="{ row }">
+    <Transition name="cb">
+      <div v-if="connNote" ref="el" class="cb" :class="connNote.tone" :role="row ? undefined : 'status'" :aria-live="row ? undefined : 'polite'">
+        <LoaderCircle v-if="connNote.tone === 'wait'" class="cb-ico cb-spin" :size="14" :stroke-width="2.25" />
+        <WifiOff      v-else-if="connNote.tone === 'bad'" class="cb-ico" :size="14" :stroke-width="2.25" />
+        <Wifi         v-else class="cb-ico" :size="14" :stroke-width="2.25" />
 
-      <span class="cb-text">{{ view.text }}</span>
+        <span class="cb-text">{{ connNote.text }}</span>
 
-      <!-- Only when nothing is retrying on its own — offering "Try again"
-           mid-retry would just interrupt a reconnect already in progress. -->
-      <button v-if="view.tone === 'bad'" class="cb-retry" @click="retry">Try again</button>
-    </div>
-  </Transition>
+        <!-- Only when nothing is retrying on its own — offering "Try again"
+             mid-retry would just interrupt a reconnect already in progress. -->
+        <button v-if="connNote.tone === 'bad'" class="cb-retry" @click="retry">Try again</button>
+      </div>
+    </Transition>
+  </div>
+  <!-- The rows come and go with their screens, so the news is told from here. -->
+  <span v-if="!row && connInRows" class="sr-only" role="status">{{ connNote?.text }}</span>
 </template>
 
 <style scoped>
@@ -85,7 +97,8 @@ const view = computed(() => {
 button { background: none; border: none; cursor: pointer; color: inherit; font: inherit; }
 
 /* Pinned above everything, including modals — the connection being down is
-   more important than whatever is open, and it must not be coverable.
+   more important than whatever is open, and it must not be coverable. (A phone
+   has it in a row under the head instead, except over a full-screen surface.)
    Safe-area inset so it clears the notch when installed. */
 .cb {
   position: fixed; top: 0; left: 0; right: 0; z-index: 10000;
@@ -113,6 +126,18 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 .cb-retry:active { background: rgba(255,255,255,.3); }
 
 .cb-spin { animation: spin 1s linear infinite; }
+
+/* The app's own box adds nothing to the page. */
+.cb-slot { display: contents; }
+/* A row under a phone's head: it pushes what is below, and slides out of sight
+   inside itself. The head above it has the status bar's inset. */
+.cb-slot.row { display: block; flex-shrink: 0; overflow: hidden; }
+.row .cb { position: static; padding: 6px 12px; }
+.row .cb-text { white-space: normal; }
+.row .cb.bad { min-height: 44px; }
+/* The pill stays 26px; the finger gets the row's 44. */
+.row .cb-retry { position: relative; }
+.row .cb-retry::after { content: ''; position: absolute; top: -9px; right: -6px; bottom: -9px; left: -6px; }
 
 /* Slides from the top edge and leaves the same way, so it reads as one object
    coming and going rather than two unrelated events. */

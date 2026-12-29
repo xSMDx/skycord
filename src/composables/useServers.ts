@@ -15,6 +15,7 @@ import type {
   WireMyAccess, WireVoiceRestriction,
 } from './useApi'
 import { useApi } from './useApi'
+import { mergeCounts, standingRows, type ChannelRow, type Change } from './channelCounts'
 import { useServerRoles, resetServerRoles } from './serverRoles'
 import { colorForUsername } from './useAvatar'
 import { livePresence } from './usePresence'
@@ -69,6 +70,25 @@ const activeChannelId    = ref<string | null>(null)
 const viewedVoiceId      = ref<string | null>(null)
 /** Channel id → count of messages that arrived while you were not looking. */
 const unreadChannels     = ref<Record<string, number>>({})
+/** Channel id → how many of those unread messages mention you. */
+const mentionChannels    = ref<Record<string, number>>({})
+/**
+ * The server's list of every channel you can read, keyed by channel id. It is
+ * how a count finds its server before that server has ever been opened.
+ */
+const channelRows        = ref<Record<string, ChannelRow>>({})
+/** Bumped per request for that list, and at sign-out, so an old answer is dropped. */
+let countsSeq = 0
+/**
+ * What happened here while the list is on its way, by channel id (server id for
+ * a removed server), oldest first; null when no list is out.
+ */
+let changed: Map<string, Change> | null = null
+/** Re-inserted rather than overwritten, so the latest change is also the last. */
+const noteChange = (id: string, what: Change) => {
+  changed?.delete(id)
+  changed?.set(id, what)
+}
 
 /**
  * Where you were last time you were in each server. Discord does this and it
@@ -313,6 +333,11 @@ export const resetServers = () => {
   activeChannelId.value    = null
   viewedVoiceId.value      = null
   unreadChannels.value     = {}
+  mentionChannels.value    = {}
+  channelRows.value        = {}
+  // A list still on its way belongs to the account that is leaving.
+  countsSeq++
+  changed = null
   lastChannelIn.value      = {}
   // collapsedCategories IS cleared here, unlike a true per-device preference
   // (theme, font size). Its keys are `${serverId}:${categoryId}` —
@@ -354,8 +379,8 @@ export const useServers = () => {
   }
 
   const removeServer = (sid: string) => {
-    // Read the channel list before deleting it — it's the only way to know
-    // which unreadChannels entries belong to this server.
+    // Read the channel list before deleting it — with the server's rows, it is
+    // how to know which counts belong to this server.
     const channels = channelsByServer.value[sid] ?? []
     // Same reason: read the categories before dropping them, so their
     // collapse keys can go too. Leaving a server strands one entry per
@@ -369,7 +394,11 @@ export const useServers = () => {
     delete lastChannelIn.value[sid]
     cats.forEach(c => { delete collapsedCategories.value[collapseKey(sid, c.id)] })
     if (cats.length) writeCollapsedCategories(collapsedCategories.value)
-    channels.forEach(c => { delete unreadChannels.value[c.id] })
+    channels.forEach(c => forgetCounts(c.id))
+    // A server that was never opened has only its rows.
+    Object.values(channelRows.value).forEach(r => { if (r.serverId === sid) forgetCounts(r.id) })
+    // And a list still on its way may name channels not known here at all.
+    noteChange(sid, 'gone')
     // Its voice channels' folds too, for the same reason as the category keys.
     const folded = channels.filter(c => collapsedVoice.value[c.id])
     folded.forEach(c => { delete collapsedVoice.value[c.id] })
@@ -439,7 +468,7 @@ export const useServers = () => {
     // Same rule as activeChannelId just above: you cannot be looking at a
     // channel that no longer exists.
     if (viewedVoiceId.value === cid) viewedVoiceId.value = null
-    delete unreadChannels.value[cid]
+    forgetCounts(cid)
     // A channel id is never reissued, so a fold left behind could never be
     // reached again (the same reasoning as removeCategory's collapse key).
     if (collapsedVoice.value[cid]) {
@@ -564,16 +593,58 @@ export const useServers = () => {
    * channel counters is the honest answer and cannot drift from them, which a
    * second stored counter would.
    *
-   * Only covers servers whose channel list has been fetched: a channel we do
-   * not hold cannot be attributed to a server. That is the same limit the
-   * voice badge has, and it resolves the moment the server is opened.
+   * A channel is attributed to its server by the loaded channel list, or by the
+   * server's list of rows for one never opened. A loaded channel is the fresher
+   * of the two, so its category is the one the muted rule sees.
+   *
+   * One pass for every server at once: the icons read this on a template that
+   * is redrawn on every keystroke. The muted rule is not free, so it is asked
+   * only about channels that have a count.
    */
-  const serverUnread = (sid: string, muted: (c: Channel) => boolean = () => false): number =>
-    (channelsByServer.value[sid] ?? [])
-      .reduce((n, c) => n + (muted(c) ? 0 : (unreadChannels.value[c.id] ?? 0)), 0)
+  const unreadByServer = (
+    muted: (c: { id: string; category?: string | null; serverId: string }) => boolean = () => false,
+  ): Record<string, number> => {
+    const loaded = new Map<string, Channel>()
+    for (const list of Object.values(channelsByServer.value)) for (const c of list) loaded.set(c.id, c)
+    const totals: Record<string, number> = {}
+    for (const [id, n] of Object.entries(unreadChannels.value)) {
+      if (!n) continue
+      const c = loaded.get(id) ?? channelRows.value[id]
+      if (c && !muted(c)) totals[c.serverId] = (totals[c.serverId] ?? 0) + n
+    }
+    return totals
+  }
+  /** One server's total, muted channels included: whether there is anything to mark read. */
+  const serverUnread = (sid: string): number => unreadByServer()[sid] ?? 0
 
-  const markUnread  = (cid: string) => { unreadChannels.value[cid] = (unreadChannels.value[cid] || 0) + 1 }
-  const clearUnread = (cid: string) => { delete unreadChannels.value[cid] }
+  const markUnread = (cid: string, mention = false) => {
+    unreadChannels.value[cid] = (unreadChannels.value[cid] || 0) + 1
+    if (mention) mentionChannels.value[cid] = (mentionChannels.value[cid] || 0) + 1
+    // Counted again after being read or removed: only what is here is true.
+    const was = changed?.get(cid)
+    noteChange(cid, was === 'cleared' || was === 'gone' ? 'cleared' : 'counted')
+  }
+  const clearUnread = (cid: string) => {
+    delete unreadChannels.value[cid]
+    delete mentionChannels.value[cid]
+    noteChange(cid, changed?.get(cid) === 'gone' ? 'gone' : 'cleared')
+  }
+  /**
+   * Reading a whole server: every channel known here, loaded or only listed.
+   * Returns them, for the caller to clear their alerts too.
+   */
+  const clearServerUnread = (sid: string): string[] => {
+    const ids = new Set((channelsByServer.value[sid] ?? []).map(c => c.id))
+    for (const r of Object.values(channelRows.value)) if (r.serverId === sid) ids.add(r.id)
+    ids.forEach(clearUnread)
+    return [...ids]
+  }
+  /** For a channel that is gone, or closed to you: its counts and its row. */
+  const forgetCounts = (cid: string) => {
+    clearUnread(cid)
+    noteChange(cid, 'gone')
+    delete channelRows.value[cid]
+  }
 
   /** Pick which channel entering `sid` should land on. */
   const selectLanding = (sid: string) => {
@@ -585,11 +656,9 @@ export const useServers = () => {
       : list.find(c => c.type === 'text' && !c.locked)?.id ?? null
     activeChannelId.value = target
     // Entering a server — whether for the first time or by switching rails —
-    // always lands you on a text channel, never mid-voice-stage. Runs
-    // unconditionally, same as openChannel below: a no-op when there was
-    // nothing to clear costs nothing.
+    // always lands you on a text channel, never mid-voice-stage. Landing does
+    // not read it: on a phone the list may still be up, and only the view knows.
     viewedVoiceId.value = null
-    if (target) clearUnread(target)
   }
 
   const openChannel = (cid: string) => {
@@ -597,7 +666,6 @@ export const useServers = () => {
     // Opening a text channel means you are looking at text now, not voice.
     viewedVoiceId.value = null
     if (activeServerId.value) lastChannelIn.value[activeServerId.value] = cid
-    clearUnread(cid)
   }
 
   /**
@@ -608,6 +676,37 @@ export const useServers = () => {
   const viewVoiceChannel = (cid: string) => { viewedVoiceId.value = cid }
 
   // ── I/O ─────────────────────────────────────────────────────────────────
+
+  /**
+   * Fill the counts from the server. Messages keep arriving while it answers,
+   * so what was counted, read or removed here in the meantime is weighed against
+   * the answer (see mergeCounts). A failure changes nothing: counting carries
+   * on from what is in memory. True once an answer has been taken in.
+   */
+  const loadChannelCounts = async (): Promise<boolean> => {
+    const seq = ++countsSeq
+    // An older request still out has heard things this answer may be too early
+    // for, so its notes carry over. Not what was removed: this request is sent
+    // after that, and you may be back in by then.
+    const since = changed = new Map<string, Change>([...changed ?? []].filter(([, what]) => what !== 'gone'))
+    try {
+      const { channels } = await api.getChannelList()
+      // A newer request, or a sign-out, has made this answer worthless.
+      if (seq !== countsSeq) return false
+      const next = mergeCounts(
+        { unread: unreadChannels.value, mentions: mentionChannels.value }, channels, since,
+      )
+      unreadChannels.value  = next.unread
+      mentionChannels.value = next.mentions
+      channelRows.value     = Object.fromEntries(standingRows(channels, since).map(r => [r.id, r]))
+      return true
+    } catch (err) {
+      if (seq === countsSeq) console.warn('Could not load the channel counts', err)
+      return false
+    } finally {
+      if (seq === countsSeq) changed = null
+    }
+  }
 
   const loadServers = async () => {
     const asked = account
@@ -892,7 +991,7 @@ export const useServers = () => {
    * Only for a server already loaded; one never opened holds nothing stale.
    * Whatever was on screen and can no longer be opened (gone, or now a locked
    * stub) is left behind: the text channel lands somewhere else, a voice stage
-   * closes, and its unread count is dropped.
+   * closes, and its counts and row are dropped.
    */
   const refreshServerAccess = async (sid: string) => {
     const before = channelsByServer.value[sid]
@@ -903,7 +1002,7 @@ export const useServers = () => {
     if (!still()) return
     const now = new Set((channelsByServer.value[sid] ?? []).filter(c => !c.locked).map(c => c.id))
     const gone = (id: string | null): id is string => !!id && had.has(id) && !now.has(id)
-    for (const id of had) if (gone(id)) delete unreadChannels.value[id]
+    for (const id of had) if (gone(id)) forgetCounts(id)
     if (gone(viewedVoiceId.value)) viewedVoiceId.value = null
     if (gone(activeChannelId.value)) selectLanding(sid)
   }
@@ -1061,7 +1160,7 @@ export const useServers = () => {
     resetServers,
     servers, channelsByServer, categoriesByServer, membersByServer, activeServerId, activeChannelId,
     viewedVoiceId,
-    unreadChannels, lastChannelIn, collapsedCategories, collapsedVoice,
+    unreadChannels, mentionChannels, channelRows, lastChannelIn, collapsedCategories, collapsedVoice,
     // No flat `textChannels`/`voiceChannels` any more: the sidebar renders
     // `groupedChannels`, which already splits each group into text and voice,
     // and a whole-server flat list alongside it could only ever draw every
@@ -1071,9 +1170,10 @@ export const useServers = () => {
     upsertServer, removeServer, receiveDetail, upsertChannel, removeChannel,
     upsertCategory, removeCategory, toggleCategory, toggleVoiceCollapsed,
     upsertMember, removeMember,
-    markUnread, clearUnread, serverUnread, selectLanding, openChannel, viewVoiceChannel,
+    markUnread, clearUnread, clearServerUnread, serverUnread, unreadByServer, selectLanding, openChannel, viewVoiceChannel,
     canInChannel, isPrivateChannel, knowsPrivacy,
     loadingServerDetail,
+    loadChannelCounts,
     loadServers, loadServerDetail, loadServerMembers, openServer, refreshServerAccess, moveChannel,
     myAccessIn, canInServer, voiceRestrictionOf, applyVoiceRestriction,
     applyChannelOrder, applyCategoryOrder, reorderChannels, reorderCategories,

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { WireServer, WireChannel, WireCategory, WireMember } from '../useApi'
+import type { ChannelRow } from '../channelCounts'
 
 /**
  * The composable's only I/O. Stubbed rather than reached, so `openServer`'s
@@ -13,6 +14,7 @@ const api = vi.hoisted(() => ({
   getServerDetail:  vi.fn(),
   getServerMembers: vi.fn(),
   moveChannel:      vi.fn(),
+  getChannelList:   vi.fn(),
 }))
 vi.mock('../useApi', () => ({ useApi: () => api }))
 
@@ -112,6 +114,8 @@ describe('useServers', () => {
     s.activeServerId.value = null
     s.activeChannelId.value = null
     s.unreadChannels.value = {}
+    s.mentionChannels.value = {}
+    s.channelRows.value = {}
     s.lastChannelIn.value = {}
     // Plan 3a shipped with lastChannelIn missing from this reset — the suite
     // passed anyway only because of declaration order, and broke the moment
@@ -127,6 +131,7 @@ describe('useServers', () => {
     api.getServerDetail.mockReset()
     api.getServerMembers.mockReset()
     api.moveChannel.mockReset()
+    api.getChannelList.mockReset()
     // usePresence's map is module-level too, shared with every other test
     // file that imports it in this process — the same class of bug the
     // comments above warn about, just in a different module. The live-
@@ -169,8 +174,8 @@ describe('useServers', () => {
     ])
     s.markUnread('c1'); s.markUnread('c2'); s.markUnread('c2')
     expect(s.serverUnread('s1')).toBe(3)
-    expect(s.serverUnread('s1', c => c.id === 'c2')).toBe(1)
-    expect(s.serverUnread('s1', () => true)).toBe(0)
+    expect(s.unreadByServer(c => c.id === 'c2')).toEqual({ s1: 1 })
+    expect(s.unreadByServer(() => true)).toEqual({})
   })
 
   it('lands on the first text channel, never a voice one', () => {
@@ -292,12 +297,22 @@ describe('useServers', () => {
     expect(s.unreadChannels.value['c1']).toBeUndefined()
   })
 
-  it('opening a channel clears its unread count', () => {
+  // Landing on a channel or opening one is not reading it: only the view knows
+  // whether anyone can see it (a phone may still be showing the list).
+  it('choosing where to land does not mark it read', () => {
+    s.receiveDetail(wireServer('s1'), [wireChannel('c1', 's1', 'general', 'text', 0)])
+    s.markUnread('c1')
+    s.selectLanding('s1')
+    expect(s.activeChannelId.value).toBe('c1')
+    expect(s.unreadChannels.value['c1']).toBe(1)
+  })
+
+  it('opening a channel does not mark it read by itself', () => {
     s.receiveDetail(wireServer('s1'), [wireChannel('c1', 's1', 'general', 'text', 0)])
     s.activeServerId.value = 's1'
     s.markUnread('c1')
     s.openChannel('c1')
-    expect(s.unreadChannels.value['c1']).toBeUndefined()
+    expect(s.unreadChannels.value['c1']).toBe(1)
   })
 
   // ── viewed voice channel ───────────────────────────────────────────────
@@ -1208,6 +1223,245 @@ describe('useServers', () => {
     await s.loadServerMembers('s1')
     s.resetServers()
     expect(s.membersByServer.value).toEqual({})
+  })
+})
+
+describe('channel counts from the server', () => {
+  let s: ReturnType<typeof useServers>
+
+  const row = (id: string, over: Partial<ChannelRow> = {}): ChannelRow => ({
+    id, serverId: 's', category: null, lastMessageAt: null, lastMessage: '',
+    lastAttachments: null, lastAuthorId: null, lastAuthorName: null, ...over,
+  })
+  const answer = (...channels: ChannelRow[]) => api.getChannelList.mockResolvedValueOnce({ channels })
+  /** A request that answers only when the test says so. */
+  const held = () => {
+    let send!: (...channels: ChannelRow[]) => void
+    api.getChannelList.mockReturnValueOnce(new Promise(done => { send = (...channels) => done({ channels }) }))
+    return send
+  }
+
+  beforeEach(() => {
+    s = useServers()
+    s.resetServers()
+    api.getChannelList.mockReset()
+    api.getServerDetail.mockReset()
+  })
+
+  it('a server that was never opened still has a count', async () => {
+    answer(row('a', { unread: 2, mentions: 1 }), row('b', { unread: 3 }), row('c', { serverId: 'other', unread: 7 }))
+    await s.loadChannelCounts()
+    expect(s.channelsByServer.value).toEqual({})
+    expect(s.serverUnread('s')).toBe(5)
+    expect(s.mentionChannels.value).toEqual({ a: 1 })
+  })
+
+  it('a loaded server counts each channel once', async () => {
+    s.receiveDetail(wireServer('s'), [wireChannel('a', 's', 'general', 'text')])
+    answer(row('a', { unread: 2 }))
+    await s.loadChannelCounts()
+    expect(s.serverUnread('s')).toBe(2)
+    // The number is the live one, not the one the row came with.
+    s.markUnread('a')
+    expect(s.serverUnread('s')).toBe(3)
+  })
+
+  it('the muted rule sees the category of a channel that is not loaded', async () => {
+    answer(row('a', { category: 'quiet', unread: 2 }), row('b', { unread: 3 }))
+    await s.loadChannelCounts()
+    expect(s.unreadByServer(c => c.category === 'quiet' && c.serverId === 's')).toEqual({ s: 3 })
+  })
+
+  it("a loaded channel's own category wins over the row's", async () => {
+    s.receiveDetail(wireServer('s'), [{ ...wireChannel('a', 's', 'general', 'text'), category: 'now' }])
+    answer(row('a', { category: 'before', unread: 2 }))
+    await s.loadChannelCounts()
+    expect(s.unreadByServer(c => c.category === 'now')).toEqual({})
+  })
+
+  it('totals every server in one pass, and asks the muted rule only about channels with a count', async () => {
+    s.receiveDetail(wireServer('s'), [wireChannel('a', 's', 'general', 'text'), wireChannel('b', 's', 'idle', 'text', 1)])
+    answer(row('a'), row('b'), row('c', { serverId: 'other', unread: 7 }), row('d', { serverId: 'other' }))
+    await s.loadChannelCounts()
+    s.markUnread('a')
+    // Neither a loaded channel nor a row: no icon can show it.
+    s.markUnread('stray')
+    const asked: string[] = []
+    expect(s.unreadByServer(c => { asked.push(c.id); return false })).toEqual({ s: 1, other: 7 })
+    expect(asked.sort()).toEqual(['a', 'c'])
+  })
+
+  it('a mention is counted apart, and reading the channel clears both', () => {
+    s.markUnread('a')
+    s.markUnread('a', true)
+    expect(s.unreadChannels.value).toEqual({ a: 2 })
+    expect(s.mentionChannels.value).toEqual({ a: 1 })
+    s.clearUnread('a')
+    expect(s.unreadChannels.value).toEqual({})
+    expect(s.mentionChannels.value).toEqual({})
+  })
+
+  it.each([
+    ['removing a server that was never opened', () => s.removeServer('s')],
+    ['removing a channel', () => s.removeChannel('s', 'a')],
+  ])('%s drops its row too', async (_, remove) => {
+    answer(row('a', { unread: 2, mentions: 1 }), row('z', { serverId: 'other', unread: 1 }))
+    await s.loadChannelCounts()
+    remove()
+    expect(Object.keys(s.channelRows.value)).toEqual(['z'])
+    expect(s.unreadChannels.value).toEqual({ z: 1 })
+    expect(s.mentionChannels.value).toEqual({})
+  })
+
+  it('losing access to a channel drops its row too', async () => {
+    const general = wireChannel('a', 's', 'general', 'text')
+    s.receiveDetail(wireServer('s'), [general, wireChannel('b', 's', 'staff', 'text', 1)])
+    answer(row('a', { unread: 1 }), row('b', { unread: 2, mentions: 2 }))
+    await s.loadChannelCounts()
+    api.getServerDetail.mockResolvedValue({ server: wireServer('s'), channels: [general], categories: [] })
+    await s.refreshServerAccess('s')
+    expect(Object.keys(s.channelRows.value)).toEqual(['a'])
+    expect(s.unreadChannels.value).toEqual({ a: 1 })
+    expect(s.mentionChannels.value).toEqual({})
+  })
+
+  it('what arrives or is read while the list is on its way is kept', async () => {
+    s.markUnread('read')
+    const send = held()
+    const loading = s.loadChannelCounts()
+    s.markUnread('new', true)
+    s.clearUnread('read')
+    send(row('new'), row('read', { unread: 4 }), row('other', { unread: 2 }))
+    await loading
+    expect(s.unreadChannels.value).toEqual({ new: 1, other: 2 })
+    expect(s.mentionChannels.value).toEqual({ new: 1 })
+  })
+
+  it('a message landing while the list is on its way does not erase the earlier ones', async () => {
+    const send = held()
+    const loading = s.loadChannelCounts()
+    s.markUnread('x')
+    send(row('x', { unread: 7, mentions: 2 }))
+    await loading
+    expect(s.unreadChannels.value).toEqual({ x: 7 })
+    expect(s.mentionChannels.value).toEqual({ x: 2 })
+  })
+
+  it.each([
+    ['a server', () => s.removeServer('s')],
+    ['a channel', () => s.removeChannel('s', 'a')],
+  ])('%s removed while the list is on its way does not come back with it', async (_, remove) => {
+    const send = held()
+    const loading = s.loadChannelCounts()
+    s.markUnread('a', true)
+    remove()
+    send(row('a', { unread: 4, mentions: 1 }), row('z', { serverId: 'other', unread: 1 }))
+    await loading
+    expect(Object.keys(s.channelRows.value)).toEqual(['z'])
+    expect(s.unreadChannels.value).toEqual({ z: 1 })
+    expect(s.mentionChannels.value).toEqual({})
+    expect(s.serverUnread('s')).toBe(0)
+  })
+
+  it('a removed channel that is counted again counts only what arrived since', async () => {
+    const send = held()
+    const loading = s.loadChannelCounts()
+    s.removeChannel('s', 'a')
+    s.markUnread('a')
+    send(row('a', { unread: 4 }))
+    await loading
+    expect(s.unreadChannels.value).toEqual({ a: 1 })
+    expect(Object.keys(s.channelRows.value)).toEqual(['a'])
+  })
+
+  it('a channel of a removed server counted again counts only what arrived since', async () => {
+    const send = held()
+    const loading = s.loadChannelCounts()
+    s.removeServer('s')
+    s.markUnread('a')
+    send(row('a', { unread: 4 }))
+    await loading
+    expect(s.unreadChannels.value).toEqual({ a: 1 })
+    expect(Object.keys(s.channelRows.value)).toEqual(['a'])
+  })
+
+  it('an older answer arriving does not stop the newer one hearing what is cleared', async () => {
+    const first = held(), second = held()
+    const a = s.loadChannelCounts(), b = s.loadChannelCounts()
+    first(row('a', { unread: 9 }))
+    await a
+    s.clearUnread('a')
+    second(row('a', { unread: 2 }))
+    await b
+    expect(s.unreadChannels.value).toEqual({})
+  })
+
+  it('a reading noted under an older request still stands when a newer one starts', async () => {
+    const first = held(), second = held()
+    const a = s.loadChannelCounts()
+    s.clearUnread('a')
+    const b = s.loadChannelCounts()
+    first(row('a', { unread: 9 }))
+    second(row('a', { unread: 9 }))
+    await Promise.all([a, b])
+    expect(s.unreadChannels.value).toEqual({})
+  })
+
+  it('a server rejoined before a newer request is not dropped by the older one’s notes', async () => {
+    const first = held(), second = held()
+    const a = s.loadChannelCounts()
+    s.removeServer('s')
+    const b = s.loadChannelCounts()
+    second(row('a', { unread: 2 }))
+    first()
+    await Promise.all([a, b])
+    expect(Object.keys(s.channelRows.value)).toEqual(['a'])
+    expect(s.unreadChannels.value).toEqual({ a: 2 })
+  })
+
+  it('an answer that arrives after signing out is thrown away', async () => {
+    const send = held()
+    const loading = s.loadChannelCounts()
+    s.resetServers()
+    send(row('a', { unread: 2, mentions: 1 }))
+    await loading
+    expect(s.channelRows.value).toEqual({})
+    expect(s.unreadChannels.value).toEqual({})
+    expect(s.mentionChannels.value).toEqual({})
+  })
+
+  it('only the newest answer counts', async () => {
+    const first = held(), second = held()
+    const a = s.loadChannelCounts(), b = s.loadChannelCounts()
+    second(row('a', { unread: 2 }))
+    // Says whether an answer was taken in.
+    await expect(b).resolves.toBe(true)
+    first(row('a', { unread: 9 }))
+    await expect(a).resolves.toBe(false)
+    expect(s.unreadChannels.value).toEqual({ a: 2 })
+  })
+
+  it('marking a server read clears its loaded channels and the ones only listed', async () => {
+    s.receiveDetail(wireServer('s'), [wireChannel('new', 's', 'general', 'text')])
+    answer(row('listed', { unread: 2, mentions: 1 }), row('quiet'), row('far', { serverId: 'other', unread: 7 }))
+    await s.loadChannelCounts()
+    s.markUnread('new', true)
+    // Every channel it knows comes back, so their alerts can be cleared too.
+    expect(s.clearServerUnread('s').sort()).toEqual(['listed', 'new', 'quiet'])
+    expect(s.unreadChannels.value).toEqual({ far: 7 })
+    expect(s.mentionChannels.value).toEqual({})
+    expect(s.serverUnread('s')).toBe(0)
+  })
+
+  it('a list that cannot be loaded changes nothing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    s.markUnread('a', true)
+    api.getChannelList.mockRejectedValueOnce(new Error('offline'))
+    await expect(s.loadChannelCounts()).resolves.toBe(false)
+    expect(s.unreadChannels.value).toEqual({ a: 1 })
+    expect(s.mentionChannels.value).toEqual({ a: 1 })
+    expect(warn).toHaveBeenCalledTimes(1)
+    warn.mockRestore()
   })
 })
 

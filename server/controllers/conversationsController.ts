@@ -6,12 +6,15 @@ import { Message, SystemType } from '../models/Message'
 import { User } from '../models/User'
 import { Friendship } from '../models/Friendship'
 import { resolveMessages, toReplyPreview, dmConvId } from './messagesController'
-import { loadMarks, readLine, mayBeUnread, countUnread, markRead, type UnreadAsk } from '../utils/unread'
+import { loadMarks, readLine, mayBeUnread, countUnread, inBatches, markRead, type UnreadAsk } from '../utils/unread'
 import { createWithAttachments, hasKeys, wireAttachments, summarize } from '../services/attachments'
 import { effectiveStatus } from '../state/presence'
 import { getIO } from '../sockets/chatSocket'
 import { loadHistoryWindow, type HistoryQuery } from '../utils/historyWindow'
 import { wellFormed } from '../utils/wellFormed'
+
+/** Newest-message reads in flight at once, one per group. */
+const PARALLEL = 20
 
 // Shape a group doc into what the client's conversation list expects. The
 // client renders a fallback name from member display names when `name` is
@@ -179,14 +182,39 @@ export const getMyConversations = async (req: Request, res: Response, next: Next
     // is counted whether or not its lastMessageAt moved, so a path that forgot to
     // update that field cannot hide unread messages.
     const { baseline, marks } = await loadMarks(userId)
-    const unread = await countUnread(userId, groups.map(g => ({
-      conversationId: g._id.toString(), kind: 'group' as const, since: readLine(marks, baseline, g._id.toString()),
-    })))
-
-    const shaped = groups.map(g => ({
-      ...shapeGroup(g, g.members.map(m => memberById.get(m.toString())).filter(Boolean)),
-      unread: unread.get(g._id.toString()),
+    const asks: UnreadAsk[] = groups.map(g => ({
+      conversationId: g._id.toString(), kind: 'group', since: readLine(marks, baseline, g._id.toString()),
     }))
+    const unread = await countUnread(userId, asks)
+    const mentions = await countUnread(userId,
+      asks.filter(a => unread.has(a.conversationId)).map(a => ({ ...a, mentionsOnly: true })))
+
+    // The last thing in each group, so its row can say more than how many are in it.
+    const newest = await inBatches(groups, PARALLEL, g =>
+      Message.findOne({ conversationId: g._id.toString(), kind: { $in: ['group', 'system'] } })
+        .sort({ createdAt: -1 })
+        .select('kind systemType authorId authorName content attachments')
+        .lean())
+
+    // Added here and not in shapeGroup, which also feeds the socket events: what
+    // is unread and what was last said belong to the list, per person.
+    const shaped = groups.map((g, i) => {
+      const last = newest[i]
+      const preview = last ? toReplyPreview(last) : null
+      // A system line has an actor, not a speaker: naming one would let a row
+      // read as if they had typed it.
+      const said = last && last.kind !== 'system' ? last : null
+      return {
+        ...shapeGroup(g, g.members.map(m => memberById.get(m.toString())).filter(Boolean)),
+        unread:          unread.get(g._id.toString()),
+        mentions:        mentions.get(g._id.toString()),
+        lastMessage:     preview?.content ?? '',
+        lastAttachments: preview?.attachments ?? null,
+        lastAuthorId:    said ? said.authorId.toString() : null,
+        lastAuthorName:  said?.authorName ?? null,
+        lastSystem:      last?.kind === 'system' ? last.systemType : null,
+      }
+    })
     res.json({ groups: shaped })
   } catch (err) { next(err) }
 }
@@ -222,6 +250,7 @@ export const getMyDMs = async (req: Request, res: Response, next: NextFunction):
         lastMessage:   { $first: '$content' },
         lastKind:      { $first: '$systemType' },
         lastAttachments: { $first: '$attachments' },
+        lastAuthorId:  { $first: '$authorId' },
       }},
     ])
 
@@ -252,6 +281,8 @@ export const getMyDMs = async (req: Request, res: Response, next: NextFunction):
         // So the list can say "Sent a photo" for a message with no text.
         lastAttachments: r.lastKind ? null : summarize(r.lastAttachments),
         lastMessageAt: r.lastMessageAt,
+        // So the list can say "You: ..." for your own.
+        lastAuthorId:  r.lastAuthorId ? String(r.lastAuthorId) : null,
       }
     }).sort((x, y) => +new Date(y.lastMessageAt) - +new Date(x.lastMessageAt))
 

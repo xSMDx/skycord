@@ -82,6 +82,11 @@ button { background: none; border: none; cursor: pointer; color: inherit; font: 
 .efm-btn:disabled { opacity: .5; cursor: not-allowed; }
 .efm-btn:disabled:hover { background: var(--accent); color: var(--text-on-accent); }
 
+@media (max-width: 768px) {
+  .efm-x { width: 44px; height: 44px; margin: -8px -8px 0 0; }
+  .efm-btn { min-height: 44px; min-width: 44px; }
+}
+
 /* Shared field styles, used by whatever the parent slots in */
 :deep(.efm-field-label) { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--text-2); margin-bottom: 6px; display: block; }
 /* The required marker. It was an inline style attribute, and colour was the

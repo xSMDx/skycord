@@ -87,7 +87,10 @@ describe('what one account leaves behind for the next', () => {
     const at = chatApp.indexOf('  resetServers()\n')
     expect(at).toBeGreaterThan(-1)
     const teardown = chatApp.slice(chatApp.lastIndexOf('onBeforeUnmount(', at), chatApp.indexOf('\n})', at))
-    for (const call of ['resetAlerts()', 'resetTyping()', 'resetMessages()', 'setAllConvPrefs({})', 'resetPreviewAsks()']) expect(teardown).toContain(`\n  ${call}\n`)
+    for (const call of ['resetAlerts()', 'resetTyping()', 'resetMessages()', 'setAllConvPrefs({})', 'resetPreviewAsks()', 'mobileNav.selectTab(\'chats\')']) expect(teardown).toContain(`\n  ${call}\n`)
+  })
+  it('and no server is loaded for the Voice tab after it', () => {
+    expect(chatApp).toContain('\nonBeforeUnmount(() => names.stop())\n')
   })
   it('and every guard of ChatApp armed by the same teardown', () => {
     expect(chatApp).toContain('\nonBeforeUnmount(() => { unmounted = true })\n')
@@ -104,21 +107,23 @@ describe('what one account leaves behind for the next', () => {
     ['an older page', 'if (!unmounted && sameConv(c) && getMsgList()'],
     ['a newer page', 'if (!unmounted && sameConv(c) && [...getMsgList()]'],
     ['a channel send that failed', '} catch (e: any) {\n      if (unmounted) return\n      newMessage.value = text'],
-    ['a catch-up page', 'const page = await fetchHistory(c, { after: anchor })\n      if (unmounted || !sameConv(c)) return\n'],
+    ['a catch-up page', 'catchUp(anchors, {\n  onScreen: () => !unmounted && sameConv(c),'],
     ['a voice restriction', 'if (unmounted) return\n    applyVoiceRestriction(sid, target.id,'],
     ['a status set over the socket', 'if (!unmounted && authUser.value) updateUser('],
     ['a status asked for over HTTP instead', 'status: s } as any); return }\n  if (unmounted) return\n'],
     ['the server check after a reconnect', 'const list = (await api.getMyServers()).servers\n  if (asked !== noticeAccount()) return\n'],
     ['a server that could not be opened', "} catch (e) {\n    if (unmounted) return\n    console.error('[openServer]', e)"],
-    ['a server that did open', 'openFriends()\n    return\n  }\n  if (unmounted) return\n'],
+    ['a server that did open', 'if (left.pop) mobileNav.backToList()\n    return\n  }\n  if (unmounted) return\n'],
+    ['the view following a tab', 'if (unmounted || !isMobile.value || mobileNav.onConversation.value || pop.leaving()) return\n'],
+    ['the stage of a call returned to', 'const showStage = () => { if (!unmounted) viewVoiceChannel(vc.id) }'],
     ['a server that was left', "await api.leaveServerApi(sid, authUser.value?.id || '')\n        if (unmounted) return\n"],
     ['a server joined from Discover', 'await loadServers()\n    if (unmounted) return\n'],
-    ['a call joined from the music library', 'try { await loadServerDetail(serverId) } catch { /* reported below */ }\n    if (unmounted || !stillWanted()) return\n'],
+    ['a call joined from the music library', 'try { await loadServerDetail(serverId) } catch { /* reported below */ }\n      if (unmounted || !stillWanted()) return\n'],
     ['a call started from a menu', 'if (!unmounted && !callActiveHere.value) await toggleCall()'],
     ['a notification for a server not loaded yet', '/* named generically below */ }\n        if (unmounted) return\n'],
     ['a channel opened by name', 'await openServer(home.srv)\n  if (unmounted) return false\n'],
-    ['a call joined from the music library, after entering its server', 'await openServer(srv)\n  if (unmounted || !stillWanted()) return\n  joinVoiceChannel(ch)'],
-    ['a call joined through an invite', 'await onServerCreated(server.id)\n  if (unmounted || !stillWanted()) return\n'],
+    ['a call joined from the music library, after entering its server', 'await openServer(srv)\n        if (unmounted || !stillWanted()) return\n        // Looked up again'],
+    ['a call joined through an invite', 'await onServerCreated(server.id)\n    if (unmounted || !stillWanted()) return\n'],
     ['a conversation opened for a caller that waited', 'Promise<boolean> => {\n  if (unmounted) return false\n'],
     ['no toast that it is gone', 'if (!opened && !opts.quiet && !locked && !unmounted) showToast('],
     ['a channel navigated to', 'if (ch && !unmounted) await selectChannel(ch)'],

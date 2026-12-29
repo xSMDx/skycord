@@ -9,6 +9,7 @@ import type { LevelChoice } from './notifyLevels'
 import type { AttachmentSummary } from '@/types'
 import type { HistoryEntry } from './musicControl'
 import type { ServerNotice } from './serverNotices'
+import type { ChannelRow } from './channelCounts'
 
 /**
  * Turn a failed response into something a caller can actually branch on.
@@ -163,7 +164,7 @@ export const useApi = () => {
     post<{ group: any }>('/conversations/groups', { memberIds, name })
 
   const getMyGroups = () =>
-    get<{ groups: any[] }>('/conversations/groups')
+    get<{ groups: ApiGroupRow[] }>('/conversations/groups')
 
   const getGroupMessages = (groupId: string, cursor: HistoryCursor = {}) =>
     get<HistoryPage>(`/conversations/groups/${groupId}/messages${historyQuery(cursor)}`)
@@ -609,6 +610,13 @@ export const useApi = () => {
     put<{ ok: true }>(`/conversations/dms/${encodeURIComponent(partnerId)}/read`)
   const markGroupRead = (groupId: string) =>
     put<{ ok: true }>(`/conversations/groups/${encodeURIComponent(groupId)}/read`)
+  // The same for server channels, which are listed apart from chats.
+  const getChannelList = () =>
+    get<{ channels: ChannelRow[] }>('/conversations/channels')
+  const markChannelRead = (channelId: string) =>
+    put<{ ok: true }>(`/conversations/channels/${encodeURIComponent(channelId)}/read`)
+  const markServerRead = (serverId: string) =>
+    put<{ ok: true }>(`/conversations/servers/${encodeURIComponent(serverId)}/read`)
 
   // ── Logged-in devices ────────────────────────────────────────────────────
   // Every one of these depends on the refresh cookie to identify which row is
@@ -670,6 +678,7 @@ export const useApi = () => {
   return {
     listSessions, revokeSession, revokeOtherSessions,
     searchGifs, trendingGifs, getMyDMs, markDMRead, markGroupRead,
+    getChannelList, markChannelRead, markServerRead,
     searchUsers, getFriends, getPending,
     sendFriendRequest, acceptFriendRequest, declineFriendRequest, removeFriend, getUserProfile,
     getConvPrefs, setConvPref,
@@ -799,8 +808,24 @@ export interface ApiDM {
   lastMessageAt: string
   /** What the last message carried when it was files alone; null otherwise. */
   lastAttachments?: AttachmentSummary | null
+  /** Who wrote the last message, or ended the call. Absent from an older server. */
+  lastAuthorId?: string | null
   /** Messages from them since you last read this chat (at most 100). Absent from an older server. */
   unread?: number
+}
+
+/** A group as the list sends it: the group, and what the list adds per person. */
+export interface ApiGroupRow {
+  [field: string]: any
+  lastMessage?:     string
+  lastAttachments?: AttachmentSummary | null
+  /** All four are absent from an older server. The first two are null for a system line. */
+  lastAuthorId?:    string | null
+  lastAuthorName?:  string | null
+  lastSystem?:      string | null
+  /** How many of the unread mention you. */
+  mentions?:        number
+  unread?:          number
 }
 
 /** One signed-in device on Settings → Devices. Note there is no sid: rows are

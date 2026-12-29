@@ -29,3 +29,35 @@ export const homeUnread = <T extends UnreadSource>(
 
 /** What a count badge reads: the number, or "99+" past the cap. */
 export const countLabel = (n: number): string => (n > BADGE_CAP ? `${BADGE_CAP}+` : String(n))
+
+/**
+ * A chat's count when a list's answer comes in. `asked` is what the row showed
+ * when the list was asked for, `now` what it shows as the answer arrives.
+ */
+export const settleCount = (asked: number, now: number, server: number): number => {
+  // Nothing happened here meanwhile, so the server knows best.
+  if (now === asked) return server
+  // Messages came in, and the answer may or may not hold them.
+  if (now > asked) return Math.max(now, server)
+  // It was read here, and the server may not have heard yet.
+  return now
+}
+
+/**
+ * What has been read here, beside the rows' counts: a chat that showed none can
+ * still be read while a list is on its way, and the numbers alone would not tell.
+ */
+export const createChatReads = () => {
+  const readAt = new Map<string, number>()
+  let reads = 0
+  return {
+    read: (id: string): void => { readAt.set(id, ++reads) },
+    /** Call as a list is asked for; what it returns gives each row's count once the answer is in. */
+    asked: (rows: readonly { id: string; unread?: number }[]) => {
+      const since = reads
+      const had = new Map(rows.map(r => [r.id, r.unread ?? 0]))
+      return (id: string, now: number, server: number): number =>
+        (readAt.get(id) ?? 0) > since ? now : settleCount(had.get(id) ?? 0, now, server)
+    },
+  }
+}

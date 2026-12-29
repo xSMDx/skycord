@@ -199,13 +199,15 @@ describe('ChatApp asks before a join that had to load', () => {
   const asksAfterEveryWait = (fn: string) => {
     const claimed = fn.indexOf('const stillWanted = claimCall()')
     expect(claimed).toBeGreaterThan(-1)
-    const waits = fn.slice(claimed).split('await ').slice(1)
+    // whileStageComes only holds the screen: the waits that count are inside it.
+    const waits = fn.slice(claimed).split('await ').slice(1).filter(w => !w.startsWith('whileStageComes('))
     expect(waits.length).toBeGreaterThan(0)
     for (const after of waits) expect(after.split('\n').slice(1, 2).join('')).toContain('!stillWanted()) return')
   }
 
   it('for a room picked in the music library', () => {
-    const fn = body('const joinFromMusic = async')
+    expect(body('const joinFromMusic = async')).toContain('await joinRoom(serverId, channelId)')
+    const fn = body('const joinRoom = async')
     // Claimed before the first wait: what is chosen during it has to count.
     expect(fn.slice(0, fn.indexOf('claimCall()'))).not.toContain('await ')
     asksAfterEveryWait(fn)

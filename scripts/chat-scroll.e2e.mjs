@@ -296,7 +296,7 @@ const main = async () => {
       await page.reload()
       return page
     }
-    const chatRow = (page, name) => page.locator('.dm-item').filter({ has: page.locator('.dm-name', { hasText: name }) })
+    const chatRow = (page, name) => page.locator('.dm-item, .pc-row').filter({ has: page.locator('.dm-name, .pc-name', { hasText: name }) }).filter({ visible: true })
     const channelRow = (page, name) => page.locator('.ch-item .ch-open').filter({ has: page.locator('.ch-name', { hasText: new RegExp(`^${name}$`) }) })
     const open = async row => { await row.click(); return settle(row.page()) }
 

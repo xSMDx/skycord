@@ -5,7 +5,7 @@ import {
 
 describe('the back button, in the page', () => {
   const state = (over: Partial<Parameters<typeof backAction>[0]> = {}) =>
-    ({ searchOpen: false, overlayOpen: false, onConversation: false, inCall: false, ...over })
+    ({ searchOpen: false, overlayOpen: false, onConversation: false, onOtherTab: false, inCall: false, ...over })
 
   it('closes what is open on top first — a box over the search screen included', () => {
     expect(backAction(state({ searchOpen: true, overlayOpen: true, onConversation: true }))).toBe('escape')
@@ -17,6 +17,14 @@ describe('the back button, in the page', () => {
   it('then from a conversation to the list', () => {
     expect(backAction(state({ onConversation: true }))).toBe('to-list')
   })
+  it('then from another tab to Chats', () => {
+    expect(backAction(state({ onOtherTab: true }))).toBe('to-chats')
+  })
+  it('but a conversation, the search screen and an overlay come before the tabs', () => {
+    expect(backAction(state({ onOtherTab: true, onConversation: true }))).toBe('to-list')
+    expect(backAction(state({ onOtherTab: true, searchOpen: true }))).toBe('close-search')
+    expect(backAction(state({ onOtherTab: true, overlayOpen: true }))).toBe('escape')
+  })
   it('and otherwise hands it back to Android', () => {
     expect(backAction(state())).toBe('none')
   })
@@ -24,6 +32,9 @@ describe('the back button, in the page', () => {
   describe('in a call', () => {
     it('stays in the app at the list: Android silences the microphone of an app in the background', () => {
       expect(backAction(state({ inCall: true }))).toBe('stay-in-call')
+    })
+    it('goes to Chats from another tab before it keeps the call', () => {
+      expect(backAction(state({ inCall: true, onOtherTab: true }))).toBe('to-chats')
     })
     it('still steps back from a conversation first', () => {
       expect(backAction(state({ inCall: true, onConversation: true }))).toBe('to-list')

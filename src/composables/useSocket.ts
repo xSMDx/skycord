@@ -434,8 +434,13 @@ export const useSocket = () => {
     _socket.on('friend:request_accepted', (p: any) => _h.onFriendAccepted(p))
 
     _socket.on('typing:start', (d: any) => {
-      if (typingUsers.value[d.userId]?.timer) clearTimeout(typingUsers.value[d.userId].timer)
-      typingUsers.value[d.userId] = { username: d.username, timer: setTimeout(() => { delete typingUsers.value[d.userId] }, 4000) }
+      const entry = typingUsers.value[d.userId]
+      if (entry) clearTimeout(entry.timer)
+      const timer = setTimeout(() => { delete typingUsers.value[d.userId] }, 4000)
+      // A repeat only restarts the clock. Replacing the entry would redraw
+      // whatever names who is typing, once or twice for each letter they type.
+      if (entry?.username === d.username) entry.timer = timer
+      else typingUsers.value[d.userId] = { username: d.username, timer }
       _h.onTypingStart(d)
     })
     _socket.on('typing:stop', (d: any) => {

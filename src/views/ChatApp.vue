@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  ref, computed, nextTick, onMounted, onBeforeUnmount, watch, watchEffect } from 'vue'
+  ref, reactive, computed, nextTick, onMounted, onBeforeUnmount, watch, watchEffect } from 'vue'
 import type { Directive } from 'vue'
 // layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
 import { glideHeight, glideWidth, springAnimate, tweenAnimate, EASE_CONTENT, PALETTE, createSpring, type SpringHandle } from '@/motion'
@@ -10,7 +10,7 @@ import {
 
 import { useAuth }                          from '@/composables/useAuth'
 import { useViewport }                      from '@/composables/useViewport'
-import { useMobileNav }                     from '@/composables/useMobileNav'
+import { useMobileNav, type MobileTab }    from '@/composables/useMobileNav'
 import { useEdgeSwipe }                     from '@/composables/useEdgeSwipe'
 import { useMessages, resetMessages, type ConvKind } from '@/composables/useMessages'
 import { createScrollMemory }               from '@/composables/scrollMemory'
@@ -34,6 +34,11 @@ import { toClientMessage } from '@/composables/useMessageAdapter'
 import { ownEcho } from '@/composables/ownEcho'
 import { statusLabel, setChosenStatus, chosenStatus, startIdleWatch, stopIdleWatch, applyPresence, livePresence, resetPresenceMap, type ChosenStatus } from '@/composables/usePresence'
 import { createBackgroundSocket, mergeCaughtUp } from '@/composables/backgroundSocket'
+import { catchUp, catchUpAnchors } from '@/composables/catchUp'
+import { createCountAsker, readElsewhere } from '@/composables/countAsker'
+import { createConnectCatchUp, createLatestAnswer } from '@/composables/connectCatchUp'
+import { mergeGroups } from '@/composables/groupMerge'
+import { copyLine, noteLast, isGroupRow } from '@/composables/lastLine'
 import { useSocket, dmConvId, forgetVoiceRoom, resetCalls, resetTyping, voiceStates, emitCallDecline, streamWatchers } from '@/composables/useSocket'
 import { installVoiceSeatWatch } from '@/composables/voiceSeat'
 import { installWatcherCue } from '@/composables/watcherCue'
@@ -96,6 +101,8 @@ import ProfilePopout       from '@/components/profile/ProfilePopout.vue'
 import MicFlyout            from '@/components/voice/MicFlyout.vue'
 import VoiceConnectedPanel   from '@/components/voice/VoiceConnectedPanel.vue'
 import ReturnToCallBar       from '@/components/voice/phone/ReturnToCallBar.vue'
+import { connInRows } from '@/composables/useConnectionStrip'
+import { useKeptList } from '@/composables/useKeptList'
 import { phoneCall, openPhoneCall, minimizePhoneCall, useCallKeepAwake, initSpeaker, callAudioActive } from '@/composables/phoneCall'
 import { joinProgress, failedCallId, callConversation } from '@/composables/callStatus'
 import { noPushToTalkKey }   from '@/composables/useVoiceSettings'
@@ -140,15 +147,16 @@ import { formatChannelName } from '@/utils/channelName'
 // aborted ChatApp's update entirely, taking the sidebar and the incoming-call
 // modal down with it.
 import { convPref, isPinned, isMuted as isConvMuted, levelOf, hidesMuted, setAllConvPrefs, setConvPrefLocal, type ConvPref } from '@/composables/useConvPrefs'
-import { decide, chime, classify, unreadCount, serverOfNotice, everyoneMuteKey, callChats, createRateGate, inCallChat, type ConvRef, type Incoming, type RuleState } from '@/composables/notifyRules'
+import { decide, chime, classify, unreadCount, serverOfNotice, everyoneMuteKey, callChats, createRateGate, inCallChat, mentionsMe, type ConvRef, type Incoming, type RuleState } from '@/composables/notifyRules'
 import { placeMuted, type LevelChoice } from '@/composables/notifyLevels'
 import {
   notify, ringFor, setUnread, setCallTray, onNoticeActivated, onCallAction, onTrayCommand,
   alertedChannels, noteAlert, clearAlert, resetAlerts, desktopDelivers, windowInFront,
 } from '@/composables/useNotifications'
 import { soundMessage, soundNotification, soundRemoved, soundBanLifted } from '@/composables/useSounds'
-import { homeUnread, countLabel, BADGE_CAP } from '@/composables/homeUnread'
-import { createReadSync } from '@/composables/readSync'
+import { homeUnread, countLabel, createChatReads, BADGE_CAP } from '@/composables/homeUnread'
+import { createReadSync, type ReadKind } from '@/composables/readSync'
+import { conversationOnScreen } from '@/composables/onScreen'
 import { createSeenIds } from '@/composables/seenIds'
 import { notificationPrefs } from '@/composables/notificationPrefs'
 import { stripMarkers } from '@/utils/richText'
@@ -156,6 +164,22 @@ import { stripMarkers } from '@/utils/richText'
 import type { DM, Server, Channel, Category, Message, ReplyGraph, Group, AvatarCrop } from '@/types'
 import EditCategoryModal from '@/components/modals/EditCategoryModal.vue'
 import StatusDot from '@/components/ui/StatusDot.vue'
+import PhoneChatRow from '@/components/phone/PhoneChatRow.vue'
+import PhoneTabBar from '@/components/phone/PhoneTabBar.vue'
+import PhoneVoiceTab from '@/components/phone/PhoneVoiceTab.vue'
+import PhoneYouTab from '@/components/phone/PhoneYouTab.vue'
+import PhoneRoomSheet from '@/components/phone/PhoneRoomSheet.vue'
+import JoinInviteModal from '@/components/modals/JoinInviteModal.vue'
+import { createJoinWait, joinable } from '@/composables/joinWait'
+import { createRoomNames } from '@/composables/roomNames'
+import PhoneChatsHeader from '@/components/phone/PhoneChatsHeader.vue'
+import PhoneNoServers from '@/components/phone/PhoneNoServers.vue'
+import PhoneLoadFailed from '@/components/phone/PhoneLoadFailed.vue'
+import { tabBadges, listShown, viewFollows, tabForView, voiceRooms, serverBlocks, holdsCall, afterFailedOpen, serverToFollow, type VoiceRoomRow } from '@/composables/phoneTabs'
+import { createPopWait } from '@/composables/popWait'
+import {
+  phoneRow, roomsByPerson, nextOpen, tapWhileOpen, rowStand, movedOn, minuteClock, type RowContext,
+} from '@/composables/phoneRows'
 import UnreadBadge from '@/components/ui/UnreadBadge.vue'
 import SlashIcon from '@/components/ui/SlashIcon.vue'
 import ToastStack from '@/components/ui/ToastStack.vue'
@@ -195,7 +219,7 @@ const { user: authUser, authFetch, updateUser, accessToken } = useAuth()
 // breakpoint the two become a stack — list is the root, a conversation pushes
 // on top of it — driven entirely by CSS off `mobileProgress`, so none of the
 // existing markup has to change.
-const { isMobile, canOwnEdgeSwipe } = useViewport()
+const { isMobile, canOwnEdgeSwipe, keyboardOpen } = useViewport()
 const mobileNav = useMobileNav()
 const mobileProgress = mobileNav.progress
 const shellRef = ref<HTMLElement | null>(null)
@@ -205,7 +229,7 @@ const edgeSwipe = useEdgeSwipe({
   width: () => shellRef.value?.offsetWidth || window.innerWidth,
   onDragStart: () => mobileNav.setDragging(true),
   onProgress: p => mobileNav.setProgress(p),
-  onSettle: toList => { mobileNav.setDragging(false); mobileNav.settle(!toList) },
+  onSettle: toConversation => { mobileNav.setDragging(false); mobileNav.settle(toConversation) },
 })
 
 watch(shellRef, (el, prev) => {
@@ -265,10 +289,10 @@ const {
   servers, activeServerId, activeChannelId, unreadChannels, channelsByServer, membersByServer,
   activeServer, activeChannel, activeCategories, groupedChannels, collapsedCategories, collapsedVoice, activeMembers,
   voiceActivityByServer,
-  selectLanding, openChannel, upsertServer, removeServer, upsertChannel, removeChannel, markUnread, serverUnread,
+  selectLanding, openChannel, upsertServer, removeServer, upsertChannel, removeChannel, markUnread, serverUnread, unreadByServer,
   viewedVoiceId, viewVoiceChannel,
   upsertCategory, removeCategory, toggleCategory, toggleVoiceCollapsed,
-  clearUnread,
+  clearUnread, clearServerUnread, lastChannelIn, channelRows, loadChannelCounts,
   loadingServerDetail,
   upsertMember, removeMember,
   loadServers, loadServerDetail, loadServerMembers, openServer: enterServer, moveChannel,
@@ -277,6 +301,8 @@ const {
   reorderChannels, applyMemberRoles, applyRolePositions,
   canInChannel, isPrivateChannel,
 } = useServers()
+/** Each server icon’s count, muted channels left out. */
+const serverUnreads = computed(() => unreadByServer(channelMuted))
 
 // ── Socket ─────────────────────────────────────────────────────────────────
 const {
@@ -304,6 +330,9 @@ const { voice, claimCall, connect: vConnect, leave: vLeave, leaveQuietly, voiceR
 const { media, toggleCamera } = useVoiceMedia()
 // While this page is in a call, the voice list must have it: see voiceSeat.ts.
 onBeforeUnmount(installVoiceSeatWatch())
+// A join that waits for its server: a tap elsewhere ends it (see joinRoom).
+const joins = createJoinWait(claimCall)
+watch([() => voice.connectingConvId, () => voice.activeConvId], () => joins.check())
 // Someone starting to watch your stream chimes for you: see watcherCue.ts.
 onBeforeUnmount(installWatcherCue())
 
@@ -497,6 +526,21 @@ const { open: searchResultsOpen, setScope: setSearchScope, close: closeSearch } 
 const showSearchFilters = ref(false)
 const showSearchScreen  = ref(false)
 
+/** Every tap on a tab, and Back's way to Chats, go through this. */
+const showTab = (t: MobileTab, asked = true): void => {
+  if (t !== mobileNav.tab.value) joins.drop()
+  const covered = mobileNav.onConversation.value
+  mobileNav.selectTab(t)
+  // With a conversation on its way off, the view waits for it (see followTab).
+  if (!covered) followTab(asked)
+}
+
+/** The list beside the conversation, or under it on a phone. */
+const shownList = computed(() => listShown(isMobile.value, mobileNav.tab.value, view.value))
+// A phone's Chats and Voice lists stay made once shown, and are only hidden. Hidden,
+// they hold their rows and no more, so that nothing else takes them for up.
+const homeMade = useKeptList(isMobile, () => shownList.value === 'home')
+
 // Android: the back button, offered to the page first (see androidBack.ts),
 // and the system bars in the theme's colour.
 const stopAndroidBack = appBridge()?.onBack?.(() => {
@@ -506,6 +550,7 @@ const stopAndroidBack = appBridge()?.onBack?.(() => {
     searchOpen: showSearchScreen.value && isMobile.value,
     overlayOpen: overlayOpen(),
     onConversation: mobileNav.onConversation.value && isMobile.value,
+    onOtherTab: isMobile.value && mobileNav.tab.value !== 'chats',
     // connected covers channels, DMs and groups; connecting is a join or a reconnect, which is still a call
     // (Android silences the microphone of an app in the background once it is up).
     inCall: voice.connected || voice.connecting,
@@ -513,6 +558,7 @@ const stopAndroidBack = appBridge()?.onBack?.(() => {
   if (a === 'close-search') showSearchScreen.value = false
   else if (a === 'escape') pressEscape()
   else if (a === 'to-list') mobileNav.backToList()
+  else if (a === 'to-chats') showTab('chats')
   else if (a === 'stay-in-call') showToast('Leave the call first — Android stops your microphone when Skycord is in the background')
   return a !== 'none'
 })
@@ -707,6 +753,8 @@ const { muted: micOff, deafened: deafOff, toggleMute: onToggleMute, toggleDeafen
  * badge has to follow the call, not the view.
  */
 const myVoiceServerId = computed<string | null>(() => liveVoiceChannel.value?.serverId ?? null)
+/** The switches of the phone's You tab that the server of this call holds off. */
+const heldOff = computed(() => serverBlocks(holdsCall(voice), voiceRestrictionOf(myVoiceServerId.value ?? '', authUser.value?.id ?? '')))
 
 const liveVoiceChannel = computed<Channel | null>(() => {
   // A join that has permanently failed (spent all its retries — a deleted
@@ -796,6 +844,18 @@ const viewedVoiceChannel = computed<Channel | null>(() => {
 /** Is the call stage the whole chat column right now? */
 const voiceStageOpen = computed(() => !!viewedVoiceChannel.value)
 
+/**
+ * Raised while a call's stage is on its way. The server's text channel shows
+ * for a moment on the way past, and reading it then would mark it read unseen,
+ * so the stage counts as open already (onScreen). Not `viewedVoiceId`: that
+ * stays set after a call ends, and the channel under it would never be read.
+ */
+const stageComing = ref(0)
+const whileStageComes = async (work: () => Promise<unknown>): Promise<void> => {
+  stageComing.value++
+  try { await work() } finally { stageComing.value-- }
+}
+
 const currentCall = computed<{ id: string; kind: 'dm' | 'group' | 'channel'; name: string } | null>(() => {
   if (view.value === 'dm'    && activeDM.value)    return { id: activeDM.value.id,    kind: 'dm',    name: activeDM.value.name }
   if (view.value === 'group' && activeGroup.value) return { id: activeGroup.value.id, kind: 'group', name: groupDisplayName(activeGroup.value) }
@@ -830,12 +890,12 @@ const returnToCall = () => {
   // "return to call" would land you next to the call instead of on it).
   const vc = callVoiceChannel.value
   if (vc) {
-    const showStage = () => viewVoiceChannel(vc.id)
+    const showStage = () => { if (!unmounted) viewVoiceChannel(vc.id) }
     // Already in the right server: no navigation needed, but the stage may
     // still be closed (you were reading a different channel), so re-assert it.
     if (activeServerId.value === vc.serverId && view.value === 'server') { showStage(); return }
     const srv = servers.value.find(s => s.id === vc.serverId)
-    if (srv) void openServer(srv).then(showStage)
+    if (srv) void whileStageComes(() => openServer(srv).then(showStage))
     return
   }
   // A group or a DM. The kind is not asked for first: `activeKind` is set only
@@ -845,6 +905,15 @@ const returnToCall = () => {
   const target = callConversation(id, voice.activeKind, groupsData.value, dmsData.value)
   if (target?.kind === 'group') openGroup(target.group)
   else if (target?.kind === 'dm') openDM(target.dm)
+}
+/** The computer's panel and the phone's bar: going back to the call is choosing it. */
+const backToCall = () => {
+  joins.drop()
+  returnToCall()
+}
+const backFromBar = () => {
+  joins.drop()
+  showPhoneCall()
 }
 // ── The phone call screen ───────────────────────────────────────────────────
 // On a touch phone (noPushToTalkKey: a small screen AND a finger — never the
@@ -882,8 +951,16 @@ const callInView = computed(() => callConvId.value !== null && viewedConvId.valu
 let phoneCallWanted = false
 
 /** Bring the screen up, going to the call's conversation first if need be. */
-const showPhoneCall = () => {
-  if (!callInView.value) returnToCall()
+/**
+ * `comingUp`: a call that has only now started, answered from a ring or a
+ * notification. The chat opened for it, a person's or a group's, is found under
+ * Chats. Going back to a call by its bar keeps the tab.
+ */
+const showPhoneCall = (comingUp?: boolean) => {
+  if (!callInView.value) {
+    returnToCall()
+    if (comingUp === true && callInView.value && (view.value === 'dm' || view.value === 'group')) mobileNav.setHome('chats')
+  }
   if (!callInView.value) { phoneCallWanted = true; return }
   phoneCallWanted = false
   // The members sheet and its scrim sit above the call screen; nothing may be
@@ -902,11 +979,26 @@ const showPhoneCall = () => {
  */
 const callSurfaceUp = computed(() => voice.connected || voice.connecting || callFailedId.value !== null)
 
+/**
+ * From Voice or You (Your music), a call's screen goes away onto that tab, not onto the server's text
+ * channel under it, which would then be read. Only with the call's stage up:
+ * a channel opened meanwhile (a notification) stays.
+ */
+const backToVoice = () => { if (isMobile.value && (mobileNav.tab.value === 'voice' || mobileNav.tab.value === 'you') && view.value === 'server' && viewedVoiceId.value) mobileNav.backToList() }
+const onCallMinimize = () => {
+  backToVoice()
+  viewedVoiceId.value = null
+  // Going back to a call by its bar opens its server under whatever list is up.
+  followTab()
+}
 // Joining or connecting opens it; the call ending (left, or a failed join's
 // hold over) puts it away.
 watch(callSurfaceUp, (up, was) => {
-  if (up && !was && noPushToTalkKey.value) showPhoneCall()
+  if (up && !was && noPushToTalkKey.value) showPhoneCall(true)
   if (!up) { phoneCallWanted = false; minimizePhoneCall() }
+  // Not while another room is on its way: the call before it is left first.
+  if (!up && !stageComing.value) backToVoice()
+  if (!up && !stageComing.value) followTab()
 })
 // Opening the voice channel you are in: its stage is the screen on a phone.
 watch(voiceStageOpen, open => { if (open && noPushToTalkKey.value) showPhoneCall() })
@@ -1249,8 +1341,8 @@ const railPreview = computed(() => {
      * particular line is not available to be shown — inventing it would be a
      * label that lies. These are the states we actually hold.
      */
-    sub: serverUnread(srv.id, channelMuted)
-      ? `${serverUnread(srv.id, channelMuted)} unread`
+    sub: serverUnreads.value[srv.id]
+      ? `${countLabel(serverUnreads.value[srv.id])} unread`
       : liveVoiceChannel.value?.serverId === srv.id
         ? 'You are in voice'
         : (summary || null),
@@ -1351,13 +1443,17 @@ const railPreviewStyle = computed(() => ({
  */
 const joinVoiceChannel = (ch: Channel) => {
   if (ch.locked) { showToast(NO_ACCESS); return }
+  joins.drop()
+  // As in selectChannel: the stage draws only in the server view.
+  if (isMobile.value && ch.serverId === activeServerId.value) view.value = 'server'
   // The stage lives in the .chat pane, which on a phone is the pushed screen.
   // Without this you joined the call — occupant row, connected panel, audio —
   // while the stage itself sat entirely off screen at x=375, the exact mirror
   // of the bug selectChannel had. A no-op on desktop.
   mobileNav.openConversation()
   viewVoiceChannel(ch.id)
-  void vConnect(ch.id, 'channel', voiceChannelLabel(ch))
+  // Leaving the call before this one takes a moment, and no stage shows till then.
+  void whileStageComes(() => vConnect(ch.id, 'channel', voiceChannelLabel(ch)))
 }
 
 // ── The LIVE card (spec, Part 3A) ────────────────────────────────────────────
@@ -1514,7 +1610,7 @@ const onLiveWatch = () => {
   const t = liveTarget.value
   if (!t) return
   liveCard.close()
-  if (voice.connected && voice.activeConvId === t.channelId) { void goToStream(t.channelId, t.o.id); return }
+  if (voice.connected && voice.activeConvId === t.channelId) { joins.drop(); void goToStream(t.channelId, t.o.id); return }
   const ch = voiceChannelById(t.channelId)
   if (!ch) return
   pendingChannel = t.channelId
@@ -1882,7 +1978,7 @@ const musicRoomChoices = computed(() => {
 })
 
 /**
- * Join a room from the music modal.
+ * Join a room of a server, from the music modal or the phone's Voice tab.
  *
  * Fetches the server first when its channels are not loaded. Presence
  * arrives for every server you belong to at connect, but channel lists are
@@ -1894,28 +1990,41 @@ const musicRoomChoices = computed(() => {
  * still the call that was chosen last: another one may have been picked, and
  * joined, since.
  */
+const joinRoom = async (serverId: string, channelId: string): Promise<void> => {
+  if (joins.isWaiting(channelId)) return
+  const stillWanted = claimCall()
+  const done = joins.begin(channelId, stillWanted)
+  try {
+    const find = () => (channelsByServer.value[serverId] ?? []).find(c => c.id === channelId)
+    let ch = find()
+    if (!ch) {
+      try { await loadServerDetail(serverId) } catch { /* reported below */ }
+      if (unmounted || !stillWanted()) return
+      ch = find()
+    }
+    if (!ch) { showToast('That channel could not be opened.'); return }
+
+    musicModal.value = false
+    // Enter the server first when you are not already in it. joinVoiceChannel
+    // only points the stage at a channel and connects; it does not navigate,
+    // so from the Friends view you joined the call for real and then watched
+    // a screen with no call on it. Same two-step as "return to call".
+    const srv = servers.value.find(sv => sv.id === serverId)
+    // The join is inside the hold: between the two the landing channel would be read.
+    if (srv && activeServerId.value !== serverId) {
+      await whileStageComes(async () => {
+        await openServer(srv)
+        if (unmounted || !stillWanted()) return
+        // Looked up again: deleted or locked during the wait means no join.
+        const now = joinable(find(), failedOpen === serverId)
+        if (now) joinVoiceChannel(now)
+      })
+    } else joinVoiceChannel(ch)
+  } finally { done() }
+}
 const joinFromMusic = async (channelId: string): Promise<void> => {
   const serverId = voiceRoomServers.value[`voice:${channelId}`]
-  if (!serverId) return
-  const stillWanted = claimCall()
-  const find = () => (channelsByServer.value[serverId] ?? []).find(c => c.id === channelId)
-  let ch = find()
-  if (!ch) {
-    try { await loadServerDetail(serverId) } catch { /* reported below */ }
-    if (unmounted || !stillWanted()) return
-    ch = find()
-  }
-  if (!ch) { showToast('That channel could not be opened.'); return }
-
-  musicModal.value = false
-  // Enter the server first when you are not already in it. joinVoiceChannel
-  // only points the stage at a channel and connects; it does not navigate,
-  // so from the Friends view you joined the call for real and then watched
-  // a screen with no call on it. Same two-step as "return to call".
-  const srv = servers.value.find(sv => sv.id === serverId)
-  if (srv && activeServerId.value !== serverId) await openServer(srv)
-  if (unmounted || !stillWanted()) return
-  joinVoiceChannel(ch)
+  if (serverId) await joinRoom(serverId, channelId)
 }
 
 /**
@@ -2168,7 +2277,8 @@ const detailsMembers = computed(() => {
 
 // Leaving the conversation must not strand you on the details of a chat you
 // are no longer in.
-watch([activeDM, activeGroup], () => { showDetails.value = false })
+// By id: a group's row is a new object every time the list is loaded again.
+watch([() => activeDM.value?.id, () => activeGroup.value?.id], () => { showDetails.value = false })
 
 // ── Computed ───────────────────────────────────────────────────────────────
 // groupedChannels / activeChannel / activeServer are all computeds off
@@ -2691,14 +2801,17 @@ const conversations = computed<Convo[]>(() => {
     (Number(isPinned(b.id)) - Number(isPinned(a.id))) || (b.ts - a.ts))
 })
 
-// ── Unread DMs and group chats ──────────────────────────────────────────────
-// The count on a DM or group row is only worth showing if it is still there
-// after a reload, so "read" is a marker the server keeps (readSync.ts) and the
-// counts come back with the two lists (loadFriends, loadMyGroups).
+// ── Unread DMs, group chats and channels ────────────────────────────────────
+// A count is only worth showing if it is still there after a reload, so "read"
+// is a marker the server keeps (readSync.ts) and the counts come back with the
+// lists (loadFriends, loadMyGroups, loadChannelCounts).
 /** An answer can arrive after sign-out, and must not act for whoever signed in next. */
 let unmounted = false
 onBeforeUnmount(() => { unmounted = true })
-const readSync = createReadSync((kind, id) => (kind === 'dm' ? api.markDMRead(id) : api.markGroupRead(id)))
+const readSync = createReadSync((kind, id) => (
+  kind === 'dm' ? api.markDMRead(id) : kind === 'group' ? api.markGroupRead(id) : api.markChannelRead(id)))
+/** So a list asked for before a reading cannot bring the count back. */
+const chatReads = createChatReads()
 /** One message, one sound and one count, however often the wire hands it over. */
 const firstSight = createSeenIds()
 /**
@@ -2709,13 +2822,21 @@ const firstSight = createSeenIds()
 const readConversation = (kind: 'dm' | 'group', id: string): void => {
   const row = kind === 'dm' ? dmsData.value.find(x => x.id === id) : groupsData.value.find(x => x.id === id)
   if (row) row.unread = undefined
+  if (row && isGroupRow(row)) row.mentions = undefined
+  chatReads.read(id)
   readSync.now(kind, id)
 }
-/** Whether the chat is the one on screen with the window in front: nothing arriving there is news. */
-const lookingAt = (kind: 'dm' | 'group', id: string): boolean =>
-  appFocused.value && (kind === 'dm'
-    ? view.value === 'dm' && activeDM.value?.id === id
-    : view.value === 'group' && activeGroup.value?.id === id)
+/** The only way a channel becomes read, for the same reason. */
+const readChannel = (cid: string): void => {
+  clearUnread(cid)
+  clearAlert(cid)
+  readSync.now('channel', cid)
+}
+/** Whether that conversation is on screen with the window in front: nothing arriving there is news. */
+const lookingAt = (kind: ReadKind, id: string): boolean => {
+  const c = onScreen()
+  return appFocused.value && c?.kind === kind && c.id === id
+}
 
 /**
  * What the rail lists under the Skycord logo: the unread chats the sidebar
@@ -2730,6 +2851,7 @@ const homeUnreadView = computed(() => homeUnread(
   isConvMuted,
 ))
 const openHomeUnread = (u: { kind: 'dm' | 'group' | 'server'; id: string }): void => {
+  joins.drop()
   if (u.kind === 'server') { openNotices(serverOfConv(u.id)); return }
   if (u.kind === 'dm') { const dm = dmsData.value.find(d => d.id === u.id); if (dm) void openDM(dm) }
   else { const g = groupsData.value.find(x => x.id === u.id); if (g) void openGroup(g) }
@@ -2808,24 +2930,52 @@ const currentTypers = computed(() => {
  * Two sources feed this — message history and the friends list — and they
  * arrive in either order, so a row already carrying a real last message must
  * not be flattened by the blank one a friend row supplies.
+ *
+ * `asked` comes with the message history only: what the rows showed when it was
+ * asked for, to weigh its counts and lines against what has happened since.
  */
-const mergeDMs = (incoming: DM[]) => {
+const mergeDMs = (incoming: DM[], asked?: {
+  count: (id: string, now: number, server: number) => number
+  activeAt: Map<string, number | undefined>
+}) => {
   const byId = new Map(dmsData.value.map(d => [d.id, d]))
   for (const next of incoming) {
-    const cur = byId.get(next.id)
-    if (!cur) { dmsData.value.push(next); byId.set(next.id, next); continue }
-    cur.name   = next.name
-    cur.avatar = next.avatar
-    cur.status = next.status
-    // The server's count, once: never over a live one, never for the chat on screen.
-    if (next.unread && cur.unread === undefined && !lookingAt('dm', next.id)) cur.unread = next.unread
-    if (next.lastMsg) cur.lastMsg = next.lastMsg
-    if (next.lastActiveAt) cur.lastActiveAt = next.lastActiveAt
+    let cur = byId.get(next.id)
+    if (!cur) {
+      dmsData.value.push(next)
+      cur = dmsData.value[dmsData.value.length - 1]!
+      byId.set(next.id, cur)
+    } else {
+      cur.name   = next.name
+      cur.avatar = next.avatar
+      cur.status = next.status
+      // A friend row says nothing about a line. A line that landed here while the
+      // list was on its way is newer than the list's; otherwise the list's is taken
+      // whole, so its time never sits on an older text. (The server's list leaves
+      // call lines out: "Call ended" shows until a reload.)
+      if (asked && cur.lastActiveAt === asked.activeAt.get(next.id)) {
+        copyLine(cur, next)
+        cur.lastActiveAt = next.lastActiveAt
+      }
+    }
+    // A friend row says nothing about counts, and must not clear one.
+    if (!asked) continue
+    const looking = lookingAt('dm', next.id)
+    cur.unread = (looking ? 0 : asked.count(next.id, cur.unread ?? 0, next.unread ?? 0)) || undefined
+    // The server still counts what is on screen: tell it, or a reload brings the count back.
+    if (looking && next.unread) readConversation('dm', next.id)
   }
 }
 
-const loadFriends = async () => {
-  apiLoading.value = true
+// Both lists are loaded again after a reconnect, so two requests can be out at once.
+const friendsAnswer = createLatestAnswer()
+const dmsAnswer = createLatestAnswer()
+const groupsAnswer = createLatestAnswer()
+
+/** `quiet` is for loading again behind a list that is already there. */
+const loadFriends = async (quiet = false) => {
+  if (!quiet) apiLoading.value = true
+  const latest = friendsAnswer()
   try {
     // Prefs ride along with the boot fetch so the sidebar can order itself
     // without visibly reshuffling after first paint — but they are NOT allowed
@@ -2834,6 +2984,7 @@ const loadFriends = async () => {
     // (the DM list is rebuilt from friends). Pin/mute are a nicety; the
     // conversation list is the app. Worst case here is an unsorted sidebar.
     const [fr, pnd] = await Promise.all([getFriends(), getPending()])
+    if (unmounted || !latest()) return
     api.getConvPrefs()
       .then(cp => { if (!unmounted) setAllConvPrefs(cp.prefs || {}) })
       .catch(e => console.warn('[prefs] pin/mute unavailable — sidebar unsorted', e))
@@ -2848,16 +2999,25 @@ const loadFriends = async () => {
     // Conversations you've actually had, whoever you're friends with now.
     // Detached like prefs above: if this fails you lose history-only DMs for
     // the session, not the whole sidebar.
+    const asked = {
+      count: chatReads.asked(dmsData.value),
+      activeAt: new Map(dmsData.value.map(d => [d.id, d.lastActiveAt])),
+    }
+    const latestDMs = dmsAnswer()
     api.getMyDMs()
-      .then(({ dms }) => mergeDMs(dms.map(d => ({
-        id:       d.id,
-        name:     d.displayName || d.username,
-        avatar:   avatarFor(d.username, d.avatar),
-        status:   d.status as any,
-        lastMsg:  previewText({ content: d.lastMessage, summary: d.lastAttachments }),
-        lastActiveAt: d.lastMessageAt ? +new Date(d.lastMessageAt) : 0,
-        unread:   d.unread && d.unread > 0 ? d.unread : undefined,
-      }))))
+      .then(({ dms }) => {
+        if (unmounted || !latestDMs()) return
+        mergeDMs(dms.map(d => ({
+          id:       d.id,
+          name:     d.displayName || d.username,
+          avatar:   avatarFor(d.username, d.avatar),
+          status:   d.status as any,
+          lastMsg:  previewText({ content: d.lastMessage, summary: d.lastAttachments }),
+          lastAuthorId: d.lastAuthorId ?? null,
+          lastActiveAt: d.lastMessageAt ? +new Date(d.lastMessageAt) : 0,
+          unread:   d.unread && d.unread > 0 ? d.unread : undefined,
+        })), asked)
+      })
       .catch(e => console.warn('[dms] history unavailable — showing friends only', e))
 
     // Friends get a row too, so you can start a conversation that doesn't
@@ -2873,7 +3033,7 @@ const loadFriends = async () => {
   } catch (e) {
     console.error('[loadFriends]', e)
   } finally {
-    apiLoading.value = false
+    if (!quiet) apiLoading.value = false
   }
 }
 
@@ -2931,14 +3091,32 @@ const toGroup = (g: any): Group => ({
 })
 
 const loadMyGroups = async () => {
+  const count = chatReads.asked(groupsData.value)
+  const before = groupsData.value.map(g => ({ id: g.id, lastMessageAt: g.lastMessageAt }))
+  const mentioned = chatReads.asked(groupsData.value.map(g => ({ id: g.id, unread: g.mentions })))
+  const latest = groupsAnswer()
   try {
     const data = await getMyGroups()
-    // The count is added here and not in toGroup: a group:updated goes through
-    // toGroup too, and it carries no count, so it must not be able to erase one.
-    groupsData.value = data.groups.map(g => ({
+    if (unmounted || !latest()) return
+    // The counts and the last line are added here and not in toGroup: a
+    // group:updated goes through toGroup too, and it carries neither, so it
+    // must not be able to erase them.
+    const listed: Group[] = data.groups.map(g => ({
       ...toGroup(g),
-      ...(g.unread > 0 && !lookingAt('group', g.id) ? { unread: g.unread as number } : {}),
+      lastMsg: previewText({ content: g.lastMessage, summary: g.lastAttachments }),
+      lastAuthorId: g.lastAuthorId ?? null,
+      lastAuthorName: g.lastAuthorName ?? null,
+      lastSystem: g.lastSystem ?? null,
+      unread: g.unread,
+      mentions: g.mentions,
     }))
+    groupsData.value = mergeGroups(before, groupsData.value, listed,
+      (id, now, server) => lookingAt('group', id) ? 0 : count(id, now, server), mentioned)
+    // The open group's header reads its own copy of the row.
+    const open = groupsData.value.find(g => g.id === activeGroup.value?.id)
+    if (open) activeGroup.value = open
+    // The server still counts what is on screen: tell it, or a reload brings the count back.
+    for (const g of data.groups) if (g.unread && lookingAt('group', g.id)) readConversation('group', g.id)
   } catch (e) { console.error('[loadMyGroups]', e) }
 }
 
@@ -2997,32 +3175,29 @@ const loadNewerMessages = async () => {
 }
 
 /**
- * After the page's connection was let go in the background and is back: pull in
- * what a conversation missed, merged into what is already on screen
+ * After the connection was lost, or let go in the background, and is back: pull
+ * in what a conversation missed, merged into what is already on screen
  * (mergeCaughtUp keeps the order). Gentler than jumpToPresent — no skeleton, no
  * jump to the bottom for someone reading up the page.
  *
- * `anchor` is the newest message the page had BEFORE the new socket came up:
- * read after, it could be one that arrived live in the meantime, and everything
- * between would be skipped. Pages are capped so a very long absence cannot loop;
- * a window left short of the end stays non-live and offers "Jump to present".
+ * `anchors` is catchUpAnchors' answer, taken before anything can arrive over
+ * the new socket: read after, it could be a message that came live, and
+ * everything between would be skipped.
  */
-const CATCH_UP_PAGES = 20
-const catchUpConversation = async (c: { kind: ConvKind; id: string }, anchor: string | undefined) => {
-  try {
-    if (!anchor) { if (sameConv(c)) await jumpToPresent(); return }   // nothing to anchor on: load it as if opened
-    for (let i = 0; i < CATCH_UP_PAGES && anchor; i++) {
-      const page = await fetchHistory(c, { after: anchor })
-      if (unmounted || !sameConv(c)) return
-      const got = toClient(page)
-      // The list is read again here: a message may have come over the new socket meanwhile.
-      setWindow(c.kind, c.id, mergeCaughtUp(getMsgList(), got),
-        { hasOlder: windowOf(c.kind, c.id).hasOlder, hasNewer: page.hasNewer })
-      if (!page.hasNewer) return
-      anchor = got[got.length - 1]?.dbId
-    }
-  } catch (e) { console.error('[catchUpConversation]', e) }
-}
+const catchUpConversation = (c: { kind: ConvKind; id: string }, anchors: readonly string[]) => catchUp(anchors, {
+  onScreen: () => !unmounted && sameConv(c),
+  loading: () => history.loading.value,
+  has: id => getMsgList().some(m => m.dbId === id),
+  live: () => windowOf(c.kind, c.id).live,
+  fetchAfter: async after => {
+    const page = await fetchHistory(c, { after })
+    return { messages: toClient(page), hasNewer: !!page.hasNewer }
+  },
+  // The list is read again here: a message may have come over the new socket meanwhile.
+  merge: page => setWindow(c.kind, c.id, mergeCaughtUp(getMsgList(), page.messages),
+    { hasOlder: windowOf(c.kind, c.id).hasOlder, hasNewer: page.hasNewer }),
+  jumpToPresent,
+})
 
 /** Back to the newest messages: reload the conversation, whatever spot was left in it. */
 const jumpToPresent = async () => {
@@ -3031,6 +3206,7 @@ const jumpToPresent = async () => {
 }
 
 const openGroup = async (group: Group) => {
+  joins.drop()
   if (!groupsData.value.find(g => g.id === group.id)) groupsData.value.unshift(group)
   activeGroup.value = group
   activeDM.value    = null
@@ -3042,7 +3218,6 @@ const openGroup = async (group: Group) => {
   // greeted you with the member list and an "Invite to Group DM" button
   // covering the messages you came to read.
   membersOpen.value = !isMobile.value
-  readConversation('group', group.id)
   await history.open({ kind: 'group', id: group.id })
 }
 
@@ -3057,6 +3232,9 @@ const NO_ACCESS = "You don't have access to that channel"
 const selectChannel = async (ch: Channel) => {
   if (ch.type !== 'text') return
   if (ch.locked) { showToast(NO_ACCESS); return }
+  joins.drop()
+  // A phone's server list can be tapped before the view has followed it.
+  if (isMobile.value) view.value = 'server'
   // Push to the conversation screen, same as openDM/openGroup/openFriends.
   // A no-op on desktop. This was missing because until the rail came back a
   // channel could not be tapped on a phone at all, so opening one loaded the
@@ -3127,20 +3305,25 @@ const handleGroupJoined = async (rawGroup: any) => {
 const handleServerJoined = async (
   server: any, channel?: { id: string; name: string } | null,
 ) => {
+  joins.drop()   // before this takes its own claim
   joinPromptCode.value = null   // close the direct-link modal, if that's how we got here
   if (!channel) { await onServerCreated(server.id); return }
   const stillWanted = claimCall()
-  await onServerCreated(server.id)
-  if (unmounted || !stillWanted()) return
-  // An invite to a voice channel does not merely deliver you to the server —
-  // it delivers you to the room. Resolved against the freshly-cached channel
-  // list rather than trusting the id blind: joinVoiceChannel needs the whole
-  // Channel object, and the list has just been written by receiveDetail.
-  const ch = channelsByServer.value[server.id]?.find(c => c.id === channel.id)
-  // Gone between the preview and now, or somehow not in the payload. The join
-  // itself succeeded, so this stays silent rather than throwing an error at
-  // someone who did land where the link's primary promise said.
-  if (ch) joinVoiceChannel(ch)
+  const done = joins.begin(channel.id, stillWanted)
+  // Bound for a room, the text channel shown on the way in is only passed by.
+  await whileStageComes(async () => {
+    await onServerCreated(server.id)
+    if (unmounted || !stillWanted()) return
+    // An invite to a voice channel does not merely deliver you to the server —
+    // it delivers you to the room. Resolved against the freshly-cached channel
+    // list rather than trusting the id blind: joinVoiceChannel needs the whole
+    // Channel object, and the list has just been written by receiveDetail.
+    const ch = channelsByServer.value[server.id]?.find(c => c.id === channel.id)
+    // Gone between the preview and now, or somehow not in the payload. The join
+    // itself succeeded, so this stays silent rather than throwing an error at
+    // someone who did land where the link's primary promise said.
+    if (ch) joinVoiceChannel(ch)
+  }).finally(done)
 }
 
 const doLeaveGroup = async (groupId: string) => {
@@ -3192,7 +3375,7 @@ const doLeaveServer = (sid: string) => {
         // below.
         const wasHere = activeServerId.value === sid
         removeServer(sid)
-        if (wasHere) openFriends()
+        if (wasHere) leaveLostServer()
       } catch (e) { console.error('[doLeaveServer]', e); showToast('Couldn’t leave the server') }
     },
   })
@@ -3246,7 +3429,7 @@ const setupSocket = () => {
       // without feeding the "jump to present" count, which is for what others said.
       if (windowOf('dm', partnerId).live) pushDMMessage(partnerId, msg)
       const mine = dmsData.value.find(d => d.id === partnerId)
-      if (mine) { mine.lastMsg = previewText(payload); mine.lastActiveAt = Date.now() }
+      if (mine) noteLast(mine, payload)
       return
     }
 
@@ -3258,26 +3441,26 @@ const setupSocket = () => {
     if (!system) unhideOnNews(partnerId)
     const dm = dmsData.value.find(d => d.id === partnerId)
     if (dm) {
-      dm.lastMsg = previewText(payload)
-      dm.lastActiveAt = Date.now()
+      noteLast(dm, payload)
       if (!system) {
         // Away: it is news. Reading it as it lands: it is not, and the server's
         // marker follows it, or a reload would bring it back as unread.
         if (!lookingAt('dm', partnerId)) dm.unread = (dm.unread || 0) + 1
-        else readSync.soon('dm', partnerId)
+        else { chatReads.read(partnerId); readSync.soon('dm', partnerId) }
       }
     } else {
       // New person messaged us — add to DM list
-      dmsData.value.unshift({
+      const row: DM = {
         id:      partnerId,
         name:    payload.authorName,
         avatar:  payload.authorAvatar || avatarFor(payload.authorName),
         avatarCrop: payload.authorAvatarCrop ?? null,
         status:  'online' as any,
-        lastMsg: previewText(payload),
+        lastMsg: '',
         unread:  system ? undefined : 1,
-        lastActiveAt: Date.now(),
-      })
+      }
+      noteLast(row, payload)
+      dmsData.value.unshift(row)
     }
     if (!system) consider({
       type: 'dm', messageId: String(payload._id ?? payload.id ?? ''), partnerId,
@@ -3367,11 +3550,16 @@ const setupSocket = () => {
     if (!mine && !system) unhideOnNews(groupId)
     const g = groupsData.value.find(x => x.id === groupId)
     if (g) {
-      g.lastMsg = previewText(payload)
-      g.lastMessageAt = payload.createdAt || new Date().toISOString()
+      noteLast(g, payload)
       if (!mine && !system) {
-        if (!lookingAt('group', groupId)) g.unread = (g.unread || 0) + 1
-        else readSync.soon('group', groupId)
+        if (!lookingAt('group', groupId)) {
+          g.unread = (g.unread || 0) + 1
+          // The message does not say whom it mentions, so read it as notifications
+          // do. Not @everyone: the server stores none in a group, and a reload would
+          // take it away again.
+          if (mentionsMe(payload.content, noticeMe())) g.mentions = (g.mentions || 0) + 1
+        }
+        else { chatReads.read(groupId); readSync.soon('group', groupId) }
       }
     }
     if (!system) consider({
@@ -3388,14 +3576,7 @@ const setupSocket = () => {
     // 201 response. Either way, having the id means we have the message.
     if (payload._id && getChannelMessages(channelId).some(m => m.dbId === payload._id)) return
     if (!holdIfAway('channel', channelId)) pushChannelMessage(channelId, toClientMessage(payload, authUser.value?.id))
-    // The stage hides the text pane without touching activeChannelId (see
-    // `viewedVoiceId`'s declaration in useServers), so a channel sitting
-    // underneath the stage must NOT count as "looking" — otherwise messages
-    // arriving there while you watch the call are silently swallowed: no
-    // unread badge (guarded here) and no sound (ruleState's `open` applies
-    // the same `!voiceStageOpen`).
-    const looking = view.value === 'server' && activeChannelId.value === channelId && !voiceStageOpen.value && appFocused.value
-    if (!looking) markUnread(channelId)
+    const looking = lookingAt('channel', channelId)
     const event = (home: ReturnType<typeof channelHome>): Incoming => {
       const serverId = home?.srv.id ?? payload.serverId ?? ''
       return {
@@ -3411,7 +3592,17 @@ const setupSocket = () => {
     let home = channelHome(channelId)
     // For you at this channel's level: a mention, or anything in a channel
     // set to All Messages. That is what the badge counts.
-    const alerts = classify(event(home), ruleState()) !== null
+    const kind = classify(event(home), ruleState())
+    // A server's icon finds a channel through its list or its row: a count for
+    // one with neither would show nowhere. Asked before it is counted below,
+    // so the answer is weighed against that count.
+    if (!home && !channelRows.value[channelId]) countAsker.unknown(channelId)
+    // Read as it lands, or counted: muted or not, with mentions kept apart too.
+    if (looking) {
+      clearUnread(channelId)
+      readSync.soon('channel', channelId)
+    } else markUnread(channelId, kind === 'mention')
+    const alerts = kind !== null
     if (!looking && alerts) noteAlert(channelId)
     void (async () => {
       // A server not opened this session has no channel list loaded. Fetch
@@ -3532,6 +3723,7 @@ const setupSocket = () => {
       const couldRead = abilities.value.readHistory
       try { await refreshServerAccess(sid) }
       catch (e) { console.error('[onServerAccessChanged]', e); return }
+      void refreshChannelCounts()
       // The store has landed them on another channel (the same recovery as a
       // deleted one), or their right to read this one's history has changed.
       if (view.value === 'server' && activeServerId.value === sid && activeChannelId.value
@@ -3584,15 +3776,19 @@ const setupSocket = () => {
     if (!switchTo) return
     const dest = Object.values(channelsByServer.value).flat().find(c => c.id === switchTo && c.type === 'voice')
     if (!dest) return
-    if (viewedVoiceId.value === p.fromChannelId) viewVoiceChannel(dest.id)
-    void vConnect(dest.id, 'channel', voiceChannelLabel(dest))
+    const watching = viewedVoiceId.value === p.fromChannelId
+    if (watching) viewVoiceChannel(dest.id)
+    const move = () => vConnect(dest.id, 'channel', voiceChannelLabel(dest))
+    // Leaving the old room takes a moment, and the stage you were on is gone till then.
+    if (watching) void whileStageComes(move)
+    else void move()
     showToast(`You were moved to ${dest.name}`)
   })
 
   socketOn('onServerDeleted', (p: any) => {
     const wasHere = activeServerId.value === p.serverId
     removeServer(p.serverId)
-    if (wasHere) openFriends()
+    if (wasHere) leaveLostServer()
   })
 
   // Neither event carries a memberCount field (confirmed again here — see
@@ -3620,7 +3816,7 @@ const setupSocket = () => {
       removeServer(p.serverId)
       if (serverSettingsFor.value === p.serverId) serverSettingsFor.value = null
     }
-    if (act.openFriends) { if (told) openNotices(p.serverId); else openFriends() }
+    if (act.openFriends) { if (told) openNotices(p.serverId); else leaveLostServer() }
     // Same server's dialog open on a person who is now gone (or on us). A ban
     // stays: it works on someone who has left, and that may be why they left.
     const m = modAction.value
@@ -3639,7 +3835,7 @@ const setupSocket = () => {
       type: 'server', noticeId: n.id, serverId: n.serverId, serverName: n.serverName,
       content: noticePreview(n), good: n.kind === 'unban',
     }, serverIconFor(n.serverName, n.serverIcon))
-    if (appFocused.value && view.value === 'notices' && noticeServerId.value === n.serverId) readNotices(n.serverId)
+    if (inView() && view.value === 'notices' && noticeServerId.value === n.serverId) readNotices(n.serverId)
   })
 
   // ── Live message updates from partner / group ──────────────────────────────
@@ -3690,12 +3886,12 @@ const handleTyping = () => {
 
 // ── Navigation ─────────────────────────────────────────────────────────────
 const openDM = async (dm: DM) => {
+  joins.drop()
   // Make sure DM is in the list
   if (!dmsData.value.find(d => d.id === dm.id)) dmsData.value.unshift(dm)
   activeDM.value = dm
   view.value = 'dm'
   mobileNav.openConversation()   // no-op on desktop; pushes the screen on a phone
-  readConversation('dm', dm.id)
   await history.open({ kind: 'dm', id: dm.id })
 }
 
@@ -3711,7 +3907,7 @@ const openNotices = (sid: string): void => {
   mobileNav.openConversation()   // no-op on desktop; pushes the screen on a phone
   // You can land here from a kick with the window in the background. Then it is
   // still news, and coming back to the window reads it, as it does a DM.
-  if (appFocused.value) readNotices(sid)
+  if (inView()) readNotices(sid)
 }
 /**
  * What servers have told you, fetched on every connect: at boot, and after a
@@ -3726,7 +3922,7 @@ const syncNotices = async (): Promise<void> => {
   const asked = noticeAccount()
   if (!applyFetchedNotices((await api.getServerNotices()).notices, asked)) return
   for (const t of noticeThreads.value) if (t.unread > 0) unhideConv(noticeConvId(t.serverId))
-  if (appFocused.value && openThread.value) readNotices(openThread.value.serverId)
+  if (inView() && openThread.value) readNotices(openThread.value.serverId)
   const doubtful = noticeThreads.value.filter(t => servers.value.some(s => s.id === t.serverId))
   if (!doubtful.length) return
   const list = (await api.getMyServers()).servers
@@ -3742,6 +3938,55 @@ const syncNotices = async (): Promise<void> => {
   }
 }
 watch(socketConnected, on => { if (on) void syncNotices().catch(e => console.warn('[notices] unavailable', e)) }, { immediate: true })
+
+// ── Catching up ─────────────────────────────────────────────────────────────
+/**
+ * The answer can be late enough to bring a count to the channel on screen, so
+ * that one is read again. A channel it has with nothing unread was read on
+ * another device: its alert goes too.
+ */
+const loadAndReadCounts = async (): Promise<boolean> => {
+  const answered = await loadChannelCounts()
+  if (unmounted) return false
+  if (answered) {
+    readElsewhere(alertedChannels, channelRows.value, unreadChannels.value).forEach(clearAlert)
+  }
+  const c = appFocused.value ? onScreen() : null
+  if (c?.kind === 'channel') readChannel(c.id)
+  return answered
+}
+/** The only way the list of channel counts is asked for. */
+const countAsker = createCountAsker({
+  load: loadAndReadCounts,
+  listed: id => !!channelHome(id) || !!channelRows.value[id],
+  first: id => connectCatchUp.firstAskAbout(id),
+})
+const refreshChannelCounts = countAsker.ask
+const connectCatchUp = createConnectCatchUp({
+  catchUp: first => {
+    void refreshChannelCounts()
+    // Sign-in loads the chat lists itself; only a lost connection leaves them behind.
+    if (first) return
+    void loadFriends(true)
+    void loadMyGroups()
+    // And the rooms that did not come, while their tab is up.
+    if (voiceUp.value) retryRooms()
+  },
+})
+watch(socketConnected, on => { if (on) connectCatchUp.connected() }, { immediate: true })
+onBeforeUnmount(connectCatchUp.stop)
+// The open conversation is topped up too, without the lists' wait: somebody is
+// looking at it. The drop can be any, a rest of the page's own included.
+let lostConnection = false
+watch(socketConnected, up => {
+  if (!up) { lostConnection = true; return }
+  if (!lostConnection) return
+  lostConnection = false
+  const c = activeConv.value
+  // A window back in history pages for itself and has its own "Jump to present".
+  if (!c || !windowOf(c.kind, c.id).live) return
+  void catchUpConversation(c, catchUpAnchors(getMsgList(), authUser.value?.id))
+}, { flush: 'sync' })
 
 // ── Context menus ───────────────────────────────────────────────────────────
 // One handler set feeds every surface that shows a person, so the menu can't
@@ -4115,8 +4360,11 @@ const openConversationMenu = (e: MouseEvent, c: any) => {
     ])
     return
   }
+  // A swipe can mark a chat read, so its menu must too. The computer's is as it was.
+  const markRead = (kind: 'dm' | 'group', id: string, unread?: number) => isMobile.value && unread
+    ? [{ label: 'Mark as Read', icon: CheckCheck, onSelect: () => readByHand(kind, id) }] : []
   if (c.kind === 'dm') {
-    openMenu(e, dmMenu(
+    openMenu(e, [...markRead('dm', c.dm.id, c.dm.unread), ...dmMenu(
       {
         id: c.dm.id,
         channelId: dmConvId(authUser?.value?.id || '', c.dm.id),
@@ -4128,9 +4376,9 @@ const openConversationMenu = (e: MouseEvent, c: any) => {
         startCall:   userMenuHandlers.startCall,
         closeDM:     hideConv,
         deleteDM,
-      }))
+      })])
   } else {
-    openMenu(e, groupMenu({ id: c.group.id }, {
+    openMenu(e, [...markRead('group', c.group.id, c.group.unread), ...groupMenu({ id: c.group.id }, {
       ...convActions,
       // Both modals read `activeGroup`, so the group has to be opened first or
       // they'd act on whichever group happened to be selected.
@@ -4138,9 +4386,103 @@ const openConversationMenu = (e: MouseEvent, c: any) => {
       editGroup:   () => { openGroup(c.group); showEditGroup.value = true },
       hideGroup:   hideConv,
       leaveGroup:  (id) => doLeaveGroup(id),
-    }))
+    })])
   }
 }
+
+// ── The chat list on a phone ───────────────────────────────────────────────
+// Swipeable rows in place of the computer's (PhoneChatRow), fed by phoneRows.
+/** What the rows' times are written against: "14:05" has to turn into "Yesterday". */
+const rowNow = ref(Date.now())
+const rowClock = minuteClock(() => { rowNow.value = Date.now() })
+watch([isMobile, appFocused, shownList], () => rowClock(isMobile.value && shownList.value === 'home'), { immediate: true })
+onBeforeUnmount(() => rowClock(false))
+
+const personRooms = computed(() => roomsByPerson(voiceActivityByServer.value))
+/** The voice room a person is in, when it is one you can see and its server is loaded. */
+const roomOf = (userId: string): string | null => personRooms.value.get(userId) ?? null
+
+const phoneChats = computed<{ c: Convo; row: ReturnType<typeof phoneRow> }[]>(was => {
+  if (!isMobile.value) return []
+  // Hidden under another tab, the rows stay as drawn: loading forty servers' rooms
+  // must not work them out again each time.
+  if (shownList.value !== 'home') return was ?? []
+  const ctx: RowContext = {
+    me: authUser.value?.id ?? '', now: rowNow.value,
+    // On a phone no chat is open while the list is up, though the view still names one.
+    activeId: !mobileNav.onConversation.value ? null
+      : view.value === 'dm' ? activeDM.value?.id ?? null
+      : view.value === 'group' ? activeGroup.value?.id ?? null
+      : view.value === 'notices' && noticeServerId.value ? noticeConvId(noticeServerId.value) : null,
+    muted: isConvMuted, pinned: isPinned, inCall: convHasCall,
+    typing: typingUsers.value, roomOf, groupName: groupDisplayName,
+    presence: livePresence, serverIcon: serverIconFor,
+  }
+  return conversations.value.map(c => ({ c, row: phoneRow(c, ctx) }))
+})
+
+/** The tab bar's counts. Apart from the rows: who is typing and the time are nothing to it. */
+const phoneTabBadges = computed(() => tabBadges({
+  chats: conversations.value.map(c => ({
+    id: c.id,
+    unread: c.kind === 'dm' ? c.dm.unread : c.kind === 'group' ? c.group.unread : c.thread.unread,
+  })),
+  isMuted: isConvMuted,
+  servers: servers.value,
+  // The rail's own count, which leaves muted channels and servers out.
+  serverUnread: id => serverUnreads.value[id] ?? 0,
+  voice: voiceActivityByServer.value,
+}))
+
+/** The chat whose swipe buttons show. One at a time. */
+const openRow = ref<string | null>(null)
+const setRowOpen = (id: string, open: boolean) => { openRow.value = nextOpen(openRow.value, id, open) }
+const onRowTap = (e: MouseEvent) => {
+  const at = e.target as Element
+  const tap = tapWhileOpen(at.closest('.pc-row')?.getAttribute('data-chat') === openRow.value ? 'row'
+    : at.closest('.sidebar') ? 'list' : 'outside')
+  if (tap.close) openRow.value = null
+  if (tap.swallow) { e.preventDefault(); e.stopPropagation() }
+}
+// Android Back sends Escape to what carries data-overlay (androidBack.ts).
+const onRowKey = (e: KeyboardEvent) => { if (e.key === 'Escape') openRow.value = null }
+/** Only while a row is open, and in the capture phase: before a row, or the rail, hears the tap. */
+const listenForRow = (on: boolean) => {
+  if (on) {
+    document.addEventListener('click', onRowTap, true)
+    document.addEventListener('keydown', onRowKey)
+  } else {
+    document.removeEventListener('click', onRowTap, true)
+    document.removeEventListener('keydown', onRowKey)
+  }
+}
+watch(() => openRow.value !== null, listenForRow)
+onBeforeUnmount(() => listenForRow(false))
+watch([view, () => mobileNav.tab.value, () => mobileNav.onConversation.value, isMobile], () => { openRow.value = null })
+watch(() => rowStand(openRow.value, () => phoneChats.value), (now, before) => {
+  if (movedOn(before, now)) openRow.value = null
+})
+
+const openChat = (c: Convo) => {
+  joins.drop()
+  openRow.value = null
+  if (c.kind === 'dm') void openDM(c.dm)
+  else if (c.kind === 'group') void openGroup(c.group)
+  else openNotices(c.thread.serverId)
+}
+const openRowMenu = (e: MouseEvent, c: Convo) => {
+  openRow.value = null
+  openConversationMenu(e, c)
+}
+// A swipe, a button or the menu, chosen by hand: read whether or not the chat is on screen.
+const readByHand = (kind: 'dm' | 'group', id: string): void => {
+  readConversation(kind, id)
+  // Never on screen, so the app has not been told to take its notification away.
+  try { appBridge()?.seen?.({ kind, id }) } catch { /* the app's to report */ }
+}
+const readChat = (c: Convo): void => c.kind === 'server' ? readNotices(c.thread.serverId) : readByHand(c.kind, c.id)
+const toggleRowMute = (id: string) => void convActions.setMute(id, isConvMuted(id) ? null : 'forever')
+const toggleRowPin = (id: string) => void convActions.setPinned(id, !isPinned(id))
 
 // The sidebar header's chevron — the home for server-level actions (invite,
 // channel management, leave/delete) that had nowhere to live before. Also the
@@ -4170,7 +4512,9 @@ const serverMenuHandlers = () => ({
   // By the id the menu names: the rail's menu can be opened on a server
   // that is not the one open.
   markRead:      (sid: string) => {
-    for (const c of channelsByServer.value[sid] ?? []) { clearUnread(c.id); clearAlert(c.id) }
+    clearServerUnread(sid).forEach(clearAlert)
+    // No later request marks a whole server again, so a failure leaves a trace.
+    api.markServerRead(sid).catch(e => console.warn('[servers] not marked read', e))
   },
   invitePeople:  () => { showInvite.value = true },
   createChannel: () => { openCreateChannel(null) },
@@ -4200,18 +4544,16 @@ const serverSettingsFor = ref<string | null>(null)
 
 /** Right-click on a server's icon in the rail. */
 const openRailMenu = (e: MouseEvent, srv: Server) => {
-  const hasUnread = (channelsByServer.value[srv.id] ?? []).some(c => !!unreadChannels.value[c.id])
+  const hasUnread = serverUnread(srv.id) > 0
   openMenu(e, () => buildRailMenu(srv, serverMenuHandlers(), hasUnread))
 }
 
 const openServerMenu = (e: MouseEvent | KeyboardEvent) => {
   const s = activeServer.value
   if (!s) return
-  // Every channel of this server that currently carries a badge. Computed
-  // here rather than inside the menu builder because unread state belongs to
-  // the sidebar, not to the menu's shape.
-  const serverChannelIds = (channelsByServer.value[s.id] ?? []).map(c => c.id)
-  const hasUnread = serverChannelIds.some(id => !!unreadChannels.value[id])
+  // Computed here rather than inside the menu builder because unread state
+  // belongs to the sidebar, not to the menu's shape.
+  const hasUnread = serverUnread(s.id) > 0
 
   // Same handlers the sidebar-background menu uses — see serverMenuHandlers.
   const items = () => buildServerMenu(s, authUser.value?.id, serverMenuHandlers(), serverMenuAccess(s.id), hasUnread)
@@ -4405,7 +4747,8 @@ const openCategoryMenu = (e: MouseEvent, category: Category) => {
   const inIt = () => (channelsByServer.value[category.serverId] ?? []).filter(c => (c.category ?? null) === category.id)
   openMenu(e, () => buildCategoryMenu(category, canManageChannels.value, {
     ...notifyActions,
-    markRead: () => inIt().forEach(c => { clearUnread(c.id); clearAlert(c.id) }),
+    // Only what the server will take: it refuses voice and locked channels.
+    markRead: () => inIt().filter(c => c.type === 'text' && !c.locked).forEach(c => readChannel(c.id)),
     // The header's `+` and this row are the same action; both name the
     // category so the channel lands in the group the user pointed at.
     createChannel: (c) => openCreateChannel(c.id),
@@ -4535,6 +4878,7 @@ const openDMFromUser = (u: Record<string, any>) => {
 }
 
 const openFriends = () => {
+  joins.drop()
   view.value = 'friends'
   // On a phone the root screen is the conversation list, and Friends is
   // reached FROM it — so this pushes, exactly like opening a conversation.
@@ -4542,6 +4886,163 @@ const openFriends = () => {
   // list is what you see first rather than this.
   mobileNav.openConversation()
   activeDM.value = null
+}
+
+/** A server that was on screen and is gone. */
+const leaveLostServer = (): void => {
+  if (!isMobile.value) { openFriends(); return }
+  if (view.value !== 'server') return
+  if (mobileNav.onConversation.value || mobileNav.tab.value === 'servers') showTab('servers', false)
+  else view.value = 'friends'
+}
+
+// ── What a phone's tab does to the view ─────────────────────────────────────
+// Its lists are drawn by the tab alone; the view follows once one is up. Called
+// from showTab and from the way back, never from a watch on the view: that
+// changes while a notification is still opening its channel.
+/**
+ * Nothing here pushes a screen or reads anything: a list is up. `asked`: by a
+ * tap. A follow that runs by itself does not try a failed server again.
+ */
+const followTab = (asked = false): void => {
+  // Also a tap the slide has still to follow.
+  if (asked && mobileNav.tab.value === 'servers') failedOpen = null
+  if (unmounted || !isMobile.value || mobileNav.onConversation.value || pop.leaving()) return
+  // Without its channels a server did not open, and is opened again.
+  const serverUp = !!activeServer.value && !!channelsByServer.value[activeServer.value.id]
+  const to = viewFollows(mobileNav.tab.value, view.value, serverUp)
+  if (to === 'friends') { view.value = 'friends'; activeDM.value = null; return }
+  const next = to === 'server' ? serverToFollow(servers.value, activeServer.value, failedOpen, id => opening.has(id)) : null
+  if (next && !next.open) view.value = 'server'
+  else if (next) void openServer(next.server)
+  // None left to be on: a window widened from here must not draw an empty server.
+  else if (to === 'server' && noServers.value) { view.value = 'friends'; activeDM.value = null }
+}
+/** The pop's length (--dur-4). Changing the view sooner changes what the leaving screen shows. */
+const POP_MS = 340
+const pop = createPopWait(followTab, POP_MS)
+// At once, so that a server removed in the same breath finds the wait running.
+watch(() => mobileNav.onConversation.value, pop.changed, { flush: 'sync' })
+onBeforeUnmount(pop.stop)
+// The server under a phone's Servers tab has gone, or the first has arrived.
+watch([() => !!activeServer.value, () => servers.value.length], () => {
+  if (!isMobile.value || mobileNav.tab.value !== 'servers' || activeServer.value) return
+  // A conversation on its way off: the pop's own wait follows.
+  if (pop.leaving()) return
+  const first = servers.value[0]
+  if (!mobileNav.onConversation.value) followTab()
+  // Behind a message the list still has to be right: select one, leave the view.
+  else if (first && view.value !== 'server') void enterServer(first.id).catch(e => console.warn('[servers] none opened under the message', e))
+})
+// A window made narrow: the tab comes from what the computer had up.
+watch(isMobile, phone => {
+  if (!phone) return
+  if (mobileNav.tab.value === 'chats' || mobileNav.tab.value === 'servers') mobileNav.setHome(tabForView(view.value))
+  followTab()
+})
+
+/** Whether the rail's list has arrived: until then, none is not "no servers". */
+const serversLoaded = ref(false)
+const noServers = computed(() => serversLoaded.value && servers.value.length === 0)
+/** The list of servers was asked for and did not come. */
+const serversFailed = ref(false)
+const serversLost = computed(() => serversFailed.value && servers.value.length === 0)
+const loadRail = () => loadServers()
+  .then(() => {
+    // After a failure the Voice tab is waiting for rooms anew.
+    if (serversFailed.value) names.again(voiceUp.value)
+    serversLoaded.value = true
+    serversFailed.value = false
+  })
+  .catch(e => { console.warn('[servers] rail unavailable', e); serversFailed.value = true })
+const retryingServers = ref(false)
+const retryServers = async () => {
+  if (retryingServers.value) return
+  retryingServers.value = true
+  await loadRail()
+  if (unmounted) return
+  retryingServers.value = false
+}
+
+// ── The phone's Voice tab and the sheet of a room ──────────────────────────
+const voiceUp = computed(() => isMobile.value && mobileNav.tab.value === 'voice')
+/** Its list stays made once shown, as the chats' does (see homeMade). */
+const voiceMade = useKeptList(isMobile, () => voiceUp.value)
+/** Somebody is in a room there and no member list has come: their names and faces would be guesses. */
+const facesMissing = (sid: string): boolean => voiceUp.value && !!voiceActivityByServer.value[sid] && !membersByServer.value[sid]
+const names = createRoomNames({
+  needs: sid => !channelsByServer.value[sid] || facesMissing(sid),
+  load: sid => Promise.all([
+    channelsByServer.value[sid] ? null : loadServerDetail(sid),
+    facesMissing(sid) ? loadServerMembers(sid) : null,
+  ]),
+})
+onBeforeUnmount(() => names.stop())
+// The badge counts only rooms with a name, and a room has none until its server is loaded.
+watch(() => !isMobile.value ? '' : servers.value
+  .filter(s => voiceActivityByServer.value[s.id]?.some(r => r.channelName === null)).map(s => s.id).join(),
+ids => names.want(ids ? ids.split(',') : []))
+// The tab loads the rest, and members wherever somebody is in a room.
+watch([voiceUp, () => servers.value.map(s => (voiceActivityByServer.value[s.id] ? `${s.id}+` : s.id)).join()], ([up], [was]) => {
+  if (!up) return
+  if (!was) names.open()
+  names.want(servers.value.map(s => s.id))
+}, { immediate: true })
+/** The room whose sheet is up. */
+const sheetId = ref<string | null>(null)
+const voiceRows = computed<VoiceRoomRow[]>(() => !isMobile.value || !(voiceUp.value || sheetId.value) ? [] : voiceRooms({
+  servers: servers.value,
+  channelsByServer: channelsByServer.value,
+  locked: c => !!c.locked,
+  peopleIn: id => (voiceRoomOccupants.value[voiceRoomName('channel', id, authUser.value?.id || '')] ?? [])
+    .map(o => ({ id: o.id, name: o.name, avatar: o.avatar, crop: o.avatarCrop })),
+}))
+const roomServers = () => serversLoaded.value ? servers.value.map(s => s.id) : null
+// Another try counts: its servers are drawn before it is over. With no room
+// drawn it is loading until everything has answered, so none is not "no rooms".
+const voiceLoading = computed(() => retryingServers.value || names.waiting(roomServers())
+  || (!voiceRows.value.length && names.answer(roomServers()) === 'loading'))
+watch([voiceUp, voiceLoading], ([up, loading]) => { if (up && !loading) names.settle() })
+/** No room, and not because there is none: a server did not come. */
+const roomsFailed = computed(() => !voiceRows.value.length && serversLoaded.value && names.answer(roomServers()) === 'failed')
+const retryRooms = () => names.retry(servers.value.map(s => s.id))
+const liveRoomId = computed(() => liveVoiceChannel.value?.id ?? null)
+const sheetRoom = computed(() => voiceRows.value.find(r => r.id === sheetId.value) ?? null)
+// A room that is gone must not bring its sheet back when it returns.
+watch(sheetRoom, room => { if (!room) sheetId.value = null })
+watch([() => mobileNav.tab.value, () => mobileNav.onConversation.value, isMobile], () => { sheetId.value = null })
+
+const joinFromVoice = (channelId: string) => {
+  // Found before the sheet closes: without the tab up, the rows go with it.
+  const room = voiceRows.value.find(r => r.id === channelId)
+  sheetId.value = null
+  if (room) void joinRoom(room.serverId, channelId)
+}
+const returnFromVoice = () => {
+  joins.drop()
+  if (noPushToTalkKey.value) { showPhoneCall(); return }
+  // A narrow window with a mouse has no call screen: the stage is the pushed one.
+  returnToCall()
+  mobileNav.openConversation()
+}
+const openRoomPerson = (userId: string) => {
+  const room = sheetRoom.value
+  const person = room?.people.find(p => p.id === userId)
+  sheetId.value = null
+  // The row that was tapped leaves with the sheet: the card stands on the tab bar.
+  const anchor = shellRef.value?.querySelector<HTMLElement>('.tabs-dock')
+  if (!room || !person || !anchor) return
+  profilePopout.value = {
+    id: userId, anchor, placement: 'above', serverId: room.serverId,
+    seed: { id: userId, username: person.name, displayName: person.name, avatar: person.avatar },
+  }
+}
+
+const showJoinInvite = ref(false)
+/** Closed first: the invite card it hands over to stands lower. */
+const openInviteCode = (code: string) => {
+  showJoinInvite.value = false
+  joinPromptCode.value = code
 }
 
 /* ── Discover ──────────────────────────────────────────────────────────────
@@ -4579,6 +5080,7 @@ const discoverError   = ref('')
 const joiningServerId = ref<string | null>(null)
 
 const openDiscover = async () => {
+  joins.drop()
   view.value = 'discover'
   mobileNav.openConversation()
   activeDM.value = null
@@ -4596,10 +5098,12 @@ const openDiscover = async () => {
 }
 
 const joinFromDiscover = async (srv: WireServer) => {
+  joins.drop()
   if (joiningServerId.value) return
   joiningServerId.value = srv.id
   try {
     await api.joinPublicServer(srv.id)
+    void refreshChannelCounts()
     // Re-read the rail from the server rather than pushing the row in by hand:
     // loadServers is what every other join path uses, and it keeps the rail's
     // ordering and unread state consistent with the backend.
@@ -4609,7 +5113,10 @@ const joinFromDiscover = async (srv: WireServer) => {
     // endpoint would exclude it on the next fetch anyway.
     discoverServers.value = discoverServers.value.filter(s => s.id !== srv.id)
     const joined = servers.value.find(s => s.id === srv.id)
-    if (joined) await openServer(joined)
+    if (joined) {
+      toServerList()
+      await openServer(joined)
+    }
   } catch (e: any) {
     discoverError.value = e?.message || 'Could not join that server'
   } finally {
@@ -4617,7 +5124,20 @@ const joinFromDiscover = async (srv: WireServer) => {
   }
 }
 
+/** The server the last openServer could not open. */
+let failedOpen: string | null = null
+/** Servers whose channels are on their way. */
+const opening = reactive(new Set<string>())
+/** A phone's selected server whose channels are not there and not coming: its list says so. */
+const serverMissing = computed(() => isMobile.value && !!activeServer.value
+  && !channelsByServer.value[activeServer.value.id] && !opening.has(activeServer.value.id) && !loadingServerDetail.value)
+/** A server picked in the rail. */
+const pickServer = (srv: Server): void => {
+  joins.drop()
+  void openServer(srv)
+}
 const openServer = async (srv: Server) => {
+  failedOpen = null
   view.value = 'server'
   // A modal opened against the server you're leaving must not outlive it.
   // InviteServerModal is additionally keyed on activeServer.id (belt and
@@ -4635,18 +5155,29 @@ const openServer = async (srv: Server) => {
   try {
     // enterServer is useServers' openServer: sets activeServerId, fetches the
     // channel list the first time, and picks the landing channel.
-    await enterServer(srv.id)
+    opening.add(srv.id)
+    try { await enterServer(srv.id) }
+    finally { opening.delete(srv.id) }
   } catch (e) {
     if (unmounted) return
     console.error('[openServer]', e)
+    failedOpen = srv.id
     showToast('Could not open that server')
     // enterServer already set activeServerId before the throw, but never
     // reached selectLanding — activeChannelId is left pointing at whatever
     // channel was active in the PREVIOUS server. Clear it and leave via
     // Friends rather than stranding the user on a server view with someone
     // else's channel selected underneath it.
-    activeChannelId.value = null
-    openFriends()
+    if (!isMobile.value) {
+      activeChannelId.value = null
+      openFriends()
+      return
+    }
+    // A phone stays on its Servers tab with the message, and nothing is pushed.
+    // The person may have opened something else meanwhile, which stays.
+    const left = afterFailedOpen({ failed: srv.id, selected: activeServerId.value, view: view.value })
+    if (left.clear) activeChannelId.value = null
+    if (left.pop) mobileNav.backToList()
     return
   }
   if (unmounted) return
@@ -4669,15 +5200,31 @@ const openServer = async (srv: Server) => {
   if (activeChannelId.value) await loadChannelHistory(activeChannelId.value)
 }
 
+/**
+ * A server just made or joined is shown in the phone's Servers tab. Before the
+ * view changes, so that the conversation that was up is off the screen and
+ * nothing is read on the way. Not showTab: its followTab would open the server
+ * that was up, under the one about to be.
+ */
+const toServerList = (): void => {
+  if (!isMobile.value) return
+  mobileNav.setHome('servers')
+  mobileNav.backToList()
+}
+
 const onServerCreated = async (serverId: string) => {
   // The modal already folded the new server and its two default channels
   // into state via receiveDetail, so enterServer finds them cached and
   // makes no second request. Members are not part of that payload, though —
   // CreateServerModal never populates membersByServer — so the guarded fetch
   // below always runs once for a just-created server.
+  toServerList()
   view.value = 'server'
   showInvite.value = false
   showCreateChannel.value = false
+  // A server's starting point is made when the list is first asked for: without
+  // this, what is written before the next start would count as read.
+  void refreshChannelCounts()
   await enterServer(serverId)
   const membersLoad = membersByServer.value[serverId]
     ? undefined
@@ -4767,7 +5314,7 @@ const doSend = async () => {
       ready,
     )
     const dm = dmsData.value.find(d => d.id === activeDM.value!.id)
-    if (dm) { dm.lastMsg = previewText({ content: text, attachments: ready }); dm.lastActiveAt = Date.now() }
+    if (dm) noteLast(dm, { content: text, attachments: ready, authorId: userId, authorName: name })
 
     await nextTick(); msgListRef.value?.scrollToBottom()
     if (unmounted) return
@@ -4821,7 +5368,7 @@ const doSend = async () => {
       ready,
     )
     const gEntry = groupsData.value.find(d => d.id === activeGroup.value!.id)
-    if (gEntry) { gEntry.lastMsg = previewText({ content: text, attachments: ready }); gEntry.lastMessageAt = new Date().toISOString() }
+    if (gEntry) noteLast(gEntry, { content: text, attachments: ready, authorId: userId, authorName: name })
 
     await nextTick(); msgListRef.value?.scrollToBottom()
     if (unmounted) return
@@ -5305,7 +5852,7 @@ onMounted(async () => {
   // The rail is the app's spine — an empty one reads as "you have no servers"
   // rather than "this failed", so a failure is worth a console warning even
   // though it must not block the rest of boot.
-  loadServers().catch(e => console.warn('[servers] rail unavailable', e))
+  void loadRail()
 
   await loadFriends()
   await loadMyGroups()
@@ -5335,6 +5882,8 @@ onBeforeUnmount(() => {
   // Same reason: a second account on this device must not inherit the first
   // one's status dots while its own presence events are still arriving.
   resetPresenceMap()
+  // And the phone's tab: the next account starts on its chats.
+  mobileNav.selectTab('chats')
   // And what this one's chats left: the channels that alerted, who was typing,
   // the messages themselves, and which chats are muted and pinned.
   resetAlerts()
@@ -5364,6 +5913,7 @@ useDesktopTitleBar({
   server: computed(() => (view.value === 'server' ? activeServer.value ?? null : null)),
   channel: computed(() => (view.value === 'server' ? activeChannel.value ?? null : null)),
   go: async (p) => {
+    joins.drop()
     if (p.view === 'friends') { openFriends(); return true }
     if (p.view === 'discover') { await openDiscover(); return true }
     if (p.view === 'notices') {
@@ -5373,6 +5923,9 @@ useDesktopTitleBar({
     if (p.view === 'server') {
       const srv = servers.value.find(x => x.id === p.serverId)
       if (!srv) return false
+      // Land on the channel asked for: the server's last one would be read,
+      // and kept as read, without anyone having looked at it.
+      if (p.channelId) lastChannelIn.value[srv.id] = p.channelId
       await openServer(srv)
       const ch = p.channelId ? channelsByServer.value[srv.id]?.find(c => c.id === p.channelId) : null
       if (ch && !unmounted) await selectChannel(ch)
@@ -5406,12 +5959,21 @@ function noticeMe() {
     username: authUser.value?.username ?? '',
   }
 }
-/** The conversation whose text is on screen — not one hidden under a call's stage. */
+/**
+ * The conversation whose text is on screen, by the one rule (onScreen.ts). The
+ * channel is one the open server really has: while another server loads,
+ * activeChannelId still names a channel of the last one.
+ */
 function onScreen(): ConvRef | null {
-  if (view.value === 'dm' && activeDM.value) return { kind: 'dm', id: activeDM.value.id }
-  if (view.value === 'group' && activeGroup.value) return { kind: 'group', id: activeGroup.value.id }
-  if (view.value === 'server' && activeChannelId.value && !voiceStageOpen.value) return { kind: 'channel', id: activeChannelId.value }
-  return null
+  return conversationOnScreen({
+    view: view.value,
+    isMobile: isMobile.value,
+    onConversation: mobileNav.onConversation.value,
+    voiceStageOpen: voiceStageOpen.value || stageComing.value > 0,
+    dmId: activeDM.value?.id ?? null,
+    groupId: activeGroup.value?.id ?? null,
+    channelId: activeChannel.value?.id ?? null,
+  })
 }
 const ruleState = (): RuleState => ({
   me: noticeMe(),
@@ -5485,21 +6047,33 @@ function channelHome(cid: string) {
 /** Open any conversation a notice names — the same moves as clicking it in the sidebar. */
 const openConversationRef = async (c: ConvRef): Promise<boolean> => {
   if (unmounted) return false
+  joins.drop()
   if (c.kind === 'dm') {
     const dm = dmsData.value.find(d => d.id === c.id)
     if (!dm) return false
+    mobileNav.openConversation('chats')
     await openDM(dm); return true
   }
   if (c.kind === 'group') {
     const g = groupsData.value.find(x => x.id === c.id)
     if (!g) return false
+    mobileNav.openConversation('chats')
     await openGroup(g); return true
   }
   const home = channelHome(c.id)
   if (!home) return false
+  // As in `go`: land there, not on the server's last channel.
+  lastChannelIn.value[home.srv.id] = home.ch.id
   await openServer(home.srv)
   if (unmounted) return false
-  await selectChannel(home.ch)
+  // Refused on a phone: it stayed on a list, and selectChannel would push.
+  if (isMobile.value && !channelsByServer.value[home.srv.id]) return false
+  // It has switched, or refused, by the time it returns; only the history is
+  // waited for. Named after that wait, the home tab would pull the conversation
+  // up again for somebody who had gone back.
+  const shown = selectChannel(home.ch)
+  if (activeChannelId.value === home.ch.id) mobileNav.openConversation('servers')
+  await shown
   // It refuses a locked channel and leaves another on screen. A reply from a
   // notification must not be sent there.
   return activeChannelId.value === home.ch.id
@@ -5508,7 +6082,7 @@ const openConversationRef = async (c: ConvRef): Promise<boolean> => {
 const markConversationRead = (c: ConvRef | null): void => {
   if (!c) return
   if (c.kind === 'dm' || c.kind === 'group') readConversation(c.kind, c.id)
-  else { clearUnread(c.id); clearAlert(c.id) }
+  else readChannel(c.id)
 }
 
 const stopNotices = onNoticeActivated(async a => {
@@ -5516,7 +6090,11 @@ const stopNotices = onNoticeActivated(async a => {
   const fromServer = serverOfNotice(a.notice.id)
   if (fromServer) {
     if (a.type === 'read') readNotices(fromServer)
-    else if (noticeThreads.value.some(t => t.serverId === fromServer)) openNotices(fromServer)
+    else if (noticeThreads.value.some(t => t.serverId === fromServer)) {
+      joins.drop()
+      openNotices(fromServer)
+      mobileNav.openConversation('chats')
+    }
     return
   }
   if (a.type === 'read') { markConversationRead(c); return }
@@ -5568,6 +6146,7 @@ const CONVERSATION_GONE = 'That conversation is no longer here'
  */
 const openFromApp = async (c: ConvRef, opts: { quiet?: boolean } = {}): Promise<boolean> => {
   await whenBooted()
+  joins.drop()
   showSearchScreen.value = false   // a phone's search screen covers the conversation
   // On a phone Settings, the quick switcher, pins and profiles fill the screen:
   // a conversation opened beneath one changes nothing the person can see. Close
@@ -5659,9 +6238,8 @@ onBeforeUnmount(() => { stopOpenFromApp?.(); stopJoinFromApp?.(); if (joiningTim
 // rest, whatever they report.
 //
 // A deliberate rest does not touch the connection strip (useSocket.rest), so
-// coming back shows no "Reconnecting…". Nothing replays what the socket missed,
-// so the open conversation is topped up once the new socket is up.
-let pendingCatchUp: { c: { kind: ConvKind; id: string }; anchor: string | undefined } | null = null
+// coming back shows no "Reconnecting…". What the socket missed is made up on the
+// next connect, as after any lost connection (see "Catching up").
 
 // What the page believes about calls is only as fresh as the socket that told
 // it. `call:state` says what changed, and the server's catch-up on connect skips
@@ -5690,16 +6268,11 @@ const backgroundSocket = createBackgroundSocket({
   platform: appBridge()?.platform,
   rest: socketRest,
   wake: () => {
-    // Remember where the open conversation stood before anything new can arrive.
-    // A window back in history pages for itself and has its own "Jump to present".
-    const c = activeConv.value
-    if (c && windowOf(c.kind, c.id).live) {
-      pendingCatchUp = { c, anchor: [...getMsgList()].reverse().find(m => m.dbId)?.dbId }
-    }
     // Never in a call of mine: the socket does not rest in one (shouldRestSocket),
     // so this only guards a call begun in the meantime, whose state is live and
     // not the page's to forget.
     if (!voice.connected && !voice.connecting) forgetCallsForWake()
+    connectCatchUp.woke()
     socketConnect()
   },
 })
@@ -5707,32 +6280,33 @@ const socketNeededForCall = computed(() => voice.connected || voice.connecting |
 // Synchronously: an answer from the notification must have its socket back
 // before the join's first emit, not a tick later.
 watch([backgrounded, socketNeededForCall], ([bg, inCall]) => backgroundSocket.sync(bg, inCall), { flush: 'sync' })
-watch(socketConnected, up => {
-  if (!up || !pendingCatchUp) return
-  const { c, anchor } = pendingCatchUp
-  pendingCatchUp = null
-  void catchUpConversation(c, anchor)
-})
 onBeforeUnmount(() => backgroundSocket.stop())
 
-// The conversation on screen, for the app to clear its notification and start
-// a fresh burst. Fires when the open conversation changes in front, and when the
-// app comes back to the front with one open — and, on a phone, when it is pushed
+// The conversation on screen while the window is in front. Looking is what reads
+// it, and this is the only place that reads by looking, so one opening is one
+// request. The app is told too, to clear its notification and start a fresh
+// burst. Fires when the open conversation changes in front, and when the app
+// comes back to the front with one open — and, on a phone, when it is pushed
 // over the list again, even if it is the same one. Keyed by a string so a
 // re-assigned but unchanged conversation says nothing.
-watch(
-  () => {
-    if (!appFocused.value || (isMobile.value && !mobileNav.onConversation.value)) return null
-    const c = onScreen()
-    return c ? `${c.kind}:${c.id}` : null
-  },
-  key => {
-    if (!key) return
-    const i = key.indexOf(':')
-    const kind = key.slice(0, i) as ConvRef['kind']
-    try { appBridge()?.seen?.({ kind, id: key.slice(i + 1) }) } catch { /* the app's to report */ }
-  },
-)
+const onScreenInFront = (): string | null => {
+  const c = appFocused.value ? onScreen() : null
+  return c ? `${c.kind}:${c.id}` : null
+}
+const refOf = (key: string) => {
+  const i = key.indexOf(':')
+  return [key.slice(0, i) as ConvRef['kind'], key.slice(i + 1)] as const
+}
+watch(onScreenInFront, (key, left) => {
+  // A read still waiting for the one that left goes now: sent later, it would
+  // take in what arrived after you left.
+  if (left) readSync.flush(...refOf(left))
+  if (!key) return
+  const [kind, id] = refOf(key)
+  if (kind === 'channel') readChannel(id)
+  else readConversation(kind, id)
+  try { appBridge()?.seen?.({ kind, id }) } catch { /* the app's to report */ }
+}, { immediate: true })
 
 // The badge and the tray dot: conversations holding something that would notify.
 // A chat you closed is on no list, so it is not counted here either.
@@ -5744,27 +6318,12 @@ watchEffect(() => setUnread(unreadCount(
 // The tray menu's Mute and Deafen, only while in a call.
 watchEffect(() => setCallTray({ inCall: voice.connected, muted: !!micOff.value, deafened: !!deafOff.value }))
 
-// Coming back to the window reads what is open: its messages arrived while
-// nobody was looking (see "Looking at a conversation" above).
+// A server's notices are not a conversation, so the watcher above does not see
+// them. Coming back to the window reads the ones left open: they arrived while
+// nobody was looking.
 watch(appFocused, inFront => {
-  if (!inFront) return
-  if (view.value === 'dm' && activeDM.value) {
-    readConversation('dm', activeDM.value.id)
-  } else if (view.value === 'group' && activeGroup.value) {
-    readConversation('group', activeGroup.value.id)
-  } else if (openThread.value) {
-    readNotices(openThread.value.serverId)
-  } else if (view.value === 'server' && activeChannelId.value && !voiceStageOpen.value) {
-    clearUnread(activeChannelId.value); clearAlert(activeChannelId.value)
-  }
+  if (inFront && inView() && openThread.value) readNotices(openThread.value.serverId)
 })
-
-// An alert is seen once its channel is the text on screen.
-watch(
-  () => (view.value === 'server' && !voiceStageOpen.value && appFocused.value ? activeChannelId.value : null),
-  cid => { if (cid) clearAlert(cid) },
-  { immediate: true },
-)
 
 // Calls: the desktop app's call window, or a notification in a browser. Only
 // while the window is not in front — in front, the in-app ring already shows.
@@ -5778,6 +6337,15 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
   else void notify(n, c.avatar)
 })
 
+
+// ── The connection strip on a phone ─────────────────────────────────────────
+// It is a row under each head. These surfaces cover every head and step down
+// by --conn-h, so over one of them it is the strip at the top again.
+const fullScreenUp = computed(() =>
+  showSettings.value || !!serverSettingsFor.value
+  || (showSearchScreen.value && !!searchScope.value) || (phoneCall.open && callSurfaceUp.value))
+watchEffect(() => { connInRows.value = isMobile.value && !fullScreenUp.value })
+onBeforeUnmount(() => { connInRows.value = false })
 </script>
 
 <template>
@@ -5886,7 +6454,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       @toast="showToast"
     />
     <AddFriendModal   v-if="showAddFriend"     @close="showAddFriend = false" />
-    <CreateServerModal v-if="showCreateServer" @close="showCreateServer = false" @created="onServerCreated" />
+    <CreateServerModal v-if="showCreateServer" @close="showCreateServer = false" @created="joins.drop(); onServerCreated($event)" />
     <CreateChannelModal
       v-if="showCreateChannel && activeServer"
       :server-id="activeServer.id"
@@ -6155,7 +6723,8 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
     </AppContextMenu>
 
     <!-- Connection status. Mounted at app level rather than inside a pane so it
-         survives navigation and can't be covered by a modal. -->
+         survives navigation and can't be covered by a modal. On a phone the
+         rows under the heads draw it, and this one follows the connection. -->
     <ConnectionBanner />
     <!-- The way back into a minimised call on a touch phone. Beside the strip,
          at app level, for the same reasons: it is on every screen, and .app
@@ -6166,7 +6735,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       :talking="callTalking"
       :started-at="voice.connectedAt"
       :failure="callFailure"
-      @open="showPhoneCall"
+      @open="backFromBar"
     />
     <!-- ══ SHELL ════════════════════════════════════════════════════════════ -->
     <!-- `--m` is the 0..1 pane position. The CSS below reads it, so a drag can
@@ -6176,14 +6745,16 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
     <div
       class="shell"
       ref="shellRef"
-      :class="{ mobile: isMobile, 'm-chat': mobileNav.onConversation.value, 'm-drag': mobileNav.dragging.value }"
+      :class="{ mobile: isMobile, 'has-tabs': isMobile && !keyboardOpen, 'm-chat': mobileNav.onConversation.value, 'm-drag': mobileNav.dragging.value }"
       :style="isMobile ? { '--m': mobileProgress } : undefined"
     >
 
       <!-- Server Rail -->
-      <nav class="rail">
+      <!-- On a phone the rail belongs to the Servers tab alone, without the logo
+           and the unread chats: those are the Chats tab. -->
+      <nav class="rail" v-show="!isMobile || (shownList === 'server' && !noServers && !serversLost)">
         <!-- Home -->
-        <div class="ri home" :class="{ active: homeActive }" v-tip:right="'Home'"
+        <div v-if="!isMobile" class="ri home" :class="{ active: homeActive }" v-tip:right="'Home'"
           role="button" tabindex="0" aria-label="Home"
           :aria-current="homeActive ? 'page' : undefined"
           @keydown.self.enter.prevent="openFriends" @keydown.self.space.prevent="openFriends"
@@ -6201,7 +6772,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           cannot push the servers off the rail. A TransitionGroup with no tag
           renders no wrapper, so these stay plain children of the flex rail.
         -->
-        <TransitionGroup :css="false" @enter="onHomeUnreadEnter" @leave="onHomeUnreadLeave">
+        <TransitionGroup :css="false" @enter="onHomeUnreadEnter" @leave="onHomeUnreadLeave" v-if="!isMobile">
           <div v-for="u in homeUnreadView.shown" :key="u.kind + ':' + u.id" class="ri ri-dm"
             role="button" tabindex="0"
             :aria-label="`${u.name}, ${countLabel(u.unread ?? 0)} unread`"
@@ -6224,7 +6795,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <div class="ri-icon">+{{ homeUnreadView.more }}</div>
           </div>
         </TransitionGroup>
-        <div class="ri-divider" />
+        <div v-if="!isMobile" class="ri-divider" />
         <!-- Servers -->
         <!--
           One hover, one thing. A server with voice activity gets the rich
@@ -6240,17 +6811,17 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
              reach it. A Tab walk started at "Add server" and never touched a
              single server the user belongs to. -->
         <div v-for="srv in servers" :key="srv.id"
-          class="ri" :class="{ active: view==='server' && activeServerId===srv.id }"
+          class="ri" :class="{ active: shownList==='server' && activeServerId===srv.id }"
           role="button" tabindex="0"
           :aria-label="railLabel(srv)"
-          :aria-current="view==='server' && activeServerId===srv.id ? 'page' : undefined"
-          @keydown.self.enter.prevent="openServer(srv)"
-          @keydown.self.space.prevent="openServer(srv)"
+          :aria-current="shownList==='server' && activeServerId===srv.id ? 'page' : undefined"
+          @keydown.self.enter.prevent="pickServer(srv)"
+          @keydown.self.space.prevent="pickServer(srv)"
           @pointerenter="onRailHover($event, srv.id)"
           @pointerleave="railCard.leaveAnchor()"
           @pointerdown="railCard.close()"
           @contextmenu.prevent.stop="openRailMenu($event, srv)"
-          @click.stop="openServer(srv)">
+          @click.stop="pickServer(srv)">
           <div class="ri-pip" />
           <div class="ri-icon"><img :src="srv.img" :alt="srv.name" @error="fallBackToInitials($event, srv.name)" /></div>
           <!--
@@ -6266,7 +6837,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             :class="{ mine: myVoiceServerId === srv.id }" aria-hidden="true">
             <Volume2 :size="11" :stroke-width="2.75"/>
           </span>
-          <UnreadBadge class="ri-badge-pos" :count="serverUnread(srv.id, channelMuted)" ring="var(--bg-floor)" />
+          <UnreadBadge class="ri-badge-pos" :count="serverUnreads[srv.id] ?? 0" :cap="BADGE_CAP" ring="var(--bg-floor)" />
         </div>
         <div class="ri-divider" />
         <button class="ri add"     v-tip:right="'Add server'" @click.stop="showCreateServer = true">  <div class="ri-pip"/><div class="ri-icon add-icon"><Plus :size="20" :stroke-width="1.5"/></div></button>
@@ -6288,119 +6859,133 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       <!-- ── Left sidebar ──────────────────────────────────────────────── -->
 
       <!-- Friends / DM / Group sidebar -->
-      <!-- The `isMobile && discover` arm is not cosmetic. Discover has no
-           sidebar of its own, and on a phone the sidebar IS the list screen you
-           swipe back to — without this, backing out of Discover lands on a bare
-           68px rail and nothing else. Keeping the conversation list mounted
-           makes back go somewhere. Desktop is unaffected: it never shows this
-           aside for Discover. -->
-      <aside v-if="view==='friends'||view==='dm'||view==='group'||view==='notices'||(isMobile && view==='discover')" class="sidebar">
-        <div class="sb-search">
-          <button class="sb-search-btn" @click.stop="showQuickSwitcher = true">
-            <Search :size="14" :stroke-width="1.5" />
-            <span>Find or start a conversation</span>
-          </button>
-        </div>
-        <div class="sb-body"
+      <!-- Which list: see listShown. A phone's is the screen you swipe back to,
+           whatever is on top of it. -->
+      <aside v-if="homeMade" v-show="shownList==='home'" class="sidebar" :class="{ 'phone-wide': isMobile }">
+        <template v-if="shownList==='home'">
+          <PhoneChatsHeader v-if="isMobile" :requests="pendingReqs.length"
+            @friends="openFriends" @new-message="showNewDM = true" @search="showQuickSwitcher = true" />
+          <div v-else class="sb-search">
+            <button class="sb-search-btn" @click.stop="showQuickSwitcher = true">
+              <Search :size="14" :stroke-width="1.5" />
+              <span>Find or start a conversation</span>
+            </button>
+          </div>
+          <ConnectionBanner row />
+        </template>
+        <div class="sb-body" @scroll.passive="openRow = null"
           @dragover="onChannelDragOver($event, null)"
           @drop="onChannelDrop($event, null)">
-          <div class="sb-nav">
+          <div class="sb-nav" v-if="!isMobile">
             <button class="sb-nav-item" :class="{ active: view==='friends' }" @click="openFriends">
               <Users :size="18" :stroke-width="1.5" /> Friends
             </button>
           </div>
-          <div class="sb-section-label">
+          <div class="sb-section-label" v-if="!isMobile">
             Direct Messages
             <button class="sb-add-btn" @click.stop="showNewDM = true" v-tip="'New Message'">
               <Pencil :size="14" :stroke-width="1.5" />
             </button>
           </div>
           <!-- Unified conversation list: 1:1 DMs and group DMs together -->
-          <template v-for="c in conversations" :key="c.id">
-            <!-- 1:1 DM -->
-            <div
-              v-if="c.kind === 'dm'"
-              class="dm-item" :class="{ active: view==='dm' && activeDM?.id===c.dm.id }"
-              @click.stop="openDM(c.dm)"
-              @contextmenu="openConversationMenu($event, c)"
-            >
-              <div class="dm-av">
-                <Avatar :src="c.dm.avatar" :alt="c.dm.name" :crop="(c.dm as any).avatarCrop" />
-                <StatusDot class="dm-dot" :status="livePresence(c.dm.id, c.dm.status)" />
+          <template v-if="isMobile">
+            <PhoneChatRow
+              v-for="{ c, row } in phoneChats" :key="c.id" v-memo="[c, row, openRow === c.id]"
+              v-bind="row"
+              :open="openRow === c.id" :data-overlay="openRow === c.id ? '' : undefined"
+              @open="setRowOpen(c.id, $event)" @select="openChat(c)" @menu="openRowMenu($event, c)"
+              @mute="toggleRowMute(c.id)" @pin="toggleRowPin(c.id)" @read="readChat(c)"
+            />
+          </template>
+          <template v-else>
+            <template v-for="c in conversations" :key="c.id">
+              <!-- 1:1 DM -->
+              <div
+                v-if="c.kind === 'dm'"
+                class="dm-item" :class="{ active: view==='dm' && activeDM?.id===c.dm.id }"
+                @click.stop="openDM(c.dm)"
+                @contextmenu="openConversationMenu($event, c)"
+              >
+                <div class="dm-av">
+                  <Avatar :src="c.dm.avatar" :alt="c.dm.name" :crop="(c.dm as any).avatarCrop" />
+                  <StatusDot class="dm-dot" :status="livePresence(c.dm.id, c.dm.status)" />
+                </div>
+                <div class="dm-info">
+                  <span class="dm-name">{{ c.dm.name }}</span>
+                  <span class="dm-last">{{ c.dm.lastMsg }}</span>
+                </div>
+                <span v-if="isPinned(c.dm.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
+                <span v-if="isConvMuted(c.dm.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
+                <span v-if="convHasCall('dm', c.dm.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
+                <UnreadBadge :count="c.dm.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.dm.id)" />
+                <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
+                  <X :size="14" :stroke-width="1.5" />
+                </button>
               </div>
-              <div class="dm-info">
-                <span class="dm-name">{{ c.dm.name }}</span>
-                <span class="dm-last">{{ c.dm.lastMsg }}</span>
+              <!-- A server's own messages: kicked, banned, a ban lifted -->
+              <div
+                v-else-if="c.kind === 'server'"
+                class="dm-item" :class="{ active: view==='notices' && noticeServerId===c.thread.serverId }"
+                role="button" tabindex="0"
+                @keydown.self.enter.prevent="joins.drop(); openNotices(c.thread.serverId)"
+                @keydown.self.space.prevent="joins.drop(); openNotices(c.thread.serverId)"
+                @click.stop="joins.drop(); openNotices(c.thread.serverId)"
+                @contextmenu="openConversationMenu($event, c)"
+              >
+                <div class="dm-av srv-av">
+                  <Avatar :src="serverIconFor(c.thread.name, c.thread.icon)" :alt="c.thread.name" :crop="c.thread.crop" square />
+                </div>
+                <div class="dm-info">
+                  <span class="dm-name dm-name-srv"><span class="dm-srv-name">{{ c.thread.name }}</span> <ShieldCheck class="dm-srv-mark" :size="13" :stroke-width="2.25" role="img" aria-label="Server" /></span>
+                  <span class="dm-last">{{ c.thread.preview }}</span>
+                </div>
+                <UnreadBadge :count="c.thread.unread" :cap="BADGE_CAP" />
+                <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
+                  <X :size="14" :stroke-width="1.5" />
+                </button>
               </div>
-              <span v-if="isPinned(c.dm.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
-              <span v-if="isConvMuted(c.dm.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
-              <span v-if="convHasCall('dm', c.dm.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <UnreadBadge :count="c.dm.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.dm.id)" />
-              <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
-                <X :size="14" :stroke-width="1.5" />
-              </button>
-            </div>
-            <!-- A server's own messages: kicked, banned, a ban lifted -->
-            <div
-              v-else-if="c.kind === 'server'"
-              class="dm-item" :class="{ active: view==='notices' && noticeServerId===c.thread.serverId }"
-              role="button" tabindex="0"
-              @keydown.self.enter.prevent="openNotices(c.thread.serverId)"
-              @keydown.self.space.prevent="openNotices(c.thread.serverId)"
-              @click.stop="openNotices(c.thread.serverId)"
-              @contextmenu="openConversationMenu($event, c)"
-            >
-              <div class="dm-av srv-av">
-                <Avatar :src="serverIconFor(c.thread.name, c.thread.icon)" :alt="c.thread.name" :crop="c.thread.crop" square />
+              <!-- Group DM -->
+              <div
+                v-else
+                class="dm-item" :class="{ active: view==='group' && activeGroup?.id===c.group.id }"
+                @click.stop="openGroup(c.group)"
+                @contextmenu="openConversationMenu($event, c)"
+              >
+                <div class="grp-av">
+                  <Avatar v-if="c.group.avatar" :src="c.group.avatar" :alt="groupDisplayName(c.group)" />
+                  <UsersRound v-else :size="16" :stroke-width="2.25" />
+                </div>
+                <div class="dm-info">
+                  <span class="dm-name">{{ groupDisplayName(c.group) }}</span>
+                  <span class="dm-last">{{ c.group.lastMsg || `${c.group.memberCount} Members` }}</span>
+                </div>
+                <span v-if="isPinned(c.group.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
+                <span v-if="isConvMuted(c.group.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
+                <span v-if="convHasCall('group', c.group.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
+                <UnreadBadge :count="c.group.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.group.id)" />
+                <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
+                  <X :size="14" :stroke-width="1.5" />
+                </button>
               </div>
-              <div class="dm-info">
-                <span class="dm-name dm-name-srv"><span class="dm-srv-name">{{ c.thread.name }}</span> <ShieldCheck class="dm-srv-mark" :size="13" :stroke-width="2.25" role="img" aria-label="Server" /></span>
-                <span class="dm-last">{{ c.thread.preview }}</span>
-              </div>
-              <UnreadBadge :count="c.thread.unread" :cap="BADGE_CAP" />
-              <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
-                <X :size="14" :stroke-width="1.5" />
-              </button>
-            </div>
-            <!-- Group DM -->
-            <div
-              v-else
-              class="dm-item" :class="{ active: view==='group' && activeGroup?.id===c.group.id }"
-              @click.stop="openGroup(c.group)"
-              @contextmenu="openConversationMenu($event, c)"
-            >
-              <div class="grp-av">
-                <Avatar v-if="c.group.avatar" :src="c.group.avatar" :alt="groupDisplayName(c.group)" />
-                <UsersRound v-else :size="16" :stroke-width="2.25" />
-              </div>
-              <div class="dm-info">
-                <span class="dm-name">{{ groupDisplayName(c.group) }}</span>
-                <span class="dm-last">{{ c.group.lastMsg || `${c.group.memberCount} Members` }}</span>
-              </div>
-              <span v-if="isPinned(c.group.id)" class="dm-pin" v-tip="'Pinned'"><Pin :size="11" :stroke-width="2.25"/></span>
-              <span v-if="isConvMuted(c.group.id)" class="dm-muted" v-tip="'Muted'"><BellOff :size="12" :stroke-width="2.25"/></span>
-              <span v-if="convHasCall('group', c.group.id)" class="dm-call" v-tip="'In a call'"><Phone :size="12" :stroke-width="2.25"/></span>
-              <UnreadBadge :count="c.group.unread ?? 0" :cap="BADGE_CAP" :muted="isConvMuted(c.group.id)" />
-              <button class="dm-x" aria-label="Conversation options" @click.stop="openConversationMenu($event, c)">
-                <X :size="14" :stroke-width="1.5" />
-              </button>
-            </div>
+            </template>
           </template>
         </div>
-        <!-- What is playing, above the voice strip: the music outlives the
-             modal, so something on screen has to say so. -->
-        <MiniPlayer @open="musicModal = true" />
-        <!-- Voice connected strip + user panel -->
-        <!-- Not on a touch phone: the return bar stands in for it there, and
-             its screen share cannot work on a phone. -->
-        <VoiceConnectedPanel
-          v-if="!noPushToTalkKey"
-          @return-to-call="returnToCall"
-          @preview-camera="openCameraPreview('camera')"
-          @open-debug="showRtcDebug = true"
-          @toast="showToast"
-        />
-        <div class="user-panel">
+        <template v-if="shownList==='home'">
+          <!-- What is playing, above the voice strip: the music outlives the
+               modal, so something on screen has to say so. -->
+          <MiniPlayer @open="musicModal = true" />
+          <!-- Voice connected strip + user panel -->
+          <!-- Not on a touch phone: the return bar stands in for it there, and
+               its screen share cannot work on a phone. -->
+          <VoiceConnectedPanel
+            v-if="!noPushToTalkKey"
+            @return-to-call="backToCall"
+            @preview-camera="openCameraPreview('camera')"
+            @open-debug="showRtcDebug = true"
+            @toast="showToast"
+          />
+        </template>
+        <div class="user-panel" v-if="!isMobile">
           <div class="up-left" @click.stop="toggleSelfPopout($event)">
             <div class="up-av"><div class="up-av-img"><Avatar :src="myAvatar" alt="me" :crop="(authUser as any)?.avatarCrop" /></div><StatusDot class="up-status-dot" :status="chosenStatus" v-tip="statusLabel(chosenStatus)" /></div>
             <div class="up-info">
@@ -6431,12 +7016,15 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
       </aside>
 
       <!-- Channel sidebar (server view) -->
-      <!-- v-else-if, not a bare v-else. As `v-else` this caught every view that
-           was not friends/dm/group, so Discover rendered the channel list of
-           whichever server you happened to be in last — a sidebar belonging to
-           a place you were not looking at. Discover has no sidebar of its own
-           and takes the full width. -->
-      <aside v-else-if="view==='server'" class="sidebar" :class="{ collapsed: !sidebarOpen }">
+      <!-- A phone's Servers tab with no server to show. -->
+      <aside v-if="isMobile && shownList==='server' && (noServers || serversLost)" class="sidebar phone-wide">
+        <PhoneNoServers @create="showCreateServer = true" @explore="openDiscover" @join="showJoinInvite = true"
+          :failed="serversLost" :retrying="retryingServers" @retry="retryServers" />
+      </aside>
+
+      <!-- v-else-if, not a bare v-else: Discover has no sidebar of its own on a
+           computer, and takes the full width. -->
+      <aside v-else-if="shownList==='server'" class="sidebar" :class="{ collapsed: !sidebarOpen }">
         <div class="sb-header" role="button" tabindex="0"
           @click.stop="openServerMenu($event)"
           @keydown.enter.prevent="openServerMenu($event)"
@@ -6469,6 +7057,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
           </span>
           <ChevronDown :size="14" :stroke-width="1.5"/>
         </div>
+        <ConnectionBanner row />
         <!-- Right-click anywhere the channel rows are not. Rows and category
              headers stop propagation on their own contextmenu, so this only
              ever fires on empty space. -->
@@ -6487,6 +7076,10 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                 <Skeleton :w="row" :h="12" :dim="0.8" />
               </div>
             </div>
+          </div>
+
+          <div v-if="serverMissing" class="sb-lost">
+            <PhoneLoadFailed title="Could not load this server" @retry="pickServer(activeServer!)" />
           </div>
 
           <!-- One group per category, uncategorised first and deliberately
@@ -6549,7 +7142,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
                  changes their height and nudges the list under the pointer. -->
             <div v-if="dragChannelId && dropBeforeId === ch.id" class="ch-drop-line" aria-hidden="true" />
             <div
-              class="ch-item" :class="{ active: activeChannelId===ch.id && !voiceStageOpen, unread: !!shownUnread(ch), muted: channelMuted(ch), dragging: dragChannelId===ch.id, 'no-access': ch.locked }"
+              class="ch-item" :class="{ active: activeChannelId===ch.id && !voiceStageOpen && (!isMobile || mobileNav.onConversation.value), unread: !!shownUnread(ch), muted: channelMuted(ch), dragging: dragChannelId===ch.id, 'no-access': ch.locked }"
               :draggable="canManageChannels"
               @dragstart="onChannelDragStart($event, ch)"
               @dragend="endChannelDrag"
@@ -6577,7 +7170,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               </button>
               <!-- Outside the button: a count is a description of the row, not
                    part of the name of the control that opens it. -->
-              <UnreadBadge :count="shownUnread(ch)" :label="`${shownUnread(ch)} unread`" />
+              <UnreadBadge :count="shownUnread(ch)" :cap="BADGE_CAP" :label="`${countLabel(shownUnread(ch))} unread`" />
               <span v-if="!shownUnread(ch) && channelMuted(ch)" class="ch-muted" v-tip="'Muted'" aria-label="Muted"><BellOff :size="12" :stroke-width="2.25"/></span>
               <button class="ch-more" type="button" :tabindex="rowFolded(group, ch) ? -1 : 0"
                 @click.stop="openChannelMenu($event, ch)" v-tip="'More'"
@@ -6728,12 +7321,12 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
              its screen share cannot work on a phone. -->
         <VoiceConnectedPanel
           v-if="!noPushToTalkKey"
-          @return-to-call="returnToCall"
+          @return-to-call="backToCall"
           @preview-camera="openCameraPreview('camera')"
           @open-debug="showRtcDebug = true"
           @toast="showToast"
         />
-        <div class="user-panel">
+        <div class="user-panel" v-if="!isMobile">
           <div class="up-left" @click.stop="toggleSelfPopout($event)">
             <div class="up-av"><div class="up-av-img"><Avatar :src="myAvatar" alt="me" :crop="(authUser as any)?.avatarCrop" /></div><StatusDot class="up-status-dot" :status="chosenStatus" v-tip="statusLabel(chosenStatus)" /></div>
             <div class="up-info">
@@ -6763,6 +7356,24 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         </div>
       </aside>
 
+      <!-- A phone's Voice and You tabs. -->
+      <aside v-if="voiceMade" v-show="voiceUp" class="sidebar phone-wide">
+        <PhoneVoiceTab :away="!voiceUp"
+          :rooms="voiceRows" :joining-id="joins.roomId.value" :loading="voiceLoading" :live-id="liveRoomId" :self-id="authUser?.id || ''"
+          @join="joinFromVoice" @people="sheetId = $event" @return="returnFromVoice" @invite="showJoinInvite = true"
+          :failed="serversLost" :retrying="retryingServers" @retry="retryServers"
+          :rooms-failed="roomsFailed" :rooms-retrying="names.retrying()" @retry-rooms="retryRooms" />
+      </aside>
+      <aside v-if="isMobile && mobileNav.tab.value === 'you'" class="sidebar phone-wide">
+        <PhoneYouTab
+          :name="authUser?.displayName || authUser?.username || 'You'" :tag="'#' + (authUser?.discriminator || '0000')"
+          :avatar="myAvatar" :crop="(authUser as any)?.avatarCrop" :status="chosenStatus"
+          :mic-on="!micOff" :sound-on="!deafOff" :music="musicAvailable"
+          :server-muted="heldOff.mic" :server-deafened="heldOff.sound"
+          @profile="toggleSelfPopout($event)" @mic="onToggleMute" @sound="onToggleDeafen"
+          @settings="openSettings('account')" @music="musicModal = true" />
+      </aside>
+
       <!-- ══ MAIN ═════════════════════════════════════════════════════════ -->
 
       <!-- Friends view -->
@@ -6786,6 +7397,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             <UserPlus :size="16" :stroke-width="1.5"/><span class="afb-label">Add Friend</span>
           </button>
         </div>
+        <ConnectionBanner row />
 
         <div class="friends-body">
           <div class="friends-list">
@@ -6932,6 +7544,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             >Themes</button>
           </nav>
         </div>
+        <ConnectionBanner row />
 
         <div v-if="discoverTab === 'servers'" class="dsc-body">
           <div class="dsc-hero">
@@ -7173,6 +7786,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
               </button>
             </div>
           </div>
+          <ConnectionBanner row />
 
           <!-- Active voice call bar (participants + controls; persists while a
                call is happening here, joined or not) -->
@@ -7202,7 +7816,7 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
             @toast="showToast"
             @open-settings="openSettings($event ?? 'account')"
             @expand="callExpanded = $event"
-            @minimize="viewedVoiceId = null"
+            @minimize="onCallMinimize"
             @profile="showUserProfile = $event.id"
             @preview-camera="openCameraPreview('camera')"
             @open-music-library="musicModal = true"
@@ -7364,7 +7978,18 @@ watch([incomingCall, appFocused, () => notificationPrefs.enabled, chosenStatus, 
         </aside>
       </template>
 
+      <!-- A phone's four tabs, under the list and under the conversation. Gone
+           while the keyboard is up: the list takes its room. -->
+      <div v-if="isMobile" v-show="!keyboardOpen" class="tabs-dock">
+        <PhoneTabBar :tab="mobileNav.tab.value" :badges="phoneTabBadges" @select="showTab" />
+      </div>
     </div>
+    <!-- Once, for the whole app: its Escape listener, which Android's Back uses, is added as it opens. -->
+    <PhoneRoomSheet
+      :room="sheetRoom" :live="sheetId === liveRoomId" :joining="sheetId !== null && sheetId === joins.roomId.value"
+      @close="sheetId = null" @join="joinFromVoice" @return="sheetId = null; returnFromVoice()" @person="openRoomPerson"
+    />
+    <JoinInviteModal v-if="showJoinInvite" @close="showJoinInvite = false" @code="openInviteCode" />
     <MusicModal
       v-if="musicModal" :rooms="musicRoomChoices"
       @close="musicModal = false" @join="joinFromMusic"
@@ -7945,6 +8570,13 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    Only transform and opacity animate: both are compositor-only, so the pane
    moves without triggering layout on every frame. */
 .shell.mobile{position:relative}
+/* The status bar's inset for the head of a list: none of it while the
+   connection strip or the call bar is above, which carry it then. */
+.shell.mobile{--head-inset:max(0px, env(safe-area-inset-top, 0px) - var(--conn-h, 0px) - var(--call-bar-h, 0px))}
+.shell.mobile :deep(.pth){
+  min-height:calc(52px + var(--head-inset));
+  padding-top:var(--head-inset);
+}
 
 /* ── The rail on a phone ───────────────────────────────────────────────
    It used to be display:none, with a note saying it would be designed
@@ -7962,7 +8594,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   position:absolute;top:0;bottom:0;left:0;width:68px;
   /* The rail is the left edge of the screen now, and shares the top and
      bottom with nothing, so it carries all three insets itself. */
-  padding-top:calc(10px + env(safe-area-inset-top));
+  padding-top:calc(10px + var(--head-inset));
   padding-bottom:calc(10px + env(safe-area-inset-bottom));
   padding-left:env(safe-area-inset-left);
   /* Same travel as the sidebar, in vw rather than %.
@@ -7999,6 +8631,38 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   z-index:1;
 }
 
+/* Without the rail a list has the whole width. */
+.shell.mobile .sb-lost{padding:24px 16px;}
+.shell.mobile .sidebar.phone-wide{left:0;padding-left:env(safe-area-inset-left)}
+
+/* ── The four tabs ─────────────────────────────────────────────────────
+   Under the list: --tabs-h is the room they take at its foot, none while the
+   keyboard is up. The bar measures itself (--tabbar-h), as large text makes
+   it taller, and carries the bottom inset then, so the rail and the
+   user panel drop theirs. It travels and dims as the list does. */
+.shell.mobile{--tabs-h:0px}
+.shell.mobile.has-tabs{--tabs-h:var(--tabbar-h, calc(60px + env(safe-area-inset-bottom, 0px)))}
+.shell.mobile .rail,
+.shell.mobile .sidebar{bottom:var(--tabs-h)}
+.shell.mobile.has-tabs .rail{padding-bottom:10px}
+.tabs-dock{
+  position:absolute;right:0;bottom:0;left:0;z-index:1;
+  transform:translate3d(calc(var(--m, 0) * -28vw), 0, 0);
+  opacity:calc(1 - (var(--m, 0) * 0.35));
+  transition: transform var(--dur-4) var(--ease-out), opacity var(--dur-4) var(--ease-out), visibility 0s;
+}
+/* Under a conversation it cannot be tapped or reached with Tab. Hidden only
+   once the push has ended, and back from the first pixel of a swipe. */
+.shell.mobile.m-chat:not(.m-drag) .tabs-dock{
+  visibility:hidden;
+  transition: transform var(--dur-4) var(--ease-out), opacity var(--dur-4) var(--ease-out), visibility 0s linear var(--dur-4);
+}
+.shell.mobile.m-drag .tabs-dock{transition:none}
+/* With motion reduced it fades where it stands. A finger dragging still takes
+   it along, as it takes the list. */
+@media (prefers-reduced-motion: reduce){.shell.mobile:not(.m-drag) .tabs-dock{transform:none}}
+:global(:root[data-motion="off"] .shell.mobile:not(.m-drag) .tabs-dock){transform:none}
+
 /* Both the friends view and the chat section are "the conversation screen". */
 .shell.mobile .main-content,
 .shell.mobile .chat{
@@ -8009,6 +8673,17 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   /* A shadow along the leading edge separates the pushed screen from the list
      underneath, which is what makes the parallax legible. */
   box-shadow:var(--shadow-drawer);
+  /* A sideways drag is the back swipe's: left to itself the browser takes it
+     for a pan and cancels the pointer. Pinching stays. */
+  touch-action:pan-y pinch-zoom;
+  overscroll-behavior-x:none;
+}
+/* Waiting just off the screen it casts none: it would fall on the list and the
+   bar as a grey strip. Taken away only once the pop has ended. */
+.shell.mobile:not(.m-chat):not(.m-drag) .main-content,
+.shell.mobile:not(.m-chat):not(.m-drag) .chat{
+  box-shadow:none;
+  transition: transform var(--dur-4) var(--ease-out), box-shadow 0s linear var(--dur-4);
 }
 
 /* Mid-drag the finger owns the position; a transition here would fight it. */
@@ -8027,7 +8702,6 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .shell.mobile .ch-item{min-height:44px}
 .shell.mobile .vc-invite{min-height:44px}
 .shell.mobile .ch-group-label{min-height:44px}
-.shell.mobile .dm-item{min-height:44px}
 
 /* ── Hover does not exist here ─────────────────────────────────────────
    These two are opacity:0 until :hover, which on a phone means never. The
@@ -8045,8 +8719,8 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .shell.mobile .vc-fold-btn{opacity:1}
 .shell.mobile .vc-fold-btn::before{content:'';position:absolute;inset:-11px -8px -11px -14px;border-radius: var(--edge-md)}
 
-.shell.mobile .sb-header{padding-top: env(safe-area-inset-top)}
-.shell.mobile .user-panel{padding-bottom: env(safe-area-inset-bottom)}
+/* The head grows by the status bar instead of being squeezed by it. */
+.shell.mobile .sb-header{height:calc(48px + var(--head-inset));padding-top: var(--head-inset)}
 /* ── Mobile chat header ────────────────────────────────────────────────────
    The old rule added padding-top for the notch on top of a FIXED 48px height.
    With border-box that comes out of the content box, so on a phone with a
@@ -8141,8 +8815,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 }
 
 /* Touch targets. The desktop sizes are built for a cursor; 44px is the floor
-   for a fingertip, and the taller rows also make the list easier to scan. */
-.shell.mobile .dm-item{padding: 10px 12px;margin: 0 8px;min-height:56px}
+   for a fingertip. */
 .shell.mobile .icon-btn{min-width:44px;min-height:44px}
 /* Every interactive control on a phone, not just .icon-btn. Measured at 390px:
    up-chev was 14x30, the user-panel buttons 30x30, the Friends tabs 63x27 and
@@ -8246,13 +8919,10 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 
 /* Press feedback belongs on pointer-down, and hover doesn't exist on a phone —
    a :hover rule either never fires or sticks after the tap. */
-.shell.mobile .dm-item:active{background:var(--hover)}
 .shell.mobile .icon-btn:active{opacity:.6}
 
-/* The X on a conversation row is hover-revealed on desktop, which on touch
-   means it's either invisible or permanently showing. Long-press opens the
-   context menu instead, which is the same set of actions. */
-.shell.mobile .dm-x{display:none}
+/* Hover-revealed buttons are either invisible or permanently showing on touch.
+   Long-press opens the context menu instead, which is the same set of actions. */
 .shell.mobile .ch-more{display:none}
 .shell.mobile .ch-add-btn{display:none}
 
@@ -8280,6 +8950,9 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   .shell.mobile .sidebar,
   .shell.mobile .main-content,
   .shell.mobile .chat{transition: opacity var(--dur-3) var(--ease-out)}
+  /* It leaves at once, and so does its shadow. */
+  .shell.mobile:not(.m-chat):not(.m-drag) .main-content,
+  .shell.mobile:not(.m-chat):not(.m-drag) .chat{transition: opacity var(--dur-3) var(--ease-out)}
 }
 .friends-header{height:48px;flex-shrink:0;background:var(--bg-chat);border-bottom:1px solid var(--seam);display:flex;align-items:center;gap: 8px;padding: 0 16px}
 .fh-icon{color:var(--icon);flex-shrink:0}
