@@ -1,10 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import source from '../ChatApp.vue?raw'
-import returnBar from '@/components/voice/phone/ReturnToCallBar.vue?raw'
 
 /**
  * The phone call screen as ChatApp drives it: when it opens and minimises, the
- * return bar that stands in for it, and the things a touch phone needs while a
+ * call bar that stands in for it, and the things a touch phone needs while a
  * call is up (the display kept awake, the speaker followed).
  *
  * The open/minimise state, keep-awake and speaker are tested in phoneCall.test,
@@ -23,9 +22,6 @@ const between = (start: string, end: string, src = source): string => {
 /** The opening tag of every element named `tag`. */
 const openingTags = (tag: string, src = source): string[] =>
   [...src.matchAll(new RegExp(`<${tag}\\b[^>]*>`, 'g'))].map(m => m[0])
-
-const styleOf = (src: string): string =>
-  [...src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join('\n')
 
 describe('opening the phone call screen', () => {
   it('opens it on a touch phone when a call is joined or starts connecting', () => {
@@ -83,113 +79,27 @@ describe('minimising it', () => {
   })
 })
 
-describe('the return-to-call bar', () => {
+describe('the running call’s bar', () => {
+  // What it draws and where it rests: chatAppCallBar, phoneCallBarSource, callBarPlace.
   it('shows on a touch phone in a call, whenever the screen is not', () => {
     expect(source).toContain('const returnBarShown = computed(() => noPushToTalkKey.value && callSurfaceUp.value && !phoneCall.open)')
-    const tag = openingTags('ReturnToCallBar')
+    const tag = openingTags('PhoneCallBar')
     expect(tag).toHaveLength(1)
-    expect(tag[0]).toContain('v-if="returnBarShown"')
   })
 
   it('returns to the call and opens the screen when tapped', () => {
-    const tag = openingTags('ReturnToCallBar')[0]
-    expect(tag).toContain('@open="backFromBar"')
+    expect(source).toContain('@open="backFromBar"')
     expect(between('const backFromBar = () => {', '\n}')).toContain('showPhoneCall()')
   })
 
-  it('names the call, says when someone talks, and times it from connectedAt', () => {
-    const tag = openingTags('ReturnToCallBar')[0]
-    expect(tag).toContain(':name="voice.activeName"')
-    expect(tag).toContain(':talking="callTalking"')
-    expect(tag).toContain(':started-at="voice.connectedAt"')
-  })
-
   it('says the join failed, in joinProgress’s words, for as long as the failure is held', () => {
-    const tag = openingTags('ReturnToCallBar')[0]
-    expect(tag).toContain(':failure="callFailure"')
     const failure = between('const callFailure = computed(', '\n')
     expect(failure).toContain('callFailedId.value !== null')
     expect(failure).toContain('joinProgress(voice)?.label')
   })
 
   it('sits beside the connection strip, at app level', () => {
-    expect(source).toMatch(/<ConnectionBanner \/>\s*(<!--[\s\S]*?-->\s*)*<ReturnToCallBar/)
-  })
-
-  it('pushes the app down rather than covering it', () => {
-    expect(openingTags('div').find(t => t.includes('class="app"'))).toContain("'has-call-bar': returnBarShown")
-    const css = styleOf(source)
-    expect(css).toMatch(/\.app\.has-call-bar\s*\{[^}]*--call-bar-h:/)
-    expect(css).toMatch(/margin-top: calc\(var\(--conn-h, 0px\) \+ var\(--call-bar-h, 0px\)\)/)
-    expect(css).toMatch(/- var\(--call-bar-h, 0px\)\) \/ var\(--zoom-factor, 1\)/)
-  })
-
-  describe('the bar itself', () => {
-    it('takes the name, whether anyone is talking, and when the call started', () => {
-      expect(returnBar).toMatch(/defineProps<\{\s*name: string\s*talking: boolean\s*startedAt: number \| null\s*failure\?: string \| null\s*\}>\(\)/)
-      expect(returnBar).toMatch(/defineEmits<\{ open: \[\] \}>\(\)/)
-    })
-
-    it('is one button, 44px tall, under the connection strip', () => {
-      expect(returnBar).toMatch(/<button[^>]*type="button"[^>]*@click="emit\('open'\)"/)
-      const css = styleOf(returnBar)
-      expect(css).toContain('var(--conn-h')
-      expect(css).toContain('44px')
-    })
-
-    it('formats its timer with the same formatter as the screen', () => {
-      expect(returnBar).toContain("import { formatElapsed } from '@/composables/phoneCallRules'")
-      expect(returnBar).toContain('formatElapsed(')
-      expect(returnBar).toContain('font-variant-numeric: tabular-nums')
-    })
-
-    it('shows a failure in place of the timer, on the danger fill', () => {
-      expect(returnBar).toContain("{{ failure ?? time ?? 'Connecting…' }}")
-      expect(returnBar).toContain(':class="{ failed: !!failure }"')
-      expect(styleOf(returnBar)).toMatch(/\.rtc\.failed\s*\{[^}]*background: var\(--danger-hover\);[^}]*color: var\(--text-on-danger-hover\)/)
-    })
-
-    it('fits a failure in the server’s words: the name gives way first, and the words are cut only past the bar’s width', () => {
-      // A timer is a few fixed characters and never shrinks; a refusal is a
-      // sentence. The label still carries it whole.
-      const css = styleOf(returnBar)
-      const rule = (selector: string) =>
-        new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? ''
-      // The name starts from nothing and grows into what the words leave, up
-      // to its own width, so the group still centres. A weighted shrink would
-      // not do: the words would always take a sliver of any shortfall, and a
-      // sliver is enough to end them in an ellipsis.
-      const name = rule('.rtc.failed .rtc-name')
-      expect(name).toMatch(/flex: 1 1 0;/)
-      expect(name).toMatch(/max-width: max-content/)
-      expect(name).not.toMatch(/flex-shrink/)
-      const words = rule('.rtc.failed .rtc-time')
-      expect(words).toMatch(/flex: 0 1 auto/)
-      expect(words).toMatch(/min-width: 0/)
-      expect(words).toMatch(/overflow: hidden/)
-      expect(words).toMatch(/text-overflow: ellipsis/)
-      expect(words).toMatch(/white-space: nowrap/)
-      expect(returnBar).toContain('`Return to call: ${name}, ${failure}`')
-    })
-
-    it('stops its clock when it goes', () => {
-      expect(returnBar).toMatch(/onBeforeUnmount\([\s\S]{0,80}clearInterval/)
-    })
-
-    it('is the call screen’s dark, with a green dot when someone talks', () => {
-      // A green dot on a green strip could not be seen; on the call's own dark it reads.
-      expect(returnBar).toMatch(/<button[^>]*class="rtc"[^>]*data-surface="media"/)
-      const css = styleOf(returnBar)
-      expect(css).toMatch(/\.rtc\s*\{[^}]*background: var\(--bg-floor\);[^}]*color: var\(--text-strong\)/)
-      expect(css).toMatch(/\.rtc-dot\s*\{[^}]*background: var\(--green\)/)
-      expect(css).toMatch(/\.rtc-dot\.talking\s*\{[^}]*opacity: 1/)
-      expect(returnBar).toContain(":class=\"{ talking: talking && !failure }\"")
-    })
-
-    it('honours reduced motion and writes no hex', () => {
-      expect(styleOf(returnBar)).toContain('@media (prefers-reduced-motion: reduce)')
-      expect(returnBar).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
-    })
+    expect(source).toMatch(/<ConnectionBanner \/>\s*(<!--[\s\S]*?-->\s*)*<PhoneCallBar/)
   })
 })
 
@@ -243,7 +153,7 @@ describe('a failed join on a touch phone', () => {
     expect(failed).toContain("c.type === 'voice'")
   })
 
-  it('says so on the screen or the return bar, not in a toast over the call’s controls', () => {
+  it('says so on the screen or the call bar, not in a toast over the call’s controls', () => {
     const w = between('watch(() => voice.connectStage, (stage, prev) => {', '\n})')
     // The server's reason when it refused the call; the old words otherwise.
     expect(w).toContain("showToast(voice.failReason ?? 'Couldn’t connect to voice')")

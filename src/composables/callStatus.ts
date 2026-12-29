@@ -1,7 +1,7 @@
 /**
  * What to say while a call is still being joined, or has failed to be. One
  * decision for every surface that shows it — the desktop connection strip,
- * the phone call screen's subtitle and its controls, the return bar — so they
+ * the phone call screen's subtitle and its controls, the call bar — so they
  * cannot word the same moment differently. Pure, so each state can be tested
  * without a call.
  *
@@ -69,7 +69,7 @@ export const failedCallId = (
  * "Trying again…" and the red failed hold the call is known by its id alone
  * (connectingConvId) and `activeKind` is still null. Asking for a group only
  * when `activeKind === 'group'` therefore found nothing to return to, in the
- * one stretch where the return bar is the only way back on a phone. Ids are
+ * one stretch where the call bar is the only way back on a phone. Ids are
  * unique across kinds, so looking an id up cannot land on a different
  * conversation; only a call known to be a DM skips the groups.
  */

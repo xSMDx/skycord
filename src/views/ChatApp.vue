@@ -100,12 +100,17 @@ import ConversationDetails    from '@/components/chat/ConversationDetails.vue'
 import ProfilePopout       from '@/components/profile/ProfilePopout.vue'
 import MicFlyout            from '@/components/voice/MicFlyout.vue'
 import VoiceConnectedPanel   from '@/components/voice/VoiceConnectedPanel.vue'
-import ReturnToCallBar       from '@/components/voice/phone/ReturnToCallBar.vue'
+import PhoneCallBar          from '@/components/voice/phone/PhoneCallBar.vue'
+import PhoneCallChip         from '@/components/voice/phone/PhoneCallChip.vue'
+import { callBarBottom, callPlace } from '@/composables/callBarPlace'
+import { useBoxHeight }      from '@/composables/useBoxHeight'
+import { callMicLock }       from '@/composables/callMicLock'
 import { connInRows } from '@/composables/useConnectionStrip'
 import { useKeptList } from '@/composables/useKeptList'
 import { phoneCall, openPhoneCall, minimizePhoneCall, useCallKeepAwake, initSpeaker, callAudioActive } from '@/composables/phoneCall'
 import { joinProgress, failedCallId, callConversation } from '@/composables/callStatus'
-import { noPushToTalkKey }   from '@/composables/useVoiceSettings'
+import { noPushToTalkKey, effectiveInputMode } from '@/composables/useVoiceSettings'
+import { permits }           from '@/composables/voicePermits'
 import IncomingCallModal     from '@/components/voice/IncomingCallModal.vue'
 import { appearance, accentHex, chooseVariant, chooseStudio } from '@/composables/useAppearance'
 import { familyOf, type DarkVariant, type LightVariant } from '@/composables/themeMode'
@@ -900,7 +905,7 @@ const returnToCall = () => {
   }
   // A group or a DM. The kind is not asked for first: `activeKind` is set only
   // once a join has succeeded, so it is still null through "Connecting…",
-  // "Trying again…" and the failed hold, which is exactly when the return bar
+  // "Trying again…" and the failed hold, which is exactly when the call bar
   // is the only way back (callConversation has the rule).
   const target = callConversation(id, voice.activeKind, groupsData.value, dmsData.value)
   if (target?.kind === 'group') openGroup(target.group)
@@ -920,12 +925,12 @@ const backFromBar = () => {
 // width alone, so a narrow desktop window keeps the desktop call) a call you
 // are in or joining is a full-screen layer, or, minimised, a slim bar across
 // the top of every screen. CallBar draws the screen; this decides when it is
-// up (phoneCall.open), and draws the return bar.
+// up (phoneCall.open), and draws the call bar.
 //
 // The screen only ever draws on the call's own conversation: CallBar is
 // mounted only there. So it opens there, and minimises the moment the view
 // moves anywhere else — never left "open" where nothing can draw it, with no
-// return bar to get back by.
+// call bar to get back by.
 
 /** The call you are in or joining, whatever is on screen. */
 const callConvId = computed(() => voice.activeConvId || voice.connectingConvId)
@@ -973,18 +978,18 @@ const showPhoneCall = (comingUp?: boolean) => {
  * The call surface has something to show: a call up or joining, or a join
  * that has failed and whose failure useVoice is still holding. giveUp clears
  * connected and connecting at once, and the phone has no VoiceConnectedPanel
- * to say why the call went, so the screen (or the return bar) stays through
+ * to say why the call went, so the screen (or the call bar) stays through
  * the hold, saying "Couldn't connect" (or the server's reason, when it refused
  * the call), until it is dismissed or the hold ends.
  */
 const callSurfaceUp = computed(() => voice.connected || voice.connecting || callFailedId.value !== null)
 
 /**
- * From Voice or You (Your music), a call's screen goes away onto that tab, not onto the server's text
+ * From Chats (Live now), Voice or You (Your music), a call's screen goes away onto that tab, not onto the server's text
  * channel under it, which would then be read. Only with the call's stage up:
  * a channel opened meanwhile (a notification) stays.
  */
-const backToVoice = () => { if (isMobile.value && (mobileNav.tab.value === 'voice' || mobileNav.tab.value === 'you') && view.value === 'server' && viewedVoiceId.value) mobileNav.backToList() }
+const backToVoice = () => { if (isMobile.value && mobileNav.tab.value !== 'servers' && view.value === 'server' && viewedVoiceId.value) mobileNav.backToList() }
 const onCallMinimize = () => {
   backToVoice()
   viewedVoiceId.value = null
@@ -1009,12 +1014,34 @@ watch(callInView, inView => {
   else if (phoneCallWanted) showPhoneCall()
 })
 
-/** The return bar: in a call (or its failed join) on a touch phone, whenever the screen is not up. */
+/** The call bar: in a call (or its failed join) on a touch phone, whenever the screen is not up. */
 const returnBarShown = computed(() => noPushToTalkKey.value && callSurfaceUp.value && !phoneCall.open)
-/** Anyone in the call talking, for the return bar's dot. */
+/** Anyone in the call talking, for the call bar's dot. */
 const callTalking = computed(() => voice.participants.some(p => p.speaking && !p.muted))
 /** Why the call is not up, in the words the screen uses ("Couldn't connect", or the server's reason), during a failed join's hold. */
 const callFailure = computed(() => (callFailedId.value !== null ? joinProgress(voice)?.label ?? null : null))
+
+// ── The call at the bottom ──────────────────────────────────────────────────
+// PhoneCallBar rests on the tabs or on the composer, and both keep its height
+// free; with the keyboard up in a conversation the header's chip stands in.
+const barPlace = computed(() => callPlace({ shown: returnBarShown.value, keyboard: keyboardOpen.value, onConversation: mobileNav.onConversation.value }))
+const barHeight = ref(0)
+const barRoom = computed(() => (barPlace.value === 'bar' ? barHeight.value : 0))
+const tabsDockRef = ref<HTMLElement | null>(null)
+const lockedRef = ref<HTMLElement | null>(null)
+const tabsHeight = useBoxHeight(() => tabsDockRef.value)
+const callLock = computed(() => callMicLock({
+  serverMuted: voice.serverMuted, audioPermitted: permits.audio, pushToTalk: effectiveInputMode() === 'ptt', mic: voice.mic,
+}))
+/** The others in the call, for the bar's faces. */
+const barPeople = computed(() => voice.participants.filter(p => !p.local).map(p => {
+  const known = resolveVoiceUser(p.id)
+  return { id: p.id, name: p.name, avatar: known.avatar, crop: known.avatarCrop }
+}))
+const leaveFromBar = () => {
+  joins.drop()
+  void vLeave()
+}
 
 // What a touch phone needs while a call is up. Read live, not decided once:
 // noPushToTalkKey is a width (768px) as well as a finger, and most phones are
@@ -1673,7 +1700,7 @@ watch(() => callVoiceChannel.value?.id ?? null, (id, prev) => {
  * found"), as the panel does: the same request would be refused again, and
  * "Couldn't connect" would send the person to check a network that is fine.
  *
- * Not on a touch phone: there the call screen's subtitle, or the return bar
+ * Not on a touch phone: there the call screen's subtitle, or the call bar
  * when it is minimised, already says why for the whole hold, and the toast
  * landed on the call screen's own controls.
  */
@@ -5242,6 +5269,9 @@ const onServerCreated = async (serverId: string) => {
 // these say which conversation that is, whether files may go there, and how big.
 const tray = useAttachmentTray()
 const composerRef = ref<InstanceType<typeof MessageInput> | null>(null)
+/** What the call bar rests on in a conversation (see the call at the bottom). */
+const composerHeight = useBoxHeight(() => (composerRef.value?.$el as HTMLElement | undefined) ?? lockedRef.value)
+const barBottom = computed(() => callBarBottom(mobileProgress.value, tabsHeight.value, composerHeight.value))
 const convKey = computed(() =>
   view.value === 'dm' && activeDM.value ? `dm:${activeDM.value.id}`
   : view.value === 'group' && activeGroup.value ? `group:${activeGroup.value.id}`
@@ -6349,7 +6379,7 @@ onBeforeUnmount(() => { connInRows.value = false })
 </script>
 
 <template>
-  <div class="app" :class="{ 'has-call-bar': returnBarShown }" @click="onClick">
+  <div class="app" :class="{ 'has-call-bar': barRoom > 0 }" :style="barRoom ? { '--call-bar-h': `${barRoom}px` } : undefined" @click="onClick">
 
     <!--
       Skip to the composer. It sits 42 tab stops into the page — the rail,
@@ -6726,16 +6756,14 @@ onBeforeUnmount(() => { connInRows.value = false })
          survives navigation and can't be covered by a modal. On a phone the
          rows under the heads draw it, and this one follows the connection. -->
     <ConnectionBanner />
-    <!-- The way back into a minimised call on a touch phone. Beside the strip,
-         at app level, for the same reasons: it is on every screen, and .app
-         steps down by its height (has-call-bar) so it covers nothing. -->
-    <ReturnToCallBar
-      v-if="returnBarShown"
-      :name="voice.activeName"
-      :talking="callTalking"
-      :started-at="voice.connectedAt"
-      :failure="callFailure"
-      @open="backFromBar"
+    <!-- The way back into a minimised call on a touch phone. At app level, so
+         that it is on every screen; what is under it keeps its height free. -->
+    <PhoneCallBar
+      :shown="returnBarShown" :keyboard="returnBarShown && barPlace !== 'bar'" :bottom="barBottom"
+      :conversation="mobileNav.onConversation.value" :dragging="mobileNav.dragging.value"
+      :name="voice.activeName" :talking="callTalking" :started-at="voice.connectedAt" :failure="callFailure"
+      :people="barPeople" :muted="micOff" :mic-locked="callLock !== null" :mic-reason="callLock ?? ''"
+      @open="backFromBar" @mic="onToggleMute" @leave="leaveFromBar" @height="barHeight = $event"
     />
     <!-- ══ SHELL ════════════════════════════════════════════════════════════ -->
     <!-- `--m` is the 0..1 pane position. The CSS below reads it, so a drag can
@@ -6975,7 +7003,7 @@ onBeforeUnmount(() => { connInRows.value = false })
                modal, so something on screen has to say so. -->
           <MiniPlayer @open="musicModal = true" />
           <!-- Voice connected strip + user panel -->
-          <!-- Not on a touch phone: the return bar stands in for it there, and
+          <!-- Not on a touch phone: the call bar stands in for it there, and
                its screen share cannot work on a phone. -->
           <VoiceConnectedPanel
             v-if="!noPushToTalkKey"
@@ -7317,7 +7345,7 @@ onBeforeUnmount(() => { connInRows.value = false })
           <div v-if="dragCategoryId && categoryDropBefore === null" class="ch-drop-line cat" aria-hidden="true" />
         </div>
         <MiniPlayer @open="musicModal = true" />
-        <!-- Not on a touch phone: the return bar stands in for it there, and
+        <!-- Not on a touch phone: the call bar stands in for it there, and
              its screen share cannot work on a phone. -->
         <VoiceConnectedPanel
           v-if="!noPushToTalkKey"
@@ -7385,6 +7413,7 @@ onBeforeUnmount(() => { connInRows.value = false })
           </button>
           <Users :size="20" :stroke-width="1.5" class="fh-icon"/>
           <span class="fh-title">Friends</span>
+          <PhoneCallChip v-if="barPlace === 'chip'" :started-at="voice.connectedAt" :muted="micOff || callLock !== null" :failure="callFailure" @open="backFromBar" />
           <div class="fh-tabs">
             <button class="ftab" :class="{active:friendsTab==='online'}"  @click="friendsTab='online'">Online</button>
             <button class="ftab" :class="{active:friendsTab==='all'}"     @click="friendsTab='all'">All</button>
@@ -7748,6 +7777,7 @@ onBeforeUnmount(() => { connInRows.value = false })
               </template>
             </div>
             <div class="chat-header-right">
+              <PhoneCallChip v-if="barPlace === 'chip'" :started-at="voice.connectedAt" :muted="micOff || callLock !== null" :failure="callFailure" @open="backFromBar" />
               <!-- Voice / video call -->
               <template v-if="view==='dm' || view==='group'">
                 <button v-press="0.94" class="icon-btn call-btn" :class="{ calling: callActiveHere }" v-tip="callActiveHere ? 'Leave Call' : 'Start Voice Call'" @click.stop="toggleCall">
@@ -7890,7 +7920,7 @@ onBeforeUnmount(() => { connInRows.value = false })
             @clearReply="clearReplyTarget"
             @clearAllReply="replyTargets = []"
           />
-          <p v-else class="composer-locked">
+          <p v-else ref="lockedRef" class="composer-locked">
             <Lock :size="15" :stroke-width="2" aria-hidden="true" />
             You don't have permission to send messages in this channel.
           </p>
@@ -7980,7 +8010,7 @@ onBeforeUnmount(() => { connInRows.value = false })
 
       <!-- A phone's four tabs, under the list and under the conversation. Gone
            while the keyboard is up: the list takes its room. -->
-      <div v-if="isMobile" v-show="!keyboardOpen" class="tabs-dock">
+      <div v-if="isMobile" v-show="!keyboardOpen" ref="tabsDockRef" class="tabs-dock">
         <PhoneTabBar :tab="mobileNav.tab.value" :badges="phoneTabBadges" @select="showTab" />
       </div>
     </div>
@@ -8024,20 +8054,13 @@ img{display:block;width:100%;height:100%;object-fit:cover}
   /* --conn-h is the connection strip's measured height (0 when it's hidden).
      Shifting down by it, and shrinking to match, keeps the strip from covering
      the chat header — it was hiding the back button. */
-  /* --call-bar-h is the return-to-call bar's, on a touch phone in a call with
-     the call screen minimised (below), and stacks under the strip the same way. */
-  height:calc((100dvh - var(--keyboard-h, 0px) - var(--conn-h, 0px) - var(--call-bar-h, 0px)) / var(--zoom-factor, 1));
-  margin-top: calc(var(--conn-h, 0px) + var(--call-bar-h, 0px));
+  height:calc((100dvh - var(--keyboard-h, 0px) - var(--conn-h, 0px)) / var(--zoom-factor, 1));
+  margin-top: var(--conn-h, 0px);
   overflow:hidden;overflow:clip;background:var(--bg-floor);color:var(--text-1);font-family: var(--font-ui);
   /* No transition. Height and margin follow --conn-h and --keyboard-h, and
      animating them reflowed the whole app on every frame; the connection
      strip animates its own entrance, by transform. */
 }
-/* The return-to-call bar's height: its 44px row, plus the status-bar inset it
-   carries as the top edge — none while the connection strip is above it,
-   which carries the inset then (ReturnToCallBar draws the same sum). Written
-   in CSS rather than measured, so it follows the strip coming and going. */
-.app.has-call-bar{ --call-bar-h: calc(44px + max(0px, env(safe-area-inset-top) - var(--conn-h, 0px))); }
 /* `overflow:hidden` still leaves this a scroll container, and focus landing on
    something off-screen scrolls it: measured scrollLeft 158 on a phone, the whole
    app slid left. `clip` cuts without being scrollable. `hidden` stays on the line
@@ -8571,8 +8594,8 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    moves without triggering layout on every frame. */
 .shell.mobile{position:relative}
 /* The status bar's inset for the head of a list: none of it while the
-   connection strip or the call bar is above, which carry it then. */
-.shell.mobile{--head-inset:max(0px, env(safe-area-inset-top, 0px) - var(--conn-h, 0px) - var(--call-bar-h, 0px))}
+   connection strip is above, which carries it then. */
+.shell.mobile{--head-inset:max(0px, env(safe-area-inset-top, 0px) - var(--conn-h, 0px))}
 .shell.mobile :deep(.pth){
   min-height:calc(52px + var(--head-inset));
   padding-top:var(--head-inset);
@@ -8643,7 +8666,12 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .shell.mobile{--tabs-h:0px}
 .shell.mobile.has-tabs{--tabs-h:var(--tabbar-h, calc(60px + env(safe-area-inset-bottom, 0px)))}
 .shell.mobile .rail,
-.shell.mobile .sidebar{bottom:var(--tabs-h)}
+.shell.mobile .sidebar{bottom:calc(var(--tabs-h) + var(--call-bar-h, 0px))}
+/* The call bar (--call-bar-h, on .app while it stands in) rests on the composer,
+   or at the foot of a screen that has none; the thread ends above it. */
+.shell.mobile .chat :deep(.input-area),
+.shell.mobile .chat .composer-locked{margin-top:var(--call-bar-h, 0px)}
+.has-call-bar .shell.mobile .main-content{padding-bottom:calc(var(--call-bar-h) + env(safe-area-inset-bottom, 0px))}
 .shell.mobile.has-tabs .rail{padding-bottom:10px}
 .tabs-dock{
   position:absolute;right:0;bottom:0;left:0;z-index:1;
