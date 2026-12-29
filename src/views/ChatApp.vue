@@ -8872,9 +8872,11 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    set by .collapsed alone, so only that is undone here. */
 .shell.mobile .sidebar.collapsed{pointer-events:auto}
 
-/* Beside the call's chip a narrow header keeps the name, not the line under it. */
+/* Beside the call's chip a narrow header keeps the name: not the line under it,
+   nor the arrow beside it (the name still opens the details). */
 @media (max-width: 360px){
-  .shell.mobile .chat-header.has-chip .ch-topic{display:none}
+  .shell.mobile .chat-header.has-chip .ch-topic,
+  .shell.mobile .chat-header.has-chip .ch-chev{display:none}
 }
 @media (prefers-reduced-motion: reduce){
   .shell.mobile .ch-ident{transition:none}

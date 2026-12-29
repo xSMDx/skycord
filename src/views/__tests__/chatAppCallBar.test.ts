@@ -24,7 +24,7 @@ describe('the chat’s name beside the chip', () => {
 
   it('drops the line under the name at 360 and below while the chip shows', () => {
     expect(src).toContain(":class=\"{ 'has-chip': barPlace === 'chip' }\"")
-    expect(src).toContain('@media (max-width: 360px){\n  .shell.mobile .chat-header.has-chip .ch-topic{display:none}')
+    expect(src).toContain('@media (max-width: 360px){\n  .shell.mobile .chat-header.has-chip .ch-topic,\n  .shell.mobile .chat-header.has-chip .ch-chev{display:none}')
   })
 })
 

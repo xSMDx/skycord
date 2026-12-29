@@ -224,6 +224,41 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
     say('C2: in a chat the bar rests on the composer, the newest message above it', !!b && near(b.bottom, c.top) && n !== null && n <= b.top + 1, J([b, c, n]))
     await shot(page, 'bar-composer', size)
 
+    // ── Under the emoji sheet, clear of the details page ──────────────────
+    const old = await bar()
+    await page.locator('.chat .btn-emoji').tap()
+    await page.locator('.emoji-float').waitFor()
+    await sleep(600)
+    const through = await page.evaluate(b => {
+      let hits = 0, seen = 0
+      for (let x = b.left + 4; x < b.right; x += 12) for (let y = b.top + 4; y < b.bottom; y += 8) {
+        seen++
+        if (document.elementFromPoint(x, y)?.closest('.pcb-place')) hits++
+      }
+      return [hits, seen]
+    }, old)
+    say('E1: with the emoji sheet up no point of where the bar was is the bar’s', through[0] === 0 && through[1] > 50, J(through))
+    await shot(page, 'emoji', size)
+    await page.touchscreen.tap(width / 2, 30)
+    await page.locator('.emoji-float').waitFor({ state: 'detached' })
+
+    await page.locator('.chat-header .ch-ident').tap()
+    await page.locator('.cd .cd-member').first().waitFor()
+    await settled()
+    const page_ = await page.evaluate(() => {
+      const body = document.querySelector('.cd-body')
+      body.scrollTop = body.scrollHeight
+      const b = document.querySelector('.pcb').getBoundingClientRect()
+      const rows = [...body.querySelectorAll('.cd-member')].map(e => e.getBoundingClientRect().bottom)
+      return { bar: [b.top, b.bottom], body: body.getBoundingClientRect().bottom, last: Math.max(...rows), end: innerHeight }
+    })
+    say('E2: on the details page the bar rests at the foot, and the last row is clear of it',
+      near(page_.bar[1], page_.end) && page_.body <= page_.bar[0] + 1 && page_.last <= page_.bar[0] + 1, J(page_))
+    await shot(page, 'details', size)
+    await page.locator('.cd-back').tap()
+    await page.locator('.cd').waitFor({ state: 'detached' })
+    await settled()
+
     const lift = await drag(page, { x: 6, y: 300 }, { x: width / 2, y: 0 }, { ms: 500, hold: true })
     await sleep(250)
     b = await bar()
@@ -247,7 +282,15 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
     const down = android
       ? () => page.setViewportSize(at.viewport)
       : () => page.evaluate(() => window.__keyboard(0))
-    await up()
+    /** Presses Leave a moment after the keyboard moves, while the bar slides. */
+    const pressSliding = async move => {
+      await move()
+      await page.evaluate(async () => {
+        await new Promise(r => setTimeout(r, 60))
+        document.querySelector('.pcb-leave').click()
+      })
+    }
+    await pressSliding(up)
     await page.locator('.chat-header .pcc').waitFor({ timeout: 5000 }).catch(() => {})
     await gone()
     await sleep(700)
@@ -262,8 +305,12 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
     say(`${android ? 'A1' : 'C5'}: keyboard up: the chip, no bar, the composer uncovered, the newest message in view`,
       !!chip && chip.height >= 43.5 && !await bar() && !covered && n !== null && n <= c.top + 1, J([chip, c, n, covered]))
     await shot(page, 'chip', size)
-    await down()
+    const name = await page.evaluate(() => { const t = document.querySelector('.chat-header .chat-title'); return [t.textContent.trim(), t.scrollWidth, t.clientWidth] })
+    if (width >= 360) say('N: beside the chip the chat’s name is whole', name[1] <= name[2], J(name))
     await page.evaluate(() => document.activeElement?.blur())
+    await pressSliding(down)
+    await sleep(900)
+    say('P: a press on the sliding bar does not leave', !!await bar(), J(await bar()))
     await shown()
     await page.locator('.m-back').filter({ visible: true }).first().tap()
     await sleep(900)
