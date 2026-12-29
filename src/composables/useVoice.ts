@@ -1079,6 +1079,9 @@ const onLocalPermissionsChanged = (r: Room) => {
   })
   const hadVideo = permits.video
   setPermits(next)
+  // `serverMuted` came with the token. A grant with the microphone in it says
+  // whatever held it at the join has been lifted.
+  if (next.audio) voice.serverMuted = false
   if (videoWasTaken(hadVideo, permits.video)) void stopOwnVideo()
 
   if (step === 'forbid') {

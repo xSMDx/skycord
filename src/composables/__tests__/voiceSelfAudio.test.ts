@@ -861,6 +861,14 @@ describe("a moderator's server deafen goes quiet the same way", () => {
     expect(comeAndGo(room)).toEqual([0, 0])
   })
 
+  it('stops saying the server muted you once the grant gives the microphone back', async () => {
+    const room = await inCall({ serverMute: true, mayPublishAudio: false })
+    expect(V.voice.serverMuted).toBe(true)
+    lift(room)
+    // What the call's screen and bar say comes from this and the permits.
+    expect(V.voice.serverMuted).toBe(false)
+  })
+
   it('chimes again once it is lifted, whether it landed mid-call or at the join', async () => {
     const room = await inCall({ serverDeafen: true, mayPublishAudio: false })
     lift(room)
