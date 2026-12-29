@@ -28,7 +28,7 @@ describe('the bar', () => {
   })
 
   it('rests on the tabs or the composer, going between them with the pane', () => {
-    expect(app).toContain('const barBottom = computed(() => callBarBottom(mobileProgress.value, tabsHeight.value, composerHeight.value))')
+    expect(app).toContain('barPageUp.value ? 0 : callBarBottom(mobileProgress.value, tabsHeight.value, composerHeight.value))')
     expect(app).toMatch(/const tabsHeight = useBoxHeight\(\(\) => tabsDockRef\.value\)/)
     expect(template).toContain('<div v-if="isMobile" v-show="!keyboardOpen" ref="tabsDockRef" class="tabs-dock">')
   })

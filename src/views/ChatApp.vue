@@ -5286,7 +5286,10 @@ const tray = useAttachmentTray()
 const composerRef = ref<InstanceType<typeof MessageInput> | null>(null)
 /** What the call bar rests on in a conversation (see the call at the bottom). */
 const composerHeight = useBoxHeight(() => (composerRef.value?.$el as HTMLElement | undefined) ?? lockedRef.value)
-const barBottom = computed(() => callBarBottom(mobileProgress.value, tabsHeight.value, composerHeight.value))
+// Over the details page and the pinned messages it rests at the bottom edge,
+// and they end above it.
+const barPageUp = computed(() => showPinned.value || (showDetails.value && isMobile.value && (view.value === 'dm' || view.value === 'group')))
+const barBottom = computed(() => (barPageUp.value ? 0 : callBarBottom(mobileProgress.value, tabsHeight.value, composerHeight.value)))
 const convKey = computed(() =>
   view.value === 'dm' && activeDM.value ? `dm:${activeDM.value.id}`
   : view.value === 'group' && activeGroup.value ? `group:${activeGroup.value.id}`
@@ -8693,6 +8696,8 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 .shell.mobile .chat :deep(.input-area),
 .shell.mobile .chat .composer-locked{margin-top:var(--call-bar-h, 0px)}
 .has-call-bar .shell.mobile .main-content{padding-bottom:calc(var(--call-bar-h) + env(safe-area-inset-bottom, 0px))}
+.has-call-bar .cd,
+.has-call-bar .shell.mobile .pinned-sidebar{padding-bottom:calc(var(--call-bar-h) + env(safe-area-inset-bottom, 0px))}
 .shell.mobile.has-tabs .rail{padding-bottom:10px}
 .tabs-dock{
   position:absolute;right:0;bottom:0;left:0;z-index:1;

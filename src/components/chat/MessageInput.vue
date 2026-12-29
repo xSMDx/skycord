@@ -678,13 +678,14 @@ input, textarea { background: none; border: none; outline: none; color: inherit;
 
 .input-area { padding: 0 16px 16px; flex-shrink: 0; position: relative; }
 
-/* Autocomplete + time picker float above the input box */
-.ac-float { position: absolute; left: 16px; right: 16px; bottom: 100%; margin-bottom: 8px; z-index: 50; }
-.tt-float { position: absolute; left: 16px; bottom: 100%; margin-bottom: 8px; z-index: 51; }
+/* Autocomplete + time picker float above the input box, and above a phone's
+   call bar where that rests on it (--call-bar-h; 0 elsewhere). */
+.ac-float { position: absolute; left: 16px; right: 16px; bottom: calc(100% + var(--call-bar-h, 0px)); margin-bottom: 8px; z-index: 50; }
+.tt-float { position: absolute; left: 16px; bottom: calc(100% + var(--call-bar-h, 0px)); margin-bottom: 8px; z-index: 51; }
 
 /* A command's private answer, floating where the autocomplete does. */
 .cmd-note {
-  position: absolute; left: 16px; right: 16px; bottom: 100%; margin-bottom: 8px; z-index: 49;
+  position: absolute; left: 16px; right: 16px; bottom: calc(100% + var(--call-bar-h, 0px)); margin-bottom: 8px; z-index: 49;
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px;
   padding: 9px 8px 10px 14px;
   background: var(--bg-panel); border: 1px solid var(--seam); border-radius: var(--edge-lg);

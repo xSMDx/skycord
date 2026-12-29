@@ -174,10 +174,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* Over the app's panes, under the search screen (900), every sheet, modal and
-   the call screen. It takes no presses itself: only the bar and the shield. */
+/* Over the app's panes and the pages in them (details 40, pinned 100), under
+   everything that opens over the app: from the emoji sheet's scrim (499) up.
+   callBarStack.test reads the numbers. It takes no presses itself: only the bar and the shield. */
 .pcb-place {
-  position: fixed; right: 0; bottom: 0; left: 0; z-index: 890; height: 0;
+  position: fixed; right: 0; bottom: 0; left: 0; z-index: 400; height: 0;
   transform: translateY(calc(-1 * max(env(safe-area-inset-bottom, 0px), var(--rest, 0px))));
 }
 .pcb-place.travel { transition: transform var(--dur-4) var(--ease-out); }
