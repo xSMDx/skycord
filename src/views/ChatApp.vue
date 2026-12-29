@@ -5028,6 +5028,14 @@ watch([voiceUp, () => servers.value.map(s => (voiceActivityByServer.value[s.id] 
 // room, and no other.
 watch(() => (chatsUp.value ? servers.value.filter(s => voiceActivityByServer.value[s.id]).map(s => s.id).join() : ''),
   ids => names.want(ids ? ids.split(',') : []), { immediate: true })
+// One more try for what did not load, on coming back to Chats or reconnecting
+// there: its rooms would be missing until Voice was opened.
+watch([chatsUp, socketConnected], ([up, on], [was, wasOn]) => {
+  if (!up || !on || (was && wasOn)) return
+  const ids = servers.value.filter(s => voiceActivityByServer.value[s.id]).map(s => s.id)
+  names.retry(ids)
+  names.want(ids)
+})
 /** The room whose sheet is up. */
 const sheetId = ref<string | null>(null)
 const rooms = (): VoiceRoomRow[] => voiceRooms({
@@ -7718,7 +7726,7 @@ onBeforeUnmount(() => { connInRows.value = false })
             </div>
           </Transition>
           <!-- Chat header -->
-          <div class="chat-header">
+          <div class="chat-header" :class="{ 'has-chip': barPlace === 'chip' }">
             <div class="chat-header-left">
               <!-- Always present on mobile, not just as a fallback: the edge
                    swipe only activates when installed as a PWA (in a browser
@@ -8864,6 +8872,10 @@ img{display:block;width:100%;height:100%;object-fit:cover}
    set by .collapsed alone, so only that is undone here. */
 .shell.mobile .sidebar.collapsed{pointer-events:auto}
 
+/* Beside the call's chip a narrow header keeps the name, not the line under it. */
+@media (max-width: 360px){
+  .shell.mobile .chat-header.has-chip .ch-topic{display:none}
+}
 @media (prefers-reduced-motion: reduce){
   .shell.mobile .ch-ident{transition:none}
 }

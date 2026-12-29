@@ -19,6 +19,15 @@ const template = app.slice(app.indexOf('\n<template>'), app.indexOf('\n<style'))
 const style = app.slice(app.indexOf('\n<style'))
 const tags = (name: string) => [...template.matchAll(new RegExp(`<${name}\\b[\\s\\S]*?/>`, 'g'))].map(m => m[0])
 
+describe('the chat’s name beside the chip', () => {
+  const src = source.replace(/\r\n/g, '\n')
+
+  it('drops the line under the name at 360 and below while the chip shows', () => {
+    expect(src).toContain(":class=\"{ 'has-chip': barPlace === 'chip' }\"")
+    expect(src).toContain('@media (max-width: 360px){\n  .shell.mobile .chat-header.has-chip .ch-topic{display:none}')
+  })
+})
+
 describe('the bar', () => {
   const bar = () => { expect(tags('PhoneCallBar')).toHaveLength(1); return tags('PhoneCallBar')[0] }
 

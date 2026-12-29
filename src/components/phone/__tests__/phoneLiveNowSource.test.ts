@@ -72,6 +72,15 @@ describe('in the app', () => {
     expect(want).toContain('names.want(')
   })
 
+  it('asks once more for what did not load, on coming back to Chats or on a reconnect', () => {
+    const again = between('// One more try for what did not load', '\n})')
+    expect(again).toContain('watch([chatsUp, socketConnected]')
+    expect(again).toContain('if (!up || !on || (was && wasOn)) return')
+    expect(again).toContain('names.retry(')
+    expect(again).toContain('names.want(')
+    expect(again).not.toMatch(/setTimeout|setInterval/)
+  })
+
   it('does no work while the chats are hidden', () => {
     expect(app).toContain('const liveRows = computed<VoiceRoomRow[]>(() => (chatsUp.value ? rooms() : []))')
     expect(app).toContain('const voiceRows = computed<VoiceRoomRow[]>(() => !isMobile.value || !(voiceUp.value || sheetId.value) ? [] : rooms())')
