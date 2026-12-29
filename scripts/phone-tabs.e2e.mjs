@@ -11,7 +11,7 @@
  *   T4  the last row of each list scrolls clear of the bar
  *   E1  a drag from the edge goes back, from a message, from between two
  *       messages and from the header; a short slow one stays
- *   E2  a drag up from the edge scrolls and goes nowhere
+ *   E2  a drag down from the edge scrolls and goes nowhere
  *   E3  a swipe the browser takes away settles on the conversation
  *   E4  the row of picked files still scrolls sideways under a finger
  *   S1  offline, the strip is under the head of each tab and covers nothing
@@ -196,7 +196,7 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     const before = await top()
     await finger({ x: 12, y: at.viewport.height * 0.4 }, { x: 0, y: 220 })
     const s2 = await state()
-    say('E2: a drag up from the edge scrolls and stays', Math.abs(await top() - before) > 60 && s2.up && s2.m === 1, `${before} to ${await top()} ${JSON.stringify(s2)}`)
+    say('E2: a drag down from the edge scrolls and stays', Math.abs(await top() - before) > 60 && s2.up && s2.m === 1, `${before} to ${await top()} ${JSON.stringify(s2)}`)
 
     await fresh()
     await finger({ x: 12, y: at.viewport.height * 0.5 }, { x: 150, y: 0 }, { end: 'touchCancel' })

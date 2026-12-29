@@ -79,6 +79,8 @@ runE2E('rows', async ({ open, signIn, shot, together }) => {
     await dm(F, me, 'see you **there**')
     await api(`/conversations/groups/${group.id}/messages`, { token: F.token, body: { content: `hi <@${me.name}>`, authorName: F.name } })
     await api(`/servers/${left.id}/members/${me.id}`, { token: F.token, method: 'DELETE' })
+    // Read once the row has its last message: it may come after the name.
+    await waitFor(async () => /see you there/.test(await main(F.id).getAttribute('aria-label') ?? ''), 8000)
     const spoken = await main(F.id).getAttribute('aria-label') ?? ''
     say('N1: the spoken name says presence after the name', /^Fin Adler, (online|idle|do not disturb|offline), /.test(spoken), spoken)
     /** How far the name's middle is from the face's, and the row's height. */
