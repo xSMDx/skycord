@@ -154,7 +154,8 @@ const onFaceError = (e: Event, name: string) => {
 .pvt-more { min-height: 30px; font-weight: 600; color: var(--text-2); }
 
 .pvt-label { margin: 0; padding: 14px 16px 6px; font-family: inherit; font-size: 13px; font-weight: 600; color: var(--text-3); }
-.pvt-quiet { display: flex; align-items: center; min-height: 52px; padding: 0 6px 0 16px; }
+.pvt-quiet { display: flex; align-items: center; min-height: 52px; padding: 0 6px 0 16px;
+  content-visibility: auto; contain-intrinsic-size: 52px; contain-intrinsic-size: auto 52px; }
 /* The 6px are inside: at a normal text size the row stays as high as it was. */
 .pvt-quiet-name { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 0; }
 .pvt-quiet-name:focus-visible { outline-offset: -2px !important; }

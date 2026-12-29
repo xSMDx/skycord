@@ -229,6 +229,9 @@ const onMenu = (e: MouseEvent) => {
   position: relative; overflow: hidden; flex-shrink: 0;
   background: var(--bg-raised);
   touch-action: pan-y;
+  content-visibility: auto;
+  contain-intrinsic-size: 66px;
+  contain-intrinsic-size: auto 66px;
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 
