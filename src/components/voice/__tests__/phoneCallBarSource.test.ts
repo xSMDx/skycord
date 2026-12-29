@@ -69,7 +69,6 @@ describe('a failed join', () => {
 
 describe('leaving', () => {
   it('ignores presses once Leave was pressed, until the bar has gone', () => {
-    expect(code).toMatch(/const press = \(act: \(\) => void\) => \{ if \(!left && props\.shown\) act\(\) \}/)
     expect(code).toMatch(/const onLeave = \(\) => press\(\(\) => \{\s*left = true\s*guard\(\)\s*emit\('leave'\)\s*\}\)/)
     expect(code).toMatch(/if \(shown\) left = false/)
   })
@@ -80,6 +79,23 @@ describe('leaving', () => {
     // And for as long as the slide takes, on a slow phone too.
     expect(template).toContain('v-if="shielded || (drawn && !props.shown)" class="pcb-shield"')
     expect(template).toContain('@click.stop')
+  })
+
+  it('takes no press while it slides, and lets Send have one while the keyboard is up', () => {
+    expect(code).toContain('barTakesPress({ shown: props.shown, keyboard: props.keyboard, moving, left })')
+    expect(code).toContain('moving = true')
+    expect(template).toContain(':class="{ failed: !!held.failure, away: props.keyboard }"')
+    expect(bar).toContain('.pcb.away { pointer-events: none; }')
+  })
+
+  it('holds as much room after Leave as the bar really took', () => {
+    expect(template).toContain(':style="{ height: `${high}px` }"')
+    expect(code).toContain('if (px) high.value = px')
+  })
+
+  it('keeps off a cut-out on either side', () => {
+    expect(bar).toContain('padding-left: env(safe-area-inset-left, 0px)')
+    expect(bar).toContain('padding-right: calc(6px + env(safe-area-inset-right, 0px))')
   })
 
   it('keeps what it said while it goes', () => {

@@ -33,13 +33,13 @@ const label = computed(() => `Return to call, ${props.failure ?? (props.startedA
 /* 44px to hit, a 28px pill to see. */
 .pcc {
   flex: none; display: flex; align-items: center; justify-content: center;
-  min-width: 44px; min-height: 44px; margin: 0; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit;
+  min-width: 44px; min-height: 44px; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit;
   -webkit-tap-highlight-color: transparent;
   animation: pcc-in var(--dur-3) var(--ease-out);
 }
 .pcc:active { box-shadow: none; }
 .pcc-pill {
-  display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 9px; border-radius: var(--edge-pill);
+  display: flex; align-items: center; gap: 3px; min-height: 28px; padding: 0 6px; border-radius: var(--edge-pill);
   background: rgba(var(--green-rgb), .16); color: var(--green-text);
 }
 .pcc:active .pcc-pill { box-shadow: inset 0 0 0 100vmax var(--press-veil); }

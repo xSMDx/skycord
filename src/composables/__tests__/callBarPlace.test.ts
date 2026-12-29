@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { callBarBottom, callPlace } from '../callBarPlace'
+import { callBarBottom, callPlace, barTakesPress } from '../callBarPlace'
 
 describe('how high the call bar rests', () => {
   it('on the tabs on a list, on the composer in a conversation', () => {
@@ -35,5 +35,19 @@ describe('which of the two stands in for the call', () => {
 
   it('neither when the keyboard is up over a list, as for a search', () => {
     expect(callPlace({ shown: true, keyboard: true, onConversation: false })).toBe('none')
+  })
+})
+
+describe('barTakesPress', () => {
+  const rest = { shown: true, keyboard: false, moving: false, left: false }
+
+  it('takes a press only when the bar is there and at rest', () => {
+    expect(barTakesPress(rest)).toBe(true)
+    // Sliding for the keyboard or into place it passes over the composer, and
+    // Leave is where Send is.
+    expect(barTakesPress({ ...rest, moving: true })).toBe(false)
+    expect(barTakesPress({ ...rest, keyboard: true })).toBe(false)
+    expect(barTakesPress({ ...rest, shown: false })).toBe(false)
+    expect(barTakesPress({ ...rest, left: true })).toBe(false)
   })
 })

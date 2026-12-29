@@ -20,6 +20,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { Mic, MicOff, PhoneOff, Volume2 } from 'lucide-vue-next'
 import Avatar from '@/components/ui/Avatar.vue'
+import { barTakesPress } from '@/composables/callBarPlace'
 import { formatElapsed } from '@/composables/phoneCallRules'
 import { createSpring, PALETTE, type Spring, type SpringHandle } from '@/motion'
 import type { AvatarCrop } from '@/types'
@@ -66,15 +67,23 @@ const drawn = ref(present.value)
 /** 0 at rest, 1 a whole bar lower. */
 let at = present.value ? 0 : 1
 let spring: SpringHandle | null = null
+/** Sliding: not yet where it was sent. */
+let moving = false
 const put = (y: number) => {
   at = y
   if (bar.value) bar.value.style.transform = y ? `translateY(${y * 100}%)` : ''
 }
 const slide = (to: 0 | 1, how: Spring) => {
   spring?.stop()
-  spring = createSpring(how, v => put(v as number), at, { restDelta: 0.002 })
+  const mine = createSpring(how, v => put(v as number), at, { restDelta: 0.002 })
+  spring = mine
+  moving = true
   if (!to) drawn.value = true
-  void spring.to(to).then(() => { if (to && !present.value) drawn.value = false })
+  void mine.to(to).then(() => {
+    if (spring !== mine) return
+    moving = false
+    if (to && !present.value) drawn.value = false
+  })
 }
 watch([() => props.shown, () => props.keyboard], ([shown, keyboard], [wasShown, wasKeyboard]) => {
   if (shown) left = false
@@ -106,7 +115,9 @@ const guard = () => {
 }
 /** Leave was pressed: nothing more is taken until the bar has gone. */
 let left = false
-const press = (act: () => void) => { if (!left && props.shown) act() }
+const press = (act: () => void) => {
+  if (barTakesPress({ shown: props.shown, keyboard: props.keyboard, moving, left })) act()
+}
 const onLeave = () => press(() => {
   left = true
   guard()
@@ -127,12 +138,18 @@ const time = computed(() => (held.value.startedAt === null ? 'Connecting…' : f
 const faces = computed(() => held.value.people.slice(0, FACES))
 const more = computed(() => held.value.people.length - faces.value.length)
 
+/** As high as it has been drawn: what Leave holds behind it. */
+const high = ref(52)
 let sizes: ResizeObserver | null = null
 onMounted(() => {
   put(at)
   if (typeof ResizeObserver === 'undefined' || !bar.value) return
   // 0 is a bar put away.
-  sizes = new ResizeObserver(() => emit('height', bar.value?.offsetHeight ?? 0))
+  sizes = new ResizeObserver(() => {
+    const px = bar.value?.offsetHeight ?? 0
+    if (px) high.value = px
+    emit('height', px)
+  })
   sizes.observe(bar.value)
 })
 onBeforeUnmount(() => {
@@ -147,7 +164,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="pcb-place" :class="{ travel: travelling && !props.dragging }" :style="{ '--rest': `${props.bottom}px` }">
-    <div v-show="drawn" ref="bar" class="pcb" :class="{ failed: !!held.failure }" :role="held.failure ? 'status' : undefined">
+    <div v-show="drawn" ref="bar" class="pcb" :class="{ failed: !!held.failure, away: props.keyboard }" :role="held.failure ? 'status' : undefined">
       <button type="button" class="pcb-open" :aria-label="`Return to call: ${held.name}, ${held.failure ?? time}`" @click="press(() => emit('open'))">
         <span v-if="faces.length && !held.failure" class="pcb-faces" aria-hidden="true">
           <span v-for="p in faces" :key="p.id" class="pcb-face"><Avatar still :src="p.avatar" alt="" :crop="p.crop" /></span>
@@ -169,7 +186,7 @@ onBeforeUnmount(() => {
       ><component :is="held.muted || held.micLocked ? MicOff : Mic" :size="22" aria-hidden="true" /></button>
       <button v-press="0.94" type="button" class="pcb-btn pcb-leave" aria-label="Leave call" @click="onLeave"><PhoneOff :size="21" aria-hidden="true" /></button>
     </div>
-    <div v-if="shielded || (drawn && !props.shown)" class="pcb-shield" aria-hidden="true" @click.stop />
+    <div v-if="shielded || (drawn && !props.shown)" class="pcb-shield" :style="{ height: `${high}px` }" aria-hidden="true" @click.stop />
   </div>
 </template>
 
@@ -183,11 +200,12 @@ onBeforeUnmount(() => {
 }
 .pcb-place.travel { transition: transform var(--dur-4) var(--ease-out); }
 .pcb, .pcb-shield { position: absolute; right: 0; bottom: 0; left: 0; }
-.pcb-shield { height: 52px; }
+.pcb.away { pointer-events: none; }
 
 /* The mock's green-tinted ground, opaque in every theme. */
 .pcb {
-  display: flex; align-items: center; min-height: 52px; padding-right: 6px;
+  display: flex; align-items: center; min-height: 52px;
+  padding-left: env(safe-area-inset-left, 0px); padding-right: calc(6px + env(safe-area-inset-right, 0px));
   background: linear-gradient(rgba(var(--green-rgb), .16), rgba(var(--green-rgb), .16)), var(--bg-panel);
   color: var(--text-strong);
   -webkit-user-select: none; user-select: none;

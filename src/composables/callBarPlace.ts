@@ -15,3 +15,10 @@ export const callPlace = (s: { shown: boolean; keyboard: boolean; onConversation
   !s.shown ? 'none'
   : !s.keyboard ? 'bar'
   : s.onConversation ? 'chip' : 'none'
+
+/**
+ * Whether a press on the bar counts: only where it rests. While it slides it
+ * passes over the composer, and Leave is where Send is.
+ */
+export const barTakesPress = (s: { shown: boolean; keyboard: boolean; moving: boolean; left: boolean }): boolean =>
+  s.shown && !s.keyboard && !s.moving && !s.left
