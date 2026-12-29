@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  ref, computed, nextTick, onMounted, onBeforeUnmount, watch, watchEffect } from 'vue'
+  ref, reactive, computed, nextTick, onMounted, onBeforeUnmount, watch, watchEffect } from 'vue'
 import type { Directive } from 'vue'
 // layout glides (owner-approved): the category fold (N-06) and the member list (N-07)
 import { glideHeight, glideWidth, springAnimate, tweenAnimate, EASE_CONTENT, PALETTE, createSpring, type SpringHandle } from '@/motion'
@@ -174,7 +174,8 @@ import { createJoinWait, joinable } from '@/composables/joinWait'
 import { createRoomNames } from '@/composables/roomNames'
 import PhoneChatsHeader from '@/components/phone/PhoneChatsHeader.vue'
 import PhoneNoServers from '@/components/phone/PhoneNoServers.vue'
-import { tabBadges, listShown, viewFollows, tabForView, voiceRooms, serverBlocks, holdsCall, afterFailedOpen, type VoiceRoomRow } from '@/composables/phoneTabs'
+import PhoneLoadFailed from '@/components/phone/PhoneLoadFailed.vue'
+import { tabBadges, listShown, viewFollows, tabForView, voiceRooms, serverBlocks, holdsCall, afterFailedOpen, serverToFollow, type VoiceRoomRow } from '@/composables/phoneTabs'
 import { createPopWait } from '@/composables/popWait'
 import {
   phoneRow, roomsByPerson, nextOpen, tapWhileOpen, rowStand, movedOn, minuteClock, type RowContext,
@@ -4909,9 +4910,9 @@ const followTab = (asked = false): void => {
   const serverUp = !!activeServer.value && !!channelsByServer.value[activeServer.value.id]
   const to = viewFollows(mobileNav.tab.value, view.value, serverUp)
   if (to === 'friends') { view.value = 'friends'; activeDM.value = null; return }
-  const srv = to === 'server' ? activeServer.value ?? servers.value[0] : null
-  if (srv && (opening.has(srv.id) || srv.id === failedOpen)) view.value = 'server'
-  else if (srv) void openServer(srv)
+  const next = to === 'server' ? serverToFollow(servers.value, activeServer.value, failedOpen, id => opening.has(id)) : null
+  if (next && !next.open) view.value = 'server'
+  else if (next) void openServer(next.server)
   // None left to be on: a window widened from here must not draw an empty server.
   else if (to === 'server' && noServers.value) { view.value = 'friends'; activeDM.value = null }
 }
@@ -5119,7 +5120,10 @@ const joinFromDiscover = async (srv: WireServer) => {
 /** The server the last openServer could not open. */
 let failedOpen: string | null = null
 /** Servers whose channels are on their way. */
-const opening = new Set<string>()
+const opening = reactive(new Set<string>())
+/** A phone's selected server whose channels are not there and not coming: its list says so. */
+const serverMissing = computed(() => isMobile.value && !!activeServer.value
+  && !channelsByServer.value[activeServer.value.id] && !opening.has(activeServer.value.id) && !loadingServerDetail.value)
 /** A server picked in the rail. */
 const pickServer = (srv: Server): void => {
   joins.drop()
@@ -7067,6 +7071,10 @@ onBeforeUnmount(() => { connInRows.value = false })
             </div>
           </div>
 
+          <div v-if="serverMissing" class="sb-lost">
+            <PhoneLoadFailed title="Could not load this server" @retry="pickServer(activeServer!)" />
+          </div>
+
           <!-- One group per category, uncategorised first and deliberately
                headerless (see `sidebarGroups`).
                Every row here is a plain container holding TWO real buttons —
@@ -8616,6 +8624,7 @@ img{display:block;width:100%;height:100%;object-fit:cover}
 }
 
 /* Without the rail a list has the whole width. */
+.shell.mobile .sb-lost{padding:24px 16px;}
 .shell.mobile .sidebar.phone-wide{left:0;padding-left:env(safe-area-inset-left)}
 
 /* ── The four tabs ─────────────────────────────────────────────────────

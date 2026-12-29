@@ -268,12 +268,13 @@ describe('the corners of the Voice tab and the sheet', () => {
 
 describe('servers that could not be loaded', () => {
   it('are said so, with Try again, in place of the empty Servers and Voice', () => {
-    expect(lost.template).toContain('Could not load your servers')
+    expect(lost.script).toContain("title: 'Could not load your servers'")
+    expect(lost.template).toContain('<h3 class="plf-title">{{ props.title }}</h3>')
     expect(lost.button('plf-again')).toMatch(/v-press\b(?!=)[\s\S]*@click="emit\('retry'\)"[\s\S]*<SwapText :text="props\.retrying \? 'Trying again…' : 'Try again'" \/>/)
     expect(lost.rule('.plf-again')).toMatch(/min-height: 46px/)
     // A try that failed again says so aloud: nothing else on screen changes.
     expect(lost.template).toContain('<p class="sr-only" role="status">{{ said }}</p>')
-    expect(lost.script).toContain("watch(() => props.retrying, on => { said.value = on ? '' : 'Could not load your servers' })")
+    expect(lost.script).toContain("watch(() => props.retrying, on => { said.value = on ? '' : props.title })")
     expect(none.template).toMatch(/<PhoneLoadFailed v-if="props\.failed" :retrying="props\.retrying" @retry="emit\('retry'\)" \/>\s*<template v-else>/)
     expect(voice.template).toMatch(/<PhoneLoadFailed :retrying="props\.retrying" @retry="emit\('retry'\)" \/>/)
     expect(voice.template).toContain('v-if="props.loading && !props.failed"')

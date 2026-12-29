@@ -158,3 +158,16 @@ export const afterFailedOpen = (s: { failed: string; selected: string | null; vi
   const clear = s.selected === s.failed
   return { clear, pop: clear && s.view === 'server' }
 }
+
+/**
+ * The server a phone's Servers tab goes to, and whether to open it: the one
+ * selected, unless it failed or is on its way; with none, the first that has not
+ * failed, and the failed one only when there is no other.
+ */
+export const serverToFollow = <T extends { id: string }>(
+  list: T[], selected: T | null, failed: string | null, onTheWay: (id: string) => boolean,
+): { server: T; open: boolean } | null => {
+  if (selected) return { server: selected, open: selected.id !== failed && !onTheWay(selected.id) }
+  const server = list.find(s => s.id !== failed) ?? list[0]
+  return server ? { server, open: !onTheWay(server.id) } : null
+}

@@ -162,6 +162,18 @@ describe('the lists behind Chats and Servers', () => {
   })
 })
 
+describe('a server whose channels never came', () => {
+  it('says so in their place on a phone, unless they are on their way', () => {
+    expect(app).toContain('const opening = reactive(new Set<string>())')
+    const missing = between('const serverMissing = computed(', '\n\n')
+    expect(missing).toContain('isMobile.value')
+    expect(missing).toContain('!channelsByServer.value[')
+    expect(missing).toContain('!opening.has(')
+    expect(missing).toContain('!loadingServerDetail.value')
+    expect(template).toMatch(/<div v-if="serverMissing" class="sb-lost">\s*<PhoneLoadFailed title="Could not load this server" @retry="pickServer\(activeServer!\)" \/>/)
+  })
+})
+
 describe('the view follows the tab', () => {
   const follow = () => between('const followTab = (asked = false): void => {', '\n}')
 
@@ -172,12 +184,12 @@ describe('the view follows the tab', () => {
     // A server whose channels never came is not up: choosing the tab tries again.
     expect(follow()).toContain('const serverUp = !!activeServer.value && !!channelsByServer.value[activeServer.value.id]')
     // One on its way is waited for, not asked for again.
-    expect(follow()).toContain("if (srv && (opening.has(srv.id) || srv.id === failedOpen)) view.value = 'server'\n  else if (srv) void openServer(srv)")
+    expect(follow()).toContain("if (next && !next.open) view.value = 'server'\n  else if (next) void openServer(next.server)")
     // Only a tap on Servers tries a failed one again, also one the slide has still to follow.
     expect(follow()).toMatch(/if \(asked && mobileNav\.tab\.value === 'servers'\) failedOpen = null\n  if \(unmounted/)
     expect(between('const openServer = async (srv: Server) => {', 'const toServerList')).toContain('opening.add(srv.id)')
     expect(between('const openServer = async (srv: Server) => {', 'const toServerList')).toContain('finally { opening.delete(srv.id) }')
-    expect(follow()).toContain('activeServer.value ?? servers.value[0]')
+    expect(follow()).toContain('serverToFollow(servers.value, activeServer.value, failedOpen, id => opening.has(id))')
     expect(follow()).not.toContain('openFriends')
     expect(follow()).not.toContain('openConversation')
   })

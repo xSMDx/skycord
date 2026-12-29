@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { tabBadges, tabName, voiceRooms, friendsName, peopleCount, roomFaces, firstName, listShown, viewFollows, tabForView, joinLabel, serverBlocks, holdsCall, afterFailedOpen, type VoiceRoomRow } from '../phoneTabs'
+import { tabBadges, tabName, voiceRooms, friendsName, peopleCount, roomFaces, firstName, listShown, viewFollows, tabForView, joinLabel, serverBlocks, holdsCall, afterFailedOpen, serverToFollow, type VoiceRoomRow } from '../phoneTabs'
 
 // phoneTabs → phoneRows → richText → useAppearance, which needs a browser.
 vi.mock('@/composables/useAppearance', () => ({ appearance: { emojiPack: 'native' } }))
@@ -214,6 +214,27 @@ describe('what a phone does about a server that did not open', () => {
 
   it('leaves another server opened since alone, its channel too', () => {
     expect(afterFailedOpen({ failed: 'a', selected: 'b', view: 'server' })).toEqual({ clear: false, pop: false })
+  })
+})
+
+describe('which server a phone’s Servers tab goes to', () => {
+  const a = { id: 'a' }, b = { id: 'b' }
+  const none = () => false
+
+  it('stays with the one selected, and tries it unless it failed or is on its way', () => {
+    expect(serverToFollow([a, b], b, null, none)).toEqual({ server: b, open: true })
+    expect(serverToFollow([a, b], b, 'b', none)).toEqual({ server: b, open: false })
+    expect(serverToFollow([a, b], b, null, id => id === 'b')).toEqual({ server: b, open: false })
+  })
+
+  it('with none selected, takes the first that has not failed', () => {
+    expect(serverToFollow([a, b], null, null, none)).toEqual({ server: a, open: true })
+    expect(serverToFollow([a, b], null, 'a', none)).toEqual({ server: b, open: true })
+  })
+
+  it('takes the failed one when there is no other, and may try it', () => {
+    expect(serverToFollow([a], null, 'a', none)).toEqual({ server: a, open: true })
+    expect(serverToFollow([], null, 'a', none)).toBeNull()
   })
 })
 
