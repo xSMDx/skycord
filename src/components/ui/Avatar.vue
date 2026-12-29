@@ -17,7 +17,8 @@
  */
 import { computed, ref, watch, onMounted } from 'vue'
 import type { Crop } from '@/composables/useCrop'
-import { isAnimated, cropLayout } from '@/composables/useCrop'
+import { isAnimated, isIdentityCrop, cropLayout } from '@/composables/useCrop'
+import { useFramedBox } from '@/composables/useFramedBox'
 import { useGifBurst, useTapToPlay, hasHover, motionAllowed, tapOnly, playbackPolicy, freezeFrame } from '@/composables/useGifPlayback'
 import { defaultAvatar } from '@/composables/useAvatar'
 import { serverIconFor } from '@/composables/useServers'
@@ -133,28 +134,13 @@ const boxStyle = computed(() => {
  * element box first, so translating the result just slides a finished image
  * inside its own frame and leaves a gap. See cropLayout.
  */
-const el  = ref<HTMLImageElement | null>(null)
-const box = ref({ w: 0, h: 0 })
-const measure = () => {
-  // clientWidth/Height, not getBoundingClientRect: the rect includes ancestor
-  // transforms, and the settings modal animates in with a scale. Measuring
-  // mid-animation returned 333 for a 340px card and sized the image to match,
-  // leaving a slice of background down one side. The layout box ignores that.
-  const p = el.value?.parentElement
-  if (p) box.value = { w: p.clientWidth, h: p.clientHeight }
-}
-onMounted(() => {
-  measure()
-  if (typeof ResizeObserver !== 'undefined' && el.value?.parentElement) {
-    new ResizeObserver(measure).observe(el.value.parentElement)
-  }
-})
+const el = ref<HTMLImageElement | null>(null)
+const { box, natural, loaded } = useFramedBox(el, computed(() => !isIdentityCrop(props.crop)))
 
 const imgStyle = computed(() => {
   const c = props.crop
-  if (!c || (c.zoom === 1 && c.x === 0 && c.y === 0)) return undefined
-  const { w, h } = box.value
-  return cropLayout(el.value?.naturalWidth ?? 0, el.value?.naturalHeight ?? 0, w, h, c)
+  if (isIdentityCrop(c)) return undefined
+  return cropLayout(natural.value.w, natural.value.h, box.value.w, box.value.h, c)
 })
 </script>
 
@@ -168,9 +154,9 @@ const imgStyle = computed(() => {
          keyboard-reachable control — not a click handler on the img. Every
          other reason (hover, burst, always, never) leaves the img bare. -->
     <button v-if="reason === 'tap'" type="button" class="av-btn" :aria-label="`Play ${alt}`" @click="play">
-      <img ref="el" :src="shownSrc" alt="" :style="imgStyle" draggable="false" @load="measure" @error="failed = true" />
+      <img ref="el" :src="shownSrc" alt="" :style="imgStyle" draggable="false" @load="loaded" @error="failed = true" />
     </button>
-    <img v-else ref="el" :src="shownSrc" :alt="alt" :style="imgStyle" draggable="false" @load="measure" @error="failed = true" />
+    <img v-else ref="el" :src="shownSrc" :alt="alt" :style="imgStyle" draggable="false" @load="loaded" @error="failed = true" />
     <slot />
   </span>
 </template>
