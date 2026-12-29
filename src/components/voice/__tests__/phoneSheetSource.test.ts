@@ -5,6 +5,8 @@ import { resolve, join } from 'path'
 import sheet from '../phone/PhoneCallSheet.vue?raw'
 import hold from '../phone/HoldToTalk.vue?raw'
 import marquee from '../phone/MarqueeText.vue?raw'
+/** Why the mic circle is shut, shared with the folded call's bar. */
+import lock from '@/composables/callMicLock.ts?raw'
 
 /**
  * The phone call sheet, its Hold to talk bar, and the title that slides.
@@ -172,9 +174,8 @@ describe('the phone call sheet', () => {
 
   it('locks the mic circle under push to talk and under a server mute', () => {
     expect(sheet).toContain("effectiveInputMode() === 'ptt'")
-    expect(sheet).toContain("'This channel uses push to talk'")
-    expect(sheet).toContain('voice.serverMuted')
-    expect(sheet).toContain("'Muted by the server'")
+    expect(sheet).toContain('callMicLock(')
+    expect(sheet).toContain('serverMuted: voice.serverMuted')
     const mic = openingTag(elementWith(tpl, '@click="toggleMute"'))
     expect(mic).toContain(':disabled="micLocked"')
     expect(mic).toContain(':aria-label="micLabel"')
@@ -371,7 +372,7 @@ describe('the sliding title', () => {
 })
 
 describe('all three', () => {
-  const all = [sheet, hold, marquee].join('\n')
+  const all = [sheet, hold, marquee, lock].join('\n')
 
   it('use the exact copy', () => {
     for (const copy of [

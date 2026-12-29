@@ -27,6 +27,7 @@ import MarqueeText from './MarqueeText.vue'
 import Avatar from '@/components/ui/Avatar.vue'
 import { defaultAvatar } from '@/composables/useAvatar'
 import { useVoice } from '@/composables/useVoice'
+import { callMicLock } from '@/composables/callMicLock'
 import { effectiveInputMode } from '@/composables/useVoiceSettings'
 import { permits } from '@/composables/voicePermits'
 import { media } from '@/composables/useVoiceMedia'
@@ -83,13 +84,12 @@ const pushToTalk = computed(() => effectiveInputMode() === 'ptt')
 // Either one means the microphone cannot be opened from here.
 const serverMuted = computed(() => voice.serverMuted || !permits.audio)
 
-// Under push-to-talk the bar is the only way to transmit, so the circle that
-// would open the microphone for good is shut, and says why.
-const micLocked = computed(() => serverMuted.value || pushToTalk.value)
-const micLabel = computed(() =>
-  serverMuted.value ? 'Muted by the server'
-    : pushToTalk.value ? 'This channel uses push to talk'
-      : voice.localMuted ? 'Unmute' : 'Mute')
+// The bar at the foot of a folded call shuts its microphone by the same rule.
+const micLock = computed(() => callMicLock({
+  serverMuted: voice.serverMuted, audioPermitted: permits.audio, pushToTalk: pushToTalk.value, mic: voice.mic,
+}))
+const micLocked = computed(() => micLock.value !== null)
+const micLabel = computed(() => micLock.value ?? (voice.localMuted ? 'Unmute' : 'Mute'))
 
 /**
  * Why a control that needs the call cannot act yet: on its way, or not coming
