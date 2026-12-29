@@ -73,7 +73,7 @@ const stopProcesses = () => {
 }
 const httpUp = async url => { try { return (await fetch(url)).status < 500 } catch { return false } }
 
-const startApp = async name => {
+const startApp = async (name, env = {}) => {
   const mongo = `mongodb://127.0.0.1:27017/sykord_e2e_phone_${name}`
   await mongoose.connect(mongo)
   await mongoose.connection.dropDatabase()
@@ -90,6 +90,7 @@ const startApp = async name => {
     // Turns the rate limits off: one address signs in every account.
     VITEST: '1',
     MUSIC_SERVICE_URL: '', CLAMD_HOST: '', CLIENT_DIR: '',
+    ...env,
   })
   const webTail = startProcess(['vite', '--port', String(WEB_PORT), '--strictPort', '--host', '127.0.0.1'], { API_PORT: String(API_PORT) })
   const [apiUp, webUp] = await Promise.all([`${API}/health`, `http://127.0.0.1:${WEB_PORT}/`].map(u => waitFor(() => httpUp(u), 120_000, 500)))
@@ -204,13 +205,15 @@ export const breakable = async ctx => {
  * Runs `main` with a browser. `open(size)` gives a context for one of the sizes
  * above; `signIn(context, who)` a page of theirs; `shot(page, name, size)` a
  * picture when E2E_SHOTS is set. Exits 0 when every check passed, 1 otherwise.
+ * `env` is added to the API's, `args` to the browser's (a script with real
+ * calls names its media server and asks for a fake microphone).
  */
-export const runE2E = async (name, main) => {
+export const runE2E = async (name, main, { env, args } = {}) => {
   let browser
   try {
     const { chromium } = require(process.env.PLAYWRIGHT_CORE ?? 'playwright-core')
-    await startApp(name)
-    browser = await chromium.launch({ headless: true, channel: process.env.E2E_CHROME_CHANNEL || undefined })
+    await startApp(name, env)
+    browser = await chromium.launch({ headless: true, channel: process.env.E2E_CHROME_CHANNEL || undefined, args })
     const open = async ({ viewport, phone, light, reducedMotion }) => {
       const ctx = await browser.newContext({ viewport, isMobile: phone, hasTouch: phone, reducedMotion })
       if (light) await ctx.addInitScript(() => {

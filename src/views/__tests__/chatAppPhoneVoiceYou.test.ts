@@ -36,7 +36,7 @@ describe('the screens behind Voice and You', () => {
   })
 
   it('takes the people of a room from the resolved occupants, never the speaking ones', () => {
-    const rows = between('const voiceRows = computed', '\n)')
+    const rows = between('const rooms = (): VoiceRoomRow[] => voiceRooms', '\n})')
     expect(rows).toContain('voiceRooms(')
     expect(rows).toContain("voiceRoomOccupants.value[voiceRoomName('channel', id, authUser.value?.id || '')]")
     expect(rows).not.toContain('voiceOccupants(')
@@ -87,15 +87,15 @@ describe('joining from Voice', () => {
     expect(between('const joinFromVoice = ', '\n}')).toContain('void joinRoom(room.serverId, channelId)')
   })
 
-  it('returns to the call as the return bar does, pushing where there is no call screen', () => {
+  it('returns to the call as the call bar does, pushing where there is no call screen', () => {
     const back = between('const returnFromVoice = ', '\n}')
     expect(back).toContain('if (noPushToTalkKey.value) { showPhoneCall(); return }')
     expect(back).toContain('returnToCall()\n  mobileNav.openConversation()')
   })
 
-  it('lands on Voice when the call’s screen goes, not on the text channel under it', () => {
+  it('lands on the tab the call was joined from when its screen goes, not on the text channel under it', () => {
     // Only with the call’s stage up: a channel opened meanwhile stays.
-    expect(between('const backToVoice = ', '\n}')).toContain("if (isMobile.value && (mobileNav.tab.value === 'voice' || mobileNav.tab.value === 'you') && view.value === 'server' && viewedVoiceId.value) mobileNav.backToList()")
+    expect(between('const backToVoice = ', '\n}')).toContain("if (isMobile.value && mobileNav.tab.value !== 'servers' && view.value === 'server' && viewedVoiceId.value) mobileNav.backToList()")
     expect(between('const onCallMinimize = ', '\n}')).toContain('backToVoice()\n  viewedVoiceId.value = null')
     // Not while another room is on its way: the old call is left first.
     expect(between('watch(callSurfaceUp, (up, was) =>', '\n})')).toContain('if (!up && !stageComing.value) backToVoice()')

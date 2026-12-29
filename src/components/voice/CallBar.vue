@@ -457,7 +457,7 @@ onBeforeUnmount(() => { clearRingTimer(); soundDialStop() })
 // ── The phone call screen ───────────────────────────────────────────────────
 // On a touch phone in this call, the full-screen phone call screen takes over
 // from the bar: the template draws it, or nothing while it is minimised (the
-// return bar at the top of the app stands in). It is hosted here, not by
+// call bar at the foot of the app stands in). It is hosted here, not by
 // ChatApp, because everything it shows is already this component's — the ring
 // and its timer, the callee, the faces, the camera action with its preview.
 //
@@ -628,7 +628,7 @@ onBeforeUnmount(() => {
 <template>
   <!-- ── A touch phone in this call: the phone call screen ──────────────────
        Full screen, teleported to the body. Minimised, nothing is drawn here:
-       the return bar at the top of the app stands in for it. -->
+       the call bar at the foot of the app stands in for it. -->
   <PhoneCallScreen
     v-if="noPushToTalkKey && (inCall || failedHere) && phoneCall.open"
     :name="name"

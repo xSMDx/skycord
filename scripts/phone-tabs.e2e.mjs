@@ -406,13 +406,13 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
       await page.route(`**/channels/${server.text.general}/messages*`, async route => { await held; await route.continue() })
       return letGo
     }
-    const join = (server, verb = 'Join') => page.locator(`.pvt-join[aria-label="${verb} General, ${server.name}"]`)
+    const join = (server, verb = 'Join') => page.locator(`.pvt-body .pvt-join[aria-label="${verb} General, ${server.name}"]`)
     const calls = () => asked.map(id => [a, b, c, d, e, h, i].find(x => String(id).includes(x.room))?.name ?? id)
     // A refused call stays up for about ten seconds, on its screen or in the bar.
     const callOver = () => sleep(14_000)
     const onScreen = () => page.evaluate(() => ({
       chat: !!document.querySelector('.shell.m-chat'),
-      call: !!document.querySelector('.rtc, .pcs'),
+      call: [...document.querySelectorAll('.pcb, .pcs')].some(e => e.getClientRects().length),
       header: document.querySelector('.chat-header')?.textContent.trim() ?? '',
     }))
 
@@ -477,7 +477,7 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await sleep(3000)
     say('J3: nothing is joined after another tab was opened', asked.length === had && !(await page.locator('.pcs').count()), `asked for ${calls()}`)
 
-    const quiet = async since => asked.length === since && !(await page.locator('.pcs, .rtc').count())
+    const quiet = async since => asked.length === since && !(await page.locator('.pcs, .pcb').filter({ visible: true }).count())
     await openTab(page, 'Voice')
     const letDeltaGo = await hold(d)
     let since = asked.length
@@ -782,18 +782,18 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await page.routeWebSocket(/media\.invalid/, () => {})
     const minimise = async () => { await page.locator('.pcs-min').tap(); await sleep(900) }
     await tabTo(page, 'Voice')
-    await page.locator(`.pvt-join[aria-label="Join General, ${a.name}"]`).tap()
+    await page.locator(`.pvt-body .pvt-join[aria-label="Join General, ${a.name}"]`).tap()
     await page.locator('.pcs').waitFor()
     await minimise()
     await tabTo(page, 'Chats')
-    await page.locator('.rtc').tap()
+    await page.locator('.pcb-open').tap()
     await page.locator('.pcs').waitFor()
     await sleep(900)
     await minimise()
     let now = await where(page)
     say('V7: back to a voice call by its bar and away again: Chats has Friends in view',
       now.tab === 'Chats' && !now.up && (await viewed(page)).startsWith('Friends'), J([now, await viewed(page)]))
-    await page.locator('.rtc').tap()
+    await page.locator('.pcb-open').tap()
     await page.locator('.pcs').waitFor()
     await sleep(900)
     say('V7: and the bar still brings the call back, keeping the tab', (await where(page)).tab === 'Chats')
@@ -934,7 +934,7 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     say('O3: and Back from it is Chats', now.tab === 'Chats' && !now.up, J(now))
 
     await tabTo(page, 'Voice')
-    await page.locator(`.pvt-join[aria-label="Join General, ${a.name}"]`).tap()
+    await page.locator(`.pvt-body .pvt-join[aria-label="Join General, ${a.name}"]`).tap()
     await page.locator('.pcs').waitFor()
     await sleep(900)
     used = await pressBack(page)
@@ -1103,7 +1103,7 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     say('T1: closed, the strip is a row under the head again', underHead(r, r.foot), J(r))
 
     await tabTo(page, 'Voice')
-    await page.locator('.pvt-join').first().tap()
+    await page.locator('.pvt-body .pvt-join').first().tap()
     await page.locator('.pcs').waitFor()
     await sleep(1200)
     r = await look('.pcs')
@@ -1112,9 +1112,9 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     tops = await leaving('.pcs', () => page.locator('.pcs-min').tap())
     say('T2: the call screen does not jump up while it leaves', tops.length > 2 && Math.min(...tops) >= r.top - 1, `from ${r.top}: ${[...new Set(tops)].slice(0, 12)}`)
     r = await look('.sidebar .pth')
-    const bar = await look('.rtc')
-    say('T2: then a row under the head, with the return bar above it', underHead(r, r.foot) && bar.foot !== null && bar.top <= 1 && r.top >= bar.foot - 1, J([r, bar]))
-    await shot(page, 'strip-return-bar', at.size)
+    const bar = await look('.pcb')
+    say('T2: then a row under the head, with the call bar at the foot', underHead(r, r.foot) && bar.top !== null && bar.top > r.foot, J([r, bar]))
+    await shot(page, 'strip-call-bar', at.size)
 
     for (const [name, size] of [['landscape', { width: 640, height: 360 }], ['portrait again', at.viewport], ['wider than a phone', { width: 1280, height: 800 }], ['a phone again', at.viewport]]) {
       await page.setViewportSize(size)

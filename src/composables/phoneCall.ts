@@ -2,7 +2,7 @@
  * The phone call screen's state, and the three things it needs from the device.
  *
  * `CallBar` hosts the screen but ChatApp has to know whether it is showing (the
- * return bar, Android Back, the keep-awake) so the flag is module state rather
+ * call bar, Android Back, the keep-awake) so the flag is module state rather
  * than a prop. Everything else here is a composable the screen's parts share:
  * the controls that fade away over a video, the display that must not sleep
  * mid-call, and the speaker button's link to the Android app.
@@ -14,7 +14,7 @@ import { appBridge, type AudioRouteState } from './desktopBridge'
 /**
  * Whether the screen is up. Minimising does not leave the call, so this is not
  * "in a call": it is only whether the full-screen layer is showing, as opposed
- * to the slim return bar.
+ * to the call bar.
  */
 export const phoneCall = reactive({ open: false })
 

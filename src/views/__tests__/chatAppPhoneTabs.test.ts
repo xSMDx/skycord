@@ -80,7 +80,7 @@ describe('the home tab of what was not tapped in a tab', () => {
 })
 
 describe('the bar', () => {
-  const dock = between('<div v-if="isMobile" v-show="!keyboardOpen" class="tabs-dock">', '</div>')
+  const dock = between('<div v-if="isMobile" v-show="!keyboardOpen" ref="tabsDockRef" class="tabs-dock">', '</div>')
   const counts = between('const phoneTabBadges = computed(', '\n}))')
 
   it('is drawn once, on a phone, inside the shell, and not over the keyboard', () => {
@@ -100,7 +100,7 @@ describe('the bar', () => {
 
   it('has its room kept free under the list, the safe area counted once', () => {
     expect(style).toContain('.shell.mobile.has-tabs{--tabs-h:var(--tabbar-h, calc(60px + env(safe-area-inset-bottom, 0px)))}')
-    expect(style).toContain('.shell.mobile .rail,\n.shell.mobile .sidebar{bottom:var(--tabs-h)}')
+    expect(style).toContain('.shell.mobile .rail,\n.shell.mobile .sidebar{bottom:calc(var(--tabs-h) + var(--call-bar-h, 0px))}')
     expect(style).toContain('.shell.mobile.has-tabs .rail{padding-bottom:10px}')
     // A phone has no user panel.
     expect(style).not.toContain('.shell.mobile .user-panel')
@@ -120,7 +120,7 @@ describe('the bar', () => {
   })
 
   it('is not covered by a toast', () => {
-    expect(toastStack).toContain('bottom: calc(var(--tabbar-h, calc(60px + env(safe-area-inset-bottom, 0px))) + 24px);')
+    expect(toastStack).toContain('bottom: calc(var(--tabbar-h, calc(60px + env(safe-area-inset-bottom, 0px))) + var(--call-bar-h, 0px) + 24px);')
   })
 })
 
@@ -157,7 +157,7 @@ describe('the lists behind Chats and Servers', () => {
   })
 
   it('leaves the status bar to whatever is above it, when something is', () => {
-    expect(style).toContain('--head-inset:max(0px, env(safe-area-inset-top, 0px) - var(--conn-h, 0px) - var(--call-bar-h, 0px))')
+    expect(style).toContain('--head-inset:max(0px, env(safe-area-inset-top, 0px) - var(--conn-h, 0px))')
     expect(style).toContain('.shell.mobile :deep(.pth){')
   })
 })

@@ -6,6 +6,7 @@
  * listener per component would mean dozens of them answering the same question.
  */
 import { ref, computed, readonly } from 'vue'
+import { appBridge } from './desktopBridge'
 
 /** Below this, the desktop three-column shell can't work: the rail (68px) plus
  *  the sidebar (234px) alone eat 302px before any conversation is shown. */
@@ -34,6 +35,41 @@ const isStandalone = ref(
 
 /** Height of the on-screen keyboard, in px. 0 when it's closed. */
 const keyboardHeight = ref(0)
+
+/*
+ * The Android app pads its page by the keyboard, so there the page itself gets
+ * lower and visualViewport sees no overlap. The keyboard is told from a focused
+ * text field and how much lower the window is than it has been at this width.
+ * Nothing is covered, so --keyboard-h stays 0.
+ */
+const APP_KEYBOARD_MIN = 120
+/** The tallest the window has been at this width, since it was last this wide. */
+export interface AppWindow { width: number; tallest: number }
+/**
+ * `resized`: the window changed size, rather than the focus. A change of size
+ * with no field focused is the window's own (split screen, rotation), and is
+ * what the next keyboard is measured from. A change of focus forgets nothing,
+ * as it passes from one field to the next with the keyboard up.
+ */
+export const appKeyboard = (
+  seen: AppWindow | null, now: { width: number; height: number; field: boolean; resized: boolean },
+): { seen: AppWindow; open: boolean } => {
+  const afresh = !seen || seen.width !== now.width || (now.resized && !now.field)
+  const tallest = afresh ? now.height : Math.max(seen.tallest, now.height)
+  return { seen: { width: now.width, tallest }, open: now.field && tallest - now.height > APP_KEYBOARD_MIN }
+}
+
+const NOT_TYPED = new Set(['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'])
+/** Whether focusing it brings the keyboard up. */
+export const isTextField = (el: Element | null): boolean => {
+  if (!el) return false
+  const field = el as HTMLInputElement
+  if (el.tagName === 'INPUT') return !field.readOnly && !NOT_TYPED.has(field.type)
+  if (el.tagName === 'TEXTAREA') return !field.readOnly
+  return !!(el as HTMLElement).isContentEditable
+}
+
+const appKeyboardOpen = ref(false)
 
 if (typeof window !== 'undefined') {
   /*
@@ -105,6 +141,23 @@ if (typeof window !== 'undefined') {
     vv.addEventListener('scroll', sync)
     sync()
   }
+
+  if (appBridge()?.platform === 'android') {
+    let seen: AppWindow | null = null
+    const look = (resized: boolean) => {
+      const next = appKeyboard(seen, {
+        width: window.innerWidth, height: window.innerHeight,
+        field: isTextField(document.activeElement), resized,
+      })
+      seen = next.seen
+      appKeyboardOpen.value = next.open
+    }
+    window.addEventListener('resize', () => look(true), { passive: true })
+    document.addEventListener('focusin', () => look(false))
+    // A tick later: between two fields nothing has the focus for a moment.
+    document.addEventListener('focusout', () => setTimeout(() => look(false)))
+    look(false)
+  }
 }
 
 export const useViewport = () => ({
@@ -114,5 +167,5 @@ export const useViewport = () => ({
   keyboardHeight: readonly(keyboardHeight),
   /** Only claim the back-swipe where the platform isn't already using it. */
   canOwnEdgeSwipe: computed(() => isMobile.value && isStandalone.value),
-  keyboardOpen:    computed(() => keyboardHeight.value > 0),
+  keyboardOpen:    computed(() => keyboardHeight.value > 0 || appKeyboardOpen.value),
 })
