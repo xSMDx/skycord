@@ -980,11 +980,11 @@ const showPhoneCall = (comingUp?: boolean) => {
 const callSurfaceUp = computed(() => voice.connected || voice.connecting || callFailedId.value !== null)
 
 /**
- * From Voice, a call's screen goes away onto Voice, not onto the server's text
+ * From Voice or You (Your music), a call's screen goes away onto that tab, not onto the server's text
  * channel under it, which would then be read. Only with the call's stage up:
  * a channel opened meanwhile (a notification) stays.
  */
-const backToVoice = () => { if (isMobile.value && mobileNav.tab.value === 'voice' && view.value === 'server' && viewedVoiceId.value) mobileNav.backToList() }
+const backToVoice = () => { if (isMobile.value && (mobileNav.tab.value === 'voice' || mobileNav.tab.value === 'you') && view.value === 'server' && viewedVoiceId.value) mobileNav.backToList() }
 const onCallMinimize = () => {
   backToVoice()
   viewedVoiceId.value = null
@@ -3969,6 +3969,8 @@ const connectCatchUp = createConnectCatchUp({
     if (first) return
     void loadFriends(true)
     void loadMyGroups()
+    // And the rooms that did not come, while their tab is up.
+    if (voiceUp.value) retryRooms()
   },
 })
 watch(socketConnected, on => { if (on) connectCatchUp.connected() }, { immediate: true })
@@ -4986,10 +4988,6 @@ watch([voiceUp, () => servers.value.map(s => (voiceActivityByServer.value[s.id] 
   if (!was) names.open()
   names.want(servers.value.map(s => s.id))
 }, { immediate: true })
-// Another try counts: its servers are drawn before it is over.
-const voiceLoading = computed(() => retryingServers.value || names.waiting(serversLoaded.value ? servers.value.map(s => s.id) : null))
-watch([voiceUp, voiceLoading], ([up, loading]) => { if (up && !loading) names.settle() })
-
 /** The room whose sheet is up. */
 const sheetId = ref<string | null>(null)
 const voiceRows = computed<VoiceRoomRow[]>(() => !isMobile.value || !(voiceUp.value || sheetId.value) ? [] : voiceRooms({
@@ -4999,6 +4997,15 @@ const voiceRows = computed<VoiceRoomRow[]>(() => !isMobile.value || !(voiceUp.va
   peopleIn: id => (voiceRoomOccupants.value[voiceRoomName('channel', id, authUser.value?.id || '')] ?? [])
     .map(o => ({ id: o.id, name: o.name, avatar: o.avatar, crop: o.avatarCrop })),
 }))
+const roomServers = () => serversLoaded.value ? servers.value.map(s => s.id) : null
+// Another try counts: its servers are drawn before it is over. With no room
+// drawn it is loading until everything has answered, so none is not "no rooms".
+const voiceLoading = computed(() => retryingServers.value || names.waiting(roomServers())
+  || (!voiceRows.value.length && names.answer(roomServers()) === 'loading'))
+watch([voiceUp, voiceLoading], ([up, loading]) => { if (up && !loading) names.settle() })
+/** No room, and not because there is none: a server did not come. */
+const roomsFailed = computed(() => !voiceRows.value.length && serversLoaded.value && names.answer(roomServers()) === 'failed')
+const retryRooms = () => names.retry(servers.value.map(s => s.id))
 const liveRoomId = computed(() => liveVoiceChannel.value?.id ?? null)
 const sheetRoom = computed(() => voiceRows.value.find(r => r.id === sheetId.value) ?? null)
 // A room that is gone must not bring its sheet back when it returns.
@@ -7354,7 +7361,8 @@ onBeforeUnmount(() => { connInRows.value = false })
         <PhoneVoiceTab :away="!voiceUp"
           :rooms="voiceRows" :joining-id="joins.roomId.value" :loading="voiceLoading" :live-id="liveRoomId" :self-id="authUser?.id || ''"
           @join="joinFromVoice" @people="sheetId = $event" @return="returnFromVoice" @invite="showJoinInvite = true"
-          :failed="serversLost" :retrying="retryingServers" @retry="retryServers" />
+          :failed="serversLost" :retrying="retryingServers" @retry="retryServers"
+          :rooms-failed="roomsFailed" :rooms-retrying="names.retrying()" @retry-rooms="retryRooms" />
       </aside>
       <aside v-if="isMobile && mobileNav.tab.value === 'you'" class="sidebar phone-wide">
         <PhoneYouTab

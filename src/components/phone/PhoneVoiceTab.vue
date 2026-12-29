@@ -21,8 +21,8 @@ import { defaultAvatar } from '@/composables/useAvatar'
 import { isAnimated } from '@/composables/useCrop'
 import { firstName, peopleCount, roomHolder, roomFaces, type VoiceRoomPerson, type VoiceRoomRow } from '@/composables/phoneTabs'
 
-const props = defineProps<{ rooms: VoiceRoomRow[]; loading: boolean; liveId: string | null; selfId: string; joiningId?: string | null; failed?: boolean; retrying?: boolean; away?: boolean }>()
-const emit = defineEmits<{ join: [id: string]; people: [id: string]; return: []; invite: []; retry: [] }>()
+const props = defineProps<{ rooms: VoiceRoomRow[]; loading: boolean; liveId: string | null; selfId: string; joiningId?: string | null; failed?: boolean; retrying?: boolean; away?: boolean; roomsFailed?: boolean; roomsRetrying?: boolean }>()
+const emit = defineEmits<{ join: [id: string]; people: [id: string]; return: []; invite: []; retry: []; retryRooms: [] }>()
 
 let hold = roomHolder()
 const shown = shallowRef<VoiceRoomRow[]>([])
@@ -54,6 +54,9 @@ const onFaceError = (e: Event, name: string) => {
     <div class="pvt-body" :aria-busy="props.loading && !props.failed">
       <div v-if="props.failed && !shown.length" class="pvt-none">
         <PhoneLoadFailed :retrying="props.retrying" @retry="emit('retry')" />
+      </div>
+      <div v-else-if="props.roomsFailed && !shown.length" class="pvt-none">
+        <PhoneLoadFailed title="Could not load your rooms" :retrying="props.roomsRetrying" @retry="emit('retryRooms')" />
       </div>
       <div v-else-if="!shown.length && !props.loading" class="pvt-none">
         <h3 class="pvt-none-title">No rooms yet</h3>

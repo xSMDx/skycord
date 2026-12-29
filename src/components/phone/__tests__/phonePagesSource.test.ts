@@ -161,8 +161,8 @@ describe('the You tab', () => {
 
 describe('the Voice tab', () => {
   it('takes what it lists and marks you, and asks the parent for everything else', () => {
-    expect(voice.script).toMatch(/defineProps<\{ rooms: VoiceRoomRow\[\]; loading: boolean; liveId: string \| null; selfId: string; joiningId\?: string \| null; failed\?: boolean; retrying\?: boolean; away\?: boolean \}>/)
-    expect(voice.script).toMatch(/defineEmits<\{ join: \[id: string\]; people: \[id: string\]; return: \[\]; invite: \[\]; retry: \[\] \}>/)
+    expect(voice.script).toMatch(/defineProps<\{ rooms: VoiceRoomRow\[\]; loading: boolean; liveId: string \| null; selfId: string; joiningId\?: string \| null; failed\?: boolean; retrying\?: boolean; away\?: boolean; roomsFailed\?: boolean; roomsRetrying\?: boolean \}>/)
+    expect(voice.script).toMatch(/defineEmits<\{ join: \[id: string\]; people: \[id: string\]; return: \[\]; invite: \[\]; retry: \[\]; retryRooms: \[\] \}>/)
     expect(voice.template).not.toContain('BottomSheet')
   })
 
@@ -278,6 +278,8 @@ describe('servers that could not be loaded', () => {
     expect(none.template).toMatch(/<PhoneLoadFailed v-if="props\.failed" :retrying="props\.retrying" @retry="emit\('retry'\)" \/>\s*<template v-else>/)
     expect(voice.template).toMatch(/<PhoneLoadFailed :retrying="props\.retrying" @retry="emit\('retry'\)" \/>/)
     expect(voice.template).toContain('v-if="props.loading && !props.failed"')
+    // Rooms that did not come are said too, in place of "No rooms yet".
+    expect(voice.template).toMatch(/v-else-if="props\.roomsFailed && !shown\.length"[^>]*>\s*<PhoneLoadFailed title="Could not load your rooms" :retrying="props\.roomsRetrying" @retry="emit\('retryRooms'\)" \/>[\s\S]*v-else-if="!shown\.length && !props\.loading"/)
   })
 })
 

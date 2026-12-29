@@ -57,7 +57,14 @@ describe('the screens behind Voice and You', () => {
 
 describe('the servers loaded for their names', () => {
   it('waits for the list of servers, and stops at sign-out', () => {
-    expect(app).toContain('const voiceLoading = computed(() => retryingServers.value || names.waiting(serversLoaded.value ? servers.value.map(s => s.id) : null))')
+    expect(app).toContain('const roomServers = () => serversLoaded.value ? servers.value.map(s => s.id) : null')
+    // With no room drawn it is loading for as long as anything is on its way, also past the patience.
+    expect(app).toContain("const voiceLoading = computed(() => retryingServers.value || names.waiting(roomServers())\n  || (!voiceRows.value.length && names.answer(roomServers()) === 'loading'))")
+    expect(app).toContain("const roomsFailed = computed(() => !voiceRows.value.length && serversLoaded.value && names.answer(roomServers()) === 'failed')")
+    expect(app).toContain('const retryRooms = () => names.retry(servers.value.map(s => s.id))')
+    // The connection coming back asks again, by the hook that catches up unread.
+    expect(between('const connectCatchUp = createConnectCatchUp(', '\n})')).toContain('if (voiceUp.value) retryRooms()')
+    for (const p of [':rooms-failed="roomsFailed"', ':rooms-retrying="names.retrying()"', '@retry-rooms="retryRooms"']) expect(app).toContain(p)
     expect(app).toContain('\nonBeforeUnmount(() => names.stop())\n')
   })
 
@@ -88,7 +95,7 @@ describe('joining from Voice', () => {
 
   it('lands on Voice when the call’s screen goes, not on the text channel under it', () => {
     // Only with the call’s stage up: a channel opened meanwhile stays.
-    expect(between('const backToVoice = ', '\n}')).toContain("if (isMobile.value && mobileNav.tab.value === 'voice' && view.value === 'server' && viewedVoiceId.value) mobileNav.backToList()")
+    expect(between('const backToVoice = ', '\n}')).toContain("if (isMobile.value && (mobileNav.tab.value === 'voice' || mobileNav.tab.value === 'you') && view.value === 'server' && viewedVoiceId.value) mobileNav.backToList()")
     expect(between('const onCallMinimize = ', '\n}')).toContain('backToVoice()\n  viewedVoiceId.value = null')
     // Not while another room is on its way: the old call is left first.
     expect(between('watch(callSurfaceUp, (up, was) =>', '\n})')).toContain('if (!up && !stageComing.value) backToVoice()')

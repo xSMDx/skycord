@@ -1,6 +1,7 @@
 /**
  * Loading servers so that voice rooms have names (the Voice badge and tab): a
- * few at a time, each once, and when the Voice tab's skeleton rows may go.
+ * few at a time, each once, when the Voice tab's skeleton rows may go, and what
+ * it says when it has no room to draw.
  *
  * Made per app view, not at module level: stop() at sign-out, or what is queued
  * would be asked for by the next account.
@@ -17,6 +18,8 @@ export const createRoomNames = (d: {
   const failed = ref(new Set<string>())
   /** The skeleton rows have gone, for good. */
   const settled = ref(false)
+  /** The failed ones are being asked for again. */
+  const retrying = ref(false)
   const queue: string[] = []
   const busy = new Set<string>()
   let stopped = false
@@ -30,18 +33,40 @@ export const createRoomNames = (d: {
       busy.add(id)
       d.load(id)
         .catch(() => { failed.value = new Set(failed.value).add(id) })
-        .finally(() => { busy.delete(id); next() })
+        .finally(() => { busy.delete(id); next(); over() })
     }
   }
+  const over = (): void => { if (!busy.size && !queue.length) retrying.value = false }
 
   const settle = (): void => { settled.value = true }
 
+  const want = (ids: readonly string[]): void => {
+    for (const id of ids) {
+      if (!busy.has(id) && !queue.includes(id) && !failed.value.has(id) && d.needs(id)) queue.push(id)
+    }
+    next()
+  }
+
   return {
-    want(ids: readonly string[]): void {
-      for (const id of ids) {
-        if (!busy.has(id) && !queue.includes(id) && !failed.value.has(id) && d.needs(id)) queue.push(id)
-      }
-      next()
+    want,
+    /** What failed is asked for again. */
+    retry(ids: readonly string[]): void {
+      if (stopped || !failed.value.size) return
+      retrying.value = true
+      failed.value = new Set()
+      want(ids)
+      over()
+    },
+    retrying: (): boolean => retrying.value,
+    /**
+     * With no room to draw: 'loading' while anything is on its way, however long;
+     * 'failed' once nothing is and a server did not come; else there is none.
+     * null: the list of servers has not come.
+     */
+    answer(ids: readonly string[] | null): 'loading' | 'failed' | 'empty' {
+      if (retrying.value) return 'failed'
+      if (ids === null || ids.some(id => d.needs(id) && !failed.value.has(id))) return 'loading'
+      return ids.some(id => d.needs(id)) ? 'failed' : 'empty'
     },
     /** The Voice tab came up: what failed may be tried again, and the wait starts. */
     open(): void {
