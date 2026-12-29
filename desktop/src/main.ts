@@ -37,6 +37,7 @@ import { createKeybindService, type KeybindService } from './keybindService'
 import { readNetwork, listAdapters, type Effective, type NetworkSettings } from './network'
 import { createNetworkService, type NetworkService } from './networkService'
 import { startForwarder } from './socksForwarder'
+import { createAdapterLookup, readAdapterDns } from './adapterDns'
 import { openNetworkWindow, closeNetworkWindow, fromNetworkPage } from './networkWindow'
 
 const PRELOAD = join(__dirname, 'preload.js')
@@ -166,7 +167,12 @@ const startNetwork = async () => {
   network = createNetworkService({
     sessions: [session.defaultSession, updaterSession()],
     adapters: () => listAdapters(networkInterfaces()),
-    start: (localAddress, onConnectError) => startForwarder({ localAddress, onConnectError }),
+    // Names are asked of the chosen adapter's own DNS: a VPN's resolver would answer with an
+    // address the adapter cannot reach.
+    start: async (localAddress, onConnectError, adapterName) => {
+      const servers = readAdapterDns(adapterName) // read while the forwarder starts; the first lookup waits for it
+      return startForwarder({ localAddress, onConnectError, lookup: createAdapterLookup({ servers, localAddress }) })
+    },
   })
   try {
     startupNetwork = await network.apply(readNetwork(readStore().network))

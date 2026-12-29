@@ -30,7 +30,7 @@ describe('Settings › Network', () => {
   it('says what is and is not covered, in plain words', () => {
     const words = source.replace(/\s+/g, ' ')
     expect(words).toContain('the voice and video itself')
-    expect(words).toContain('name lookups')
+    expect(words).toContain('that adapter\'s own DNS first')
     expect(words).toContain('so no server can read or change them')
   })
 

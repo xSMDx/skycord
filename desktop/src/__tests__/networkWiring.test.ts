@@ -49,6 +49,12 @@ describe('who may touch the choice', () => {
 })
 
 describe('what the choice covers', () => {
+  it('looks the server\'s name up through the chosen adapter\'s own DNS, not the system resolver a VPN rewrites', () => {
+    expect(main).toMatch(/readAdapterDns\(adapterName\)/)
+    expect(main).not.toMatch(/await readAdapterDns/)
+    expect(main).toMatch(/startForwarder\(\{ localAddress, onConnectError, lookup: createAdapterLookup\(\{ servers, localAddress \}\) \}\)/)
+  })
+
   it('is in force before the first page and the update check', () => {
     const ready = main.slice(main.indexOf('app.whenReady()'))
     expect(ready.indexOf('await startNetwork()')).toBeGreaterThan(-1)
