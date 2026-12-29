@@ -545,7 +545,7 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await page.locator(`.pc-row[data-chat="${F.id}"] .pc-main`).tap()
     since = asked.length
     // Juliet's own card: India's may still be the last one while hers is on its way.
-    await page.locator('.ic-card', { hasText: 'Juliet' }).locator('.ic-btn', { hasText: 'Join Voice' }).tap()
+    await page.locator('.invite-card', { hasText: 'Juliet' }).locator('.ic-btn', { hasText: 'Join Voice' }).tap()
     await waitFor(async () => asked.length > since && await page.locator('.pcs').count(), 15_000)
     const reached = await page.locator('.pcs').textContent().catch(() => '')
     say('J7: the invite’s room is joined', String(asked.at(-1)).includes(j.room) && reached.includes('Juliet'), `asked for ${asked.slice(since)}; ${reached.slice(0, 60)}`)
