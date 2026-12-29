@@ -19,11 +19,11 @@ const emit = defineEmits<{ create: []; join: []; explore: []; retry: [] }>()
     <div class="pns-body">
       <PhoneLoadFailed v-if="props.failed" :retrying="props.retrying" @retry="emit('retry')" />
       <template v-else>
-      <h3 class="pns-title">No servers yet</h3>
-      <p class="pns-text">A server is a home for one group: text channels, voice rooms and the people in them.</p>
-      <button v-press type="button" class="pns-btn pns-main" @click="emit('join')">Join with an invite</button>
-      <button v-press type="button" class="pns-btn" @click="emit('create')">Create a server</button>
-      <button v-press type="button" class="pns-btn" @click="emit('explore')">Explore public servers</button>
+        <h3 class="pns-title">No servers yet</h3>
+        <p class="pns-text">A server is a home for one group: text channels, voice rooms and the people in them.</p>
+        <button v-press type="button" class="pns-btn pns-main" @click="emit('join')">Join with an invite</button>
+        <button v-press type="button" class="pns-btn" @click="emit('create')">Create a server</button>
+        <button v-press type="button" class="pns-btn" @click="emit('explore')">Explore public servers</button>
       </template>
     </div>
   </section>

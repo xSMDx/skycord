@@ -32,8 +32,8 @@ const soundShown = computed(() => props.soundOn && !props.serverDeafened)
     <ConnectionBanner row />
     <div class="pyt-body">
       <button type="button" class="pyt-me" @click="emit('profile', $event)">
-        <span class="pyt-face">
-          <Avatar still :src="props.avatar" alt="" :crop="props.crop" />
+        <span class="pyt-face" aria-hidden="true">
+          <Avatar still :src="props.avatar" :alt="props.name" :crop="props.crop" />
           <StatusDot class="pyt-dot" :status="props.status" />
         </span>
         <span class="pyt-who">
@@ -123,7 +123,7 @@ const soundShown = computed(() => props.soundOn && !props.serverDeafened)
 .pyt-value { min-width: 0; max-width: 100%; margin-left: auto; overflow-wrap: anywhere; font-size: 14px; color: var(--text-3); }
 .pyt-why { display: block; font-size: 13px; color: var(--text-3); }
 /* The switch's own dimming would take the reason with it. */
-.pyt-row:disabled { opacity: 1; cursor: default; }
-.pyt-row:disabled :deep(.tsw-track) { opacity: .5; }
+.pyt-row.tsw:disabled { opacity: 1; cursor: default; }
+.pyt-row.tsw:disabled :deep(.tsw-track) { opacity: .5; }
 .pyt-chev { flex: none; color: var(--text-3); }
 </style>

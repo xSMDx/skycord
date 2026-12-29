@@ -142,12 +142,14 @@ describe('the You tab', () => {
     expect(you.template).toContain('<span v-if="props.serverMuted" class="pyt-why">A server has muted you</span>')
     expect(you.template).toContain('<span v-if="props.serverDeafened" class="pyt-why">A server has deafened you</span>')
     expect(you.rule('.pyt-why')).toMatch(/font-size: 13px[\s\S]*color: var\(--text-3\)/)
-    expect(you.rule('.pyt-row:disabled')).toMatch(/opacity: 1/)
-    expect(you.rule('.pyt-row:disabled :deep(.tsw-track)')).toMatch(/opacity: \.5/)
+    // By weight, not by which stylesheet comes last: ToggleSwitch dims .tsw:disabled.
+    expect(you.rule('.pyt-row.tsw:disabled')).toMatch(/opacity: 1/)
+    expect(you.rule('.pyt-row.tsw:disabled :deep(.tsw-track)')).toMatch(/opacity: \.5/)
   })
 
   it('leaves the picture unnamed, since the button says the name', () => {
-    expect(you.template).toMatch(/<Avatar still :src="props\.avatar" alt="" /)
+    // The name still picks the picture that stands in for one that does not load.
+    expect(you.template).toMatch(/<span class="pyt-face" aria-hidden="true">\s*<Avatar still :src="props\.avatar" :alt="props\.name" /)
   })
 
   it('resets the switch rows itself, for a WebView that may not know :where', () => {
@@ -269,6 +271,9 @@ describe('servers that could not be loaded', () => {
     expect(lost.template).toContain('Could not load your servers')
     expect(lost.button('plf-again')).toMatch(/v-press\b(?!=)[\s\S]*@click="emit\('retry'\)"[\s\S]*<SwapText :text="props\.retrying \? 'Trying again…' : 'Try again'" \/>/)
     expect(lost.rule('.plf-again')).toMatch(/min-height: 46px/)
+    // A try that failed again says so aloud: nothing else on screen changes.
+    expect(lost.template).toContain('<p class="sr-only" role="status">{{ said }}</p>')
+    expect(lost.script).toContain("watch(() => props.retrying, on => { said.value = on ? '' : 'Could not load your servers' })")
     expect(none.template).toMatch(/<PhoneLoadFailed v-if="props\.failed" :retrying="props\.retrying" @retry="emit\('retry'\)" \/>\s*<template v-else>/)
     expect(voice.template).toMatch(/<PhoneLoadFailed :retrying="props\.retrying" @retry="emit\('retry'\)" \/>/)
     expect(voice.template).toContain('v-if="props.loading && !props.failed"')
