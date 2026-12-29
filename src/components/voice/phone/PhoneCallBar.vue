@@ -15,7 +15,7 @@
  * dismisses it.
  *
  * Whatever slides into its place as it goes must not get a second tap meant
- * for Leave: a shield stays there for 300ms.
+ * for Leave: a shield stays there until the bar has gone, and 300ms at least.
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { Mic, MicOff, PhoneOff, Volume2 } from 'lucide-vue-next'
@@ -169,7 +169,7 @@ onBeforeUnmount(() => {
       ><component :is="held.muted || held.micLocked ? MicOff : Mic" :size="22" aria-hidden="true" /></button>
       <button v-press="0.94" type="button" class="pcb-btn pcb-leave" aria-label="Leave call" @click="onLeave"><PhoneOff :size="21" aria-hidden="true" /></button>
     </div>
-    <div v-if="shielded" class="pcb-shield" aria-hidden="true" @click.stop />
+    <div v-if="shielded || (drawn && !props.shown)" class="pcb-shield" aria-hidden="true" @click.stop />
   </div>
 </template>
 

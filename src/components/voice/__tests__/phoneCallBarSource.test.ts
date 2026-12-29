@@ -77,7 +77,8 @@ describe('leaving', () => {
   it('keeps what lies under it from being pressed for 300ms, however it goes', () => {
     expect(code).toContain('const SHIELD_MS = 300')
     expect(code).toMatch(/if \(!shown && [^)]*\) guard\(\)/)
-    expect(template).toContain('v-if="shielded" class="pcb-shield"')
+    // And for as long as the slide takes, on a slow phone too.
+    expect(template).toContain('v-if="shielded || (drawn && !props.shown)" class="pcb-shield"')
     expect(template).toContain('@click.stop')
   })
 

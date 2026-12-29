@@ -7430,7 +7430,9 @@ onBeforeUnmount(() => { connInRows.value = false })
           </button>
           <Users :size="20" :stroke-width="1.5" class="fh-icon"/>
           <span class="fh-title">Friends</span>
-          <PhoneCallChip v-if="barPlace === 'chip'" :started-at="voice.connectedAt" :muted="micOff || callLock !== null" :failure="callFailure" @open="backFromBar" />
+          <Transition name="pcc-fade">
+            <PhoneCallChip v-if="barPlace === 'chip'" :started-at="voice.connectedAt" :muted="micOff || callLock !== null" :failure="callFailure" @open="backFromBar" />
+          </Transition>
           <div class="fh-tabs">
             <button class="ftab" :class="{active:friendsTab==='online'}"  @click="friendsTab='online'">Online</button>
             <button class="ftab" :class="{active:friendsTab==='all'}"     @click="friendsTab='all'">All</button>
@@ -7794,7 +7796,9 @@ onBeforeUnmount(() => { connInRows.value = false })
               </template>
             </div>
             <div class="chat-header-right">
-              <PhoneCallChip v-if="barPlace === 'chip'" :started-at="voice.connectedAt" :muted="micOff || callLock !== null" :failure="callFailure" @open="backFromBar" />
+              <Transition name="pcc-fade">
+                <PhoneCallChip v-if="barPlace === 'chip'" :started-at="voice.connectedAt" :muted="micOff || callLock !== null" :failure="callFailure" @open="backFromBar" />
+              </Transition>
               <!-- Voice / video call -->
               <template v-if="view==='dm' || view==='group'">
                 <button v-press="0.94" class="icon-btn call-btn" :class="{ calling: callActiveHere }" v-tip="callActiveHere ? 'Leave Call' : 'Start Voice Call'" @click.stop="toggleCall">

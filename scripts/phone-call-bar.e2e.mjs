@@ -89,6 +89,7 @@ const contrast = page => page.evaluate(() => {
 })
 
 runE2E('call_bar', async ({ open, signIn, shot, together }) => {
+  const began = Date.now()
   const friends = []
   for (const [key, name] of [['f', 'Fin Adler'], ['g', 'Gia Moss'], ['h', 'Hal Berg'], ['i', 'Ivy Stone']]) friends.push(await register(key, name))
   const F = friends[0]
@@ -103,6 +104,8 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
     const server = await makeServer(F, `Studio ${size}`, [me, ...friends.slice(1)], Array.from({ length: 14 }, (_, i) => `room-${i + 1}`))
     for (const name of ['Lounge', 'Studio B', 'Attic']) await api(`/servers/${server.id}/channels`, { token: F.token, body: { name, type: 'voice', category: null } })
     const voice = (await api(`/servers/${server.id}`, { token: F.token })).channels.filter(c => c.type === 'voice')
+    // A server nobody is in a room of: Live now has no business asking for it.
+    const quiet = await makeServer(F, `Quiet ${size}`, [me])
     // Enough chats that the list scrolls.
     for (let i = 0; i < 10; i++) {
       const p = await register(`${size.replace(/ /g, '')}${i}`, `Crowd ${i + 1}`)
@@ -125,6 +128,8 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
     await ctx.addInitScript(android ? androidApp : fakeKeyboard)
     const line = await breakable(ctx)
     const page = await signIn(ctx, me)
+    const asked = []
+    page.on('request', r => asked.push(r.url()))
     const bar = () => box(page, '.pcb')
     const tabs = () => box(page, '.tabs-dock')
     const composer = () => box(page, '.chat .input-area')
@@ -144,6 +149,15 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
     await shot(page, 'live-four', size)
     const small = await page.evaluate(() => [...document.querySelectorAll('.pln-who, .pln-card .pvt-join')]
       .map(e => e.getBoundingClientRect()).filter(r => r.height < 43.5 || r.width < 43.5).length)
+    say('L2: nothing is asked for a server with nobody in a room', !asked.some(u => u.includes(quiet.id)), J(asked.filter(u => u.includes(quiet.id)).slice(0, 3)))
+    // The name opens who is inside.
+    await cards.first().locator('.pln-who').tap()
+    const inside = page.locator('[role="dialog"]').filter({ hasText: friends[1].name })
+    const opened = await inside.waitFor({ timeout: 5000 }).then(() => true, () => false)
+    say('L3: the name opens the room, with who is inside', opened)
+    await shot(page, 'live-room', size)
+    await page.keyboard.press('Escape')
+    await page.locator('[role="dialog"]').waitFor({ state: 'detached', timeout: 5000 })
     say('L1: Live now shows the rooms with people, each control 44px or more', await cards.count() === 4 && small === 0, `${await cards.count()} cards, ${small} small`)
 
     // Another person in the call, for the faces and for seeing you go.
@@ -159,7 +173,14 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
 
     // ── The bar ───────────────────────────────────────────────────────────
     const joinLounge = () => cards.locator(`.pvt-join[aria-label="Join General, ${server.name}"]`).tap()
+    // The server's opening is held, so the wait can be seen.
+    let letGo
+    const opening = new Promise(done => { letGo = done })
+    await page.route(`**/channels/${server.text.general}/messages*`, async route => { await opening; await route.continue() })
     await joinLounge()
+    const waiting = await cards.locator(`.pvt-join[aria-label="Joining General, ${server.name}"]`).waitFor({ timeout: 5000 }).then(() => true, () => false)
+    say('L4: the button says Joining while it waits', waiting)
+    letGo()
     await page.locator('.pcs').waitFor()
     await page.locator('.pcsh-c[aria-label="Mute"]').waitFor()
     await fold()
@@ -300,6 +321,22 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
     await openTab(page, 'You')
     await sleep(500)
     await shot(page, 'bar-you-offline', size)
+    if (second) {
+      await openTab(page, 'Chats')
+      await page.setViewportSize({ width: 640, height: 360 })
+      await sleep(1200)
+      const [low, tab, strip, head] = [await bar(), await tabs(), await box(page, '.sidebar .cb'), await box(page, '.sidebar .pch')]
+      const end = await page.evaluate(() => {
+        const body = [...document.querySelectorAll('.sidebar .pch ~ .sb-body')].find(e => e.clientHeight)
+        body.scrollTop = body.scrollHeight
+        return Math.max(...[...body.querySelectorAll('.pc-row')].map(e => e.getBoundingClientRect().bottom))
+      })
+      say('R3: offline and on its side, nothing overlaps and the last chat scrolls clear',
+        !!low && !!strip && near(low.bottom, tab.top) && strip.top >= head.bottom - 1 && strip.bottom <= low.top && end <= low.top + 1, J([low, strip, head, end]))
+      await shot(page, 'bar-landscape-offline', size)
+      await page.setViewportSize(at.viewport)
+      await sleep(900)
+    }
     line.restore()
     await openTab(page, 'Chats')
     await page.locator('.sidebar .cb-retry').filter({ visible: true }).tap({ timeout: 2000 }).catch(() => {})
@@ -313,7 +350,7 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
       b = await bar()
       say('A2: Back on Chats in a call stays, says why, and leaves the bar free', said === 1 && !!b && toast.bottom <= b.top + 1, J([said, toast, b]))
       await shot(page, 'back-in-call', size)
-      await sleep(4000)
+      await page.locator('.ts-item').filter({ hasText: 'Leave the call first' }).waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {})
     }
 
     // ── Leave ─────────────────────────────────────────────────────────────
@@ -322,12 +359,15 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
       !!document.querySelector('.shell.m-chat'), !!document.querySelector('.pcs'), !!document.querySelector('[role="dialog"]')].join())
     const before = await where()
     const point = { x: leave.left + leave.width / 2, y: leave.top + leave.height / 2 }
-    // A quick second press, as a finger's: inside the 300ms the place is held.
+    // A second press, as a finger's: the place is held until the bar has gone.
     const pressed = Date.now()
     await page.touchscreen.tap(point.x, point.y)
-    await sleep(60)
+    await sleep(120)
     await page.touchscreen.tap(point.x, point.y)
     const gap = Date.now() - pressed
+    // And one more while it is still on its way out.
+    await sleep(200)
+    await page.touchscreen.tap(point.x, point.y)
     await gone()
     await sleep(700)
     say('C7: Leave ends the call, and a second press does nothing to what is under it', !await bar() && await where() === before, `${before} -> ${await where()}; both taps in ${gap}ms`)
@@ -358,6 +398,7 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
     await gone()
     say('F1: and Leave clears it', !await bar())
 
+    console.log(`      ${size} took ${Math.round((Date.now() - began) / 1000)}s from the start`)
     for (const s of sockets) s.close()
     await ctx.close()
   }

@@ -46,4 +46,7 @@ const label = computed(() => `Return to call, ${props.failure ?? (props.startedA
 .pcc.failed .pcc-pill { background: var(--danger-hover); color: var(--text-on-danger-hover); }
 .pcc-time { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 @keyframes pcc-in { from { opacity: 0; } }
+/* And out again as the bar comes back. */
+.pcc-fade-leave-active { transition: opacity var(--dur-3) var(--ease-out); pointer-events: none; }
+.pcc-fade-leave-to { opacity: 0; }
 </style>
