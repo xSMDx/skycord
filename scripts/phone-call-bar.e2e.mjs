@@ -186,6 +186,8 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
     await fold()
     await shown()
     await settled()
+    // The spring may still be settling on a busy machine.
+    await waitFor(async () => near((await bar())?.bottom, (await tabs())?.top), 5000)
     let [b, t] = [await bar(), await tabs()]
     say('C1: joined from Live now and folded, the bar rests on the tabs, on Chats',
       !!b && !!t && near(b.bottom, t.top) && await page.locator('.ptb-tab[aria-current="page"]').textContent().then(x => x.includes('Chats')), J([b, t]))
@@ -312,6 +314,25 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
     await sleep(900)
     say('P: a press on the sliding bar does not leave', !!await bar(), J(await bar()))
     await shown()
+    await page.locator('.m-back').filter({ visible: true }).first().tap()
+    await sleep(900)
+
+    // The pinned messages, from the chat's own menu.
+    const row = await box(page, `.pc-row[data-chat="${F.id}"]`)
+    const unhold = await drag(page, { x: row.left + row.width / 2, y: row.top + row.height / 2 }, { x: 0, y: 0 }, { ms: 700, hold: true })
+    await unhold()
+    await page.getByText('Pinned Messages', { exact: true }).tap()
+    await page.locator('.pinned-sidebar').waitFor()
+    await sleep(900)
+    const pins = await page.evaluate(() => {
+      const b = document.querySelector('.pcb').getBoundingClientRect()
+      return { bar: [b.top, b.bottom], panel: document.querySelector('.pinned-sidebar > *').getBoundingClientRect().bottom, end: innerHeight }
+    })
+    say('E3: under the pinned messages the bar rests at the foot, the panel ending above it',
+      near(pins.bar[1], pins.end) && pins.panel <= pins.bar[0] + 1, J(pins))
+    await shot(page, 'pinned', size)
+    await page.locator('.pinned-close').tap()
+    await page.locator('.pinned-sidebar').waitFor({ state: 'detached' })
     await page.locator('.m-back').filter({ visible: true }).first().tap()
     await sleep(900)
 
