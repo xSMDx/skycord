@@ -331,6 +331,11 @@ runE2E('call_bar', async ({ open, signIn, shot, together }) => {
     say('E3: under the pinned messages the bar rests at the foot, the panel ending above it',
       near(pins.bar[1], pins.end) && pins.panel <= pins.bar[0] + 1, J(pins))
     await shot(page, 'pinned', size)
+    // Going back with it still open: the bar returns to the tabs.
+    await page.locator('.m-back').filter({ visible: true }).first().tap()
+    await waitFor(async () => near((await bar())?.bottom, (await tabs())?.top), 5000)
+    say('E3: and back on the list the bar is on the tabs, the panel still open', near((await bar())?.bottom, (await tabs())?.top), J([await bar(), await tabs()]))
+    await page.locator(`.pc-row[data-chat="${F.id}"]`).tap()
     await page.locator('.pinned-close').tap()
     await page.locator('.pinned-sidebar').waitFor({ state: 'detached' })
     await page.locator('.m-back').filter({ visible: true }).first().tap()

@@ -63,7 +63,7 @@ describe('the room kept for it', () => {
   const app = chatApp.replace(/\r\n/g, '\n')
 
   it('rests at the bottom edge of the details page and the pinned messages, which end above it', () => {
-    expect(app).toContain('const barPageUp = computed(() => showPinned.value || (showDetails.value && isMobile.value && (view.value === \'dm\' || view.value === \'group\')))')
+    expect(app).toContain('const barPageUp = computed(() => (showPinned.value && mobileNav.onConversation.value) || (showDetails.value && isMobile.value && (view.value === \'dm\' || view.value === \'group\')))')
     expect(app).toContain('barPageUp.value ? 0 : callBarBottom(')
     expect(app).toContain('.has-call-bar .cd,\n.has-call-bar .shell.mobile .pinned-sidebar{padding-bottom:calc(var(--call-bar-h) + env(safe-area-inset-bottom, 0px))}')
   })

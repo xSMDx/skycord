@@ -5296,7 +5296,7 @@ const composerRef = ref<InstanceType<typeof MessageInput> | null>(null)
 const composerHeight = useBoxHeight(() => (composerRef.value?.$el as HTMLElement | undefined) ?? lockedRef.value)
 // Over the details page and the pinned messages it rests at the bottom edge,
 // and they end above it.
-const barPageUp = computed(() => showPinned.value || (showDetails.value && isMobile.value && (view.value === 'dm' || view.value === 'group')))
+const barPageUp = computed(() => (showPinned.value && mobileNav.onConversation.value) || (showDetails.value && isMobile.value && (view.value === 'dm' || view.value === 'group')))
 const barBottom = computed(() => (barPageUp.value ? 0 : callBarBottom(mobileProgress.value, tabsHeight.value, composerHeight.value)))
 const convKey = computed(() =>
   view.value === 'dm' && activeDM.value ? `dm:${activeDM.value.id}`
