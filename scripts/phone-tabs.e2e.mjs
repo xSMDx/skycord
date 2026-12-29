@@ -51,6 +51,8 @@
  *   N   someone with no server and no friend can do something on every tab
  *   K1-K4 Chats and Voice stay where they were, take in what arrived while
  *       hidden, and Tab never lands in them
+ *   F1  rooms that did not come are said, and come back with the connection
+ *   F2  a call joined from You leaves no channel read behind
  *   T1-T5 offline over Settings and a call, turned and widened, on the Servers
  *       head when back, and signed out and in
  *
@@ -61,7 +63,7 @@
  * What it needs and which settings it takes: scripts/lib/e2eApp.mjs.
  * Prints one line per check. Exits 0 when every check passed, 1 otherwise.
  */
-import { api, befriend, breakable, check, connectAs, makeServer, openTab, register, runE2E, sleep, waitFor, PASSWORD } from './lib/e2eApp.mjs'
+import { api, befriend, breakable, check, connectAs, makeServer, openTab, register, runE2E, serverCounts, sleep, waitFor, PASSWORD } from './lib/e2eApp.mjs'
 
 const WEB = `http://localhost:${process.env.E2E_WEB_PORT ?? 4511}`
 
@@ -1167,10 +1169,88 @@ runE2E('tabs', async ({ open, signIn, shot, together }) => {
     await ctx.close()
   }
 
+  // ── Rooms that did not come ───────────────────────────────────────────────
+  const noRooms = async at => {
+    const { say, ctx, server, enter } = await walk(at, 'norooms')
+    await server('a')
+    let refuse = true, wait = 0
+    await ctx.route(url => /^\/servers\/[^/]+$/.test(url.pathname), async route => {
+      if (refuse) return route.abort()
+      await sleep(wait)
+      return route.continue()
+    })
+    await ctx.addInitScript(() => {
+      // Ever said, also for one frame.
+      new MutationObserver(() => { if (document.querySelector('.pvt-none-title')) window.__none = true })
+        .observe(document, { childList: true, subtree: true })
+    })
+    const line = await breakable(ctx)
+    const page = await enter()
+    await tabTo(page, 'Voice')
+    const lost = page.locator('.pvt-none', { hasText: 'Could not load your rooms' })
+    const rows = page.locator('.pvt-quiet:not(.pvt-wait), .pvt-room')
+    const none = () => page.evaluate(() => !!window.__none)
+    await sleep(5000)
+    say('F1: rooms that did not come are said, with Try again, never that there are none',
+      await lost.getByRole('button', { name: 'Try again' }).count() === 1 && !(await none()))
+    await shot(page, 'no-rooms', at.size)
+    await lost.getByRole('button', { name: 'Try again' }).tap()
+    await sleep(1200)
+    say('F1: a try that fails leaves it said', await lost.count() === 1 && !(await none()))
+    refuse = false
+    await line.cut()
+    await sleep(1500)
+    line.restore()
+    await rows.first().waitFor({ timeout: 40_000 }).catch(() => {})
+    say('F1: the connection comes back and the rooms come without a tap', await rows.count() > 0 && !(await none()))
+
+    wait = 6000
+    await page.reload()
+    await page.locator('.ptb').waitFor()
+    await tabTo(page, 'Voice')
+    await sleep(3800)
+    say('F1: a slow answer keeps the loading rows past four seconds',
+      await page.locator('.pvt-wait').count() > 0 && !(await rows.count()) && !(await none()))
+    await rows.first().waitFor({ timeout: 15_000 }).catch(() => {})
+    say('F1: until it is there', await rows.count() > 0 && !(await none()))
+    await ctx.close()
+  }
+
+  // ── A room joined from You ────────────────────────────────────────────────
+  const fromYou = async at => {
+    const { say, ctx, server, enter, me } = await walk(at, 'fromyou')
+    const a = await server('a')
+    const friend = await connectAs(F)
+    friend.emit('call:join', { conversationId: a.room, kind: 'channel' })
+    // Made up: the test server has no music service, and the row shows only with one.
+    await ctx.route(url => url.pathname === '/instance', async route => {
+      const answer = await route.fetch()
+      await route.fulfill({ response: answer, json: { ...await answer.json(), music: true } })
+    })
+    const page = await enter()
+    await deafCalls(page)
+    await sleep(1500)
+    // Written after the sign-in, so that it counts as new.
+    await api(`/servers/${a.id}/channels/${a.text.general}/messages`, { token: F.token, body: { content: 'not read yet', authorName: F.name } })
+    await sleep(700)
+    await tabTo(page, 'You')
+    await page.locator('.pyt-music').tap()
+    await page.locator('.cr-room').first().tap()
+    await page.locator('.pcs').waitFor()
+    await sleep(900)
+    await page.locator('.pcs-min').tap()
+    await sleep(2500)
+    const unread = await serverCounts(me, 'channel', a.text.general)
+    const now = await where(page)
+    say('F2: out of a call joined from You, the server’s channel is not read', now.tab === 'You' && !now.up && unread === 1, J([now, unread]))
+    friend.disconnect()
+    await ctx.close()
+  }
+
   // Three sizes at a time: nine browsers on one dev server time each other out.
   // The walks go alongside, in two lanes: the joining one is mostly waiting.
   const one = SIZES.find(s => s.size === '390 dark')
   const lane = async walks => { for (const walk of walks) await together([one], walk) }
   const sizes = async () => { for (let i = 0; i < SIZES.length; i += 3) await together(SIZES.slice(i, i + 3), phone) }
-  await Promise.all([sizes(), lane([joining]), lane([following, failing, fallback, noRail, calling, leaving, origins, newcomer, kept, stripping])])
+  await Promise.all([sizes(), lane([joining]), lane([following, failing, fallback, noRail, calling, leaving, origins, newcomer, kept, stripping, noRooms, fromYou])])
 })
